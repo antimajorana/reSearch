@@ -15,7 +15,7 @@ mod support;
 
 pub use self::finish::{
     batch_review_targets, count_review_loops, handle_review_steps, run_finish_review_batches,
-    select_finish_review_targets, FinishReviewSummary,
+    select_finish_review_targets, select_finish_review_targets_for, FinishReviewSummary,
 };
 pub use self::support::build_solve_review_prompt;
 

@@ -419,3 +419,100 @@ fn step_record_reference_lookup_enforces_f4_verify_and_lines_sent_r17() {
     assert_eq!(ok_res["entry_id"], "e-1");
     assert_eq!(ok_res["own_tier"], json!("cited"));
 }
+
+#[test]
+fn subset_claim_refuses_renamed_srepr_duplicate_but_allows_correction_step() {
+    let (_tmp, env, ledger, sid) = setup_env();
+    ledger
+        .append(
+            &sid,
+            event_kinds::SOLVE_SETUP,
+            1,
+            &json!({
+                "revision": 1,
+                "statement": "Test subset duplicate",
+                "task_kind": "prove",
+                "target": { "description": "proof", "form": "proof" },
+                "roles": {
+                    "solver": { "provider": "anthropic", "model": "claude-sonnet-4-6" },
+                    "verifier": { "provider": "openai", "model": "gpt-5" }
+                },
+                "math_sha256": "0".repeat(64)
+            }),
+        )
+        .unwrap();
+    seed_sympy_and_expr(
+        &ledger,
+        &sid,
+        "c-1",
+        true,
+        &[
+            ("a", 1, "x+1", "Add(Symbol('x'), Integer(1))", true),
+            ("b", 1, "1+x", "Add(Integer(1), Symbol('x'))", true),
+            ("g", 1, "y", "Symbol('y')", true),
+            ("z", 1, "0", "Integer(0)", true),
+        ],
+    );
+    let r1 = run_step_record(
+        &env,
+        &ledger,
+        &sid,
+        "solver",
+        &json!({
+            "entry_type": "symbolic_computation",
+            "summary": "Initial step with eq + ineq",
+            "details": "d",
+            "tool_call_refs": ["c-1"],
+            "claims": [
+                { "form": "equation", "lhs": "a@1", "rhs": "b@1", "relation": "eq" },
+                { "form": "inequality", "lhs": "g@1", "rhs": "z@1", "relation": "ge" }
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(r1["entry_id"], "e-1");
+
+    // Seed renamed handles with the EXACT same srepr strings from a second call.
+    seed_sympy_and_expr(
+        &ledger,
+        &sid,
+        "c-2",
+        true,
+        &[
+            ("a_dup", 1, "x+1", "Add(Symbol('x'), Integer(1))", true),
+            ("b_dup", 1, "1+x", "Add(Integer(1), Symbol('x'))", true),
+        ],
+    );
+    let err = run_step_record(
+        &env,
+        &ledger,
+        &sid,
+        "solver",
+        &json!({
+            "entry_type": "symbolic_computation",
+            "summary": "Subset step with renamed handles",
+            "details": "d",
+            "tool_call_refs": ["c-2"],
+            "claims": [{ "form": "equation", "lhs": "a_dup@1", "rhs": "b_dup@1", "relation": "eq" }]
+        }),
+    )
+    .unwrap_err();
+    assert!(err.contains("already covered by active step `e-1`"), "got: {err}");
+
+    // A `correction` step re-recording the same claims is allowed so `ledger_supersede` can follow.
+    let corr = run_step_record(
+        &env,
+        &ledger,
+        &sid,
+        "solver",
+        &json!({
+            "entry_type": "correction",
+            "summary": "Correction replacing e-1",
+            "details": "d",
+            "tool_call_refs": ["c-2"],
+            "claims": [{ "form": "equation", "lhs": "a_dup@1", "rhs": "b_dup@1", "relation": "eq" }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(corr["entry_id"], "e-2");
+}

@@ -23,9 +23,9 @@ Task Kind: calculate\n\
 dimensions, and symmetries before concluding.\n\
 - Assign intermediate and final expressions via `save_expr(name, expr)` inside `sympy_eval` so \
 later steps reference versioned handles rather than re-typed text.\n\
-- Derive LHS and RHS independently: keep the expression under test in unevaluated form \
-(`UnevaluatedExpr(...)`, `Integral(...)`, `Sum(...)`, `Derivative(...)`, `Limit(...)`, `MatMul(...)`, \
-`Trace(...)`, or an unevaluated string `save_expr(\"lhs\", \"(x + 1)**2\", locals=...)`) against an \
+- Derive LHS and RHS independently: keep the expression under test in unevaluated or unexpanded form \
+(`UnevaluatedExpr(...)`, `Integral(...)`, `Sum(...)`, `Derivative(...)`, an unexpanded algebraic expression, \
+or an unevaluated string `save_expr(\"lhs\", \"(x + 1)**2\", locals=...)`) against an \
 independently constructed RHS. Never save the same expected constant or simplified result on both sides: \
 identical-side claims return `trivial` and earn no tier.\n\
 - Record computation steps (`symbolic_computation` or `numerical_computation`) citing the \
@@ -38,7 +38,7 @@ complete dependency-linked chain (`derivation`, `symbolic_computation`, `result`
 theorem statement (`final_answer`).\n\
 - For every quantitative equality, inequality, series relation, or counterexample search, derive \
 both sides independently in `sympy_eval` and attach structured `claims` on `step_record`. Keep the \
-left-hand expression unevaluated (via `UnevaluatedExpr`, `Integral`/`Sum`/`Derivative`/`MatMul`/`Trace`, \
+left-hand expression unevaluated or unexpanded (via `UnevaluatedExpr`, `Integral`/`Sum`/`Derivative`, \
 or a string expression in `save_expr(\"lhs\", \"...\", locals=...)`) rather than pre-evaluating it to the \
 expected constant: never write the expected result on both sides, because identical-side claims return \
 `trivial` and earn no tier.\n\
@@ -69,7 +69,7 @@ pub fn build_solve_system_prompt(setup: &SolveSetup, extra_sections: &[&str]) ->
     out.push_str(
         "1. Handles First & Independent Sides: Python variables do not survive across calls or worker \
 restarts; only handles saved with `save_expr(name, expr)` do. Derive LHS and RHS independently and \
-keep the expression under test unevaluated (`UnevaluatedExpr`, `Integral`/`Sum`/`Derivative`/`MatMul`/`Trace`, \
+keep the expression under test unevaluated or unexpanded (`UnevaluatedExpr`, `Integral`/`Sum`/`Derivative`, \
 or an unevaluated string passed to `save_expr(name, expr_str, locals=...)`). Never write the expected \
 constant/result on both sides — identical-side claims return `trivial` and earn no tier. Inspect stored \
 handles with `expr_show`.\n",
