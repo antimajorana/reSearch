@@ -297,7 +297,8 @@ test('Solve steps & result sheet (solve_steps.js) render prose/math via rich_ren
       ],
       done: {
         status: 'finished_open_items', final_entry_id: 'e-1',
-        criteria: [{ id: 'c1', label: SESSION_MATH_TITLE, met: false }],
+        criteria: [{ id: 'c1', kind: 'user_confirms', params: { text: SESSION_MATH_TITLE }, met: false }],
+        open_items: [SESSION_MATH_TITLE],
         summary_markdown: `${CURRENCY_TEXT}\n\n${TABLE_FENCE_MATH}\n\n${MALFORMED_TEX}\n\n${COMBINED_XSS}`,
       },
       graph: { nodes: [], edges: [], legend: [] },
