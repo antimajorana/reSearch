@@ -1,143 +1,59 @@
-// Split from hitl_ui.test.mjs to keep test files under the 600-line ceiling.
-// Covers Antigravity consent, composer draft isolation, partial uploads, steer recovery, and Escape/Stop.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { assetsDir, assetStub, importAsset, mathAssetUrl, mockDom } from './hitl_ui_helper.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const crateRoot = path.resolve(__dirname, '..');
-const assetsDir = path.join(crateRoot, 'assets');
-const mathAssetUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
-
-function mockDom(ids = []) {
-  const makeEl = (tag = 'div') => {
-    const classes = new Set();
-    const listeners = {};
-    const el = {
-      tagName: String(tag).toUpperCase(),
-      className: '',
-      dataset: {},
-      children: [],
-      get childElementCount() { return this.children.length; },
-      open: false,
-      attributes: {},
-      style: {},
-      value: '',
-      textContent: '',
-      _html: '',
-      set innerHTML(v) {
-        this._html = String(v);
-        if (!v) this.children = [];
-      },
-      get innerHTML() { return this._html; },
-      classList: {
-        add: (...cs) => cs.forEach((c) => classes.add(c)),
-        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
-        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
-        contains: (c) => classes.has(c),
-      },
-      setAttribute: (k, v) => { el.attributes[k] = String(v); },
-      removeAttribute: (k) => { delete el.attributes[k]; },
-      getAttribute: (k) => el.attributes[k] ?? null,
-      appendChild: (c) => { el.children.push(c); return c; },
-      append: (...children) => el.children.push(...children),
-      replaceChildren: (...children) => { el.children = children; },
-      addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
-      click: () => Promise.all((listeners.click || []).map((fn) => fn())),
-      dispatch: (name, event = { preventDefault() {} }) => Promise.all((listeners[name] || []).map((fn) => fn(event))),
-      showModal() { this.open = true; },
-      close() { this.open = false; return this.dispatch('close'); },
-      getClientRects() { return this.hidden ? [] : [{}]; },
-      closest: () => null,
-      contains: (node) => el === node || el.children.some((child) => child.contains(node)),
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      focus: () => {},
-    };
-    return el;
-  };
-  const elements = new Map(ids.map((id) => [id, makeEl()]));
-  return {
-    createElement: (tag) => makeEl(tag),
-    createElementNS: (_ns, tag) => makeEl(tag),
-    getElementById: (id) => elements.get(id) || null,
-    addEventListener: () => {},
-    querySelector: () => null,
-    querySelectorAll: () => [],
-  };
-}
-
-async function importAsset(name, replacements = {}) {
-  let code = fs.readFileSync(path.join(assetsDir, name), 'utf8');
-  for (const [k, v] of Object.entries(replacements)) code = code.replaceAll(k, v);
-  return import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
-}
-
-function assetStub(code) {
-  return JSON.stringify(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
-}
-
-test('Antigravity consent requires confirmation and can be withdrawn from Settings', async (t) => {
-  const calls = [];
-  const notice = "Review Antigravity's terms and built-in tool access.";
-  let allow = false;
-  let acknowledged = false;
-  let changed = 0;
+test('Antigravity renders in Settings as Antigravity (Google) with no consent box or confirm dialog', async (t) => {
+  let confirmCalls = 0;
+  let actionCalls = 0;
   const dom = mockDom(['settings-dialog', 'connect-list']);
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   t.after(() => {
     globalThis.document = previousDocument;
     globalThis.window = previousWindow;
-    delete globalThis.connectConsentApi;
+    delete globalThis.connectAgyApi;
   });
   globalThis.document = dom;
   globalThis.window = {
-    confirm: (message) => {
-      assert.ok(message.includes(notice));
-      return allow;
+    confirm: () => {
+      confirmCalls += 1;
+      return true;
     },
   };
-  globalThis.connectConsentApi = {
-    getConnections: async () => ({ connections: [{
-      id: 'antigravity',
-      label: 'Antigravity',
-      found: true,
-      connected: acknowledged,
-      acknowledged,
-      warning: notice,
-      acknowledge_action: 'acknowledge',
-      withdraw_action: 'withdraw',
-    }] }),
-    connectionAction: async (provider, action) => {
-      calls.push([provider, action]);
-      acknowledged = action === 'acknowledge';
-    },
+  globalThis.connectAgyApi = {
+    getConnections: async () => ({
+      connections: [{
+        id: 'antigravity',
+        label: 'Antigravity (Google)',
+        kind: 'subscription',
+        route: 'antigravity',
+        found: true,
+        connected: true,
+        status: 'Antigravity CLI 1.5.14 ready.',
+        session_note: 'Antigravity CLI',
+        // Even if an unexpected warning field appeared, connect.js renders no consent box.
+        warning: 'stale-warning',
+      }],
+    }),
+    connectionAction: async () => { actionCalls += 1; },
     getProviderSettings: async () => ({}),
   };
-  const api = 'export const { getConnections, connectionAction, getProviderSettings } = globalThis.connectConsentApi;';
+  const api = 'export const { getConnections, connectionAction, getProviderSettings } = globalThis.connectAgyApi;';
   const connect = await importAsset('connect.js', {
     "'/assets/api.js'": JSON.stringify(`data:text/javascript;base64,${Buffer.from(api).toString('base64')}`),
   });
-  connect.initConnect({ onChanged: () => { changed += 1; } });
+  connect.initConnect();
   await connect.openConnect();
-  const warning = () => dom.getElementById('connect-list').children[0].children.find((el) => el.className === 'connect-warning');
-  const button = () => warning().children.find((el) => el.className === 'connect-actions').children[0];
-  assert.equal(warning().children[1].textContent, notice);
-  assert.equal(button().textContent, 'I understand the risk');
-  await button().click();
-  assert.deepEqual(calls, []);
-  allow = true;
-  await button().click();
-  assert.deepEqual(calls, [['antigravity', 'acknowledge']]);
-  assert.equal(button().textContent, 'Withdraw acknowledgement');
-  allow = false;
-  await button().click();
-  assert.deepEqual(calls, [['antigravity', 'acknowledge'], ['antigravity', 'withdraw']]);
-  assert.equal(button().textContent, 'I understand the risk');
-  assert.equal(changed, 2);
+  const row = dom.getElementById('connect-list').children[0];
+  assert.equal(row.getAttribute('aria-label'), 'Antigravity (Google)');
+  const head = row.children[0];
+  assert.equal(head.children[0].textContent, 'Antigravity (Google)');
+  assert.equal(head.children[1].textContent, 'Connected');
+  assert.equal(row.children.find((el) => el.className === 'connect-warning'), undefined);
+  assert.equal(confirmCalls, 0);
+  assert.equal(actionCalls, 0);
 });
 
 test('Composer retains only failed attachments and preserves the prompt after a partial upload', async (t) => {
@@ -457,11 +373,12 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   const previous = globalThis.document;
   t.after(() => { globalThis.document = previous; });
   const doc = mockDom(['settings-dialog', 'workspace-dialog', 'source-reader-dialog', 'composer-input',
-    'composer-stop', 'composer-send']);
+    'composer-stop', 'topbar-stop-btn', 'composer-send']);
   const settings = doc.getElementById('settings-dialog');
   const workspace = doc.getElementById('workspace-dialog');
   const reader = doc.getElementById('source-reader-dialog');
   const stop = doc.getElementById('composer-stop');
+  const stopInHeader = doc.getElementById('topbar-stop-btn');
   const summary = doc.createElement('summary');
   summary.focus = () => { doc.activeElement = summary; };
   doc.querySelector = (selector) => selector === '#research-options > summary' ? summary : null;
@@ -483,6 +400,7 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   collapsedTrigger.closest = () => ({ querySelector: () => summary });
   doc.activeElement = collapsedTrigger;
   await openConnect();
+  // Simulate the browser focusing the body after the original control becomes hidden.
   doc.activeElement = null;
   await settings.close();
   assert.equal(doc.activeElement, summary);
