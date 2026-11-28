@@ -208,7 +208,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   } else if (finalStep && String(finalStep.summary || '').trim()) {
     const ansBox = el(doc, 'div', 'solve-result-answer');
     ansBox.setAttribute('data-testid', 'solve-result-answer');
-    ansBox.append(el(doc, 'p', 'solve-result-answer-summary', String(finalStep.summary).trim()));
+    const ansSum = el(doc, 'p', 'solve-result-answer-summary');
+    renderRich(ansSum, String(finalStep.summary).trim(), opts.katex);
+    ansBox.append(ansSum);
     sheet.append(ansBox);
   }
 
@@ -221,9 +223,11 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       const li = el(doc, 'li', 'solve-result-criterion');
       li.setAttribute('data-criterion-id', String(crit?.id || ''));
       li.setAttribute('data-met', String(Boolean(crit?.met)));
+      const critName = el(doc, 'span', 'solve-criterion-name');
+      renderRich(critName, describeCriterion(crit, setupCriteria), opts.katex);
       li.append(
         createBadge({ text: crit?.met ? 'Met' : 'Open', icon: crit?.met ? 'check' : 'warn', tone: crit?.met ? 'ok' : 'warn', border: BORDER_SOLID }),
-        el(doc, 'span', 'solve-criterion-name', describeCriterion(crit, setupCriteria)),
+        critName,
       );
       list.append(li);
     }
