@@ -245,13 +245,13 @@ pub fn handle_transcribe(state: &DesktopState, session_id: &str, body: &[u8]) ->
         }),
     );
 
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let view = session_solve_view(
         state,
         session_id,
         &updated_events,
         is_turn_running(state, session_id),
     );
-    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     Ok((
         200,
