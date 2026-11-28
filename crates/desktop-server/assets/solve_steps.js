@@ -97,9 +97,10 @@ function mapRunStateToBarProps(runState, view = {}) {
     ? rs.open_items.map((item) => {
         if (typeof item === 'string') return item;
         if (item?.kind === 'unmet_criterion') {
-          const match = doneCriteria.find((c) => c && String(c.id || '') === String(item.id || ''))
+          const match = (item?.evidence && typeof item.evidence === 'object' ? { id: item.id, evidence: item.evidence } : null)
+            || doneCriteria.find((c) => c && String(c.id || '') === String(item.id || ''))
             || setupCriteria.find((c) => c && String(c.id || '') === String(item.id || ''));
-          return `Open criterion: ${match ? describeCriterion(match, setupCriteria) : 'Criterion'}`;
+          return `Open criterion: ${match ? describeCriterion(match, setupCriteria) : 'Check criterion'}`;
         }
         if (item?.kind === 'unacknowledged_assumption') {
           return item.outside_final_closure
