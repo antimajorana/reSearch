@@ -16,7 +16,7 @@ use crate::session_mode::session_mode;
 pub use crate::solve_view::{
     build_solve_approval_grants, probe_toolbox, LINUX_TOOLBOX_LINE, WORKER_RESTART_NOTE,
 };
-use crate::solve_view::build_solve_view;
+use crate::solve_view::build_solve_view_with_ledger;
 use crate::state::DesktopState;
 use agent::ProviderKeyStore;
 use ledger::Event;
@@ -77,7 +77,15 @@ pub fn session_solve_view(
     let toolbox = probe_toolbox(state);
     let approval_grants = build_solve_approval_grants(state, session_id);
     let model_connected = has_connected_model(state);
-    let mut view = build_solve_view(events, running, toolbox, approval_grants, model_connected);
+    let ledger = state.open_ledger().ok();
+    let mut view = build_solve_view_with_ledger(
+        events,
+        ledger.as_ref(),
+        running,
+        toolbox,
+        approval_grants,
+        model_connected,
+    );
     let folded = SolveState::from_events(events);
     let cli_review = crate::cli_turn_solve::resolve_cli_verifier_status(
         state,

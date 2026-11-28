@@ -9,7 +9,7 @@ use ledger::Event;
 use research_tools::proof_closure::{closure_entries, topological_order};
 use research_tools::solve_model::{
     compute_review_independence, event_kinds, DoneCriterionKind, ReviewIndependence, ReviewPolicy,
-    ReviewVerdict, SolveEntry, SolveSetup,
+    ReviewVerdict, RoleModel, SolveEntry, SolveSetup,
 };
 use research_tools::solve_setup::is_same_model;
 use research_tools::solve_state::SolveState;
@@ -89,8 +89,21 @@ fn has_valid_accepted_review_at(
     })
 }
 
-/// Compute target step ids that still need review at finish time (`solve.md` 5.3, D3).
+/// Compute target step ids that still need review at finish time (`solve.md` 5.3, D3),
+/// using `setup.roles.verifier` as the reviewer model.
 pub fn select_finish_review_targets(state: &SolveState, final_entry_id: &str) -> Vec<String> {
+    let verifier = state.setup.as_ref().map(|s| &s.roles.verifier);
+    select_finish_review_targets_for(state, final_entry_id, verifier)
+}
+
+/// Compute target step ids that still need review at finish time for a specific resolved
+/// `verifier_role`. Pass `None` for a conservative upper-bound pre-check (treats review as able
+/// to lift up to `ModelAgreed`) before resolving the runtime verifier transport.
+pub fn select_finish_review_targets_for(
+    state: &SolveState,
+    final_entry_id: &str,
+    verifier_role: Option<&RoleModel>,
+) -> Vec<String> {
     let Some(setup) = state.setup.as_ref() else {
         return Vec::new();
     };
@@ -103,11 +116,17 @@ pub fn select_finish_review_targets(state: &SolveState, final_entry_id: &str) ->
         Err(_) => closure.iter().map(|e| e.entry_id.clone()).collect(),
     };
     let (closure_req, final_req) = required_review_ranks(setup);
-    let same_model = is_same_model(Some(&setup.roles.solver), Some(&setup.roles.verifier));
-    let current_independence = if same_model {
-        ReviewIndependence::SameModel
-    } else {
-        compute_review_independence(&setup.roles.solver, &setup.roles.verifier)
+    let (same_model, current_independence) = match verifier_role {
+        Some(v) => {
+            let sm = is_same_model(Some(&setup.roles.solver), Some(v));
+            let ind = if sm {
+                ReviewIndependence::SameModel
+            } else {
+                compute_review_independence(&setup.roles.solver, v)
+            };
+            (sm, ind)
+        }
+        None => (false, ReviewIndependence::DifferentProvider),
     };
     let max_review_lift = if same_model {
         Tier::ModelAgreedSameModel.ordered_rank().unwrap_or(1)
@@ -126,7 +145,11 @@ pub fn select_finish_review_targets(state: &SolveState, final_entry_id: &str) ->
         if setup.review == ReviewPolicy::FinalOnly && entry.entry_id != final_entry_id {
             continue;
         }
-        let own = state.tier(&id).map_or(Tier::Unchecked, |t| t.own);
+        let step_tier = state.tier(&id);
+        if step_tier.is_some_and(|t| t.stale) {
+            continue;
+        }
+        let own = step_tier.map_or(Tier::Unchecked, |t| t.own);
         // Under ProseOnly, skip claim-bearing steps ONLY when they already earned a computed tier.
         if setup.review == ReviewPolicy::ProseOnly && !entry.claims.is_empty() && own.is_computed() {
             continue;
@@ -148,10 +171,11 @@ pub fn select_finish_review_targets(state: &SolveState, final_entry_id: &str) ->
         } else {
             closure_req
         };
-        let effective_goal = if entry.claims.is_empty() || same_model {
-            required.min(max_review_lift)
-        } else {
+        // A review can never lift a non-computed step above `max_review_lift`.
+        let effective_goal = if own.is_computed() {
             required
+        } else {
+            required.min(max_review_lift)
         };
         if own.ordered_rank().unwrap_or(0) < effective_goal {
             out.push(id);
@@ -243,7 +267,11 @@ pub fn run_finish_review_batches(
     let state = SolveState::from_events(&events);
     let max_loops = state.setup.as_ref().map(|s| s.budgets.max_review_loops).unwrap_or(6);
     let mut used_loops = count_review_loops(&events);
-    let targets = select_finish_review_targets(&state, final_entry_id);
+    let targets = select_finish_review_targets_for(
+        &state,
+        final_entry_id,
+        Some(&ctx.config.verifier_role),
+    );
     let batches = batch_review_targets(&targets);
 
     let mut outcomes = Vec::new();
