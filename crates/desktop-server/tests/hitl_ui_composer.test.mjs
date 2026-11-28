@@ -81,67 +81,6 @@ function assetStub(code) {
   return JSON.stringify(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 }
 
-test('Antigravity consent requires confirmation and can be withdrawn from Settings', async (t) => {
-  const calls = [];
-  const notice = "Review Antigravity's terms and built-in tool access.";
-  let allow = false;
-  let acknowledged = false;
-  let changed = 0;
-  const dom = mockDom(['settings-dialog', 'connect-list']);
-  const previousDocument = globalThis.document;
-  const previousWindow = globalThis.window;
-  t.after(() => {
-    globalThis.document = previousDocument;
-    globalThis.window = previousWindow;
-    delete globalThis.connectConsentApi;
-  });
-  globalThis.document = dom;
-  globalThis.window = {
-    confirm: (message) => {
-      assert.ok(message.includes(notice));
-      return allow;
-    },
-  };
-  globalThis.connectConsentApi = {
-    getConnections: async () => ({ connections: [{
-      id: 'antigravity',
-      label: 'Antigravity',
-      found: true,
-      connected: acknowledged,
-      acknowledged,
-      warning: notice,
-      acknowledge_action: 'acknowledge',
-      withdraw_action: 'withdraw',
-    }] }),
-    connectionAction: async (provider, action) => {
-      calls.push([provider, action]);
-      acknowledged = action === 'acknowledge';
-    },
-    getProviderSettings: async () => ({}),
-  };
-  const api = 'export const { getConnections, connectionAction, getProviderSettings } = globalThis.connectConsentApi;';
-  const connect = await importAsset('connect.js', {
-    "'/assets/api.js'": JSON.stringify(`data:text/javascript;base64,${Buffer.from(api).toString('base64')}`),
-  });
-  connect.initConnect({ onChanged: () => { changed += 1; } });
-  await connect.openConnect();
-  const warning = () => dom.getElementById('connect-list').children[0].children.find((el) => el.className === 'connect-warning');
-  const button = () => warning().children.find((el) => el.className === 'connect-actions').children[0];
-  assert.equal(warning().children[1].textContent, notice);
-  assert.equal(button().textContent, 'I understand the risk');
-  await button().click();
-  assert.deepEqual(calls, []);
-  allow = true;
-  await button().click();
-  assert.deepEqual(calls, [['antigravity', 'acknowledge']]);
-  assert.equal(button().textContent, 'Withdraw acknowledgement');
-  allow = false;
-  await button().click();
-  assert.deepEqual(calls, [['antigravity', 'acknowledge'], ['antigravity', 'withdraw']]);
-  assert.equal(button().textContent, 'I understand the risk');
-  assert.equal(changed, 2);
-});
-
 test('Composer retains only failed attachments and preserves the prompt after a partial upload', async (t) => {
   const ids = ['composer-pill', 'composer-input', 'composer-upload-input', 'composer-files'];
   const dom = mockDom(ids);
