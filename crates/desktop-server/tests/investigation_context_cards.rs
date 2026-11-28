@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{raw_http, test_cfg};
+use common::{
+    raw_http, read_http_request, test_cfg, validate_provider_http_request, write_bad_request,
+    write_http_response,
+};
 use desktop_server::{start_desktop_server, RunningDesktopServer};
 use ledger::Ledger;
 use research_tools::investigation_markers::{
@@ -17,7 +20,6 @@ use research_tools::tool_profile::{MARKER_INVESTIGATION_STARTED, PROFILE_INVESTI
 use research_tools::{ingest_bytes, IngestRequest, ResearchEnv};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -57,23 +59,12 @@ fn start_mock_anthropic_http(replies: Vec<Value>) -> String {
     let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut len = 0usize;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    if k.eq_ignore_ascii_case("content-length") {
-                        len = v.trim().parse().unwrap_or(0);
-                    }
-                }
-            }
-            if len > 0 {
-                let mut buf = vec![0u8; len];
-                let _ = reader.read_exact(&mut buf);
+            let Ok(req) = read_http_request(&mut stream) else {
+                continue;
+            };
+            if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+                write_bad_request(&mut stream, &err_body);
+                continue;
             }
             let reply = queue.lock().unwrap().pop_front().unwrap_or_else(|| {
                 json!({
@@ -83,12 +74,7 @@ fn start_mock_anthropic_http(replies: Vec<Value>) -> String {
                 })
             });
             let bytes = serde_json::to_vec(&reply).unwrap();
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                bytes.len()
-            );
-            let _ = stream.write_all(hdr.as_bytes());
-            let _ = stream.write_all(&bytes);
+            write_http_response(&mut stream, "200 OK", "application/json", &bytes);
         }
     });
     format!("http://{addr}")

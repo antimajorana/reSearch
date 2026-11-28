@@ -187,7 +187,9 @@ export function mountWriteupButton(container, opts = {}) {
   const root = el(doc, 'div', 'writeup-btn-bar');
   root.setAttribute('data-testid', 'writeup-btn-bar');
 
-  const formatSelect = el(doc, 'select', 'writeup-format-select');
+  const controlsRow = el(doc, 'div', 'writeup-controls-row');
+
+  const formatSelect = el(doc, 'select', 'compact-select writeup-format-select');
   formatSelect.setAttribute('data-testid', 'writeup-format');
   formatSelect.setAttribute('aria-label', 'Write-up format');
   for (const item of WRITEUP_FORMATS) {
@@ -206,7 +208,7 @@ export function mountWriteupButton(container, opts = {}) {
   inlineLabel.appendChild(inlineCheckbox);
   inlineLabel.appendChild(el(doc, 'span', null, 'Inline check badges'));
 
-  const button = el(doc, 'button', 'writeup-download-btn', 'Write up');
+  const button = el(doc, 'button', 'pill-btn sm writeup-download-btn', 'Write up');
   button.type = 'button';
   button.setAttribute('data-action', 'download-writeup');
   button.disabled = Boolean(opts.disabled) || !currentSessionId;
@@ -215,7 +217,7 @@ export function mountWriteupButton(container, opts = {}) {
   statusEl.setAttribute('role', 'status');
   statusEl.setAttribute('data-testid', 'writeup-status');
 
-  const noteEl = el(doc, 'span', 'writeup-note', WRITEUP_CHECK_TABLE_NOTE);
+  const noteEl = el(doc, 'p', 'writeup-note', WRITEUP_CHECK_TABLE_NOTE);
   noteEl.setAttribute('data-testid', 'writeup-table-note');
 
   function setStatus(text, isError = false) {
@@ -300,10 +302,11 @@ export function mountWriteupButton(container, opts = {}) {
     void onDownload();
   });
 
-  root.appendChild(formatSelect);
-  root.appendChild(inlineLabel);
-  root.appendChild(button);
-  root.appendChild(statusEl);
+  controlsRow.appendChild(formatSelect);
+  controlsRow.appendChild(inlineLabel);
+  controlsRow.appendChild(button);
+  controlsRow.appendChild(statusEl);
+  root.appendChild(controlsRow);
   root.appendChild(noteEl);
   container.appendChild(root);
 

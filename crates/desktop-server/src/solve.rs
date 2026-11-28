@@ -169,6 +169,7 @@ fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRes
             "roles": { "solver": solver, "verifier": verifier },
             "toolbox": probe_toolbox(state),
             "approval_grants": build_solve_approval_grants(state, session_id),
+            "auto_approve_tools": ui.auto_approve_tools,
             "model_connected": has_connected_model(state),
             "cli_review": cli_review,
         }),
