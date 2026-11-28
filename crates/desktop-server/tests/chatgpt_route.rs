@@ -52,15 +52,8 @@ fn reply(m: &Mock, r: &Recorded) -> Reply {
             { "slug": "gpt-test-sol", "display_name": "GPT Test", "visibility": "list" },
             { "slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide" } ] })),
         ("POST", "/v1/responses") => {
-            let parsed: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
-            if parsed["input"].as_array().is_none_or(Vec::is_empty) {
-                return Reply::json(400, &json!({
-                    "error": {
-                        "code": "missing_required_parameter",
-                        "param": "input",
-                        "message": "One of \"input\" or \"previous_response_id\" or 'prompt' or 'conversation' must be provided."
-                    }
-                }));
+            if let Err(body) = common::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes()) {
+                return Reply { status: 400, content_type: "application/json", body };
             }
             match m.streams.lock().unwrap().pop_front() {
                 Some(body) => Reply { status: 200, content_type: "text/event-stream", body },

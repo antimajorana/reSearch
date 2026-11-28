@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{drain_http_request, launch_cookie, raw_http, test_cfg};
+use common::{launch_cookie, raw_http, test_cfg};
 use desktop_server::start_desktop_server;
 use export::{fork_session, ForkOptions};
 use ledger::Ledger;
@@ -199,14 +199,15 @@ fn workspace_write_session_grant_reuses_across_turns_and_can_be_revoked() {
         ];
         for r in replies {
             let (mut s, _) = model_srv.accept().unwrap();
-            drain_http_request(&mut s);
+            let req = common::read_http_request(&mut s).unwrap();
+            if let Err(err_body) =
+                common::validate_provider_http_request(&req.method, &req.target, &req.body)
+            {
+                common::write_bad_request(&mut s, &err_body);
+                continue;
+            }
             let b = serde_json::to_vec(&r).unwrap();
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                b.len()
-            );
-            let _ = s.write_all(head.as_bytes());
-            let _ = s.write_all(&b);
+            common::write_http_response(&mut s, "200 OK", "application/json", &b);
         }
     });
 

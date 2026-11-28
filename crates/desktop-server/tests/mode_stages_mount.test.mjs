@@ -546,10 +546,14 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
     await stages.syncFromRail('s-run-auto', [{ id: 's-run-auto', mode: 'solve' }]);
     const solverSelect = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
     assert.ok(solverSelect);
+    const solverGroups = solverSelect.querySelectorAll('optgroup');
+    assert.equal(solverGroups.length, 1);
+    assert.equal(solverGroups[0].getAttribute('label'), 'ChatGPT');
     assert.deepEqual(
-      solverSelect.children.map((o) => o.value),
+      solverSelect.querySelectorAll('option').map((o) => o.value),
       ['', 'chatgpt::gpt-6.2-sol', 'chatgpt::gpt-5.4'],
     );
+    assert.deepEqual(solverGroups[0].children.map((o) => o.textContent), ['gpt-6.2-sol', 'gpt-5.4']);
     assert.equal(solverSelect.children[0].textContent, 'Not selected');
 
     // Refresh model list event adds a third model without losing typed statement.
@@ -561,7 +565,7 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
       detail: { providers: [{ id: 'openai', label: 'OpenAI', route: 'api', models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }] }] },
     });
     const refreshedSel = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
-    assert.deepEqual(refreshedSel.children.map((o) => o.value), ['', 'openai::gpt-4.1']);
+    assert.deepEqual(refreshedSel.querySelectorAll('option').map((o) => o.value), ['', 'openai::gpt-4.1']);
 
     // Run with ask_before_running unchecked -> posts setup AND chains solve/continue; Save revision does not re-start.
     await stages.getSolveView().submitSetup();

@@ -6,6 +6,7 @@ on:
       - 'release/windows-*'
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,15 +22,98 @@ env:
   INSTALLER_NAME: reSearch-Setup-Windows-x64.exe
 
 jobs:
+  resolve:
+    name: Resolve release metadata and CI artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      commit: ${{ steps.resolve.outputs.commit }}
+      artifact: ${{ steps.resolve.outputs.artifact }}
+      reused_run_id: ${{ steps.resolve.outputs.reused_run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check version and look up CI-verified artifact
+        id: resolve
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'])")"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "The workspace version '$version' must be a stable version." >&2
+            exit 1
+          fi
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == 'tag' && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Release tag '$GITHUB_REF_NAME' must match the workspace version '$tag'." >&2
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          artifact="windows-x64-$version"
+          reused_run_id=""
+
+          if [[ "$GITHUB_REF_TYPE" == 'tag' ]]; then
+            runs_json="$(gh api "repos/$GH_REPO/actions/workflows/windows-release.yml/runs?head_sha=$commit&status=completed&per_page=100")"
+            mapfile -t candidates < <(
+              jq -r \
+                --arg commit "$commit" \
+                --arg repo "$GH_REPO" \
+                --arg current "$GITHUB_RUN_ID" \
+                '(.workflow_runs // [])
+                | map(select(
+                    .conclusion == "success"
+                    and .head_sha == $commit
+                    and (.id | tostring) != $current
+                    and (.head_repository.full_name // "") == $repo
+                    and .event != "pull_request"
+                  ))
+                | sort_by(.created_at) | reverse | .[].id' <<< "$runs_json"
+            )
+            for run_id in "${candidates[@]}"; do
+              [[ -n "$run_id" ]] || continue
+              artifacts_json="$(gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts?name=$artifact&per_page=100")"
+              if jq -e --arg name "$artifact" '(.artifacts // []) | any(.name == $name and (.expired | not))' <<< "$artifacts_json" >/dev/null; then
+                reused_run_id="$run_id"
+                echo "Reusing CI-verified artifact '$artifact' from Windows release run $reused_run_id (commit $commit)."
+                break
+              fi
+            done
+            if [[ -z "$reused_run_id" ]]; then
+              echo "No prior successful Windows release run with a non-expired '$artifact' artifact for commit $commit; running full build."
+            fi
+          else
+            echo "Non-tag trigger ($GITHUB_EVENT_NAME / $GITHUB_REF_TYPE); running full build."
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "artifact=$artifact"
+            echo "reused_run_id=$reused_run_id"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build and verify Windows x64 installer
+    needs: resolve
+    if: needs.resolve.outputs.reused_run_id == ''
     runs-on: windows-2025
     timeout-minutes: 55
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      version: ${{ steps.version.outputs.version }}
-      commit: ${{ steps.version.outputs.commit }}
-      artifact: ${{ steps.version.outputs.artifact }}
+      tag: ${{ needs.resolve.outputs.tag }}
+      version: ${{ needs.resolve.outputs.version }}
+      commit: ${{ needs.resolve.outputs.commit }}
+      artifact: ${{ needs.resolve.outputs.artifact }}
     defaults:
       run:
         shell: pwsh
@@ -38,22 +122,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check release version
-        id: version
+      - name: Verify checked-out commit matches resolved metadata
+        env:
+          EXPECTED_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: |
-          $version = python -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'])"
-          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            throw "The workspace version '$version' must be a stable version."
-          }
-          $tag = "v$version"
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) {
-            throw "Release tag '$env:GITHUB_REF_NAME' must match the workspace version '$tag'."
-          }
           $commit = git rev-parse HEAD
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "commit=$commit" >> $env:GITHUB_OUTPUT
-          "artifact=windows-x64-$version" >> $env:GITHUB_OUTPUT
+          if ($commit -cne $env:EXPECTED_COMMIT) {
+            throw "Checked-out commit '$commit' differs from resolved commit '$env:EXPECTED_COMMIT'."
+          }
 
       - name: Set up Rust for MSVC
         run: |
@@ -107,9 +183,77 @@ jobs:
           python scripts/generate-third-party-notices.py --target $env:WINDOWS_TARGET --output-dir (Join-Path $stage 'licenses')
           "INSTALLER_STAGE=$stage" >> $env:GITHUB_ENV
 
+      - name: Sign staged payload binaries (Authenticode)
+        id: signing
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if (-not $hasPfx -and -not $hasPass) {
+            Write-Host '::notice title=Authenticode signing::WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD are not configured; continuing with unsigned binaries.'
+            'enabled=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($hasPfx -ne $hasPass) {
+            throw 'Both WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD must be configured together.'
+          }
+
+          function Find-SignTool {
+            $cmd = Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($root in ${env:ProgramFiles(x86)}, $env:ProgramFiles) {
+              if (-not $root) { continue }
+              $kits = Join-Path $root 'Windows Kits\10\bin'
+              if (-not (Test-Path -LiteralPath $kits -PathType Container)) { continue }
+              foreach ($arch in 'x64', 'x86') {
+                $found = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue |
+                  Sort-Object Name -Descending |
+                  ForEach-Object { Join-Path $_.FullName "$arch\signtool.exe" } |
+                  Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                  Select-Object -First 1
+                if ($found) { return $found }
+              }
+            }
+          }
+
+          $signtool = Find-SignTool
+          if (-not $signtool) { throw 'signtool.exe was not found in PATH or Windows Kits.' }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          "SIGNING_PFX_PATH=$pfxPath" >> $env:GITHUB_ENV
+          "SIGNTOOL_PATH=$signtool" >> $env:GITHUB_ENV
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64.Trim()))
+
+          $timestampUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) {
+            'http://timestamp.digicert.com'
+          } else {
+            $env:WINDOWS_TIMESTAMP_URL.Trim()
+          }
+
+          foreach ($name in 're-search-app.exe', 're-search.exe', 'core.exe') {
+            $target = Join-Path $env:INSTALLER_STAGE $name
+            $signed = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              $out = @(& $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /td SHA256 /tr $timestampUrl /d 'reSearch' $target 2>&1)
+              if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+              Write-Host "signtool attempt $attempt failed for ${name} (exit $LASTEXITCODE)."
+              if ($attempt -lt 3) { Start-Sleep -Seconds 3 }
+            }
+            if (-not $signed) { throw "Failed to sign $name." }
+            $sig = Get-AuthenticodeSignature -LiteralPath $target
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+              throw "Authenticode verification failed for ${name}: status=$($sig.Status) ($($sig.StatusMessage))."
+            }
+            Write-Host "Signed and verified ${name} (thumbprint $($sig.SignerCertificate.Thumbprint))."
+          }
+          'enabled=true' >> $env:GITHUB_OUTPUT
+
       - name: Build installer using NSIS
         env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           function Find-MakeNsis {
@@ -151,6 +295,65 @@ jobs:
             throw
           }
 
+      - name: Sign Windows installer (Authenticode)
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $installer = Join-Path $env:INSTALLER_OUT $env:INSTALLER_NAME
+          $timestampUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) {
+            'http://timestamp.digicert.com'
+          } else {
+            $env:WINDOWS_TIMESTAMP_URL.Trim()
+          }
+          $signed = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $out = @(& $env:SIGNTOOL_PATH sign /f $env:SIGNING_PFX_PATH /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /td SHA256 /tr $timestampUrl /d 'reSearch Setup' $installer 2>&1)
+            if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+            Write-Host "signtool attempt $attempt failed for installer (exit $LASTEXITCODE)."
+            if ($attempt -lt 3) { Start-Sleep -Seconds 3 }
+          }
+          if (-not $signed) { throw "Failed to sign $env:INSTALLER_NAME." }
+          $sig = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+            throw "Authenticode verification failed for $($env:INSTALLER_NAME): status=$($sig.Status) ($($sig.StatusMessage))."
+          }
+          Write-Host "Signed and verified $($env:INSTALLER_NAME) (thumbprint $($sig.SignerCertificate.Thumbprint))."
+
+      - name: Clean up temporary signing certificate
+        if: always()
+        run: |
+          $candidates = @($env:SIGNING_PFX_PATH, (Join-Path $env:RUNNER_TEMP 'codesign.pfx')) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            Select-Object -Unique
+          foreach ($path in $candidates) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+              try {
+                $len = (Get-Item -LiteralPath $path).Length
+                if ($len -gt 0) {
+                  $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                  try {
+                    $zeros = [byte[]]::new([Math]::Min($len, 65536))
+                    $remaining = $len
+                    while ($remaining -gt 0) {
+                      $chunk = [int][Math]::Min($remaining, $zeros.Length)
+                      $fs.Write($zeros, 0, $chunk)
+                      $remaining -= $chunk
+                    }
+                    $fs.Flush($true)
+                  } finally {
+                    $fs.Dispose()
+                  }
+                }
+              } finally {
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+              }
+              Write-Host "Removed temporary signing certificate."
+            }
+          }
+
       - name: Ensure WebView2 is available
         run: |
           $roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)
@@ -169,7 +372,7 @@ jobs:
       - name: Verify the installed app and isolated worker
         timeout-minutes: 20
         env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           $trace = [Collections.Generic.Queue[string]]::new()
           try {
@@ -195,7 +398,7 @@ jobs:
       - name: Save verified release payload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.version.outputs.artifact }}
+          name: ${{ needs.resolve.outputs.artifact }}
           path: |
             ${{ env.INSTALLER_OUT }}/reSearch-Setup-Windows-x64.exe
             ${{ env.INSTALLER_OUT }}/SHA256SUMS.txt
@@ -205,21 +408,40 @@ jobs:
 
   publish:
     name: Publish verified Windows installer
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [resolve, build]
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.ref_type == 'tag' &&
+      needs.resolve.result == 'success' &&
+      (
+        (needs.resolve.outputs.reused_run_id != '' && needs.build.result == 'skipped') ||
+        (needs.resolve.outputs.reused_run_id == '' && needs.build.result == 'success')
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
-      - name: Retrieve verified release payload
+      - name: Retrieve CI-verified release payload from prior run
+        if: needs.resolve.outputs.reused_run_id != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.build.outputs.artifact }}
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: verified-release
+          run-id: ${{ needs.resolve.outputs.reused_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Retrieve verified release payload from this run
+        if: needs.resolve.outputs.reused_run_id == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
           path: verified-release
 
       - name: Verify release files and publish
@@ -227,9 +449,10 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-          EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+          EXPECTED_COMMIT: ${{ needs.resolve.outputs.commit }}
+          REUSED_RUN_ID: ${{ needs.resolve.outputs.reused_run_id }}
         run: |
           set -euo pipefail
           manifest=SHA256SUMS.txt
@@ -246,6 +469,18 @@ jobs:
           }
 
           verify_payload "$source_dir"
+          if [[ -n "$REUSED_RUN_ID" ]]; then
+            run_meta="$(gh api "repos/$GH_REPO/actions/runs/$REUSED_RUN_ID")"
+            reused_sha="$(jq -r '.head_sha // ""' <<< "$run_meta")"
+            reused_conclusion="$(jq -r '.conclusion // ""' <<< "$run_meta")"
+            reused_repo="$(jq -r '.head_repository.full_name // ""' <<< "$run_meta")"
+            if [[ "$reused_sha" != "$EXPECTED_COMMIT" || "$reused_conclusion" != "success" || "$reused_repo" != "$GH_REPO" ]]; then
+              echo "Reused run $REUSED_RUN_ID failed provenance verification (sha=$reused_sha, conclusion=$reused_conclusion, repo=$reused_repo)." >&2
+              exit 1
+            fi
+            echo "Verified CI artifact provenance from run $REUSED_RUN_ID (commit $reused_sha)."
+          fi
+
           actual_commit="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
           if [[ "$actual_commit" != "$EXPECTED_COMMIT" ]]; then
             echo "Tag $RELEASE_TAG changed after the installer was built." >&2

@@ -290,6 +290,41 @@ export function rememberForSession(id, c) {
   writeStore(GLOBAL_KEY, map[id]);
 }
 
+export function formatShortModelLabel(rawLabel, modelId, providerLabel = '', providerId = '') {
+  const fallback = String(modelId || rawLabel || '').trim();
+  let text = String(rawLabel || modelId || '').trim();
+  if (!text) return fallback;
+  if (/^models\//i.test(text)) text = text.slice(7).trim();
+  const tokens = new Set();
+  const push = (v) => { const s = String(v || '').trim(); if (s) tokens.add(s); };
+  push(providerLabel);
+  const base = String(providerLabel || '').split(/\s*(?:\(|·)/)[0].trim();
+  push(base);
+  if (/\s+api$/i.test(base)) push(base.replace(/\s+api$/i, '').trim());
+  push(providerId);
+  const ordered = [...tokens].sort((a, b) => b.length - a.length);
+  for (const tok of ordered) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = text.replace(new RegExp(`^${esc}(?:\\s*(?:/|:|·|—)\\s*|\\s+-\\s+)`, 'i'), '').trim();
+    if (stripped && stripped !== text) { text = stripped; break; }
+  }
+  for (const tok of ordered) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = text
+      .replace(new RegExp(`(?:\\s*\\(${esc}\\)|\\s*(?:·|—|/)\\s*${esc}|\\s+-\\s+${esc})$`, 'i'), '')
+      .trim();
+    if (stripped && stripped !== text) { text = stripped; break; }
+  }
+  return text || fallback;
+}
+
+function makeOption(label, value) {
+  const opt = document.createElement('option');
+  opt.textContent = String(label);
+  opt.value = String(value);
+  return opt;
+}
+
 function render() {
   if (!selectEl) return;
   selectEl.replaceChildren();
@@ -299,7 +334,7 @@ function render() {
   if (!hasModels || !current) {
     // A disabled placeholder holds the selection, so choosing the Connect entry below is
     // a real change; the Connect button beside the dropdown opens the panel as well.
-    const placeholder = new Option(hasModels ? 'No model for this session' : 'No model connected', PLACEHOLDER_VALUE);
+    const placeholder = makeOption(hasModels ? 'No model for this session' : 'No model connected', PLACEHOLDER_VALUE);
     placeholder.disabled = true;
     placeholder.selected = true;
     selectEl.append(placeholder);
@@ -312,11 +347,13 @@ function render() {
     const name = String(g.label || g.id);
     const usable = allowed(g);
     og.label = !usable ? `${name} (not available in this session)` : g.stale ? `${name} (saved list)` : name;
+    og.setAttribute?.('label', og.label);
     og.disabled = !usable;
     models.forEach((m, mi) => {
       const isNew = newModelKeys.has(`${g.id}::${m.id}`);
-      const label = `${String(m.label || m.id)}${isNew ? ' ✦ New' : ''}`;
-      const opt = new Option(label, `${gi}:${mi}`);
+      const shortName = formatShortModelLabel(m.label || m.id, m.id, name, g.id);
+      const label = `${shortName}${isNew ? ' ✦ New' : ''}`;
+      const opt = makeOption(label, `${gi}:${mi}`);
       opt.title = String(m.id);
       if (current && current.group === g && current.model === m) opt.selected = true;
       og.append(opt);
@@ -325,8 +362,9 @@ function render() {
   });
   const more = document.createElement('optgroup');
   more.label = 'More';
-  if (hasModels) more.append(new Option('Refresh model lists...', REFRESH_VALUE));
-  more.append(new Option(hasModels ? 'Connect another provider...' : 'Open Connect...', CONNECT_VALUE));
+  more.setAttribute?.('label', 'More');
+  if (hasModels) more.append(makeOption('Refresh model lists...', REFRESH_VALUE));
+  more.append(makeOption(hasModels ? 'Connect another provider...' : 'Open Connect...', CONNECT_VALUE));
   selectEl.append(more);
   if (!current) selectEl.value = PLACEHOLDER_VALUE;
   updateNote();
