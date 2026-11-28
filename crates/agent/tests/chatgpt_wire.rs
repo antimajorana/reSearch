@@ -64,6 +64,11 @@ fn mock(streams: Vec<Vec<u8>>) -> MockAuth {
         if r.method != "POST" || r.path != "/v1/responses" {
             return Reply::json(404, &json!({}));
         }
+        if let Err(body) =
+            support::strict_fake_validation::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes())
+        {
+            return Reply { status: 400, content_type: "application/json", body };
+        }
         match queue.lock().unwrap().pop_front() {
             Some(body) => Reply { status: 200, content_type: "text/event-stream", body },
             None => Reply::json(500, &json!({ "error": { "code": "exhausted" } })),
@@ -366,7 +371,14 @@ fn token_scrubbing_in_sse_and_strict_http_error_sanitization() {
         Reply::json(401, &json!({ "detail": format!("detail-leak {TOKEN}") })),
         Reply { status: 500, content_type: "text/plain", body: format!("crash {TOKEN} raw-dump").into_bytes() },
     ])));
-    let m = MockAuth::start(Arc::new(move |_| replies.lock().unwrap().pop_front().unwrap()));
+    let m = MockAuth::start(Arc::new(move |r: &Recorded| {
+        if let Err(body) =
+            support::strict_fake_validation::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes())
+        {
+            return Reply { status: 400, content_type: "application/json", body };
+        }
+        replies.lock().unwrap().pop_front().unwrap()
+    }));
     let t = transport(&m.base, Arc::new(FixedToken(AtomicUsize::new(0))));
     let prep = t.prepare_request(&ModelRequest {
         model: "gpt-test-sol".into(),
@@ -408,6 +420,11 @@ fn reactive_401_refresh_retries_once_and_skips_not_eligible() {
     }
 
     let m = MockAuth::start(Arc::new(|r: &Recorded| {
+        if let Err(body) =
+            support::strict_fake_validation::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes())
+        {
+            return Reply { status: 400, content_type: "application/json", body };
+        }
         if r.header("authorization") == Some("Bearer new-tok-SECRET-2") {
             Reply { status: 200, content_type: "text/event-stream", body: sse(&[completed("r_ok", json!([text_item("refreshed")]))]) }
         } else {
@@ -431,7 +448,12 @@ fn reactive_401_refresh_retries_once_and_skips_not_eligible() {
     assert_eq!(m.requests().len(), 2);
 
     // Non-recoverable subscription_sharing_user_not_eligible does NOT trigger force_refresh.
-    let m2 = MockAuth::start(Arc::new(|_| {
+    let m2 = MockAuth::start(Arc::new(|r: &Recorded| {
+        if let Err(body) =
+            support::strict_fake_validation::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes())
+        {
+            return Reply { status: 400, content_type: "application/json", body };
+        }
         Reply::json(401, &json!({ "error": { "code": "subscription_sharing_user_not_eligible" } }))
     }));
     let src2 = Arc::new(RefreshingToken { refreshes: AtomicUsize::new(0), failed_seen: Mutex::new(Vec::new()) });
@@ -442,7 +464,12 @@ fn reactive_401_refresh_retries_once_and_skips_not_eligible() {
     assert_eq!(m2.requests().len(), 1);
 
     // If the retry also returns 401, stop after 1 retry and return scrubbed error.
-    let m3 = MockAuth::start(Arc::new(|_| {
+    let m3 = MockAuth::start(Arc::new(|r: &Recorded| {
+        if let Err(body) =
+            support::strict_fake_validation::validate_provider_http_request(&r.method, &r.path, r.body.as_bytes())
+        {
+            return Reply { status: 400, content_type: "application/json", body };
+        }
         Reply::json(401, &json!({ "error": { "code": "subscription_sharing_invalid_user", "message": "new-tok-SECRET-2" } }))
     }));
     let src3 = Arc::new(RefreshingToken { refreshes: AtomicUsize::new(0), failed_seen: Mutex::new(Vec::new()) });

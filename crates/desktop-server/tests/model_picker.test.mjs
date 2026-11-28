@@ -19,3 +19,105 @@ test('a delayed startup discovery cannot erase a model loaded by a newer refresh
   await startup;
   assert.deepEqual(getModelChoice(), { provider:'antigravity', model:'gemini-carbon' });
 });
+
+test('main model picker groups connected models under provider <optgroup> headings with concise short names and exact wire values', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      value: '',
+      label: '',
+      title: '',
+      textContent: '',
+      disabled: false,
+      selected: false,
+      hidden: false,
+      classList: { toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)) },
+      setAttribute(k, v) { attrs.set(String(k), String(v)); },
+      getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      addEventListener(evt, fn) { (listeners.get(evt) || listeners.set(evt, []).get(evt)).push(fn); },
+    };
+    return el;
+  };
+  const selectEl = makeEl('select');
+  const noteEl = makeEl('span');
+  const connectBtn = makeEl('button');
+
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.window = {
+    localStorage: { getItem() { return null; }, setItem() {} },
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    getElementById: (id) => ({ 'composer-model': selectEl, 'composer-route-note': noteEl, 'composer-connect': connectBtn }[id] || null),
+    createElement: (tag) => makeEl(tag),
+    addEventListener() {},
+    dispatchEvent() {},
+  };
+  globalThis.modelPickerFixture = async () => ({
+    providers: [
+      {
+        id: 'chatgpt',
+        label: 'ChatGPT (your subscription, Sign in with ChatGPT)',
+        route: 'api',
+        models: [
+          { id: 'gpt-5.4', label: 'ChatGPT (your subscription, Sign in with ChatGPT) / gpt-5.4', default: true },
+          { id: 'o4-mini', label: 'o4-mini (ChatGPT)' },
+        ],
+      },
+      {
+        id: 'gemini',
+        label: 'Google Gemini API',
+        route: 'api',
+        models: [
+          { id: 'gemini-2.5-pro', label: 'models/gemini-2.5-pro' },
+        ],
+      },
+    ],
+  });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerFixture;
+  });
+
+  const code = source.replace("import * as api from '/assets/api.js';", 'const api = { getModels: globalThis.modelPickerFixture };');
+  const { initModelPicker, loadModels, formatShortModelLabel } = await import(
+    'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
+  );
+
+  assert.equal(formatShortModelLabel('OpenAI API / gpt-4.1', 'gpt-4.1', 'OpenAI API', 'openai'), 'gpt-4.1');
+  assert.equal(formatShortModelLabel('gpt-4.1 (OpenAI API)', 'gpt-4.1', 'OpenAI API', 'openai'), 'gpt-4.1');
+  assert.equal(formatShortModelLabel('models/gemini-2.5-pro', 'gemini-2.5-pro', 'Google Gemini API', 'gemini'), 'gemini-2.5-pro');
+
+  initModelPicker();
+  await loadModels(true);
+
+  const optgroups = selectEl.children.filter((c) => c.tagName === 'OPTGROUP');
+  assert.equal(optgroups.length, 3, 'two provider optgroups plus More');
+  assert.equal(optgroups[0].getAttribute('label'), 'ChatGPT (your subscription, Sign in with ChatGPT)');
+  assert.deepEqual(
+    optgroups[0].children.map((o) => ({ text: o.textContent, value: o.value })),
+    [
+      { text: 'gpt-5.4', value: '0:0' },
+      { text: 'o4-mini', value: '0:1' },
+    ],
+  );
+  assert.equal(optgroups[1].getAttribute('label'), 'Google Gemini API');
+  assert.deepEqual(
+    optgroups[1].children.map((o) => ({ text: o.textContent, value: o.value })),
+    [{ text: 'gemini-2.5-pro', value: '1:0' }],
+  );
+});

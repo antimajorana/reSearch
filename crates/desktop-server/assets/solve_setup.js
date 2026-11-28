@@ -25,6 +25,7 @@ import {
   createInitialSolveState,
   isSameModelSelection,
   markFieldOwned,
+  pickDistinctVerifierModel,
   prefillTaskKindOverride,
   setupCardSig,
   summarizeCollapsedSetup,
@@ -50,6 +51,10 @@ export function createSolveSetupView(host, options = {}) {
   root.setAttribute('data-component', 'solve-setup-stage');
 
   function updateSameModelFlags() {
+    if (!state.verifierTouched && isSameModelSelection(state.solver, state.verifier, state.connectedModels)) {
+      const distinct = pickDistinctVerifierModel(state.solver, state.connectedModels);
+      if (distinct) state.verifier = distinct;
+    }
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
   }
@@ -275,6 +280,8 @@ export function createSolveSetupView(host, options = {}) {
       title: 'Approvals for this Solve run',
       grants: state.approvalGrants?.grants || [],
       preTurnSupported: state.approvalGrants?.pre_turn_approver_supported !== false,
+      autoApproveTools: Boolean(state.autoApproveTools),
+      activeSessionGrants: state.approvalGrants?.active_session_grants || [],
       onAllowGrant,
       onDenyGrant,
       onChange: (nextGrants) => {

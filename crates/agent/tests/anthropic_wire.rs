@@ -2,12 +2,15 @@
 //! wire serialization/deserialization, HTTP status mapping, and secret scrubbing
 //! over an in-process `127.0.0.1:0` mock server (zero external network calls).
 
+mod common;
+
 use agent::{
     resolve_api_model, AnthropicConfig, AnthropicTransport, ContentBlock, Message, ModelRequest, Role, SecretKey,
     StopReason, ToolSpec, Transport, TransportErrorKind, ANTHROPIC_VERSION, DEFAULT_API_MODEL,
 };
+use common::strict_fake_validation::{read_http_request, validate_provider_http_request, write_bad_request};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -63,42 +66,17 @@ fn spawn_single_response_server(
 
     let handle = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-
-        let mut req_line = String::new();
-        reader.read_line(&mut req_line).unwrap();
-        let mut parts = req_line.split_whitespace();
-        let method = parts.next().unwrap_or("").to_string();
-        let target = parts.next().unwrap_or("").to_string();
-
-        let mut req_headers = Vec::new();
-        let mut content_len: usize = 0;
-        loop {
-            let mut line = String::new();
-            let n = reader.read_line(&mut line).unwrap();
-            if n == 0 || line == "\r\n" || line == "\n" {
-                break;
-            }
-            if let Some((k, v)) = line.trim_end_matches(['\r', '\n']).split_once(':') {
-                let name = k.trim().to_ascii_lowercase();
-                let val = v.trim().to_string();
-                if name == "content-length" {
-                    content_len = val.parse().unwrap_or(0);
-                }
-                req_headers.push((name, val));
-            }
-        }
-
-        let mut req_body = vec![0u8; content_len];
-        if content_len > 0 {
-            reader.read_exact(&mut req_body).unwrap();
-        }
+        let req = read_http_request(&mut stream).unwrap();
         *cap_clone.lock().unwrap() = Some(CapturedRequest {
-            method,
-            target,
-            headers: req_headers,
-            body: req_body,
+            method: req.method.clone(),
+            target: req.target.clone(),
+            headers: req.headers,
+            body: req.body.clone(),
         });
+        if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+            write_bad_request(&mut stream, &err_body);
+            return;
+        }
 
         let mut head = format!("HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
         for (k, v) in headers {

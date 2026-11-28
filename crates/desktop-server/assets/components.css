@@ -42,6 +42,7 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .pill-btn.primary:hover { background: var(--accent-hover); }
 .pill-btn.wide { width: 100%; justify-content: flex-start; height: 40px; background: var(--bg-elevated); box-shadow: var(--shadow-sm); }
 .pill-btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.pill-btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
 
 .session-item {
   display: flex;

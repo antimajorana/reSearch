@@ -15,6 +15,10 @@ export const PROVE_PROSE_NOTICE =
 
 // `solve.md` section 2 & D2.
 export const SAME_MODEL_WARNING = 'Same model: reviews will be labelled as weaker';
+export const SAME_MODEL_DETAIL =
+  'The same model will review its own work — prose reviews are labelled "Model agreed (same model)", not independent review. Pick or connect a second model for independent verification.';
+export const SOLVE_PROVIDERS_HINT =
+  'Only API-key providers, Sign in with ChatGPT, and local Ollama are listed here — Solve requires direct model calls, so CLI routes (Claude Code, Antigravity) are excluded.';
 
 // `00-overview.md` 5.1: works with zero model connected.
 export const NO_MODEL_BANNER =
@@ -28,20 +32,10 @@ export const TIER_GIVEN_WORD = 'Given';
 export const ASK_BEFORE_RUNNING_LABEL = 'Ask before running';
 
 export const DEFAULT_SOLVE_BUDGETS = Object.freeze({
-  max_model_calls: 60,
-  max_wall_minutes: 30,
-  max_model_calls_per_leg: 48,
-  max_review_loops: 6,
-  max_gate_bounces: 3,
+  max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
 });
-
 export const SYMBOL_ASSUMPTION_PRESETS = Object.freeze([
-  'real',
-  'real, positive',
-  'positive',
-  'integer',
-  'complex',
-  'nonzero',
+  'real', 'real, positive', 'positive', 'integer', 'complex', 'nonzero',
 ]);
 
 const CLI_ROLE_PROVIDERS = new Set(['claude-cli', 'antigravity']);
@@ -65,7 +59,7 @@ export function isSameModelSelection(solver, verifier, connectedModels = null) {
   let sm = String(solver?.model || '').trim().toLowerCase();
   const vp = String(verifier?.provider || '').trim().toLowerCase();
   const vm = String(verifier?.model || '').trim().toLowerCase();
-  if ((!sp || !sm) && Array.isArray(connectedModels) && connectedModels.length === 1 && vp && vm) {
+  if ((!sp || !sm) && Array.isArray(connectedModels) && connectedModels.length === 1) {
     sp = String(connectedModels[0]?.provider || '').trim().toLowerCase();
     sm = String(connectedModels[0]?.model || '').trim().toLowerCase();
   }
@@ -74,32 +68,51 @@ export function isSameModelSelection(solver, verifier, connectedModels = null) {
   return canonicalProviderFamily(sp) === canonicalProviderFamily(vp) && sm === vm;
 }
 
+export function pickDistinctVerifierModel(solver, connectedModels) {
+  const list = (Array.isArray(connectedModels) ? connectedModels : [])
+    .filter((m) => isInCoreRole(m) && String(m?.model || '').trim());
+  if (list.length <= 1) return null;
+  const sp = String(solver?.provider || '').trim();
+  const sm = String(solver?.model || '').trim();
+  const eff = sp && sm ? { provider: sp, model: sm } : { provider: String(list[0].provider), model: String(list[0].model) };
+  const fam = canonicalProviderFamily(eff.provider);
+  const mod = eff.model.toLowerCase();
+  const diffProv = list.find((m) => canonicalProviderFamily(m.provider) !== fam);
+  if (diffProv) return { provider: String(diffProv.provider), model: String(diffProv.model) };
+  const diffMod = list.find((m) => !(canonicalProviderFamily(m.provider) === fam && String(m.model).trim().toLowerCase() === mod));
+  return diffMod ? { provider: String(diffMod.provider), model: String(diffMod.model) } : null;
+}
+
+function resolveAutoApproveFlag(src, fallback) {
+  if (typeof src?.auto_approve_tools === 'boolean') return src.auto_approve_tools;
+  if (typeof src?.approval_grants?.auto_approve_tools === 'boolean') return src.approval_grants.auto_approve_tools;
+  return Boolean(fallback);
+}
+
 export function defaultTargetForKind(taskKind) {
-  if (taskKind === 'prove') {
-    return { description: 'Proof of the statement', form: 'proof' };
-  }
-  if (taskKind === 'check_derivation') {
-    return { description: 'Per-step verdict for the supplied derivation', form: 'per_step_verdict' };
-  }
+  if (taskKind === 'prove') return { description: 'Proof of the statement', form: 'proof' };
+  if (taskKind === 'check_derivation') return { description: 'Per-step verdict for the supplied derivation', form: 'per_step_verdict' };
   return { description: 'Final calculated expression', form: 'closed_form' };
 }
 
+const TIER_NAMES = Object.freeze({
+  verified: TIER_VERIFIED_WORD, checked_numerically: TIER_NUMERIC_WORD,
+  model_agreed: TIER_MODEL_AGREED_WORD, checked_by_you: 'Checked by you',
+  model_agreed_same_model: 'Model agreed (same model)',
+});
+
 export function defaultCriteriaForKind(taskKind, allowNumericTarget = false) {
   const tier = allowNumericTarget ? 'checked_numerically' : 'verified';
-  if (taskKind === 'prove') {
-    return [
-      { id: 'final_different_model_review', kind: 'final_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
-      { id: 'closure_model_agreed', kind: 'closure_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
-      { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
-    ];
-  }
-  if (taskKind === 'check_derivation') {
-    return [
-      { id: 'closure_checked', kind: 'closure_tier_at_least', params: { tier }, enabled: true },
-      { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
-      { id: 'confirm_transcriptions', kind: 'user_confirms', params: { text: 'Confirm side-by-side TeX transcriptions' }, enabled: true },
-    ];
-  }
+  if (taskKind === 'prove') return [
+    { id: 'final_different_model_review', kind: 'final_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
+    { id: 'closure_model_agreed', kind: 'closure_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
+    { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
+  ];
+  if (taskKind === 'check_derivation') return [
+    { id: 'closure_checked', kind: 'closure_tier_at_least', params: { tier }, enabled: true },
+    { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
+    { id: 'confirm_transcriptions', kind: 'user_confirms', params: { text: 'Confirm side-by-side TeX transcriptions' }, enabled: true },
+  ];
   return [
     { id: 'final_result_tier', kind: 'final_tier_at_least', params: { tier }, enabled: true },
     { id: 'closure_model_agreed', kind: 'closure_tier_at_least', params: { tier: 'model_agreed' }, enabled: true },
@@ -108,40 +121,28 @@ export function defaultCriteriaForKind(taskKind, allowNumericTarget = false) {
 }
 
 export function formatTierName(rawTier) {
-  switch (String(rawTier || '').trim()) {
-    case 'verified': return TIER_VERIFIED_WORD;
-    case 'checked_numerically': return TIER_NUMERIC_WORD;
-    case 'model_agreed': return TIER_MODEL_AGREED_WORD;
-    case 'checked_by_you': return 'Checked by you';
-    case 'model_agreed_same_model': return 'Model agreed (same model)';
-    default: return String(rawTier || 'Unchecked');
-  }
+  const key = String(rawTier || '').trim();
+  return TIER_NAMES[key] || (key || 'Unchecked');
 }
 
 export function formatCriterionLabel(criterion) {
   if (!criterion || typeof criterion !== 'object') return '';
   const p = criterion.params || {};
-  switch (criterion.kind) {
-    case 'final_tier_at_least':
-      if (p.require_different_model) return `Final result is ${formatTierName(p.tier)} by a different model`;
-      if (p.tier === 'checked_numerically') return `Final result is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}`;
-      return `Final result is ${formatTierName(p.tier)}`;
-    case 'closure_tier_at_least':
-      if (p.require_different_model) return `Everything it rests on is at least ${formatTierName(p.tier)} (different model)`;
-      if (p.tier === 'checked_numerically') return `Every step it rests on is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}`;
-      return `Everything it rests on is at least ${formatTierName(p.tier)}`;
-    case 'named_check_passed': {
-      const check = String(p.check || 'check');
-      const extra = p.expression ? ` (${p.expression}${p.order_variable ? `, order ${p.order_variable}^${p.order_power ?? 1}` : ''})` : '';
-      return `Named check \`${check}\` passes${extra}`;
-    }
-    case 'no_open_flags':
-      return 'No unacknowledged model assumptions or open flags';
-    case 'user_confirms':
-      return String(p.text || 'User confirmation required');
-    default:
-      return String(criterion.id || criterion.kind || 'Criterion');
+  if (criterion.kind === 'final_tier_at_least') {
+    if (p.require_different_model) return `Final result is ${formatTierName(p.tier)} by a different model`;
+    return p.tier === 'checked_numerically' ? `Final result is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}` : `Final result is ${formatTierName(p.tier)}`;
   }
+  if (criterion.kind === 'closure_tier_at_least') {
+    if (p.require_different_model) return `Everything it rests on is at least ${formatTierName(p.tier)} (different model)`;
+    return p.tier === 'checked_numerically' ? `Every step it rests on is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}` : `Everything it rests on is at least ${formatTierName(p.tier)}`;
+  }
+  if (criterion.kind === 'named_check_passed') {
+    const extra = p.expression ? ` (${p.expression}${p.order_variable ? `, order ${p.order_variable}^${p.order_power ?? 1}` : ''})` : '';
+    return `Named check \`${String(p.check || 'check')}\` passes${extra}`;
+  }
+  if (criterion.kind === 'no_open_flags') return 'No unacknowledged model assumptions or open flags';
+  if (criterion.kind === 'user_confirms') return String(p.text || 'User confirmation required');
+  return String(criterion.id || criterion.kind || 'Criterion');
 }
 
 const cloneTarget = (t) => (t && typeof t === 'object' ? { ...t } : null);
@@ -231,7 +232,7 @@ export function setupCardSig(state) {
     state.connectedModels || [], state.solver || null, state.verifier || null,
     Boolean(state.sameModel), state.sameModelWarning || null, Boolean(state.acceptSameModel),
     state.approvalGrants?.pre_turn_approver_supported !== false, state.approvalGrants?.grants || [],
-    Boolean(state.askBeforeRunning), state.error || '',
+    Boolean(state.autoApproveTools), Boolean(state.askBeforeRunning), state.error || '',
   ]);
 }
 
@@ -248,9 +249,16 @@ export function createInitialSolveState(initial = {}) {
   const budgets = { ...DEFAULT_SOLVE_BUDGETS, ...(initial.budgets || {}) };
   const review = initial.review || 'prose_only';
   const solver = initial.solver || { provider: '', model: '' };
-  const verifier = initial.verifier || { provider: '', model: '' };
   const connectedModels = Array.isArray(initial.connectedModels) ? initial.connectedModels : [];
+  let verifier = initial.verifier || { provider: '', model: '' };
+  if (!hasSetup && !initial.verifierTouched && (!verifier.provider || !verifier.model)) {
+    const distinct = pickDistinctVerifierModel(solver, connectedModels);
+    if (distinct) verifier = distinct;
+  }
   const sameModel = isSameModelSelection(solver, verifier, connectedModels);
+  const autoApproveTools = typeof initial.autoApproveTools === 'boolean'
+    ? initial.autoApproveTools
+    : Boolean(initial.approvalGrants?.auto_approve_tools);
   const doneEnabledById = {};
   for (const c of done) if (c?.id && c.enabled === false) doneEnabledById[c.id] = false;
   const userOwned = {
@@ -284,6 +292,7 @@ export function createInitialSolveState(initial = {}) {
     askBeforeRunning: Boolean(initial.askBeforeRunning),
     toolbox: initial.toolbox || { available: false, line: 'Toolbox: checking…' },
     approvalGrants: initial.approvalGrants || { pre_turn_approver_supported: false, grants: [] },
+    autoApproveTools,
     modelConnected: initial.modelConnected !== undefined ? Boolean(initial.modelConnected) : false,
     connectedModels,
     setup: initial.setup || null,
@@ -307,9 +316,7 @@ export function dimensionsObjectToRows(dimsObj) {
   const rows = [];
   for (const [symbol, bases] of Object.entries(dimsObj)) {
     if (!bases || typeof bases !== 'object') continue;
-    for (const [base, power] of Object.entries(bases)) {
-      rows.push({ symbol: String(symbol), base: String(base), power: String(power) });
-    }
+    for (const [base, power] of Object.entries(bases)) rows.push({ symbol: String(symbol), base: String(base), power: String(power) });
   }
   return rows;
 }
@@ -317,12 +324,9 @@ export function dimensionsObjectToRows(dimsObj) {
 export function dimensionRowsToObject(rows) {
   const out = {};
   for (const row of Array.isArray(rows) ? rows : []) {
-    const sym = String(row?.symbol || '').trim();
-    const base = String(row?.base || '').trim();
-    const rawPow = String(row?.power ?? '').trim();
+    const sym = String(row?.symbol || '').trim(), base = String(row?.base || '').trim(), rawPow = String(row?.power ?? '').trim();
     if (!sym || !base || !rawPow) continue;
-    if (!out[sym]) out[sym] = {};
-    out[sym][base] = /^-?\d+$/.test(rawPow) ? Number(rawPow) : rawPow;
+    (out[sym] ||= {})[base] = /^-?\d+$/.test(rawPow) ? Number(rawPow) : rawPow;
   }
   return out;
 }
@@ -421,12 +425,19 @@ export function applyPrefillToState(state, resp) {
     proveNotice: taskKind === 'prove' ? (p.prove_notice || PROVE_PROSE_NOTICE) : null,
     toolbox: resp.toolbox || state.toolbox,
     approvalGrants: resp.approval_grants || state.approvalGrants,
+    autoApproveTools: resolveAutoApproveFlag(resp, state.autoApproveTools),
     modelConnected: (typeof resp.model_connected === 'boolean' ? resp.model_connected : state.modelConnected)
       || (Array.isArray(state.connectedModels) && state.connectedModels.length > 0),
     error: '',
   };
   if (!state.solverTouched && isInCoreRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
-  if (!state.verifierTouched && isInCoreRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
+  if (!state.verifierTouched) {
+    if (isInCoreRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
+    else if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, next.connectedModels)) {
+      const distinct = pickDistinctVerifierModel(next.solver, next.connectedModels);
+      if (distinct) next.verifier = distinct;
+    }
+  }
   next.sameModel = isSameModelSelection(next.solver, next.verifier, next.connectedModels);
   next.sameModelWarning = next.sameModel ? (p.same_model_warning || SAME_MODEL_WARNING) : null;
   return next;
@@ -449,10 +460,21 @@ export function applySolveViewToState(state, view) {
     runState: view.run_state || state.runState,
     toolbox: view.toolbox || state.toolbox,
     approvalGrants: view.approval_grants || state.approvalGrants,
+    autoApproveTools: resolveAutoApproveFlag(view, state.autoApproveTools),
     modelConnected: (typeof view.model_connected === 'boolean' ? view.model_connected : state.modelConnected)
       || (Array.isArray(connectedModels) && connectedModels.length > 0),
     connectedModels,
   };
+  if (!setup && !next.verifierTouched && Array.isArray(view.connected_models)) {
+    if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, connectedModels)) {
+      const distinct = pickDistinctVerifierModel(next.solver, connectedModels);
+      if (distinct) next.verifier = distinct;
+    }
+  }
+  if (!setup) {
+    next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);
+    next.sameModelWarning = next.sameModel ? SAME_MODEL_WARNING : null;
+  }
   if (view.setup !== undefined && setup && state.phase !== 'revising') {
     next.phase = 'collapsed';
     next.statement = String(setup.statement || '');
@@ -520,29 +542,21 @@ export function buildSetupSubmission(state) {
     }
   }
   const fallbackTarget = defaultTargetForKind(state.taskKind);
-  const rawDescription = String(state.target?.description || fallbackTarget.description);
-  const targetDescription = state.sameModel && state.acceptSameModel
-    && rawDescription === 'Structured proof reviewed by an independent model'
-    ? 'Structured proof with model review'
-    : rawDescription;
-  const target = {
-    description: targetDescription,
-    form: state.target?.form || fallbackTarget.form,
-  };
+  const rawDesc = String(state.target?.description || fallbackTarget.description);
+  const desc = state.sameModel && state.acceptSameModel && rawDesc === 'Structured proof reviewed by an independent model'
+    ? 'Structured proof with model review' : rawDesc;
+  const target = { description: desc, form: state.target?.form || fallbackTarget.form };
   if (state.target?.order != null && String(state.target.order).trim() !== '') target.order = String(state.target.order);
   if (state.target?.digits != null) target.digits = Number(state.target.digits);
   return {
     statement: String(state.statement || '').trim(),
     task_kind: state.taskKind || 'calculate',
-    target,
-    done: enabledDone,
+    target, done: enabledDone,
     conventions: String(state.conventions || '').trim(),
-    symbols: (Array.isArray(state.symbols) ? state.symbols : [])
-      .filter((s) => String(s?.name || '').trim())
-      .map((s) => ({
-        name: String(s.name).trim(),
-        assumptions: (Array.isArray(s.assumptions) ? s.assumptions : []).map((a) => String(a).trim()).filter(Boolean),
-      })),
+    symbols: (Array.isArray(state.symbols) ? state.symbols : []).filter((s) => String(s?.name || '').trim()).map((s) => ({
+      name: String(s.name).trim(),
+      assumptions: (Array.isArray(s.assumptions) ? s.assumptions : []).map((a) => String(a).trim()).filter(Boolean),
+    })),
     dimensions: dimensionRowsToObject(state.dimensions),
     assumptions: (Array.isArray(state.assumptions) ? state.assumptions : [])
       .filter((a) => String(a?.text || '').trim())
@@ -552,8 +566,7 @@ export function buildSetupSubmission(state) {
       verifier: { provider: String(state.verifier?.provider || ''), model: String(state.verifier?.model || '') },
     },
     budgets: { ...DEFAULT_SOLVE_BUDGETS, ...(state.budgets || {}) },
-    review: state.review || 'prose_only',
-    tool_profile: 'solve/1',
+    review: state.review || 'prose_only', tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
   };
 }
@@ -571,18 +584,12 @@ export function summarizeCollapsedSetup(setup) {
 
 export function buildLocalGivenPreviewSteps(payload) {
   const out = [];
-  let n = 0;
-  const pushGiven = (summary, details) => {
-    n += 1;
-    out.push({
-      entry_id: `e-${n}`, entry_type: 'assumption', summary, details, origin: 'setup',
-      badge: { label: TIER_GIVEN_WORD, provenance_tag: 'you', grade: 'user_statement', border: 'plain', flags: [] },
-    });
-  };
+  const pushGiven = (summary, details) => out.push({
+    entry_id: `e-${out.length + 1}`, entry_type: 'assumption', summary, details, origin: 'setup',
+    badge: { label: TIER_GIVEN_WORD, provenance_tag: 'you', grade: 'user_statement', border: 'plain', flags: [] },
+  });
   if (payload.conventions) pushGiven('Setup conventions', payload.conventions);
-  if (payload.symbols?.length) {
-    pushGiven('Symbol assumptions', payload.symbols.map((s) => `${s.name}: ${s.assumptions.join(', ')}`).join('; '));
-  }
+  if (payload.symbols?.length) pushGiven('Symbol assumptions', payload.symbols.map((s) => `${s.name}: ${s.assumptions.join(', ')}`).join('; '));
   for (const a of payload.assumptions || []) pushGiven(`Assumption (${a.id})`, a.text);
   return out;
 }

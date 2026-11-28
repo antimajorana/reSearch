@@ -466,6 +466,7 @@ pub fn build_solve_view(
         "plan": state.plan,
         "toolbox": toolbox,
         "approval_grants": approval_grants,
+        "auto_approve_tools": approval_grants.get("auto_approve_tools").and_then(Value::as_bool).unwrap_or(false),
         "model_connected": model_connected,
         "lessons_supplied": {
             "count": supplied_count,
@@ -518,6 +519,7 @@ pub fn probe_toolbox(state: &crate::state::DesktopState) -> Value {
 ///   caller/tool/def_hash/policy/live `WorkerEpoch` and require `contained == true`, so they are
 ///   prompted when the first turn starts a contained worker; zero auto-approve).
 pub fn build_solve_approval_grants(state: &crate::state::DesktopState, session_id: &str) -> Value {
+    let auto_approve_tools = state.load_ui_settings().auto_approve_tools;
     let active_session_grants = crate::session_lifecycle::list_session_grants(state, session_id);
     let pending = state.pending_for_session(session_id);
     let contained = cfg!(windows);
@@ -549,6 +551,7 @@ pub fn build_solve_approval_grants(state: &crate::state::DesktopState, session_i
         }),
     ];
     json!({
+        "auto_approve_tools": auto_approve_tools,
         "pre_turn_approver_supported": false,
         "pre_turn_session_capability_supported": true,
         "pre_turn_worker_session_supported": false,
