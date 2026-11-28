@@ -3,12 +3,16 @@
 //! wire serialization/deserialization, Ollama compatibility, HTTP errors, and
 //! secret scrubbing over an in-process `127.0.0.1:0` mock server.
 
+mod common;
+
 use agent::{
     ContentBlock, Message, ModelRequest, OpenAiConfig, OpenAiTransport, ProviderKind, Role, SecretKey, StopReason,
     ToolSpec, Transport, TransportErrorKind,
 };
+use common::strict_fake_validation::{
+    read_http_request, validate_provider_http_request, write_bad_request, write_http_response,
+};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -61,43 +65,18 @@ fn spawn_server(
 
     let handle = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut req_line = String::new();
-        reader.read_line(&mut req_line).unwrap();
-        let mut parts = req_line.split_whitespace();
-        let method = parts.next().unwrap_or("").to_string();
-        let target = parts.next().unwrap_or("").to_string();
-
-        let mut req_headers = Vec::new();
-        let mut content_len = 0usize;
-        loop {
-            let mut line = String::new();
-            let n = reader.read_line(&mut line).unwrap();
-            if n == 0 || line == "\r\n" || line == "\n" {
-                break;
-            }
-            if let Some((k, v)) = line.trim_end_matches(['\r', '\n']).split_once(':') {
-                let name = k.trim().to_ascii_lowercase();
-                let val = v.trim().to_string();
-                if name == "content-length" {
-                    content_len = val.parse().unwrap_or(0);
-                }
-                req_headers.push((name, val));
-            }
+        let req = read_http_request(&mut stream).unwrap();
+        *cap_clone.lock().unwrap() = Some(CapturedRequest {
+            method: req.method.clone(),
+            target: req.target.clone(),
+            headers: req.headers,
+            body: req.body.clone(),
+        });
+        if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+            write_bad_request(&mut stream, &err_body);
+            return;
         }
-        let mut req_body = vec![0u8; content_len];
-        if content_len > 0 {
-            reader.read_exact(&mut req_body).unwrap();
-        }
-        *cap_clone.lock().unwrap() = Some(CapturedRequest { method, target, headers: req_headers, body: req_body });
-
-        let head = format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(&body);
-        let _ = stream.flush();
+        write_http_response(&mut stream, status_line, "application/json", &body);
     });
 
     (format!("http://{addr}"), captured, handle)
@@ -478,4 +457,68 @@ fn openai_refusal_malformed_arguments_http_errors_and_secret_scrubbing() {
         assert_eq!(err.kind, expected_kind);
         assert_eq!(err.status, Some(expected_code));
     }
+}
+
+#[test]
+fn max_tokens_sent_is_recorded_true_and_sent_on_wire() {
+    assert!(agent::sends_output_cap(ProviderKind::OpenAi.wire_id()));
+    assert!(agent::sends_output_cap(ProviderKind::Ollama.wire_id()));
+    assert!(!agent::sends_output_cap(ProviderKind::ChatGpt.wire_id()));
+
+    let reply = json!({
+        "id": "chatcmpl-cap",
+        "model": "gpt-4.1-mini",
+        "choices": [{
+            "message": { "role": "assistant", "content": "ok" },
+            "finish_reason": "stop"
+        }],
+        "usage": { "prompt_tokens": 5, "completion_tokens": 2 }
+    });
+    let (base_url, captured, handle) = spawn_server("200 OK", serde_json::to_vec(&reply).unwrap());
+    let transport = OpenAiTransport::new(
+        OpenAiConfig { base_url, ..Default::default() },
+        Some(SecretKey::new("sk-openai-cap-test".into()).unwrap()),
+        "OPENAI_API_KEY",
+    )
+    .unwrap();
+    struct NoApprove;
+    impl tools::Approver for NoApprove {
+        fn decide(&self, req: &tools::ApprovalRequest) -> tools::ApprovalReply {
+            tools::ApprovalReply { approved: false, digest: req.digest.clone(), by: "test".into() }
+        }
+    }
+    let dir = tempfile::TempDir::new().unwrap();
+    let session = "s-openai-cap";
+    let router = tools::Router::new(
+        tools::Registry::new(),
+        tools::builtin::default_policy(),
+        ledger::Ledger::open(dir.path()).unwrap(),
+        session,
+        Arc::new(NoApprove),
+    );
+    let ledger = ledger::Ledger::open(dir.path()).unwrap();
+    let cfg = agent::AgentConfig {
+        prompt: "hi".into(),
+        model_requested: "gpt-4.1-mini".into(),
+        model: "gpt-4.1-mini".into(),
+        system_prompt: "sys".into(),
+        max_turns: 2,
+        max_tokens: 321,
+        containment: "none".into(),
+        contained: false,
+        reasoning_effort: None,
+    };
+    let out = agent::run_agent_loop(&transport, &router, &ledger, &cfg, &mut agent::NoopSink).unwrap();
+    handle.join().unwrap();
+    assert!(matches!(out, agent::SessionOutcome::Completed { turns: 1, .. }), "{out:?}");
+
+    let wire: Value = serde_json::from_slice(&captured.lock().unwrap().as_ref().unwrap().body).unwrap();
+    assert_eq!(wire["max_completion_tokens"], json!(321));
+    let events = ledger.read_session(session).unwrap();
+    let start = events.iter().find(|e| e.kind == "session.start").unwrap();
+    assert_eq!(start.payload["max_tokens"], json!(321));
+    assert_eq!(start.payload["max_tokens_sent"], json!(true));
+    let req_ev = events.iter().find(|e| e.kind == "model.request").unwrap();
+    assert_eq!(req_ev.payload["max_tokens"], json!(321));
+    assert_eq!(req_ev.payload["max_tokens_sent"], json!(true));
 }
