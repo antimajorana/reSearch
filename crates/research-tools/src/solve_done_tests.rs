@@ -392,3 +392,122 @@ fn solve_done_r22_lint_and_g7_refuse_dishonest_prose_and_broken_closures() {
     .unwrap_err();
     assert!(err_fail.contains("Failed"), "{err_fail}");
 }
+
+#[test]
+fn named_check_rejects_identical_sides_and_no_open_flags_reports_accepted_same_model() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let env = ResearchEnv::new(tmp.path().to_path_buf());
+    let sid = "s-done-vac-gate8";
+    let done = vec![
+        DoneCriterion {
+            id: "c_final".into(),
+            kind: DoneCriterionKind::FinalTierAtLeast,
+            params: json!({ "tier": "model_agreed_same_model", "require_different_model": false }),
+        },
+        DoneCriterion {
+            id: "c_named".into(),
+            kind: DoneCriterionKind::NamedCheckPassed,
+            params: json!({ "check": "identity_symbolic", "on": "final" }),
+        },
+        DoneCriterion {
+            id: "c_flags".into(),
+            kind: DoneCriterionKind::NoOpenFlags,
+            params: json!({}),
+        },
+    ];
+    let (_setup, math_sha) = setup_session(&ledger, sid, done);
+
+    // Record step e-1 with two handles sharing the SAME srepr_sha256 + a legacy Pass check.
+    let rseq = ledger
+        .append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "sym-1", "ok": true, "result": { "value": "0", "error": null, "process": "solver" } }))
+        .unwrap()
+        .seq;
+    for name in ["lhs_same", "rhs_same"] {
+        ledger
+            .append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &serde_json::to_value(SolveExpr {
+                name: name.into(), version: 1, srepr_blob: "blob-same".into(), srepr_sha256: "sha-same".into(),
+                latex: "0".into(), str_preview: "0".into(), free_symbols: vec![],
+                produced_by: ReceiptRef { call_id: "sym-1".into(), result_seq: rseq }, owner_entry: Some("e-1".into()),
+                portable: true, unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
+            }).unwrap())
+            .unwrap();
+    }
+    let claim = Claim {
+        form: ClaimForm::Equation, lhs: HandleRef::new("lhs_same", 1).unwrap(), rhs: HandleRef::new("rhs_same", 1).unwrap(),
+        relation: ClaimRelation::Eq, order: None, domain: None, how: None,
+    };
+    let csha = compute_claim_sha256(std::slice::from_ref(&claim), |_| Some("sha-same")).unwrap();
+    let esha = compute_entry_sha256(Some(&csha), "Final", "d");
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
+            "entry_id": "e-1", "entry_type": StepEntryType::FinalAnswer, "summary": "Final", "details": "d",
+            "depends_on": [], "tool_call_refs": ["sym-1"], "claims": [claim], "claim_sha256": csha, "entry_sha256": esha, "origin": StepOrigin::Solver,
+        }))
+        .unwrap();
+    append_check(&ledger, sid, "e-1", &csha, &math_sha, "identity_symbolic", (CheckOutcome::Pass, json!({ "exact": true })));
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_VERIFICATION, 1, &json!({
+            "target_entry_id": "e-1", "verdict": "accepted", "independence": "same_model", "entry_sha256": esha, "checks_cited": [],
+        }))
+        .unwrap();
+
+    let out = run_solve_finish(&env, &ledger, sid, "solver:solve", &json!({ "final_entry_id": "e-1", "summary_markdown": "Done summary." })).unwrap();
+    let criteria = out["criteria"].as_array().unwrap();
+    let named = criteria.iter().find(|c| c["id"] == "c_named").unwrap();
+    assert_eq!(named["met"], false, "identical-side Pass must NOT satisfy named_check_passed");
+    let flags = criteria.iter().find(|c| c["id"] == "c_flags").unwrap();
+    assert_eq!(flags["met"], true, "same_model opt-in satisfies no_open_flags");
+    assert_eq!(flags["evidence"]["accepted_flags"], json!(["same model"]));
+}
+
+#[test]
+fn unacked_solver_assumption_outside_closure_forces_open_items_even_if_superseded() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let env = ResearchEnv::new(tmp.path().to_path_buf());
+    let sid = "s-done-outside-assumed";
+    let done = vec![DoneCriterion {
+        id: "c_final".into(),
+        kind: DoneCriterionKind::FinalTierAtLeast,
+        params: json!({ "tier": "verified" }),
+    }];
+    let (_setup, math_sha) = setup_session(&ledger, sid, done);
+
+    let e1_sha = compute_entry_sha256(None, "Model ansatz", "d");
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
+            "entry_id": "e-1", "entry_type": StepEntryType::Assumption, "summary": "Model ansatz", "details": "d",
+            "depends_on": [], "entry_sha256": e1_sha, "origin": StepOrigin::Solver,
+        }))
+        .unwrap();
+    let e2_sha = compute_entry_sha256(None, "Correction retiring e-1", "d");
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
+            "entry_id": "e-2", "entry_type": StepEntryType::Correction, "summary": "Correction retiring e-1", "details": "d",
+            "depends_on": [], "entry_sha256": e2_sha, "origin": StepOrigin::Solver,
+        }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_SUPERSEDE, 1, &json!({
+            "entry_id": "e-1", "replaced_by": "e-2", "reason": "attempt to drop premise"
+        }))
+        .unwrap();
+
+    let (c3, _) = record_expr_and_step(&ledger, sid, "e-3", vec![], "p1", "q1", None);
+    append_check(&ledger, sid, "e-3", &c3, &math_sha, "identity_symbolic", (CheckOutcome::Pass, json!({ "exact": true })));
+
+    let out = run_solve_finish(&env, &ledger, sid, "solver:solve", &json!({ "final_entry_id": "e-3", "summary_markdown": "Verified on e-3." })).unwrap();
+    assert_eq!(out["status"], "finished_open_items", "dropped un-acked assumption must prevent bare Done");
+    assert_eq!(out["outside_closure_assumed_by_model"], json!(["e-1"]));
+
+    // After user acknowledges e-1, bare finished becomes reachable.
+    ledger
+        .append_with_hash(sid, event_kinds::SOLVE_ACK, 1, &json!({
+            "entry_id": "e-1", "kind": "assumption", "entry_sha256": e1_sha, "actor": "user"
+        }))
+        .unwrap();
+    let out2 = run_solve_finish(&env, &ledger, sid, "solver:solve", &json!({ "final_entry_id": "e-3", "summary_markdown": "Verified on e-3." })).unwrap();
+    assert_eq!(out2["status"], "finished");
+    assert!(out2.get("outside_closure_assumed_by_model").is_none());
+}
