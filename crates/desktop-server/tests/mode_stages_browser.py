@@ -26,25 +26,8 @@ def check_mode_stages(browser, binary):
             expect(page.locator("#new-explore-btn")).to_be_disabled()
             expect(page.locator("#new-explore-btn")).to_contain_text("not built yet")
 
-            # 2. Home Explore card (`new_menu.js` + `idea_setup.js`) renders when flag enabled
-            #    and submitting opens `#explore-session-stage` (`idea.js`) immediately!
-            home_explore = page.locator("#home-explore-card")
-            expect(home_explore).to_be_visible()
-            home_explore.locator("#idea-setup-text").fill(
-                "Explore spectral gap scaling in coupled harmonic chains"
-            )
-            home_explore.locator("#idea-setup-offline").check()
-            home_explore.locator("#idea-setup-submit").click()
-
-            explore_stage = page.locator("#explore-session-stage")
-            expect(explore_stage).to_be_visible()
-            expect(home_explore).to_be_hidden()
-            expect(explore_stage.locator('[data-idea-shell="true"]')).to_be_visible()
-            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Idea")
-            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Directions")
-            expect(explore_stage.locator('[data-idea-section="idea-card"]')).to_contain_text(
-                "Explore spectral gap scaling in coupled harmonic chains"
-            )
+            # 2. Redundant #home-explore-card was removed in WP5 (Explore lives in the left rail).
+            expect(page.locator("#home-explore-card")).to_have_count(0)
 
             # 3. Click left-rail Solve directly (no reload/API workaround) ->
             #    `mode_stages.js` mounts `solve_setup.js`, `solve_steps.js`, and `solve_transcribe.js` in `#solve-session-stage`!
@@ -52,8 +35,9 @@ def check_mode_stages(browser, binary):
 
             solve_stage = page.locator("#solve-session-stage")
             expect(solve_stage).to_be_visible()
-            expect(explore_stage).to_be_hidden()
+            expect(page.locator("#tab-dag")).to_be_hidden()
             expect(solve_stage.locator('[data-testid="solve-setup-card"]')).to_be_visible()
+            expect(solve_stage.locator('[data-testid="solve-setup-options"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-workspace"]')).to_be_visible()
             transcribe_tab = solve_stage.locator('[data-tab-id="transcribe"]')
             expect(transcribe_tab).to_be_visible()

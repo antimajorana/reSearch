@@ -6,7 +6,10 @@ import { keepFocus } from './dom_focus.js';
 import {
   checkboxRow,
   el,
+  formatOptionsHint,
+  hasPendingApprovalAttention,
   renderChecklistSection,
+  renderConventionsSection,
   renderDimensionsSection,
   renderModelsSection,
   renderSafeMathPreview,
@@ -24,7 +27,6 @@ import {
   buildSetupSubmission,
   createInitialSolveState,
   isSameModelSelection,
-  markFieldOwned,
   pickDistinctVerifierModel,
   prefillTaskKindOverride,
   setupCardSig,
@@ -47,6 +49,7 @@ export function createSolveSetupView(host, options = {}) {
   const katexImpl = options.katex ?? globalThis.window?.katex ?? null;
 
   let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
+  let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
@@ -137,6 +140,8 @@ export function createSolveSetupView(host, options = {}) {
     editBtn.setAttribute('data-action', 'edit-setup');
     editBtn.addEventListener('click', () => {
       state.phase = 'revising';
+      optionsManualOpen = null;
+      lastAutoExpand = false;
       render();
     });
     btns.append(editBtn);
@@ -148,7 +153,7 @@ export function createSolveSetupView(host, options = {}) {
       if (onRecheck) {
         await onRecheck(state.setup);
       } else {
-        state.recheckNotice = 'Re-running checks works without a model once checks exist (S9).';
+        state.recheckNotice = 'Re-running checks works without a model once checks exist.';
         render();
       }
     });
@@ -251,27 +256,52 @@ export function createSolveSetupView(host, options = {}) {
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
 
-    renderSymbolsSection(card, state, render);
-
-    // Conventions textarea (max 2,000 chars).
-    const convField = el('div', 'solve-field');
-    convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
-    const convIn = el('textarea', 'text-input solve-conventions-input');
-    convIn.rows = 2;
-    convIn.value = state.conventions;
-    convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';
-    convIn.setAttribute('maxlength', '2000');
-    convIn.setAttribute('data-testid', 'solve-conventions-input');
-    convIn.addEventListener('input', (ev) => {
-      state.conventions = ev.target.value;
-      markFieldOwned(state, 'conventions');
-    });
-    convField.append(convIn);
-    card.append(convField);
-
-    renderDimensionsSection(card, state, render);
-    renderChecklistSection(card, state, render);
     renderModelsSection(card, state, updateSameModelFlags, render);
+
+    // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
+    const autoExpand = state.phase === 'revising'
+      || Boolean(state.error)
+      || hasPendingApprovalAttention(state);
+    if (autoExpand && !lastAutoExpand && optionsManualOpen === false) {
+      optionsManualOpen = null;
+    }
+    lastAutoExpand = autoExpand;
+    const isOptionsOpen = optionsManualOpen !== null ? optionsManualOpen : autoExpand;
+    lastRenderedOptionsOpen = isOptionsOpen;
+
+    const optionsDetails = el('details', 'solve-options-disclosure');
+    optionsDetails.setAttribute('data-testid', 'solve-setup-options');
+    optionsDetails.open = isOptionsOpen;
+    if (isOptionsOpen) optionsDetails.setAttribute('open', '');
+    else if (typeof optionsDetails.removeAttribute === 'function') optionsDetails.removeAttribute('open');
+    optionsDetails.addEventListener('toggle', () => {
+      if (optionsDetails !== activeOptionsDetails) return;
+      const nextOpen = Boolean(optionsDetails.open);
+      if (nextOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = nextOpen;
+        lastRenderedOptionsOpen = nextOpen;
+      }
+    });
+    activeOptionsDetails = optionsDetails;
+
+    const summary = el('summary', 'solve-options-summary');
+    summary.setAttribute('data-testid', 'solve-setup-options-summary');
+    summary.append(el('span', 'solve-options-title', 'Options'));
+    const hintMeta = formatOptionsHint(state);
+    const hintEl = el(
+      'span',
+      hintMeta.attention ? 'solve-options-hint solve-options-hint--attention' : 'solve-options-hint',
+      hintMeta.text,
+    );
+    hintEl.setAttribute('data-testid', 'solve-setup-options-hint');
+    summary.append(hintEl);
+    optionsDetails.append(summary);
+
+    const optionsBody = el('div', 'solve-options-body');
+    renderConventionsSection(optionsBody, state);
+    renderSymbolsSection(optionsBody, state, render);
+    renderDimensionsSection(optionsBody, state, render);
+    renderChecklistSection(optionsBody, state, render);
 
     // Shared approval card (S5a, D5).
     const approvalHost = el('div', 'solve-approval-host');
@@ -288,7 +318,9 @@ export function createSolveSetupView(host, options = {}) {
         state.approvalGrants = { ...(state.approvalGrants || {}), grants: nextGrants };
       },
     });
-    card.append(approvalHost);
+    optionsBody.append(approvalHost);
+    optionsDetails.append(optionsBody);
+    card.append(optionsDetails);
 
     // D20 opt-in switch + Run button.
     const footer = el('div', 'solve-setup-footer');
@@ -324,8 +356,16 @@ export function createSolveSetupView(host, options = {}) {
   }
 
   function render() {
+    if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
+      const liveOpen = Boolean(activeOptionsDetails.open);
+      if (liveOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = liveOpen;
+        lastRenderedOptionsOpen = liveOpen;
+      }
+    }
     keepFocus(root, () => {
       activeRunBtn = null;
+      activeOptionsDetails = null;
       root.replaceChildren();
       if (!state.modelConnected) {
         const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
@@ -333,6 +373,7 @@ export function createSolveSetupView(host, options = {}) {
         root.append(banner);
       }
       if (state.phase === 'collapsed' && state.setup) {
+        lastAutoExpand = false;
         renderCollapsed();
       } else {
         renderSetupCard();

@@ -396,6 +396,8 @@ export function createModeStagesController(deps = {}) {
         token: resolveAuthToken(apiMod),
         getToken: artifactOpts.getToken,
         fetch: artifactOpts.fetchFn,
+        urlApi: artifactOpts.urlApi,
+        scheduleRevoke: artifactOpts.scheduleRevoke,
         katex: katexImpl,
         extraTabs: [SOLVE_TRANSCRIBE_TAB, artifactsTab],
         reviewEnabled: true,

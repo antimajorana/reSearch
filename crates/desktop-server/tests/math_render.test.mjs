@@ -489,9 +489,10 @@ test('Stage 11 Workbench UI: pipeline stepper, rigor presets, conventions popove
   assert.match(indexHtml, /data-latex-mode="preview"/, 'LaTeX Canvas must expose Split/Edit/Preview modes');
   assert.match(indexHtml, /id="session-search"/, 'Session filter input must exist');
   assert.match(indexHtml, /id="rail-tab-archived"/, 'Archived chats tab must exist');
-  assert.match(indexHtml, /id="topbar-stop-btn"/, 'Topbar Stop button must exist');
-  assert.match(indexHtml, /id="topbar-archive-btn"/, 'Topbar Archive button must exist');
-  assert.match(indexHtml, /id="topbar-delete-btn"/, 'Topbar Delete button must exist');
+  assert.doesNotMatch(indexHtml, /id="topbar-stop-btn"/, 'Redundant topbar Stop button must be removed');
+  assert.match(indexHtml, /id="topbar-session-menu"/, 'Topbar session overflow menu must exist');
+  assert.match(indexHtml, /id="topbar-archive-btn"/, 'Topbar Archive button must exist inside session menu');
+  assert.match(indexHtml, /id="topbar-delete-btn"/, 'Topbar Delete button must exist inside session menu');
   assert.match(indexHtml, /id="session-grants-pill"/, 'Session tool grants pill must exist');
   assert.match(assetsRs, /"\/assets\/workbench\.css"/);
   assert.match(assetsRs, /"\/assets\/trace_cards\.js"/);

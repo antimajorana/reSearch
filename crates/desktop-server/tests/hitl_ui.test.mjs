@@ -800,12 +800,11 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   const previous = globalThis.document;
   t.after(() => { globalThis.document = previous; });
   const doc = mockDom(['settings-dialog', 'workspace-dialog', 'source-reader-dialog', 'composer-input',
-    'composer-stop', 'topbar-stop-btn', 'composer-send']);
+    'composer-stop', 'composer-send']);
   const settings = doc.getElementById('settings-dialog');
   const workspace = doc.getElementById('workspace-dialog');
   const reader = doc.getElementById('source-reader-dialog');
   const stop = doc.getElementById('composer-stop');
-  const stopInHeader = doc.getElementById('topbar-stop-btn');
   const summary = doc.createElement('summary');
   summary.focus = () => { doc.activeElement = summary; };
   doc.querySelector = (selector) => selector === '#research-options > summary' ? summary : null;
@@ -851,8 +850,7 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   await stop.click();
   composer.setComposerBusy(true);
   assert.equal(stop.disabled, true);
-  assert.equal(stopInHeader.disabled, true);
-  await stopInHeader.click();
+  await stop.click();
   documentKeys.forEach((handler) => handler(escape()));
   assert.equal(calls, 1);
   composer.setComposerBusy(false);
