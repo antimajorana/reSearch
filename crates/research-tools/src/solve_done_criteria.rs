@@ -1,11 +1,13 @@
 //! Done-checklist evaluation helpers for `solve_finish` (`solve.md` 5.1, rule R15; package S11).
 
 use crate::solve_model::{
-    AckKind, CheckOutcome, CriterionOutcome, DoneCriterion, DoneCriterionKind, ReviewIndependence,
-    ReviewVerdict, SolveEntry, SolveReview, SolveSetup, StepEntryType,
+    AckKind, CheckOutcome, ClaimForm, CriterionOutcome, DoneCriterion, DoneCriterionKind,
+    ReviewIndependence, ReviewVerdict, SolveEntry, SolveReview, SolveSetup, StepEntryType,
 };
 use crate::solve_state::SolveState;
-use crate::solve_status::{badge_for_step, wording, Tier};
+use crate::solve_status::{
+    badge_for_step, claim_sides_identical, is_identity_trivial_check_name, wording, Tier,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -185,13 +187,18 @@ fn eval_one_criterion(
         }
         DoneCriterionKind::NoOpenFlags => {
             let ignore_same_model = setup_accepts_same_model(setup);
+            let mut waived_same_model = false;
             let mut flagged = Vec::new();
             for entry in active_closure {
                 let mut entry_flags = badge_for_step(state, &entry.entry_id)
                     .map(|b| b.flags)
                     .unwrap_or_default();
                 if ignore_same_model {
+                    let before = entry_flags.len();
                     entry_flags.retain(|f| f != wording::FLAG_SAME_MODEL);
+                    if entry_flags.len() < before {
+                        waived_same_model = true;
+                    }
                 }
                 if let Some(t) = state.tier(&entry.entry_id) {
                     if t.stale && !entry_flags.iter().any(|f| f == "Stale") {
@@ -211,13 +218,17 @@ fn eval_one_criterion(
                     flagged.push(json!({ "entry_id": entry.entry_id, "flags": entry_flags }));
                 }
             }
+            let mut evidence = json!({
+                "kind": "no_open_flags",
+                "open_flags": flagged,
+            });
+            if waived_same_model {
+                evidence["accepted_flags"] = json!([wording::FLAG_SAME_MODEL]);
+            }
             Ok(CriterionOutcome {
                 id: c.id.clone(),
                 met: flagged.is_empty(),
-                evidence: json!({
-                    "kind": "no_open_flags",
-                    "open_flags": flagged,
-                }),
+                evidence,
             })
         }
         DoneCriterionKind::UserConfirms => {
@@ -287,10 +298,21 @@ fn find_passing_named_check<'a>(
         .iter()
         .rev()
         .find(|chk| {
-            chk.name == check_name
-                && chk.outcome == CheckOutcome::Pass
-                && chk.math_sha256 == math_sha256
-                && chk.claim_sha256 == claim_sha
+            if chk.name != check_name
+                || chk.outcome != CheckOutcome::Pass
+                || chk.math_sha256 != math_sha256
+                || chk.claim_sha256 != claim_sha
+            {
+                return false;
+            }
+            if is_identity_trivial_check_name(&chk.name) {
+                if let Some(claim) = entry.claims.get(chk.claim_index) {
+                    if claim.form != ClaimForm::Value && claim_sides_identical(state, claim) {
+                        return false;
+                    }
+                }
+            }
+            true
         })
         .map(|chk| chk.check_id.as_str())
 }

@@ -433,8 +433,8 @@ that does not exist or does not match the step. Running out of model calls recor
 steps stay Unchecked.
 
 When it runs: when the solver calls `review_steps`; when the user clicks "Review"; and once at finish for
-closure steps below what the done checklist requires, according to `review` in the setup (default
-`prose_only`: steps with no claims, batched 5 per loop).
+closure steps below what the done checklist requires that the configured verifier can still raise, according
+to `review` in the setup (default `prose_only`: steps with no computed claim tier, batched 5 per loop).
 
 ### 5.4 Gates on every tool call
 

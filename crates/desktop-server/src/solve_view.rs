@@ -397,6 +397,18 @@ pub fn build_solve_view(
     approval_grants: Value,
     model_connected: bool,
 ) -> Value {
+    build_solve_view_with_ledger(events, None, running, toolbox, approval_grants, model_connected)
+}
+
+/// Build the Solve view payload, optionally resolving blob-stored `sympy_eval` code from `ledger`.
+pub fn build_solve_view_with_ledger(
+    events: &[Event],
+    ledger: Option<&ledger::Ledger>,
+    running: bool,
+    toolbox: Value,
+    approval_grants: Value,
+    model_connected: bool,
+) -> Value {
     let state = SolveState::from_events(events);
     let badges = compute_all_badges(&state);
     let current_math_sha = state.setup.as_ref().map(|s| s.math_sha256.as_str());
@@ -427,7 +439,7 @@ pub fn build_solve_view(
 
     let graph = build_graph_view(&state, &ordered_entries, &badges);
     let handles = helpers::build_handles_json(&state);
-    let receipts = helpers::build_receipts_json(&state, events);
+    let receipts = helpers::build_receipts_json(&state, events, ledger);
 
     let setup_json = match &state.setup {
         Some(s) => {

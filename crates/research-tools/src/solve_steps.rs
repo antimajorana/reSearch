@@ -87,7 +87,7 @@ pub fn run_step_record(
     }
 
     let rendered = validate_and_render_claims(&state, &input.claims)?;
-    refuse_subset_claim_duplicate(&state, &input.claims)?;
+    refuse_subset_claim_duplicate(&state, input.entry_type, &input.claims)?;
     let warnings = identical_side_warnings(&state, &input.claims);
 
     if input.entry_type == StepEntryType::ReferenceLookup {
@@ -194,22 +194,47 @@ pub fn run_step_record(
     Ok(out)
 }
 
-fn refuse_subset_claim_duplicate(state: &SolveState, claims: &[Claim]) -> Result<(), String> {
-    if claims.is_empty() {
+fn single_claim_key(state: &SolveState, claim: &Claim) -> String {
+    let lhs_sha = state
+        .handles
+        .get(&claim.lhs)
+        .map(|e| e.srepr_sha256.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(claim.lhs.name.as_str());
+    let rhs_sha = state
+        .handles
+        .get(&claim.rhs)
+        .map(|e| e.srepr_sha256.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(claim.rhs.name.as_str());
+    let order = claim
+        .order
+        .as_ref()
+        .map(|o| format!("{}:{}:{}", o.variable, o.point, o.n))
+        .unwrap_or_default();
+    let domain = claim.domain.as_deref().unwrap_or("");
+    format!("{:?}|{:?}|{lhs_sha}|{rhs_sha}|{order}|{domain}", claim.form, claim.relation)
+}
+
+fn refuse_subset_claim_duplicate(
+    state: &SolveState,
+    entry_type: StepEntryType,
+    claims: &[Claim],
+) -> Result<(), String> {
+    if claims.is_empty() || entry_type == StepEntryType::Correction {
         return Ok(());
     }
-    let claim_key = |c: &Claim| (c.lhs.to_string(), c.rhs.to_string(), format!("{:?}", c.relation));
-    let new_set: BTreeSet<(String, String, String)> = claims.iter().map(claim_key).collect();
+    let new_set: BTreeSet<String> = claims.iter().map(|c| single_claim_key(state, c)).collect();
     for existing in state.active_entries() {
         if existing.claims.is_empty() {
             continue;
         }
-        let existing_set: BTreeSet<(String, String, String)> =
-            existing.claims.iter().map(claim_key).collect();
+        let existing_set: BTreeSet<String> =
+            existing.claims.iter().map(|c| single_claim_key(state, c)).collect();
         if new_set.is_subset(&existing_set) {
             return Err(format!(
-                "claims are already covered by active step `{}` (subset/duplicate claim set); supersede `{}` via `ledger_supersede` or split distinct claims cleanly",
-                existing.entry_id, existing.entry_id
+                "claims are already covered by active step `{}` (subset/duplicate claim set); cite `{}` in `depends_on` or record a `correction` step and supersede `{}` via `ledger_supersede`",
+                existing.entry_id, existing.entry_id, existing.entry_id
             ));
         }
     }

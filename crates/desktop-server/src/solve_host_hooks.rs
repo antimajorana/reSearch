@@ -10,7 +10,7 @@ use agent::delegate_blind::{
     compute_blind_tool_spec, run_compute_blind, BlindComputeConfig, BlindComputeRunCtx,
 };
 use agent::verifier_loop::{
-    handle_review_steps, run_finish_review_batches, select_finish_review_targets,
+    handle_review_steps, run_finish_review_batches, select_finish_review_targets_for,
     SolveVerifierConfig, SolveVerifierRunCtx,
 };
 use agent::verifier_tools::{review_steps_tool_spec, IsolatedWorkerFactory, REVIEW_STEPS};
@@ -274,7 +274,7 @@ impl SolveHostHooks for DesktopSolveHostHooks {
         if entry.superseded_by.is_some() {
             return Ok(None);
         }
-        if select_finish_review_targets(&state, final_entry_id).is_empty() {
+        if select_finish_review_targets_for(&state, final_entry_id, None).is_empty() {
             return Ok(None);
         }
 
