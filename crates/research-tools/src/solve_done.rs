@@ -9,7 +9,7 @@ pub use self::criteria::{active_prior_finals_outside_closure, evaluate_done_crit
 use crate::proof_closure::closure_for_target;
 use crate::run_budget::{count_model_calls_breakdown, RunScope};
 use crate::solve_model::{
-    event_kinds, ModelCallsBreakdown, SolveDoneStatus, StepEntryType, TaskKind,
+    event_kinds, AckKind, ModelCallsBreakdown, SolveDoneStatus, StepEntryType, StepOrigin, TaskKind,
 };
 use crate::solve_state::SolveState;
 use crate::solve_status::{badge_for_step, rests_on_summary, Tier};
@@ -56,8 +56,9 @@ pub fn run_solve_finish(
     )?;
 
     let criteria = evaluate_done_criteria(setup, &state, &parsed.final_entry_id, &closure_ids)?;
-    let all_met = criteria.iter().all(|c| c.met);
-    // Rule R15: host computes authoritative `status` strictly from ledger criteria.
+    let outside_closure_assumed = unacked_solver_assumptions_outside_closure(&state, &closure_ids);
+    let all_met = criteria.iter().all(|c| c.met) && outside_closure_assumed.is_empty();
+    // Rule R15: host computes authoritative `status` strictly from ledger criteria & open assumptions.
     let status = if all_met {
         SolveDoneStatus::Finished
     } else {
@@ -86,6 +87,9 @@ pub fn run_solve_finish(
         "summary_markdown": parsed.summary_markdown,
         "open_items": parsed.open_items,
     });
+    if !outside_closure_assumed.is_empty() {
+        payload["outside_closure_assumed_by_model"] = json!(outside_closure_assumed);
+    }
     if let Some(proposed) = parsed.proposed_outcome {
         payload["model_proposed_outcome"] = json!(proposed);
     }
@@ -100,6 +104,41 @@ pub fn run_solve_finish(
         out["badge"] = json!(badge);
     }
     Ok(out)
+}
+
+/// Solver-origin `assumption` steps outside `closure_ids` that have no matching `AckKind::Assumption`
+/// acknowledgement (including superseded assumptions, so superseding cannot hide an un-acked premise).
+pub fn unacked_solver_assumptions_outside_closure(
+    state: &SolveState,
+    closure_ids: &[String],
+) -> Vec<String> {
+    let closure_set: BTreeSet<&str> = closure_ids.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    for entry in &state.entries {
+        if closure_set.contains(entry.entry_id.as_str()) {
+            continue;
+        }
+        if entry.entry_type != StepEntryType::Assumption {
+            continue;
+        }
+        if matches!(
+            entry.origin,
+            Some(StepOrigin::Setup | StepOrigin::Given | StepOrigin::User)
+        ) {
+            continue;
+        }
+        let acked = entry.entry_sha256.as_deref().is_some_and(|esh| {
+            state.acks.iter().any(|a| {
+                a.entry_id == entry.entry_id
+                    && a.kind == AckKind::Assumption
+                    && a.entry_sha256 == esh
+            })
+        });
+        if !acked {
+            out.push(entry.entry_id.clone());
+        }
+    }
+    out
 }
 
 /// Shared Gate G7 validation: refuse `solve_finish` if closure contains `Failed`/`Stale` steps,
@@ -170,7 +209,7 @@ pub fn validate_solve_finish_preconditions(
     let prior_finals = active_prior_finals_outside_closure(state, final_entry_id, &closure);
     if let Some(first_active) = prior_finals.first() {
         return Err(format!(
-            "earlier final answer `{first_active}` is still active; supersede it explicitly before finishing on a new final answer"
+            "earlier final answer `{first_active}` is still active; include it in the dependency chain or record a `correction` step and supersede `{first_active}` via `ledger_supersede`"
         ));
     }
 

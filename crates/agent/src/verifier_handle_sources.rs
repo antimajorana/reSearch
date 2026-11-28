@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Maximum characters of producing `sympy_eval` Python code included per call in verifier prompts.
 pub(crate) const MAX_HANDLE_SOURCE_CODE_CHARS: usize = 1_800;
+/// Maximum distinct `sympy_eval` calls whose producing code is embedded in one verifier prompt.
+pub(crate) const MAX_HANDLE_SOURCE_CALLS: usize = 6;
 
 /// Extract `{ call_id -> sympy_eval Python code }` from session `tool.request` events.
 pub(crate) fn extract_sympy_code_by_call(
@@ -110,15 +112,10 @@ pub(crate) fn build_handle_sources(
                 if let Some(expr) = state.handles.get(href) {
                     let cid = expr.produced_by.call_id.clone();
                     cited_calls.insert(cid.clone());
-                    let code_clipped = code_by_call.get(&cid).map(|raw| {
-                        let (clipped, was_cut) = clip_utf8_chars(raw, MAX_HANDLE_SOURCE_CODE_CHARS);
-                        if was_cut { format!("{clipped}\n... [clipped]") } else { clipped }
-                    });
                     handle_entries.push(json!({
                         "handle": key,
                         "source_expr": expr.source_expr,
                         "call_id": cid,
-                        "code": code_clipped,
                     }));
                 }
             }
@@ -127,6 +124,9 @@ pub(crate) fn build_handle_sources(
 
     let mut receipt_code = BTreeMap::new();
     for cid in cited_calls {
+        if receipt_code.len() >= MAX_HANDLE_SOURCE_CALLS {
+            break;
+        }
         if let Some(raw) = code_by_call.get(&cid) {
             let (clipped, was_cut) = clip_utf8_chars(raw, MAX_HANDLE_SOURCE_CODE_CHARS);
             let text = if was_cut { format!("{clipped}\n... [clipped]") } else { clipped };

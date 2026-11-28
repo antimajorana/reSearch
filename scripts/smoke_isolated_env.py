@@ -282,7 +282,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--include-ui-settings",
         action="store_true",
-        help="Opt-in: also copy ui_settings.json (e.g., Antigravity consent acknowledgement).",
+        help="Opt-in: also copy ui_settings.json.",
     )
     parser.add_argument(
         "--include-lit-settings",
