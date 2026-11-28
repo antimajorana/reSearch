@@ -22,6 +22,11 @@ const IDENTITY_TRIVIAL_CHECK_NAMES: &[&str] = &[
     "identity_symbolic", "identity_numeric", "series_match", "vanishes_to_order",
 ];
 
+/// True when `name` is an identity or series check that cannot validate identical-side claims.
+pub fn is_identity_trivial_check_name(name: &str) -> bool {
+    IDENTITY_TRIVIAL_CHECK_NAMES.contains(&name)
+}
+
 pub(crate) struct OwnEval {
     pub own: Tier,
     pub sublabels: Vec<String>,

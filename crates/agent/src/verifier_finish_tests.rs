@@ -6,7 +6,9 @@ use crate::solve_prompts::build_solve_system_prompt;
 use crate::verifier_loop::handle_sources::{
     build_handle_sources, extract_sympy_code_by_call, reject_trivial_check_citation,
 };
-use crate::verifier_loop::{build_solve_review_prompt, select_finish_review_targets};
+use crate::verifier_loop::{
+    build_solve_review_prompt, select_finish_review_targets, select_finish_review_targets_for,
+};
 use ledger::Event;
 use research_tools::solve_model::{
     compute_claim_sha256, compute_entry_sha256, compute_math_sha256, event_kinds, CheckOutcome,
@@ -219,7 +221,88 @@ fn repairable_open_items_skips_user_only_items_and_names_below_target_for_solver
     assert_eq!(below, vec!["e-3"]);
     assert_eq!(unmet, vec!["c1"]);
 
-    // Verify updated Solve system prompts enforce independent sides and unevaluated save_expr.
+    // Verify updated Solve system prompts enforce independent sides and avoid unproven forms.
     let prompt = build_solve_system_prompt(&make_setup(false, ReviewPolicy::ProseOnly), &[]);
     assert!(prompt.contains("UnevaluatedExpr") && prompt.contains("trivial"));
+    assert!(!prompt.contains("MatMul(") && !prompt.contains("Limit(") && !prompt.contains("Trace("));
+}
+
+#[test]
+fn select_finish_review_targets_for_respects_runtime_role_clamps_claims_and_skips_stale() {
+    let setup = make_setup(true, ReviewPolicy::ProseOnly);
+    let math_sha = setup.math_sha256.clone();
+    let solver_role = setup.roles.solver.clone();
+    let diff_role = RoleModel { provider: "anthropic".into(), model: "claude-sonnet-4-6".into() };
+
+    let expr_a = SolveExpr {
+        name: "a".into(), version: 1, srepr_blob: "sha-a".into(), srepr_sha256: "sha-a".into(),
+        latex: "a".into(), str_preview: "a".into(), free_symbols: vec![],
+        produced_by: ReceiptRef { call_id: "c-1".into(), result_seq: 4 }, owner_entry: None,
+        portable: true, unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
+    };
+    let expr_b = SolveExpr { name: "b".into(), srepr_blob: "sha-b".into(), srepr_sha256: "sha-b".into(), ..expr_a.clone() };
+    let claim = Claim {
+        form: ClaimForm::Equation, lhs: HandleRef::new("a", 1).unwrap(), rhs: HandleRef::new("b", 1).unwrap(),
+        relation: ClaimRelation::Eq, order: None, domain: None, how: None,
+    };
+    let csha = compute_claim_sha256(std::slice::from_ref(&claim), |h| Some(if h.name == "a" { "sha-a" } else { "sha-b" })).unwrap();
+    let e1_sha = compute_entry_sha256(Some(&csha), "Claim step inconclusive", "d");
+    let e2_sha = compute_entry_sha256(None, "Prose step same-model accepted", "d");
+    let e3_sha = compute_entry_sha256(None, "Final step", "d");
+
+    let events = vec![
+        ev(1, event_kinds::SOLVE_STARTED, json!({})),
+        ev(2, event_kinds::SOLVE_SETUP, serde_json::to_value(&setup).unwrap()),
+        ev(3, event_kinds::TOOL_REQUEST, json!({ "call_id": "c-1", "tool": "sympy_eval", "args": { "code": "x = 1" } })),
+        ev(4, event_kinds::TOOL_RESULT, json!({ "call_id": "c-1", "ok": true, "result": { "value": "1", "error": null, "process": "solver" } })),
+        ev(5, event_kinds::SOLVE_EXPR, serde_json::to_value(&expr_a).unwrap()),
+        ev(6, event_kinds::SOLVE_EXPR, serde_json::to_value(&expr_b).unwrap()),
+        // e-1: claim step with inconclusive check + DifferentProvider accepted review -> must NOT be re-selected even with every_step_verified!
+        ev(7, event_kinds::PROOF_ENTRY, json!({
+            "entry_id": "e-1", "entry_type": StepEntryType::SymbolicComputation, "summary": "Claim step inconclusive", "details": "d",
+            "depends_on": [], "tool_call_refs": ["c-1"], "claims": [claim], "claim_sha256": csha, "entry_sha256": e1_sha, "origin": StepOrigin::Solver,
+        })),
+        ev(8, event_kinds::SOLVE_CHECK, serde_json::to_value(SolveCheck {
+            check_id: "chk-inc".into(), claim_sha256: csha.clone(), claim_index: 0, entry_id: Some("e-1".into()),
+            math_sha256: math_sha.clone(), name: "identity_symbolic".into(), registry_sha256: "r".into(),
+            params: json!({}), outcome: CheckOutcome::Inconclusive, asked_by: CheckRequester::Host,
+            receipt: ReceiptRef { call_id: "c-1".into(), result_seq: 4 }, evidence: json!({}), evidence_sha256: "e".into(),
+        }).unwrap()),
+        ev(9, event_kinds::PROOF_VERIFICATION, json!({
+            "target_entry_id": "e-1", "verdict": "accepted", "entry_sha256": e1_sha,
+            "independence": ReviewIndependence::DifferentProvider, "checks_cited": [],
+        })),
+        // e-2: prose step with SameModel accepted review.
+        ev(10, event_kinds::PROOF_ENTRY, json!({
+            "entry_id": "e-2", "entry_type": StepEntryType::Derivation, "summary": "Prose step same-model accepted", "details": "d",
+            "depends_on": ["e-1"], "entry_sha256": e2_sha, "origin": StepOrigin::Solver,
+        })),
+        ev(11, event_kinds::PROOF_VERIFICATION, json!({
+            "target_entry_id": "e-2", "verdict": "accepted", "entry_sha256": e2_sha,
+            "independence": ReviewIndependence::SameModel, "checks_cited": [],
+        })),
+        // e-3: final step with SameModel accepted review.
+        ev(12, event_kinds::PROOF_ENTRY, json!({
+            "entry_id": "e-3", "entry_type": StepEntryType::FinalAnswer, "summary": "Final step", "details": "d",
+            "depends_on": ["e-2"], "entry_sha256": e3_sha, "origin": StepOrigin::Solver,
+        })),
+        ev(13, event_kinds::PROOF_VERIFICATION, json!({
+            "target_entry_id": "e-3", "verdict": "accepted", "entry_sha256": e3_sha,
+            "independence": ReviewIndependence::SameModel, "checks_cited": [],
+        })),
+    ];
+    let state = SolveState::from_events(&events);
+    // Same-model runtime reviewer: all 3 steps are already at or above achievable rank -> empty.
+    assert!(select_finish_review_targets_for(&state, "e-3", Some(&solver_role)).is_empty());
+    // Different-model runtime reviewer: e-1 (already DifferentProvider accepted, goal clamped to 2) is skipped; e-2 and e-3 ARE selected!
+    assert_eq!(select_finish_review_targets_for(&state, "e-3", Some(&diff_role)), vec!["e-2", "e-3"]);
+    // Conservative pre-check (None): also selects e-2 and e-3, never e-1.
+    assert_eq!(select_finish_review_targets_for(&state, "e-3", None), vec!["e-2", "e-3"]);
+
+    // Verify handle_sources deduplicates code (no per-handle "code" key).
+    let code_map = extract_sympy_code_by_call(&events, None);
+    let closure: Vec<_> = state.entries.iter().collect();
+    let hs = build_handle_sources(&state, &closure, &code_map);
+    assert!(hs["handles"].as_array().unwrap().iter().all(|h| h.get("code").is_none()));
+    assert_eq!(hs["sympy_code_by_call"]["c-1"].as_str(), Some("x = 1"));
 }

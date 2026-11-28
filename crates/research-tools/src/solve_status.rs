@@ -9,7 +9,8 @@ use crate::proof_closure::{all_deps, proper_ancestor_ids, topological_order};
 pub use crate::solve_badge::*;
 use crate::solve_model::SolveEntry;
 pub use crate::solve_own_tier::{
-    check_is_trivial, claim_sides_identical, review_cites_trivial_check,
+    check_is_trivial, claim_sides_identical, is_identity_trivial_check_name,
+    review_cites_trivial_check,
 };
 use crate::solve_own_tier::{evaluate_own, push_unique, OwnEval};
 use crate::solve_state::SolveState;
