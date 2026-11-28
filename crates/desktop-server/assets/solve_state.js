@@ -512,6 +512,7 @@ export function buildSetupSubmission(state) {
   }
   if (state.sameModel && state.acceptSameModel) {
     for (const c of enabledDone) {
+      if (c.id === 'final_different_model_review') c.id = 'final_model_review';
       if (c.params?.require_different_model) c.params.require_different_model = false;
       if ((c.kind === 'final_tier_at_least' || c.kind === 'closure_tier_at_least') && c.params?.tier === 'model_agreed') {
         c.params.tier = 'model_agreed_same_model';
@@ -519,8 +520,13 @@ export function buildSetupSubmission(state) {
     }
   }
   const fallbackTarget = defaultTargetForKind(state.taskKind);
+  const rawDescription = String(state.target?.description || fallbackTarget.description);
+  const targetDescription = state.sameModel && state.acceptSameModel
+    && rawDescription === 'Structured proof reviewed by an independent model'
+    ? 'Structured proof with model review'
+    : rawDescription;
   const target = {
-    description: String(state.target?.description || fallbackTarget.description),
+    description: targetDescription,
     form: state.target?.form || fallbackTarget.form,
   };
   if (state.target?.order != null && String(state.target.order).trim() !== '') target.order = String(state.target.order);
