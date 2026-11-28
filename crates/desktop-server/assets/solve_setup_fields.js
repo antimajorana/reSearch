@@ -4,7 +4,9 @@
 import { katexOptions } from './math_katex.js';
 import { extractMath } from './math_scan.js';
 import {
+  SAME_MODEL_DETAIL,
   SAME_MODEL_WARNING,
+  SOLVE_PROVIDERS_HINT,
   SYMBOL_ASSUMPTION_PRESETS,
   TIER_NUMERIC_WORD,
   TIER_VERIFIED_WORD,
@@ -81,6 +83,61 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
   if (tail) container.append(el('span', 'solve-preview-text', tail));
 }
 
+const PROVIDER_HEADINGS = Object.freeze({
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  chatgpt: 'ChatGPT',
+  gemini: 'Google Gemini',
+  ollama: 'Ollama',
+});
+
+function providerTokens(providerLabel, providerId) {
+  const out = new Set();
+  const push = (v) => {
+    const s = String(v || '').trim();
+    if (s) out.add(s);
+  };
+  push(providerLabel);
+  const base = String(providerLabel || '').split(/\s*(?:\(|·)/)[0].trim();
+  push(base);
+  if (/\s+api$/i.test(base)) push(base.replace(/\s+api$/i, '').trim());
+  push(providerId);
+  const known = PROVIDER_HEADINGS[String(providerId || '').trim().toLowerCase()];
+  if (known) push(known);
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+export function formatShortModelLabel(rawLabel, modelId, providerLabel = '', providerId = '') {
+  const fallback = String(modelId || rawLabel || '').trim();
+  let text = String(rawLabel || modelId || '').trim();
+  if (!text) return fallback;
+  if (/^models\//i.test(text)) text = text.slice(7).trim();
+  const tokens = providerTokens(providerLabel, providerId);
+  for (const tok of tokens) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedPrefix = text.replace(new RegExp(`^${esc}(?:\\s*(?:/|:|·|—)\\s*|\\s+-\\s+)`, 'i'), '').trim();
+    if (strippedPrefix && strippedPrefix !== text) { text = strippedPrefix; break; }
+  }
+  for (const tok of tokens) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedSuffix = text
+      .replace(new RegExp(`(?:\\s*\\(${esc}\\)|\\s*(?:·|—|/)\\s*${esc}|\\s+-\\s+${esc})$`, 'i'), '')
+      .trim();
+    if (strippedSuffix && strippedSuffix !== text) { text = strippedSuffix; break; }
+  }
+  return text || fallback;
+}
+
+function resolveProviderHeading(item) {
+  const explicit = String(item?.providerLabel || '').trim();
+  if (explicit) return explicit;
+  const rawLabel = String(item?.label || '').trim();
+  const slashIdx = rawLabel.indexOf(' / ');
+  if (slashIdx > 0) return rawLabel.slice(0, slashIdx).trim();
+  const key = String(item?.provider || '').trim().toLowerCase();
+  return PROVIDER_HEADINGS[key] || String(item?.provider || 'Provider');
+}
+
 export function buildModelOptions(selectEl, models, current) {
   selectEl.replaceChildren();
   const noneOpt = el('option', '', 'Not selected');
@@ -88,19 +145,52 @@ export function buildModelOptions(selectEl, models, current) {
   selectEl.append(noneOpt);
   const currentKey = current?.provider && current?.model ? `${current.provider}::${current.model}` : '';
   let seenCurrent = false;
+  const groupsByProvider = new Map();
   for (const item of Array.isArray(models) ? models : []) {
-    const key = `${item.provider}::${item.model}`;
-    if (key === currentKey) seenCurrent = true;
-    const opt = el('option', '', item.label || `${item.provider} / ${item.model}`);
-    opt.value = key;
-    if (key === currentKey) opt.selected = true;
-    selectEl.append(opt);
+    const provider = String(item?.provider || '').trim();
+    const model = String(item?.model || '').trim();
+    if (!provider || !model) continue;
+    let group = groupsByProvider.get(provider);
+    if (!group) {
+      group = { provider, label: resolveProviderHeading(item), items: [] };
+      groupsByProvider.set(provider, group);
+    }
+    group.items.push(item);
+  }
+  for (const group of groupsByProvider.values()) {
+    const og = el('optgroup');
+    og.label = group.label;
+    og.setAttribute('label', group.label);
+    for (const item of group.items) {
+      const key = `${item.provider}::${item.model}`;
+      if (key === currentKey) seenCurrent = true;
+      const opt = el('option', '', formatShortModelLabel(item.label, item.model, group.label, item.provider));
+      opt.value = key;
+      opt.title = String(item.model);
+      if (key === currentKey) opt.selected = true;
+      og.append(opt);
+    }
+    if (currentKey && !seenCurrent && current.provider === group.provider) {
+      const opt = el('option', '', formatShortModelLabel(current.model, current.model, group.label, current.provider));
+      opt.value = currentKey;
+      opt.title = String(current.model);
+      opt.selected = true;
+      og.append(opt);
+      seenCurrent = true;
+    }
+    selectEl.append(og);
   }
   if (currentKey && !seenCurrent) {
-    const opt = el('option', '', `${current.provider} / ${current.model}`);
+    const heading = resolveProviderHeading({ provider: current.provider, label: '' });
+    const og = el('optgroup');
+    og.label = heading;
+    og.setAttribute('label', heading);
+    const opt = el('option', '', formatShortModelLabel(current.model, current.model, heading, current.provider));
     opt.value = currentKey;
+    opt.title = String(current.model);
     opt.selected = true;
-    selectEl.append(opt);
+    og.append(opt);
+    selectEl.append(og);
   }
   selectEl.value = currentKey;
 }
@@ -287,11 +377,17 @@ export function renderModelsSection(card, state, updateSameModelFlags, render) {
   );
   card.append(modelSec);
 
+  const hint = el('p', 'solve-models-hint', SOLVE_PROVIDERS_HINT);
+  hint.setAttribute('data-testid', 'solve-models-provider-hint');
+  card.append(hint);
+
   if (state.sameModel) {
-    const warn = el('div', 'solve-warning-banner');
+    const warn = el('div', 'solve-warning-banner solve-same-model-banner');
     warn.setAttribute('data-testid', 'solve-same-model-warning');
+    warn.setAttribute('role', 'alert');
     warn.append(
-      el('span', '', state.sameModelWarning || SAME_MODEL_WARNING),
+      el('strong', 'solve-warning-title', `⚠ ${state.sameModelWarning || SAME_MODEL_WARNING}`),
+      el('p', 'solve-warning-detail', SAME_MODEL_DETAIL),
       checkboxRow('Accept same-model review', state.acceptSameModel, 'solve-accept-same-model', (c) => {
         state.acceptSameModel = c;
       }),

@@ -18,6 +18,10 @@ export const DENY_ONE_LABEL = 'Deny';
 export const WORKER_RESTART_NOTE = 'A worker restart asks again.';
 export const NO_AUTO_APPROVE_NOTE =
   'Each grant is recorded separately through the approval flow; nothing is auto-approved.';
+export const ACTIVE_GRANTS_NOTE =
+  'Each grant is recorded separately through the approval flow; active grants stay valid for their scope.';
+export const AUTO_APPROVE_TOOLS_NOTE =
+  'Tools (SymPy, workspace writes & literature lookups) are currently auto-approved per Settings. Change this under Settings → Advanced.';
 
 const SCOPE_LABELS = Object.freeze({
   [GRANT_KIND_SESSION_CAPABILITY]: 'Session capability',
@@ -107,6 +111,8 @@ export function createApprovalCard(host, options = {}) {
   const opts = {
     title: options.title || 'Approvals for this run',
     preTurnSupported: options.preTurnSupported !== false,
+    autoApproveTools: options.autoApproveTools === true,
+    activeSessionGrants: Array.isArray(options.activeSessionGrants) ? [...options.activeSessionGrants] : [],
     onAllowGrant: typeof options.onAllowGrant === 'function' ? options.onAllowGrant : null,
     onDenyGrant: typeof options.onDenyGrant === 'function' ? options.onDenyGrant : null,
     onChange: typeof options.onChange === 'function' ? options.onChange : null,
@@ -220,21 +226,27 @@ export function createApprovalCard(host, options = {}) {
     root.append(header);
 
     const hasWorkerGrant = grants.some((g) => g.kind === GRANT_KIND_WORKER_SESSION);
-    const noteText = hasWorkerGrant
-      ? `${NO_AUTO_APPROVE_NOTE} ${WORKER_RESTART_NOTE}`
-      : NO_AUTO_APPROVE_NOTE;
-    const noteEl = el('p', 'approval-card-note', noteText);
-    noteEl.setAttribute('data-role', 'approval-note');
-    root.append(noteEl);
+    const hasActiveGrant = grants.some((g) => g.granted) || opts.activeSessionGrants.length > 0;
+    root.setAttribute('data-auto-approve', opts.autoApproveTools ? 'true' : 'false');
+    if (opts.autoApproveTools) {
+      const noteEl = el('p', 'approval-card-note approval-card-note--auto', AUTO_APPROVE_TOOLS_NOTE);
+      noteEl.setAttribute('data-role', 'approval-note');
+      root.append(noteEl);
+    } else {
+      const baseNote = hasActiveGrant ? ACTIVE_GRANTS_NOTE : NO_AUTO_APPROVE_NOTE;
+      const noteText = hasWorkerGrant ? `${baseNote} ${WORKER_RESTART_NOTE}` : baseNote;
+      const noteEl = el('p', 'approval-card-note', noteText);
+      noteEl.setAttribute('data-role', 'approval-note');
+      root.append(noteEl);
 
-    if (!opts.preTurnSupported) {
-      const preNote = el(
-        'p',
-        'approval-card-note',
-        'Approvals are prompted when the first turn starts; nothing is auto-approved.',
-      );
-      preNote.setAttribute('data-role', 'preturn-fallback-note');
-      root.append(preNote);
+      if (!opts.preTurnSupported) {
+        const preText = hasActiveGrant
+          ? 'Remaining approvals are prompted when the first turn starts.'
+          : 'Approvals are prompted when the first turn starts; nothing is auto-approved.';
+        const preNote = el('p', 'approval-card-note', preText);
+        preNote.setAttribute('data-role', 'preturn-fallback-note');
+        root.append(preNote);
+      }
     }
 
     const list = el('ul', 'approval-grant-list');
@@ -318,6 +330,12 @@ export function createApprovalCard(host, options = {}) {
       }
       if (typeof nextOpts.preTurnSupported === 'boolean') {
         opts.preTurnSupported = nextOpts.preTurnSupported;
+      }
+      if (typeof nextOpts.autoApproveTools === 'boolean') {
+        opts.autoApproveTools = nextOpts.autoApproveTools;
+      }
+      if (Array.isArray(nextOpts.activeSessionGrants)) {
+        opts.activeSessionGrants = [...nextOpts.activeSessionGrants];
       }
       if (!busy) statusMessage = '';
       render();

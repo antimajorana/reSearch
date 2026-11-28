@@ -72,14 +72,19 @@ export function normalizeConnectedModels(raw) {
   const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.providers) ? raw.providers : []);
   const out = [];
   const seen = new Set();
-  const pushItem = (provider, model, label) => {
+  const pushItem = (provider, model, label, providerLabel = '') => {
     const p = String(provider || '').trim();
     const m = String(model || '').trim();
     if (!p || !m || CLI_ROUTE_PROVIDERS.has(p)) return;
     const key = `${p}::${m}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ provider: p, model: m, label: String(label || `${p} / ${m}`) });
+    out.push({
+      provider: p,
+      model: m,
+      providerLabel: String(providerLabel || '').trim(),
+      label: String(label || m),
+    });
   };
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
@@ -91,10 +96,10 @@ export function normalizeConnectedModels(raw) {
         const prov = m.provider || item.id;
         const modId = m.id || m.model;
         const modLabel = String(m.label || modId || '').trim();
-        pushItem(prov, modId, groupLabel ? `${groupLabel} / ${modLabel}` : modLabel);
+        pushItem(prov, modId, modLabel, groupLabel);
       }
     } else {
-      pushItem(item.provider, item.model || item.id, item.label);
+      pushItem(item.provider, item.model || item.id, item.label, item.providerLabel || '');
     }
   }
   return out;

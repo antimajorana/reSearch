@@ -7,13 +7,11 @@
 
 mod common;
 
-use common::{raw_http, test_cfg};
+use common::{raw_http, test_cfg, StrictJsonMock as ScriptedMock};
 use desktop_server::{start_desktop_server, RunningDesktopServer};
 use ledger::{Event, Ledger};
 use serde_json::{json, Value};
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,55 +47,6 @@ impl Drop for EnvGuard {
             match prev { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) }
         }
     }
-}
-
-type CapturedHandler = Box<dyn Fn(&str, &Value) -> Value + Send + Sync>;
-
-struct ScriptedMock {
-    base_url: String,
-    seen: Arc<Mutex<Vec<(String, Value)>>>,
-}
-
-impl ScriptedMock {
-    fn start(handler: CapturedHandler) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let (seen_cl, handler) = (Arc::clone(&seen), Arc::new(handler));
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (handler, seen_inner) = (Arc::clone(&handler), Arc::clone(&seen_cl));
-                std::thread::spawn(move || {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                    let mut reader = BufReader::new(stream);
-                    let mut req_line = String::new();
-                    if reader.read_line(&mut req_line).unwrap_or(0) == 0 { return; }
-                    let path = req_line.split_whitespace().nth(1).unwrap_or("").split('?').next().unwrap_or("").to_string();
-                    let mut len = 0usize;
-                    loop {
-                        let mut line = String::new();
-                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() { break; }
-                        if let Some((k, v)) = line.split_once(':') {
-                            if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); }
-                        }
-                    }
-                    let mut buf = vec![0u8; len];
-                    let _ = reader.read_exact(&mut buf);
-                    let body: Value = serde_json::from_slice(&buf).unwrap_or(Value::Null);
-                    seen_inner.lock().unwrap().push((path.clone(), body.clone()));
-                    let bytes = serde_json::to_vec(&handler(&path, &body)).unwrap();
-                    let mut s = reader.into_inner();
-                    let hdr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
-                    let _ = s.write_all(hdr.as_bytes());
-                    let _ = s.write_all(&bytes);
-                    let _ = s.flush();
-                });
-            }
-        });
-        Self { base_url: format!("http://{addr}"), seen }
-    }
-
-    fn captured(&self) -> Vec<(String, Value)> { self.seen.lock().unwrap().clone() }
 }
 
 fn anthropic_text(model: &str, text: &str) -> Value {

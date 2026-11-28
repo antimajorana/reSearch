@@ -177,7 +177,14 @@ fn stop_endpoint_cancels_in_core_api_turn_promptly() {
     let slow_addr = slow_api.local_addr().unwrap();
     std::thread::spawn(move || {
         if let Ok((mut s, _)) = slow_api.accept() {
-            drain_http_request(&mut s);
+            if let Ok(req) = common::read_http_request(&mut s) {
+                if let Err(err_body) =
+                    common::validate_provider_http_request(&req.method, &req.target, &req.body)
+                {
+                    common::write_bad_request(&mut s, &err_body);
+                    return;
+                }
+            }
             std::thread::sleep(Duration::from_secs(15));
         }
     });
@@ -293,14 +300,15 @@ fn approve_for_session_persists_across_turns_of_same_session_only() {
         ];
         for r in replies {
             let (mut s, _) = model_srv.accept().unwrap();
-            drain_http_request(&mut s);
+            let req = common::read_http_request(&mut s).unwrap();
+            if let Err(err_body) =
+                common::validate_provider_http_request(&req.method, &req.target, &req.body)
+            {
+                common::write_bad_request(&mut s, &err_body);
+                continue;
+            }
             let b = serde_json::to_vec(&r).unwrap();
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                b.len()
-            );
-            let _ = s.write_all(head.as_bytes());
-            let _ = s.write_all(&b);
+            common::write_http_response(&mut s, "200 OK", "application/json", &b);
         }
     });
 
