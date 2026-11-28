@@ -5,6 +5,7 @@
 
 import { createGraphView } from './graph_view.js';
 import { createQuoteChip } from './quote_chip.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { createRunBar } from './run_bar.js';
 import {
   SOLVE_TIER_LABELS, adaptSolveGraphView, createSolveBadgeGroup,
@@ -22,10 +23,8 @@ export const NOT_DONE_LABEL = 'Not done';
 export const CLOSURE_FILTER_LABEL = 'Closure of the final answer';
 
 export const SOLVE_BUILTIN_TABS = Object.freeze([
-  Object.freeze({ id: 'graph', label: 'Graph' }),
-  Object.freeze({ id: 'expressions', label: 'Expressions' }),
-  Object.freeze({ id: 'sources', label: 'Sources' }),
-  Object.freeze({ id: 'log', label: 'Log' }),
+  Object.freeze({ id: 'graph', label: 'Graph' }), Object.freeze({ id: 'expressions', label: 'Expressions' }),
+  Object.freeze({ id: 'sources', label: 'Sources' }), Object.freeze({ id: 'log', label: 'Log' }),
 ]);
 
 const sharedExtensionTabs = new Map();
@@ -61,7 +60,11 @@ function el(doc, tag, className, text) {
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
-
+function renderRich(node, text, katex, block = false) {
+  const kx = katex ?? globalThis.window?.katex;
+  if (typeof kx?.renderToString === 'function') (block ? renderRichBlock : renderRichInline)(node, text, { katex: kx });
+  else node.textContent = String(text ?? '');
+}
 function buildStepQuoteChip(step, onOpen) {
   const sr = step.source_ref;
   const badge = step.badge || {};
@@ -175,10 +178,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       const li = el(doc, 'li', 'solve-result-criterion');
       li.setAttribute('data-criterion-id', String(crit?.id || ''));
       li.setAttribute('data-met', String(Boolean(crit?.met)));
-      li.append(
-        createBadge({ text: crit?.met ? 'Met' : 'Open', icon: crit?.met ? 'check' : 'warn', tone: crit?.met ? 'ok' : 'warn', border: BORDER_SOLID }),
-        el(doc, 'span', 'solve-criterion-name', String(crit?.label || formatCriterionId(crit?.id))),
-      );
+      const critName = el(doc, 'span', 'solve-criterion-name');
+      renderRich(critName, String(crit?.label || formatCriterionId(crit?.id)), opts.katex);
+      li.append(createBadge({ text: crit?.met ? 'Met' : 'Open', icon: crit?.met ? 'check' : 'warn', tone: crit?.met ? 'ok' : 'warn', border: BORDER_SOLID }), critName);
       list.append(li);
     }
     sheet.append(list);
@@ -249,13 +251,13 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
 
   const rawSummary = String(done.summary_markdown || '').trim();
   if (rawSummary) {
-    const sumEl = el(doc, 'p', 'solve-result-summary', formatModelText(rawSummary, { isVerdict: false }));
+    const sumEl = el(doc, 'div', 'solve-result-summary rich-prose');
     sumEl.setAttribute('data-testid', 'solve-result-summary');
+    renderRich(sumEl, formatModelText(rawSummary, { isVerdict: false }), opts.katex, true);
     sheet.append(sumEl);
   }
   return sheet;
 }
-
 function renderStepCard(doc, step, handleMap, receiptsById, checksByStep, opts) {
   const card = el(doc, 'article', 'solve-step-card');
   if (opts.selectedStepId === step.entry_id) card.classList.add('is-selected');
@@ -276,7 +278,7 @@ function renderStepCard(doc, step, handleMap, receiptsById, checksByStep, opts) 
   card.append(head);
 
   const summaryText = String(step.summary || '').trim();
-  if (summaryText) card.append(el(doc, 'p', 'solve-step-summary', summaryText));
+  if (summaryText) { const sEl = el(doc, 'p', 'solve-step-summary'); renderRich(sEl, summaryText, opts.katex); card.append(sEl); }
 
   // Rule R5: render claims STRICTLY from solve.expr.latex via math_katex.js; ignore step.latex.
   const claims = Array.isArray(step.claims) ? step.claims : [];
@@ -319,7 +321,7 @@ function renderStepCard(doc, step, handleMap, receiptsById, checksByStep, opts) 
     const det = el(doc, 'details', 'solve-step-caret');
     det.append(el(doc, 'summary', 'solve-step-caret-summary',
       `Details · ${stepChecks.length} check${stepChecks.length === 1 ? '' : 's'} · ${receiptRefs.length} receipt${receiptRefs.length === 1 ? '' : 's'}`));
-    if (step.details) det.append(el(doc, 'p', 'solve-step-details', String(step.details)));
+    if (step.details) { const dEl = el(doc, 'div', 'solve-step-details rich-prose'); renderRich(dEl, String(step.details), opts.katex, true); det.append(dEl); }
     for (const rr of receiptRefs) {
       const rec = receiptsById.get(String(rr.call_id));
       const line = rec
@@ -532,7 +534,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       const gvHost = el(doc, 'div', 'solve-graph-host');
       panel.append(controls, gvHost);
       graphViewApi = createGraphView(gvHost, adaptSolveGraphView(view, { closureOfFinal: closureOnly, finalEntryId: finalId }), {
-        selectedId: selectedStepId, ariaLabel: 'Solve dependency graph',
+        selectedId: selectedStepId, ariaLabel: 'Solve dependency graph', katex: opts.katex,
         onSelectNode: (node) => { if (node?.id) selectStep(String(node.id)); },
       });
       return;

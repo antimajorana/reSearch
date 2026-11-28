@@ -4,6 +4,7 @@
 // with zero model calls (including when no model provider is connected).
 
 import * as api from '/assets/api.js';
+import { renderRichInline } from '/assets/rich_render.js';
 import { renderInvestigationEntry } from '/assets/investigation_entry.js';
 import { createInvestigationContextDrawer } from '/assets/investigation_context.js';
 import { renderInvestigationNodeCard } from '/assets/investigation_node.js';
@@ -207,6 +208,13 @@ export function createInvestigationV3Controller(deps = {}) {
     const innerBanner = outlineHost.querySelector?.('.inv-quality-line');
     if (innerBanner && outlineHost.children?.length > 1) {
       outlineHost.replaceChildren(...[...outlineHost.children].filter((c) => c !== innerBanner));
+    }
+    if (typeof globalThis.window?.katex?.renderToString === 'function') {
+      const noMath = new Set((mv.nodes || []).filter((n) => n?.render_math === false).map((n) => String(n.id)));
+      for (const btn of outlineHost.querySelectorAll?.('.inv-outline-btn') || []) {
+        const titleEl = btn.querySelector?.('.inv-outline-title');
+        if (titleEl && !noMath.has(btn.getAttribute?.('data-tag') || '')) renderRichInline(titleEl, titleEl.textContent);
+      }
     }
 
     if (Array.isArray(mv.nodes) && mv.nodes.length > 0) {

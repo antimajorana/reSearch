@@ -367,6 +367,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/tex_preview.js"),
         }),
+        "/assets/rich_render.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/rich_render.js"),
+        }),
         "/assets/trace_cards.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/trace_cards.js"),
@@ -394,6 +398,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/stream.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/stream.js"),
+        }),
+        "/assets/stream_turns.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/stream_turns.js"),
         }),
         "/assets/composer.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -426,6 +434,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/canvas_latex.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/canvas_latex.js"),
+        }),
+        "/assets/canvas_latex_draft.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/canvas_latex_draft.js"),
         }),
         "/assets/canvas_dag.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",

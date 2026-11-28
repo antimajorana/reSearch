@@ -1,8 +1,8 @@
 // Deterministic results list with filters, dependency counts, and safe TeX statement preview
-// (Investigate V3, investigate.md 3, 9, 12). Uses textContent and renderMathTextInto exclusively.
+// (Investigate V3, investigate.md 3, 9, 12). Routes math/prose safely through rich_render.js.
 
 import { createBadge } from './ui_badge.js';
-import { renderMathTextInto } from './math.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 
 // Design wording constants (overview 3.2 row 20, investigate.md 3 & 12, inv-a-v2-v5.md).
 export const RESULTS_HEADING = 'Results in this paper';
@@ -194,8 +194,12 @@ export function renderInvestigationResults(host, mapview, opts = {}) {
       previewEls.set(tag, previewEl);
       card.appendChild(previewEl);
     }
-    if (nodeByTag.get(tag)?.render_math === false) previewEl.textContent = trimmed;
-    else renderMathTextInto(previewEl, trimmed, { katex: opts.katex });
+    const katexImpl = opts.katex ?? globalThis.window?.katex;
+    if (nodeByTag.get(tag)?.render_math === false || typeof katexImpl?.renderToString !== 'function') {
+      previewEl.textContent = trimmed;
+    } else {
+      renderRichBlock(previewEl, trimmed, { katex: katexImpl });
+    }
   };
 
   const buildCard = (node) => {
@@ -209,7 +213,15 @@ export function renderInvestigationResults(host, mapview, opts = {}) {
     if (node.dim) card.setAttribute('data-dim', 'true');
 
     const head = el('div', 'inv-result-head');
-    head.appendChild(el('h3', 'inv-result-title', formatNodeHeading(node)));
+    const titleEl = el('h3', 'inv-result-title');
+    const headingText = formatNodeHeading(node);
+    const katexImpl = opts.katex ?? globalThis.window?.katex;
+    if (node.render_math === false || typeof katexImpl?.renderToString !== 'function') {
+      titleEl.textContent = headingText;
+    } else {
+      renderRichInline(titleEl, headingText, { katex: katexImpl });
+    }
+    head.appendChild(titleEl);
     if (tag) head.appendChild(el('code', 'inv-result-tag', tag));
     card.appendChild(head);
 
