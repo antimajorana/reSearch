@@ -413,7 +413,12 @@ test('Write-up bar is absent on empty Solve setup, mounts in Result Sheet / Expo
       done: {
         status: 'finished_open_items',
         final_entry_id: 'e-1',
-        criteria: [{ id: 'final_different_model_review', met: false }],
+        criteria: [{
+          id: 'final_different_model_review',
+          kind: 'final_tier_at_least',
+          params: { tier: 'model_agreed', require_different_model: true },
+          met: false,
+        }],
         summary_markdown: 'Finished draft.',
       },
     });
@@ -432,7 +437,7 @@ test('Write-up bar is absent on empty Solve setup, mounts in Result Sheet / Expo
     for (const rawId of ['final_different_model_review', 'max_turns', 'solve.done', 'proof.entry']) {
       assert.equal(stageText.includes(rawId), false, `raw internal identifier "${rawId}" must not appear in user-facing Solve UI`);
     }
-    assert.ok(resultSheet.textContent.includes('Final result reviewed by a different model'));
+    assert.ok(resultSheet.textContent.includes('Final answer: Different model review'));
 
     // Download works end-to-end with X-ReSearch-Token header.
     const dlBtn = sheetBar.querySelector('[data-action="download-writeup"]');
