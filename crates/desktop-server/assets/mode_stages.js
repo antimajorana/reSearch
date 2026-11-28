@@ -299,23 +299,14 @@ export function createModeStagesController(deps = {}) {
         }, deps.pollIntervalMs ?? 1000);
       };
 
-      const solveDagSig = (v) => {
-        const steps = Array.isArray(v?.steps) ? v.steps : [];
-        const stepSig = steps.map((s) => `${s?.entry_id || ''}:${s?.badge?.label || ''}:${s?.badge?.own || ''}`).join(',');
-        const checksLen = Array.isArray(v?.checks) ? v.checks.length : 0;
-        const doneSig = v?.done ? `${v.done.seq || ''}:${v.done.status || ''}:${v.done.final_entry_id || ''}` : '';
-        return `${stepSig}|${checksLen}|${doneSig}`;
-      };
+      const solveDagSig = (v) => `${(Array.isArray(v?.steps) ? v.steps : []).map((s) => `${s?.entry_id || ''}:${s?.badge?.label || ''}:${s?.badge?.own || ''}`).join(',')}|${Array.isArray(v?.checks) ? v.checks.length : 0}|${v?.done ? `${v.done.seq || ''}:${v.done.status || ''}:${v.done.final_entry_id || ''}` : ''}`;
       let lastDagSig = solveDagSig(currentView);
       const notifyDagIfChanged = (v) => {
         const nextSig = solveDagSig(v);
         if (nextSig === lastDagSig) return;
         lastDagSig = nextSig;
-        if (typeof deps.refreshDag === 'function') {
-          try { deps.refreshDag(sessionId); } catch { /* ignore */ }
-        } else if (typeof document !== 'undefined') {
-          import('./canvas_dag.js').then((m) => m.refreshDag?.(sessionId)).catch(() => {});
-        }
+        if (typeof deps.refreshDag === 'function') { try { deps.refreshDag(sessionId); } catch { /* ignore */ } }
+        else if (typeof document !== 'undefined') import('./canvas_dag.js').then((m) => m.refreshDag?.(sessionId)).catch(() => {});
       };
 
       const applyUpdatedView = (nextView, { updateSetup = true } = {}) => {
