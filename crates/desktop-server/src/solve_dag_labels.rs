@@ -128,6 +128,9 @@ mod tests {
             produced_by: ReceiptRef { call_id: "c1".into(), result_seq: 3 },
             owner_entry: None,
             portable: true,
+            unevaluated_srepr: None,
+            unevaluated_srepr_sha256: None,
+            source_expr: None,
         };
         let handle = expr.handle().unwrap();
         (mk_event(seq, event_kinds::SOLVE_EXPR, serde_json::to_value(expr).unwrap()), handle)

@@ -534,6 +534,7 @@ export function buildSetupSubmission(state) {
   }
   if (state.sameModel && state.acceptSameModel) {
     for (const c of enabledDone) {
+      if (c.id === 'final_different_model_review') c.id = 'final_model_review';
       if (c.params?.require_different_model) c.params.require_different_model = false;
       if ((c.kind === 'final_tier_at_least' || c.kind === 'closure_tier_at_least') && c.params?.tier === 'model_agreed') {
         c.params.tier = 'model_agreed_same_model';
@@ -541,24 +542,21 @@ export function buildSetupSubmission(state) {
     }
   }
   const fallbackTarget = defaultTargetForKind(state.taskKind);
-  const target = {
-    description: String(state.target?.description || fallbackTarget.description),
-    form: state.target?.form || fallbackTarget.form,
-  };
+  const rawDesc = String(state.target?.description || fallbackTarget.description);
+  const desc = state.sameModel && state.acceptSameModel && rawDesc === 'Structured proof reviewed by an independent model'
+    ? 'Structured proof with model review' : rawDesc;
+  const target = { description: desc, form: state.target?.form || fallbackTarget.form };
   if (state.target?.order != null && String(state.target.order).trim() !== '') target.order = String(state.target.order);
   if (state.target?.digits != null) target.digits = Number(state.target.digits);
   return {
     statement: String(state.statement || '').trim(),
     task_kind: state.taskKind || 'calculate',
-    target,
-    done: enabledDone,
+    target, done: enabledDone,
     conventions: String(state.conventions || '').trim(),
-    symbols: (Array.isArray(state.symbols) ? state.symbols : [])
-      .filter((s) => String(s?.name || '').trim())
-      .map((s) => ({
-        name: String(s.name).trim(),
-        assumptions: (Array.isArray(s.assumptions) ? s.assumptions : []).map((a) => String(a).trim()).filter(Boolean),
-      })),
+    symbols: (Array.isArray(state.symbols) ? state.symbols : []).filter((s) => String(s?.name || '').trim()).map((s) => ({
+      name: String(s.name).trim(),
+      assumptions: (Array.isArray(s.assumptions) ? s.assumptions : []).map((a) => String(a).trim()).filter(Boolean),
+    })),
     dimensions: dimensionRowsToObject(state.dimensions),
     assumptions: (Array.isArray(state.assumptions) ? state.assumptions : [])
       .filter((a) => String(a?.text || '').trim())
@@ -568,8 +566,7 @@ export function buildSetupSubmission(state) {
       verifier: { provider: String(state.verifier?.provider || ''), model: String(state.verifier?.model || '') },
     },
     budgets: { ...DEFAULT_SOLVE_BUDGETS, ...(state.budgets || {}) },
-    review: state.review || 'prose_only',
-    tool_profile: 'solve/1',
+    review: state.review || 'prose_only', tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
   };
 }
