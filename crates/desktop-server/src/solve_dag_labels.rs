@@ -30,8 +30,9 @@ fn tier_value(tier: Tier) -> Value {
     serde_json::to_value(tier).unwrap_or_else(|_| Value::String("unchecked".to_string()))
 }
 
-/// Replace non-superseded Proof DAG entry statuses with Solve tier labels and
-/// attach `solve_tier` when `events` belong to a Solve session.
+/// Replace `"pending"` / `"accepted"` Proof DAG entry statuses with Solve tier labels
+/// (preserving `"rejected"` and `"superseded"` so client error/retired styling stays intact)
+/// and attach `review_status`, `solve_tier`, `solve_own_tier`, and `solve_flags`.
 pub fn relabel_for_solve(dag: &mut Value, events: &[Event]) {
     if !is_solve_session(events) {
         return;
@@ -48,13 +49,36 @@ pub fn relabel_for_solve(dag: &mut Value, events: &[Event]) {
         if is_superseded_entry(obj) {
             continue;
         }
+        let orig_status = obj
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending")
+            .to_string();
         let entry_id = obj.get("entry_id").and_then(Value::as_str).unwrap_or("");
-        let (label, tier) = match badges.get(entry_id) {
-            Some(badge) => (badge.label.clone(), badge.effective),
-            None => (wording::BADGE_UNCHECKED.to_string(), Tier::Unchecked),
+        let (label, eff_tier, own_tier, flags) = match badges.get(entry_id) {
+            Some(badge) => (
+                badge.label.clone(),
+                badge.effective,
+                badge.own,
+                badge.flags.clone(),
+            ),
+            None => (
+                wording::BADGE_UNCHECKED.to_string(),
+                Tier::Unchecked,
+                Tier::Unchecked,
+                Vec::new(),
+            ),
         };
-        obj.insert("status".to_string(), Value::String(label));
-        obj.insert("solve_tier".to_string(), tier_value(tier));
+        obj.insert("review_status".to_string(), Value::String(orig_status.clone()));
+        if matches!(orig_status.as_str(), "pending" | "accepted") {
+            obj.insert("status".to_string(), Value::String(label));
+        }
+        obj.insert("solve_tier".to_string(), tier_value(eff_tier));
+        obj.insert("solve_own_tier".to_string(), tier_value(own_tier));
+        obj.insert(
+            "solve_flags".to_string(),
+            Value::Array(flags.into_iter().map(Value::String).collect()),
+        );
     }
 }
 
@@ -252,6 +276,7 @@ mod tests {
                 { "entry_id": "e-same", "status": "accepted", "superseded_by": null },
                 { "entry_id": "e-ver", "status": "pending", "superseded_by": null },
                 { "entry_id": "e-fail", "status": "pending", "superseded_by": null },
+                { "entry_id": "e-fail", "status": "rejected", "superseded_by": null },
                 { "entry_id": "e-old", "status": "superseded", "superseded_by": "e-ver" }
             ]
         });
@@ -259,16 +284,25 @@ mod tests {
         relabel_for_solve(&mut dag, &events);
         let entries = dag["entries"].as_array().unwrap();
         assert_eq!(entries[0]["status"], wording::BADGE_UNCHECKED);
+        assert_eq!(entries[0]["review_status"], "pending");
         assert_eq!(entries[0]["solve_tier"], "unchecked");
+        assert_eq!(entries[0]["solve_own_tier"], "unchecked");
         assert_eq!(entries[1]["status"], wording::BADGE_MODEL_AGREED_SAME_MODEL);
+        assert_eq!(entries[1]["review_status"], "accepted");
         assert_eq!(entries[1]["solve_tier"], "model_agreed_same_model");
+        assert!(entries[1]["solve_flags"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == wording::FLAG_SAME_MODEL)));
         assert_eq!(entries[2]["status"], wording::BADGE_VERIFIED);
         assert_eq!(entries[2]["solve_tier"], "verified");
         assert_eq!(entries[3]["status"], wording::BADGE_FAILED);
         assert_eq!(entries[3]["solve_tier"], "failed");
-        assert_eq!(entries[4]["status"], "superseded");
-        assert_eq!(entries[4]["superseded_by"], "e-ver");
-        assert!(entries[4].get("solve_tier").is_none());
+        assert_eq!(entries[4]["status"], "rejected");
+        assert_eq!(entries[4]["review_status"], "rejected");
+        assert_eq!(entries[4]["solve_tier"], "failed");
+        assert_eq!(entries[5]["status"], "superseded");
+        assert_eq!(entries[5]["superseded_by"], "e-ver");
+        assert!(entries[5].get("solve_tier").is_none());
     }
 
     #[test]
