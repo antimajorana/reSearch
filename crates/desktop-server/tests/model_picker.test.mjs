@@ -20,39 +20,81 @@ test('a delayed startup discovery cannot erase a model loaded by a newer refresh
   assert.deepEqual(getModelChoice(), { provider:'antigravity', model:'gemini-carbon' });
 });
 
+function makePickerEl(tag) {
+  const attrs = new Map();
+  const classes = new Set();
+  const listeners = new Map();
+  return {
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    value: '',
+    label: '',
+    title: '',
+    textContent: '',
+    disabled: false,
+    selected: false,
+    hidden: false,
+    classList: { toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)) },
+    setAttribute(k, v) { attrs.set(String(k), String(v)); },
+    getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    addEventListener(evt, fn) { (listeners.get(evt) || listeners.set(evt, []).get(evt)).push(fn); },
+  };
+}
+
+test('model_picker renders Antigravity (Google) label and clean session note', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const selectEl = makePickerEl('select');
+  const noteEl = makePickerEl('span');
+  globalThis.window = {
+    localStorage: { getItem() { return null; }, setItem() {} },
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    getElementById: (id) => (id === 'composer-model' ? selectEl : id === 'composer-route-note' ? noteEl : null),
+    createElement: makePickerEl,
+    addEventListener() {},
+    dispatchEvent() {},
+  };
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.modelPickerLabelFixture = async () => ({
+    providers: [{
+      id: 'antigravity',
+      label: 'Antigravity (Google)',
+      route: 'antigravity',
+      session_note: 'Antigravity CLI',
+      models: [{ id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)', default: true }],
+    }],
+  });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerLabelFixture;
+  });
+  const code = source.replace("import * as api from '/assets/api.js';", 'const api = { getModels: globalThis.modelPickerLabelFixture };');
+  const picker = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  picker.initModelPicker();
+  await picker.loadModels(true);
+  assert.equal(selectEl.children[0].getAttribute('label'), 'Antigravity (Google)');
+  assert.equal(noteEl.textContent, 'Antigravity CLI');
+  picker.applySession('s-agy', { route: 'antigravity', route_label: 'Antigravity (Google)', events: [{ kind: 'session.start' }], messages: [] });
+  assert.equal(noteEl.textContent, 'Antigravity CLI');
+});
+
 test('main model picker groups connected models under provider <optgroup> headings with concise short names and exact wire values', async (t) => {
   const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
   const oldSetInterval = globalThis.setInterval;
-
-  const makeEl = (tag) => {
-    const attrs = new Map();
-    const classes = new Set();
-    const listeners = new Map();
-    const el = {
-      tagName: String(tag).toUpperCase(),
-      children: [],
-      value: '',
-      label: '',
-      title: '',
-      textContent: '',
-      disabled: false,
-      selected: false,
-      hidden: false,
-      classList: { toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)) },
-      setAttribute(k, v) { attrs.set(String(k), String(v)); },
-      getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
-      append(...nodes) { this.children.push(...nodes); },
-      replaceChildren(...nodes) { this.children = [...nodes]; },
-      addEventListener(evt, fn) { (listeners.get(evt) || listeners.set(evt, []).get(evt)).push(fn); },
-    };
-    return el;
-  };
-  const selectEl = makeEl('select');
-  const noteEl = makeEl('span');
-  const connectBtn = makeEl('button');
-
+  const selectEl = makePickerEl('select');
+  const noteEl = makePickerEl('span');
+  const connectBtn = makePickerEl('button');
   globalThis.setInterval = () => ({ unref() {} });
   globalThis.window = {
     localStorage: { getItem() { return null; }, setItem() {} },
@@ -61,7 +103,7 @@ test('main model picker groups connected models under provider <optgroup> headin
   globalThis.document = {
     hidden: false,
     getElementById: (id) => ({ 'composer-model': selectEl, 'composer-route-note': noteEl, 'composer-connect': connectBtn }[id] || null),
-    createElement: (tag) => makeEl(tag),
+    createElement: makePickerEl,
     addEventListener() {},
     dispatchEvent() {},
   };
