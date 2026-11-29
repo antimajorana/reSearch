@@ -32,6 +32,7 @@ let defaultSendHtml = '';
 let currentRoute = null;
 let defaultPlaceholder = 'Ask a derivation, verify a theorem, or audit a paper...';
 let placeholderOverride = null;
+let resizeObserver = null;
 
 export function initComposer(opts = {}) {
   callbacks = opts;
@@ -57,6 +58,15 @@ export function initComposer(opts = {}) {
         if (formEl) formEl.requestSubmit();
       }
     });
+  }
+
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  if (inputEl && typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(() => {
+      if (inputEl.isConnected && inputEl.getClientRects().length > 0) resizeTextarea();
+    });
+    resizeObserver.observe(formEl || inputEl);
   }
 
   if (formEl) {
@@ -125,7 +135,8 @@ export function initComposer(opts = {}) {
 function resizeTextarea() {
   if (!inputEl) return;
   inputEl.style.height = 'auto';
-  inputEl.style.height = `${Math.min(inputEl.scrollHeight, 180)}px`;
+  const h = inputEl.scrollHeight;
+  inputEl.style.height = h ? `${Math.min(h, 180)}px` : '';
 }
 
 export function setComposerPrompt(text, focusInput = true) {
@@ -194,6 +205,7 @@ export function setComposerVisible(visible) {
   composerVisible = visible;
   draftRevision += 1;
   showDraftNotice();
+  if (visible) resizeTextarea();
 }
 
 export function discardComposerDraft(sessionId) {

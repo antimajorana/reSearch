@@ -292,3 +292,67 @@ test('graph_view folds graphs above 150 nodes and expands/refolds sections on cl
     dom.restore();
   }
 });
+
+test('#4 graph_view skips fitting detached/zero-width viewport, refits via ResizeObserver, and avoids double-scaling viewBox', () => {
+  const dom = makeFakeDom();
+  const prevRO = globalThis.ResizeObserver;
+  let roCallback = null;
+  let observed = null;
+  let disconnected = false;
+  globalThis.ResizeObserver = class StubResizeObserver {
+    constructor(cb) { roCallback = cb; }
+    observe(el) { observed = el; }
+    disconnect() { disconnected = true; }
+  };
+  try {
+    const host = dom.makeEl('div');
+    const large = makeLargeGraph(82);
+    // Simulate detached / 0x0 viewport during initial synchronous mount.
+    const origCreate = globalThis.document.createElement;
+    let capturedViewport = null;
+    globalThis.document.createElement = (tag) => {
+      const el = origCreate(tag);
+      const origSetClass = Object.getOwnPropertyDescriptor(el, 'className').set;
+      Object.defineProperty(el, 'className', {
+        get: () => el.getAttribute('class') || '',
+        set(v) {
+          origSetClass.call(el, v);
+          if (String(v).includes('gv-viewport')) {
+            capturedViewport = el;
+            el.isConnected = false;
+            el.clientWidth = 0;
+            el.clientHeight = 0;
+          }
+        },
+      });
+      return el;
+    };
+
+    const view = createGraphView(host, large);
+    assert.ok(capturedViewport);
+    assert.ok(observed === capturedViewport, 'ResizeObserver must observe viewport');
+    assert.equal(typeof roCallback, 'function');
+
+    const stageBefore = view.element.querySelector('.gv-stage');
+    assert.equal(stageBefore.getAttribute('transform'), null, 'detached 0-width viewport must not fit to 640x400 fallback');
+    assert.equal(view.element.querySelector('.gv-svg').getAttribute('viewBox'), null, 'non-empty svg must not apply double-scaling viewBox');
+
+    // Attach and lay out at 900x600, then trigger ResizeObserver.
+    capturedViewport.isConnected = true;
+    capturedViewport.clientWidth = 900;
+    capturedViewport.clientHeight = 600;
+    roCallback();
+
+    const transform = stageBefore.getAttribute('transform');
+    assert.ok(transform && transform.includes('scale('), 'ResizeObserver must refit once viewport has real dimensions');
+    const { scale } = view.getViewTransform();
+    assert.ok(scale > 0.08, `expected scale > 0.08 at 900x600, got ${scale}`);
+    assert.notEqual(view.element.querySelector('[data-zoom-action="reset"]').textContent, '8%');
+
+    view.destroy();
+    assert.equal(disconnected, true);
+  } finally {
+    globalThis.ResizeObserver = prevRO;
+    dom.restore();
+  }
+});

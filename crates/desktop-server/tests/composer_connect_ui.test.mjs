@@ -438,3 +438,61 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   assert.equal(input.value, 'Earlier failed prompt');
   assert.match(notices.at(-1), /current draft/);
 });
+
+test('#1 Composer never writes 0px while hidden, re-measures via ResizeObserver and setComposerVisible, and CSS enforces min-height', async (t) => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(path.join(assetsDir, 'components.css'), 'utf8');
+  assert.match(css, /#composer-input\s*\{[\s\S]*?min-height:\s*calc\(1\.5em \+ 12px\)/);
+
+  const ids = ['composer-pill', 'composer-input', 'composer-upload-input', 'composer-files'];
+  const dom = mockDom(ids);
+  const [form, input] = ids.map((id) => dom.getElementById(id));
+  let hidden = true;
+  Object.defineProperty(input, 'isConnected', { get: () => true });
+  Object.defineProperty(input, 'scrollHeight', { get: () => (hidden ? 0 : 35) });
+  input.getClientRects = () => (hidden ? [] : [{ width: 400, height: 35 }]);
+
+  let roCallback = null;
+  let observedEl = null;
+  const prevDoc = globalThis.document;
+  const prevRO = globalThis.ResizeObserver;
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.ResizeObserver = prevRO;
+  });
+  globalThis.document = dom;
+  globalThis.ResizeObserver = class StubResizeObserver {
+    constructor(cb) { roCallback = cb; }
+    observe(el) { observedEl = el; }
+    disconnect() {}
+  };
+
+  const composer = await importAsset('composer.js', {
+    "'/assets/api.js'": assetStub('export const uploadFilesBase64 = async () => ({});'),
+    "'/assets/math.js'": mathAssetUrl,
+    "'/assets/effort_picker.js'": assetStub('export const closeEffortWindow = () => {}; export const getReasoningEffort = () => null;'),
+    "'/assets/subagents.js'": assetStub('export const getActiveSubagent = () => null;'),
+  });
+
+  composer.initComposer({});
+  assert.equal(observedEl, form, 'ResizeObserver should observe composer-pill form');
+  assert.equal(typeof roCallback, 'function');
+
+  composer.setComposerSession('sess-a');
+  composer.setComposerSession('sess-b');
+  assert.notEqual(input.style.height, '0px', 'hidden resizeTextarea must never write 0px');
+  assert.equal(input.style.height, '');
+
+  hidden = false;
+  roCallback();
+  assert.equal(input.style.height, '35px');
+
+  hidden = true;
+  composer.setComposerSession('sess-c');
+  assert.equal(input.style.height, '');
+
+  hidden = false;
+  composer.setComposerVisible(false);
+  composer.setComposerVisible(true);
+  assert.equal(input.style.height, '35px');
+});

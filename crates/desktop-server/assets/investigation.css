@@ -14,7 +14,8 @@
 #app-shell[data-investigation-view="map"] :is(#pipeline-bar, #message-stream, #composer-files, .upload-label),
 #app-shell[data-investigation-view="map"]:not([data-investigation-has-paper="true"]) :is(#composer-input, #composer-send) { display: none; }
 #investigation-panel { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px clamp(14px, 3vw, 40px); }
-.investigation-inner { max-width: 790px; margin: 0 auto; color: var(--ink-primary); line-height: 1.5; overflow-wrap: anywhere; }
+.investigation-inner { max-width: 790px; margin: 0 auto; color: var(--ink-primary); line-height: 1.5; overflow-wrap: break-word; }
+#app-shell[data-investigation-v3="true"] .investigation-inner { max-width: 1680px; }
 .investigation-inner h2 { font-size: clamp(1.3rem, 2vw, 1.65rem); line-height: 1.32; margin: .25rem 0 .65rem; }
 .investigation-inner h3 { font-size: 1.03rem; margin: 1.25rem 0 .5rem; }
 .investigation-inner p { margin: .35rem 0 .8rem; white-space: pre-line; }

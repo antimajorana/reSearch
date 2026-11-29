@@ -10,7 +10,7 @@
 }
 
 /* Mode-specific chrome deduplication */
-#app-shell:is([data-session-mode="solve"], [data-mode-stage="solve"]) #tab-dag,
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) #tab-dag,
 #app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) :is(#pipeline-bar, #stream-status-pill),
 #app-shell[data-investigation-v3="true"] :is(#investigation-map, #investigation-legacy) {
   display: none;

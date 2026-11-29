@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 
 from playwright.sync_api import expect
+from investigation_layout_browser import check_investigation_layout
 from recovery_example_browser import open_install
 
 
@@ -341,6 +342,7 @@ def check_investigation(browser, binary):
             assert not errors, errors
     check_question_first_investigation(browser, binary)
     check_v3_tex_zero_model_investigation(browser, binary)
+    check_investigation_layout(browser, binary)
     print("Investigation upload, provider selection, focused map, exact passages, correction, recheck and linked Research passed")
 
 

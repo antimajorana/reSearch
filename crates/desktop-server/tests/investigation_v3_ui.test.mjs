@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createGraphView } from '../assets/graph_view.js';
 import {
@@ -18,6 +21,10 @@ import {
   collectNodeRelations,
   renderInvestigationNodeCard,
 } from '../assets/investigation_node.js';
+import { renderReadingPlanStrip } from '../assets/investigation_skip.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const assetsDir = path.resolve(here, '../assets');
 
 function makeFakeDom() {
   let innerHtmlWrites = 0;
@@ -330,4 +337,105 @@ test('V3 physics fallback and XSS payload escaping', () => {
   assert.equal(resHost.querySelectorAll('script').length, 0);
   assert.equal(resHost.querySelectorAll('img').length, 0);
   assert.equal(dom.innerHtmlWrites, 0);
+});
+
+test('#3-#6 Investigate CSS container queries, whole-map layout, word-wrapping, control rules, and reading-plan separators', () => {
+  const invCss = fs.readFileSync(path.join(assetsDir, 'investigation.css'), 'utf8');
+  const shellCss = fs.readFileSync(path.join(assetsDir, 'investigation_shell.css'), 'utf8');
+  const wholeCss = fs.readFileSync(path.join(assetsDir, 'investigation_wholemap.css'), 'utf8');
+
+  // #3: V3 lifts 790px cap; panel uses container queries instead of @media 900px; min 280px column tracks.
+  assert.match(invCss, /#app-shell\[data-investigation-v3="true"\]\s+\.investigation-inner\s*\{[^}]*max-width:\s*1680px/);
+  assert.match(shellCss, /#investigation-panel\s*\{[^}]*container:\s*inv-panel\s*\/\s*inline-size/);
+  assert.doesNotMatch(shellCss, /@media\s*\(max-width:\s*900px\)/);
+  assert.match(shellCss, /@container\s+inv-panel\s*\(max-width:\s*1000px\)/);
+  assert.match(shellCss, /minmax\(280px,\s*300px\)\s+minmax\(380px,\s*1fr\)\s+minmax\(280px,\s*340px\)/);
+  assert.match(shellCss, /\.inv-col\s*\{[^}]*min-width:\s*0/);
+  assert.match(shellCss, /\.inv-node-action-btn\s*\{[^}]*white-space:\s*nowrap/);
+
+  // #4: Whole paper graph spans full width without overlapping banner and enlarges viewport.
+  assert.match(shellCss, /\.inv-shell:has\(\.inv-wm-root\[data-mode="whole"\]\)\s+\.inv-col--center/);
+  assert.match(wholeCss, /\.inv-wm-root\[data-mode="whole"\]\s+\.gv-viewport\s*\{[^}]*height:\s*min\(72vh,\s*760px\)/);
+
+  // #5: No mid-word break anywhere on .investigation-inner or node statement/proof bodies.
+  const innerRule = invCss.match(/\.investigation-inner\s*\{[^}]*\}/)?.[0] || '';
+  assert.doesNotMatch(innerRule, /overflow-wrap:\s*anywhere/);
+  assert.match(innerRule, /overflow-wrap:\s*break-word/);
+  assert.match(invCss, /\.investigation-anchor\s+pre\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(shellCss, /word-break:\s*break-word/);
+  assert.match(shellCss, /\.inv-node-statement[\s\S]*?overflow-wrap:\s*break-word;\s*word-break:\s*normal/);
+  assert.match(shellCss, /\.inv-node-proof-body[\s\S]*?overflow-wrap:\s*break-word;\s*word-break:\s*normal/);
+
+  // #6: Missing CSS rules for controls & reading-plan separators in JS.
+  for (const sel of ['.inv-skip-times', '.inv-symbol-input', '.inv-v10-notes-form', '.inv-v10-notes-input', '.inv-v10-notes-header', '.inv-v10-notes-controls', '.ui-run-bar', '.ui-run-bar .ui-run-bar-btn']) {
+    assert.ok(shellCss.includes(sel), `investigation_shell.css must define ${sel}`);
+  }
+  const dom = makeFakeDom();
+  globalThis.document = {
+    ...dom.document,
+    createTextNode: (v) => ({ tagName: '#TEXT', textContent: String(v ?? ''), classList: { contains: () => false }, attributes: new Map(), children: [] }),
+  };
+  const stripHost = dom.makeEl('div');
+  renderReadingPlanStrip(stripHost, {
+    empty: false,
+    basis: 'explicit',
+    statement_minutes: 58,
+    proof_minutes: 58,
+    unreferenced_minutes: 119,
+    sections: [],
+  });
+  assert.match(stripHost.querySelector('.inv-skip-times').textContent, /Main statements: 58 min\s*·\s*Full proofs: 58 min\s*·\s*Unreferenced: 119 min/);
+});
+
+test('#2 investigation_v3_shell ask action dispatches bubbling input event after setting #composer-input value', async (t) => {
+  const dom = makeFakeDom();
+  const byId = new Map();
+  const composerInput = dom.makeEl('textarea');
+  composerInput.id = 'composer-input';
+  const dispatched = [];
+  composerInput.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
+  const shellHost = dom.makeEl('div');
+  shellHost.id = 'investigation-v3-shell';
+  byId.set('composer-input', composerInput);
+  byId.set('investigation-v3-shell', shellHost);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+  globalThis.document = {
+    ...dom.document,
+    getElementById: (id) => byId.get(id) || null,
+  };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+
+  const shellSrc = fs.readFileSync(path.join(assetsDir, 'investigation_v3_shell.js'), 'utf8')
+    .replace(/(['"])\/assets\/([^'"]+)\1/g, (_, _q, file) => JSON.stringify(new URL(`../assets/${file}`, import.meta.url).href));
+  const { createInvestigationV3Controller } = await import(`data:text/javascript;base64,${Buffer.from(shellSrc, 'utf8').toString('base64')}`);
+  const ctrl = createInvestigationV3Controller({
+    api: {
+      getInvestigationMapview: async () => ({
+        etag: 'h1',
+        skeleton_seq: 1,
+        source_id: 's1',
+        nodes: [{ id: 'n-thm1', kind: 'theorem', label: 'Theorem 1', spans: [] }],
+        edges: [],
+        bib: [],
+      }),
+      getInvestigationNodeText: async () => ({ text: 'Body' }),
+    },
+  });
+  await ctrl.syncSession('sess-ask', {
+    mode: 'investigation',
+    investigation: { source_id: 's1', skeleton_seq: 1 },
+    sources: [{ source_id: 's1', format: 'tex' }],
+    events: [{ seq: 1 }],
+  }, {});
+  shellHost.querySelector('[data-action="ask"]').click();
+  assert.match(composerInput.value, /Theorem 1/);
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, 'input');
+  assert.equal(dispatched[0].bubbles, true);
 });

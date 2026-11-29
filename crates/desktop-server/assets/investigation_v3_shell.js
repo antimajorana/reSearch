@@ -404,6 +404,7 @@ export function createInvestigationV3Controller(deps = {}) {
             const input = typeof document !== 'undefined' ? document.getElementById('composer-input') : null;
             if (input) {
               if (!input.value) input.value = `Regarding ${node.label} (${node.id}): `;
+              input.dispatchEvent?.(new Event('input', { bubbles: true }));
               input.focus?.();
             }
           } else if (actionId === 'derive_solve' || actionId === 'extend_explore') {

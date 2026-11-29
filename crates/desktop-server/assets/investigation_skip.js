@@ -243,13 +243,20 @@ export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
     ? { text: skipPlan.basis_text || SKIP_BASIS_MODEL, icon: 'model', tone: 'warn', border: BORDER_DASHED }
     : { text: skipPlan.basis_text || SKIP_BASIS_EXPLICIT, icon: 'code', tone: 'ok', border: BORDER_SOLID }));
 
+  const makeSep = () => (typeof document?.createTextNode === 'function'
+    ? document.createTextNode(' · ')
+    : el('span', 'inv-skip-sep', ' · ', { 'aria-hidden': 'true' }));
   const times = el('div', 'inv-skip-times');
   times.append(
     el('span', 'inv-skip-time', `Main statements: ${formatPlanMinutes(stmtMin)}`, { 'data-time-kind': 'statement' }),
+    makeSep(),
     el('span', 'inv-skip-time', `Full proofs: ${formatPlanMinutes(proofMin)}`, { 'data-time-kind': 'proof' }),
   );
   if (Number.isFinite(Number(unrefMin)) && Number(unrefMin) > 0) {
-    times.appendChild(el('span', 'inv-skip-time', `Unreferenced: ${formatPlanMinutes(unrefMin)}`, { 'data-time-kind': 'unreferenced' }));
+    times.append(
+      makeSep(),
+      el('span', 'inv-skip-time', `Unreferenced: ${formatPlanMinutes(unrefMin)}`, { 'data-time-kind': 'unreferenced' }),
+    );
   }
 
   const sectionButtons = [];
