@@ -3,6 +3,7 @@
 
 import { katexOptions } from './math_katex.js';
 import { extractMath } from './math_scan.js';
+import { renderRichBlock } from './rich_render.js';
 import {
   SAME_MODEL_DETAIL,
   SAME_MODEL_WARNING,
@@ -45,19 +46,25 @@ export function checkboxRow(labelText, checked, testId, onChange) {
   return row;
 }
 
-// Live statement math preview with zero innerHTML (uses katex.render + textContent only).
+// Live statement math preview: routes through rich_render.js (renderRichBlock) when KaTeX renderToString
+// is available, with pure-DOM fallback for headless/katex.render-only environments and zero raw innerHTML.
 export function renderSafeMathPreview(container, rawText, katexImpl = globalThis.window?.katex) {
-  if (!container) return;
+  if (!container) return '';
   const text = String(rawText ?? '');
-  container.replaceChildren();
   if (!text.trim()) {
+    container.replaceChildren();
     container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
-    return;
+    return '';
   }
+  if (katexImpl && typeof katexImpl.renderToString === 'function') {
+    return renderRichBlock(container, text, { katex: katexImpl });
+  }
+  container.replaceChildren();
   const tokens = [];
   const marked = extractMath(text.replace(/\u0000/g, ''), tokens, {
     protectInlineCode: true,
     allowSingleDollar: true,
+    preserveRaw: true,
   });
   let last = 0;
   for (const m of marked.matchAll(/\u0000M(\d+)\u0000/g)) {
@@ -68,12 +75,13 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
       const mathEl = el('span', tok.display ? 'solve-preview-math is-display' : 'solve-preview-math');
       if (katexImpl && typeof katexImpl.render === 'function') {
         try {
-          katexImpl.render(tok.tex, mathEl, katexOptions(tok.display));
+          katexImpl.render(tok.tex, mathEl, { ...katexOptions(tok.display), throwOnError: true });
         } catch {
-          mathEl.textContent = tok.tex;
+          mathEl.replaceChildren();
+          mathEl.append(el('code', 'math-source-fallback', tok.raw ?? tok.tex));
         }
       } else {
-        mathEl.textContent = tok.tex;
+        mathEl.append(el('code', 'math-source-fallback math-pending', tok.raw ?? tok.tex));
       }
       container.append(mathEl);
     }
@@ -81,6 +89,7 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
   }
   const tail = marked.slice(last);
   if (tail) container.append(el('span', 'solve-preview-text', tail));
+  return '';
 }
 
 const PROVIDER_HEADINGS = Object.freeze({

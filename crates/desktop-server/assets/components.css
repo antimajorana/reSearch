@@ -211,6 +211,23 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .katex .katex-error { color: var(--status-err) !important; }
 .math-error { color: var(--status-err); font-family: var(--font-mono); font-size: 0.88em; }
 .math-pending { font-family: var(--font-mono); font-size: 0.88em; color: var(--ink-muted); }
+.math-source-fallback {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.math-display > .math-source-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+}
 .rich-prose a {
   color: var(--accent);
   text-decoration: none;

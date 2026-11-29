@@ -1,6 +1,6 @@
 // Tabs 3 & 4: Unified Literature & Sources Canvas (arXiv/INSPIRE/Crossref/S2) and isolated Explain Canvas.
 import * as api from '/assets/api.js';
-import { renderLatexDocumentPreview, renderMathTextInto, renderRichInto } from '/assets/math.js';
+import { renderLatexPreview, renderRichBlock, renderRichInline } from '/assets/rich_render.js';
 import { getModelChoice } from '/assets/model_picker.js';
 import {
   linksForIngestedSource, resolveSourceTitle, sessionPaperReferences, sessionSourcesUsed,
@@ -337,8 +337,8 @@ function appendSidetalkPair(question, answer) {
   const ansEl = el('div', 'sidetalk-ans rich-prose');
   const refsBox = el('div', 'sidetalk-refs');
   card.append(qEl, ansEl, refsBox);
-  renderRichInto(qEl, question);
-  renderRichInto(ansEl, answer);
+  renderRichBlock(qEl, question);
+  renderRichBlock(ansEl, answer);
 
   const stepMatches = Array.from(new Set((String(answer).match(/\be-\d+\b/g) || [])));
   for (const stepId of stepMatches) {
@@ -443,7 +443,7 @@ async function openSourceReader(sessionId, source, files, links, anchor, opener 
   const title = document.getElementById('source-reader-title');
   const fileSelect = document.getElementById('source-reader-file');
   const linkContainer = document.getElementById('source-reader-ext-links');
-  if (title) renderMathTextInto(title, resolveSourceTitle(source));
+  if (title) renderRichInline(title, resolveSourceTitle(source));
   linkContainer?.replaceChildren(...buildSourceLinkChips(links));
   if (fileSelect) {
     fileSelect.replaceChildren(...files.map((file) => {
@@ -544,6 +544,6 @@ function renderReaderContent() {
   }
   const target = el('div', 'rich-prose');
   body.append(target);
-  if (/\.(tex|ltx)$/i.test(readerState.currentPath)) renderLatexDocumentPreview(target, text);
-  else renderRichInto(target, text);
+  if (/\.(tex|ltx)$/i.test(readerState.currentPath)) renderLatexPreview(target, text, { path: readerState.currentPath });
+  else renderRichBlock(target, text);
 }

@@ -1,15 +1,11 @@
-import { renderMathTextInto } from '/assets/math.js';
+import { renderRichBlock, renderRichInline } from '/assets/rich_render.js';
 import { paperQuestionFocus, paperTopology, renderPaperGraph, resultDependencies, savedFocusMap } from '/assets/investigation_graph.js';
 
-function element(tag, className, text) {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text) el.textContent = text;
-  return el;
-}
-function math(tag, text, className) {
-  const el = element(tag, className); renderMathTextInto(el, String(text || '')); return el;
-}
+const HAS_MATH_RE = /\$|\\[\[(]|\\begin\{/, HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
+const element = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text) el.textContent = text; return el; };
+const math = (tag, text, cls) => { const el = element(tag, cls), raw = String(text || ''); if (HAS_RICH_INLINE_RE.test(raw)) renderRichInline(el, raw); else el.textContent = raw.replace(/\n+/g, ' '); return el; };
+const richBlock = (text, cls = 'rich-prose') => { const el = element('div', cls); renderRichBlock(el, String(text || '')); return el; };
+const excerptPart = (tag, text) => { const el = element(tag), raw = String(text || ''); if (HAS_MATH_RE.test(raw)) renderRichInline(el, raw, { preserveLineBreaks: true }); else el.textContent = raw; return el; };
 function button(text, handler, cls = 'pill-btn sm') {
   const el = element('button', cls, text); el.type = 'button'; el.addEventListener('click', handler); return el;
 }
@@ -94,11 +90,11 @@ export function foldSearchSpan(excerpt, quote) {
 export function renderAnchorExcerptInto(el, excerpt, quote) {
   const raw = String(excerpt || ''), span = quote ? foldSearchSpan(raw, quote) : null;
   el.replaceChildren();
-  if (!span) { renderMathTextInto(el, raw); return; }
+  if (!span) { if (HAS_MATH_RE.test(raw)) renderRichInline(el, raw, { preserveLineBreaks: true }); else el.textContent = raw; return; }
   const [pre, mid, post] = [raw.slice(0, span[0]), raw.slice(span[0], span[1]), raw.slice(span[1])];
-  if (pre) el.append(math('span', pre));
-  el.append(math('mark', mid));
-  if (post) el.append(math('span', post));
+  if (pre) el.append(excerptPart('span', pre));
+  el.append(excerptPart('mark', mid));
+  if (post) el.append(excerptPart('span', post));
 }
 
 export function visibleMapNodes(nodes, full, query) {
@@ -233,7 +229,7 @@ export function createPaperMap(host, { openSource, openPdf, citedPaperLinks, act
       for (const [key, title] of [['what','What'], ['why','Why'], ['how','How']]) {
         const part = summary[key], row = element('section', 'investigation-summary-part'), body = element('div');
         row.append(element('h3', '', title));
-        if (part?.text && part.anchors?.length) { body.append(math('p', part.text)); sources(body, part.anchors); }
+        if (part?.text && part.anchors?.length) { body.append(richBlock(part.text)); sources(body, part.anchors); }
         else body.append(element('p', 'investigation-meta', part?.unstated ? 'The reviewed passages do not state this explicitly.' : 'No source-backed statement is available.'));
         row.append(body); box.append(row);
       }
@@ -271,7 +267,7 @@ export function createPaperMap(host, { openSource, openPdf, citedPaperLinks, act
       for (const entry of previous) {
         const item = element('article', 'investigation-branch');
         item.append(element('strong', '', 'Map ' + entry.map_seq + ' · ' + entry.node_id),
-          math('p', entry.text || entry.result || entry.error || entry.status));
+          richBlock(entry.text || entry.result || entry.error || entry.status));
         history.append(item);
       }
       host.append(history);
@@ -476,7 +472,7 @@ export function createPaperMap(host, { openSource, openPdf, citedPaperLinks, act
         const title = a.action === 'implications' ? 'Further implications' : a.action === 'recheck' ? 'Recheck' : 'Claim check';
         const details = element('details', 'investigation-anchor');
         details.append(element('summary', '', [title, a.status].filter(Boolean).join(' · ')));
-        if (a.result || a.text || a.error) details.append(math('p', a.result || a.text || a.error));
+        if (a.result || a.text || a.error) details.append(richBlock(a.result || a.text || a.error));
         if (a.end_seq) {
           const records = runEvents.filter(e => e.seq > a.seq && e.seq < a.end_seq &&
             ['tool.request', 'tool.result', 'tool.denied', 'proof.verification'].includes(e.kind));
@@ -546,7 +542,7 @@ export function createPaperMap(host, { openSource, openPdf, citedPaperLinks, act
       const details = element('details', 'investigation-anchor');
       const states = { built:'Saved branch', running:'Developing branch', failed:'Branch failed', interrupted:'Interrupted branch' };
       details.append(element('summary', '', (states[b.status] || 'Branch') + ' · ' + (b.question || 'Result dependencies')));
-      if (b.result || b.error) details.append(math('p', b.result || b.error));
+      if (b.result || b.error) details.append(richBlock(b.result || b.error));
       for (const note of b.limitations || []) details.append(math('p', note));
       host.append(details);
     }

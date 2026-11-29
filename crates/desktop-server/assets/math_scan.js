@@ -84,6 +84,20 @@ function isCurrencyBody(body) {
   return /[ \t][A-Za-z]{2,}\b/.test(stripped);
 }
 
+function findBraceEndInPara(text, openIdx, protectCode) {
+  if (text[openIdx] !== '{') return -1;
+  let depth = 1;
+  for (let i = openIdx + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\u0000' || (ch === '\n' && text[i + 1] === '\n')) return -1;
+    if (protectCode && ch === '`' && !isEscapedAt(text, i)) return -1;
+    if (ch === '\\') { i += 1; continue; }
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
 export function findClosingInlineDollar(text, startIdx, protectCode = false) {
   const first = text[startIdx];
   if (!first || /\s/.test(first) || first === '$') return -1;
@@ -91,6 +105,15 @@ export function findClosingInlineDollar(text, startIdx, protectCode = false) {
     const ch = text[j];
     if (ch === '\u0000' || (ch === '\n' && text[j + 1] === '\n')) return -1;
     if (protectCode && ch === '`' && !isEscapedAt(text, j)) return -1;
+    if (ch === '\\') {
+      const m = /^\\(?:text|mbox|hbox)\s*\{/.exec(text.slice(j));
+      if (m) {
+        const close = findBraceEndInPara(text, j + m[0].length - 1, protectCode);
+        if (close !== -1) { j = close; continue; }
+      }
+      j += 1;
+      continue;
+    }
     if (ch === '$' && !isEscapedAt(text, j)) {
       if (text[j + 1] === '$') return -1;
       const prev = text[j - 1];

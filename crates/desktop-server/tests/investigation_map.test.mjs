@@ -7,10 +7,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const require = createRequire(import.meta.url);
 const katex = require(fileURLToPath(new URL('../vendor/katex/katex.min.js', import.meta.url)));
 const mathUrl = pathToFileURL(fileURLToPath(new URL('../assets/math.js', import.meta.url))).href;
+const richRenderUrl = pathToFileURL(fileURLToPath(new URL('../assets/rich_render.js', import.meta.url))).href;
 const source = await readFile(new URL('../assets/investigation_map.js', import.meta.url), 'utf8');
 const graphUrl = pathToFileURL(fileURLToPath(new URL('../assets/investigation_graph.js', import.meta.url))).href;
 const { mappedQuestionMatches, paperQuestionFocus, projectedPaperGraph, resultDependencies, savedFocusMap } = await import(graphUrl);
-const local = source.replace("'/assets/math.js'", JSON.stringify(mathUrl)).replace('/assets/investigation_graph.js', graphUrl);
+const local = source
+  .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+  .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
+  .replace('/assets/investigation_graph.js', graphUrl);
 const { visibleMapNodes, claimNeighbors, foldSearchSpan, renderAnchorExcerptInto, createPaperMap } = await import('data:text/javascript;base64,' + Buffer.from(local).toString('base64'));
 const nodes = [
   { id: 'mass', kind: 'assumption', sentence: 'Assume a unit mass.', main: false },

@@ -1,19 +1,26 @@
 // Answer card for question-first Investigation turns.
-import { markdownToRenderedHtml, mathTextToHtml, renderMathTextInto, renderRichInto } from '/assets/math.js';
+import { renderRichBlock, renderRichInline, richBlockToHtml, richInlineToHtml } from '/assets/rich_render.js';
 import { linkLineCitations } from '/assets/paper_cites.js';
 
 const HAS_MATH_RE = /\$|\\[\[(]|\\begin\{/;
+const HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
 const NON_ANSWER_STATUSES = new Set(['running', 'stopped', 'failed', 'interrupted']);
 
 function harvestOlderMacros(older) {
   for (const item of older) {
     const q = item?.question ? String(item.question) : '';
-    if (q && HAS_MATH_RE.test(q)) mathTextToHtml(q);
+    if (q && HAS_MATH_RE.test(q)) richInlineToHtml(q);
     if (!NON_ANSWER_STATUSES.has(item?.status)) {
       const text = item?.text ? String(item.text) : '';
-      if (text && HAS_MATH_RE.test(text)) markdownToRenderedHtml(text);
+      if (text && HAS_MATH_RE.test(text)) richBlockToHtml(text);
     }
   }
+}
+
+function renderQuestion(node, text) {
+  const raw = String(text ?? '');
+  if (HAS_RICH_INLINE_RE.test(raw)) renderRichInline(node, raw);
+  else node.textContent = raw.replace(/\n+/g, ' ');
 }
 
 function el(tag, className, text) {
@@ -41,7 +48,7 @@ function renderRowBody(parent, row, openCite) {
     return;
   }
   const body = el('div', 'investigation-answer-body rich-prose');
-  renderRichInto(body, String(row?.text || ''));
+  renderRichBlock(body, String(row?.text || ''));
   linkLineCitations(body, row?.cites, openCite);
   parent.append(body);
   parent.append(el('p', 'investigation-answer-note investigation-meta', 'Written by the model. Check the cited lines.'));
@@ -82,7 +89,7 @@ export function createAnswerCard(host, { onFindMainResults, onOpenConversation, 
     host.append(el('h2', '', 'Answer'));
     if (newest?.question) {
       const q = el('p', 'investigation-answer-question');
-      renderMathTextInto(q, String(newest.question));
+      renderQuestion(q, newest.question);
       host.append(q);
     }
     renderRowBody(host, newest, openCite);
@@ -126,7 +133,7 @@ export function createAnswerCard(host, { onFindMainResults, onOpenConversation, 
           const article = el('article', 'investigation-earlier-item');
           if (item?.question) {
             const q = el('p', 'investigation-answer-question');
-            renderMathTextInto(q, String(item.question));
+            renderQuestion(q, item.question);
             article.append(q);
           }
           renderRowBody(article, item, openCite);
