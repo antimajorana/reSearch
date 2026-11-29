@@ -247,25 +247,42 @@ pub fn resolve_contained_abs(canon_root: &Path, candidate: &Path) -> Result<Path
     walk_contained_parts(&clean_root, &parts, &raw)
 }
 
+fn comp_eq(rc: Component<'_>, cc: Component<'_>) -> bool {
+    #[cfg(windows)]
+    { rc.as_os_str().to_string_lossy().eq_ignore_ascii_case(&cc.as_os_str().to_string_lossy()) }
+    #[cfg(not(windows))]
+    { rc == cc }
+}
+
 fn strip_root_components<'a>(root: &Path, cand: &'a Path) -> Option<Vec<Component<'a>>> {
     let r_comps: Vec<_> = root.components().collect();
     let c_comps: Vec<_> = cand.components().collect();
-    if c_comps.len() < r_comps.len() {
-        return None;
+    if c_comps.len() >= r_comps.len()
+        && r_comps.iter().zip(c_comps.iter()).all(|(rc, cc)| comp_eq(*rc, *cc))
+    {
+        return Some(c_comps[r_comps.len()..].to_vec());
     }
-    for (rc, cc) in r_comps.iter().zip(c_comps.iter()) {
-        #[cfg(windows)]
-        let eq = rc
-            .as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&cc.as_os_str().to_string_lossy());
-        #[cfg(not(windows))]
-        let eq = rc == cc;
-        if !eq {
-            return None;
+    #[cfg(windows)]
+    {
+        let mut pfx = PathBuf::new();
+        let mut seen_root = false;
+        for (idx, comp) in c_comps.iter().enumerate() {
+            pfx.push(comp.as_os_str());
+            if matches!(comp, Component::RootDir) { seen_root = true; }
+            if !seen_root { continue; }
+            let lmeta = fs::symlink_metadata(&pfx).ok()?;
+            if is_symlink_or_junction(&pfx, &lmeta) { return None; }
+            if let Ok(canon) = fs::canonicalize(&pfx).map(|p| strip_verbatim_prefix(&p)) {
+                let cp: Vec<_> = canon.components().collect();
+                if cp.len() == r_comps.len()
+                    && r_comps.iter().zip(cp.iter()).all(|(a, b)| comp_eq(*a, *b))
+                {
+                    return Some(c_comps[idx + 1..].to_vec());
+                }
+            }
         }
     }
-    Some(c_comps[r_comps.len()..].to_vec())
+    None
 }
 
 fn walk_contained_parts(

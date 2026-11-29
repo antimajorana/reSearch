@@ -487,3 +487,27 @@ fn user_library_lookup_enforces_f13a_containment_and_skips_notes_and_missing() {
     let found = super::cache::lookup_user_library_file(&data_dir, &key, None).unwrap();
     assert!(found.is_none(), "must reject out-of-root path and FILE_ROLE_NOTE");
 }
+
+#[cfg(windows)]
+#[test]
+fn resolve_contained_abs_accepts_windows_short_name_prefix_without_escaping() {
+    let tmp = TempDir::new().unwrap();
+    let vault = tmp.path().join("Long Vault Folder Name");
+    std::fs::create_dir_all(&vault).unwrap();
+    let file = vault.join("paper.tex");
+    std::fs::write(&file, b"ok").unwrap();
+    let canon_root = crate::paper_sources::canonicalize_source_root(&vault).unwrap();
+    // Query 8.3 short path via `cmd /c for %I in (...) do @echo %~sI` when enabled on volume.
+    let out = std::process::Command::new("cmd")
+        .args(["/C", &format!("for %I in (\"{}\") do @echo %~sI", file.display())])
+        .output()
+        .unwrap();
+    let short_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let short_path = std::path::PathBuf::from(&short_str);
+    let resolved = crate::paper_sources::resolve_contained_abs(&canon_root, &short_path)
+        .expect("short-name alias of canonical root must resolve cleanly");
+    assert!(resolved.ends_with("paper.tex"));
+    let outside = tmp.path().join("outside.tex");
+    std::fs::write(&outside, b"no").unwrap();
+    assert!(crate::paper_sources::resolve_contained_abs(&canon_root, &outside).is_err());
+}
