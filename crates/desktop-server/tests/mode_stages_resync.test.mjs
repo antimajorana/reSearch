@@ -331,3 +331,43 @@ test('openNewSolveSession aborted by rapid switch to research does not mount sol
     dom.restore();
   }
 });
+
+test('openNewSolveSession ignores redundant same-session research rail refresh while POST is in flight', async () => {
+  const dom = makeResyncDom();
+  try {
+    let resolveCreate = null;
+    const stages = createModeStagesController({
+      isModelConnected: () => false,
+      solveOpts: { debounceMs: 0 },
+      fetchJson: async (method, url) => {
+        if (method === 'POST' && url === '/api/sessions') {
+          return new Promise((resolve) => { resolveCreate = resolve; });
+        }
+        if (method === 'GET' && url === '/api/sessions/s-solve-ok/solve/view') {
+          return { setup: null, steps: [], model_connected: false };
+        }
+        throw new Error(`Unexpected: ${method} ${url}`);
+      },
+    });
+    await stages.syncFromRail('s-res-cur', [{ id: 's-res-cur', mode: 'research' }]);
+    globalThis.__reSearchSessionRail = {
+      async upsertSession(item) {
+        await stages.syncFromRail(item.id, [item]);
+        return true;
+      },
+    };
+
+    const opening = stages.openNewSolveSession();
+    await new Promise((r) => setTimeout(r, 10));
+    // Redundant refresh of the already-mounted research session must not cancel Solve creation.
+    await stages.syncFromRail('s-res-cur', [{ id: 's-res-cur', mode: 'research' }]);
+    resolveCreate({ id: 's-solve-ok', mode: 'solve', title: 'Solve OK' });
+    await opening;
+
+    assert.equal(stages.getActiveSessionId(), 's-solve-ok');
+    assert.equal(stages.getActiveMode(), 'solve');
+    assert.equal(dom.solveStage.hidden, false);
+  } finally {
+    dom.restore();
+  }
+});

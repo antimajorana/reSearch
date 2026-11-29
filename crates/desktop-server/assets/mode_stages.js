@@ -501,8 +501,8 @@ export function createModeStagesController(deps = {}) {
     }
     if (!activeSessionId) { syncSeq += 1; resetStages(null, null); return null; }
     const cachedMode = modeBySession.get(activeSessionId) || null;
-    if (activeSessionId === mountedSessionId && (mountedMode === 'solve' || mountedMode === 'explore') && (!cachedMode || cachedMode === mountedMode)) {
-      return mountedMode === 'solve' ? activeSolveView : activeExploreCtrl;
+    if (activeSessionId === mountedSessionId && mountedMode && (!cachedMode || cachedMode === mountedMode)) {
+      return mountedMode === 'solve' ? activeSolveView : mountedMode === 'explore' ? activeExploreCtrl : null;
     }
     if (inFlightMount?.sessionId === activeSessionId && inFlightMount.seq === syncSeq && (!cachedMode || cachedMode === 'solve')) {
       try { return await inFlightMount.promise; } catch { return null; }
@@ -539,7 +539,7 @@ export function createModeStagesController(deps = {}) {
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
-    const seq0 = syncSeq;
+    const seq0 = syncSeq, prevId = desiredSessionId;
     try {
       const payload = { mode: 'solve', ...(createOpts && typeof createOpts === 'object' ? createOpts : {}) };
       const res = (!customFetch && typeof apiMod.createSession === 'function')
@@ -547,7 +547,7 @@ export function createModeStagesController(deps = {}) {
         : await fetchJson('POST', '/api/sessions', payload);
       const id = res?.id || res?.session?.id || res?.session_id;
       if (id) modeBySession.set(id, 'solve');
-      if (!id || syncSeq !== seq0) return id ? res : null;
+      if (!id || (syncSeq !== seq0 && desiredSessionId !== prevId)) return id ? res : null;
       const title = String(res?.title || res?.session?.title || 'Solve');
       const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
       if (projEl) projEl.hidden = true;
