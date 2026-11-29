@@ -222,7 +222,7 @@ test('Continue button click event sends clean {} body, surfaces HTTP 400 banner,
   }
 });
 
-test('CLI-only D16 notice, transient poll recovery, and collapsed Solve pending approval card work cleanly', async () => {
+test('CLI-only Solve continues on CLI route and surfaces D16 notice, transient poll recovery, and pending approval card work cleanly', async () => {
   const dom = makeDom();
   try {
     const calls = [];
@@ -230,19 +230,30 @@ test('CLI-only D16 notice, transient poll recovery, and collapsed Solve pending 
 
     const stages = createModeStagesController({
       isModelConnected: () => true,
-      listConnectedModels: () => [],
+      listConnectedModels: () => [{ id: 'claude-cli', label: 'Claude Code', route: 'claude-cli', models: [{ id: 'sonnet', label: 'Sonnet 5.5' }] }],
       pollIntervalMs: 10,
       solveOpts: { debounceMs: 0 },
       fetchJson: async (method, url, body) => {
         calls.push({ method, url, body });
         if (url === '/api/sessions/s-cli-only/solve/view') {
-          return { setup: null, steps: [], model_connected: false, cli_review: { on_cli_route: true, notice: 'CLI route notice text' } };
+          return { setup: null, steps: [], model_connected: true, cli_review: { on_cli_route: true, notice: 'CLI route notice text' } };
         }
         if (url === '/api/sessions/s-cli-only/solve/setup') {
           return {
             setup: { ...body, revision: 1 },
             view: {
-              setup: { ...body, revision: 1 }, steps: [], model_connected: false,
+              setup: { ...body, revision: 1 }, steps: [], model_connected: true,
+              cli_review: { on_cli_route: true, notice: 'CLI route notice text' },
+            },
+          };
+        }
+        if (url === '/api/sessions/s-cli-only/solve/continue') {
+          return {
+            ok: true,
+            accepted: true,
+            view: {
+              setup: { statement: 'Compute derivative', revision: 1 }, steps: [], model_connected: true,
+              run_state: { state: 'paused', running: false },
               cli_review: { on_cli_route: true, notice: 'CLI route notice text' },
             },
           };
@@ -277,13 +288,13 @@ test('CLI-only D16 notice, transient poll recovery, and collapsed Solve pending 
       },
     });
 
-    // 1. CLI-only route saves setup without calling /solve/continue and surfaces D16 notice.
+    // 1. CLI-only route saves setup, dispatches /solve/continue on the CLI route, and surfaces D16 notice.
     await stages.syncFromRail('s-cli-only', [{ id: 's-cli-only', mode: 'solve' }]);
     const stmt = dom.solveStage.querySelector('[data-testid="solve-statement-input"]');
     stmt.value = 'Compute derivative';
     stmt.dispatch('input');
     await stages.getSolveView().submitSetup();
-    assert.equal(calls.some((c) => c.url.endsWith('/solve/continue')), false);
+    assert.equal(calls.some((c) => c.url === '/api/sessions/s-cli-only/solve/continue'), true);
     assert.equal(dom.solveStage.querySelector('[data-testid="solve-stage-banner"]')?.textContent, 'CLI route notice text');
 
     // 2. Collapsed running session renders pending manual approval card AND recovers across transient poll error.
@@ -324,14 +335,14 @@ test('Prefill filters out CLI roles, preserves user Not-selected choice, and che
       },
     });
 
-    // CLI role in prefill must never poison state.solver.
+    // Solver accepts CLI routes (Claude Code / Antigravity); Verifier still rejects CLI routes.
     view.applyPrefill({
       prefill: { task_kind: 'calculate' },
-      roles: { solver: { provider: 'claude-cli', model: 'sonnet' }, verifier: { provider: 'chatgpt', model: 'gpt-6.2-sol' } },
+      roles: { solver: { provider: 'claude-cli', model: 'sonnet' }, verifier: { provider: 'claude-cli', model: 'haiku' } },
       model_connected: true,
     });
-    assert.deepEqual(view.getState().solver, { provider: '', model: '' });
-    assert.deepEqual(view.getState().verifier, { provider: 'chatgpt', model: 'gpt-6.2-sol' });
+    assert.deepEqual(view.getState().solver, { provider: 'claude-cli', model: 'sonnet' });
+    assert.deepEqual(view.getState().verifier, { provider: 'openai', model: 'gpt-4.1' });
 
     // Once user explicitly picks "Not selected" for Verifier, subsequent prefill must not overwrite it.
     const verSel = host.querySelector('[data-testid="solve-verifier-select"]');

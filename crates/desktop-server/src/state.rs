@@ -5,22 +5,18 @@ use crate::sse::SseHub;
 use crate::DesktopConfig;
 use agent::{
     AnthropicConfig, AnthropicTransport, GeminiConfig, GeminiTransport, OpenAiConfig, OpenAiTransport,
-    ProviderKeyStore, ProviderKind, RoleAssignment, SecretKey, Transport,
+    ProviderKeyStore, ProviderKind, SecretKey, Transport,
 };
 use ledger::Ledger;
 use research_tools::{validate_session_id, EditPreview, ResearchEnv};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-const UI_SETTINGS_FILE: &str = "ui_settings.json";
 pub(crate) const DEFAULT_SESSION_TITLE: &str = "Research Session";
-static UI_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SessionMeta {
@@ -77,37 +73,7 @@ pub struct ForkInfo {
     pub modified_assumption: Option<String>,
 }
 
-pub fn default_auto_approve_tools() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UiSettings {
-    pub default_provider: Option<String>,
-    pub default_model: Option<String>,
-    pub pinned_conventions: Option<String>,
-    pub role_presets: Option<Value>,
-    #[serde(default = "default_auto_approve_tools")]
-    pub auto_approve_tools: bool,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub agent_models: std::collections::BTreeMap<String, crate::agent_models::AgentModelSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paper_readers_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paper_reader_max_parallel: Option<usize>,
-}
-
-impl Default for UiSettings {
-    fn default() -> Self {
-        Self {
-            default_provider: None, default_model: None, pinned_conventions: None,
-            role_presets: None,
-            auto_approve_tools: default_auto_approve_tools(),
-            agent_models: std::collections::BTreeMap::new(),
-            paper_readers_enabled: None, paper_reader_max_parallel: None,
-        }
-    }
-}
+pub use crate::ui_settings::{default_auto_approve_tools, update_provider_roles_from_ui, UiSettings};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingApprovalView {
@@ -396,71 +362,6 @@ impl DesktopState {
         Ok(())
     }
 
-    pub fn load_ui_settings(&self) -> UiSettings {
-        let path = self.cfg.data_dir.join(UI_SETTINGS_FILE);
-        fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
-    }
-
-    fn write_ui_settings_locked(&self, settings: &UiSettings) -> Result<(), String> {
-        fs::create_dir_all(&self.cfg.data_dir).map_err(|e| format!("create data_dir failed: {e}"))?;
-        let path = self.cfg.data_dir.join(UI_SETTINGS_FILE);
-        let seq = UI_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = self
-            .cfg
-            .data_dir
-            .join(format!(".ui_settings.tmp.{}.{seq}", std::process::id()));
-        let mut bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
-        bytes.push(b'\n');
-        write_private_file(&tmp, &path, &bytes)
-    }
-
-    pub fn save_ui_settings(&self, settings: &UiSettings) -> Result<(), String> {
-        let _guard = self.ui_settings_lock.lock().map_err(|_| "ui_settings lock poisoned".to_string())?;
-        self.write_ui_settings_locked(settings)
-    }
-
-    pub fn update_ui_settings<F>(&self, f: F) -> Result<UiSettings, String>
-    where
-        F: FnOnce(&mut UiSettings),
-    {
-        let _guard = self.ui_settings_lock.lock().map_err(|_| "ui_settings lock poisoned".to_string())?;
-        let mut ui = self.load_ui_settings();
-        f(&mut ui);
-        self.write_ui_settings_locked(&ui)?;
-        Ok(ui)
-    }
-
-    pub fn settings_json(&self) -> Result<Value, String> {
-        let store = ProviderKeyStore::load_from_data_dir(&self.cfg.data_dir)?;
-        let redacted = store.redacted_view();
-        let ui = self.load_ui_settings();
-        let has_key = |p: &str| {
-            redacted
-                .providers
-                .get(p)
-                .is_some_and(|e| e.configured)
-        };
-        Ok(json!({
-            "has_anthropic_key": has_key("anthropic"),
-            "has_openai_key": has_key("openai"),
-            "has_gemini_key": has_key("gemini"),
-            "has_ollama_key": has_key("ollama"),
-            "providers": redacted.providers,
-            "roles": redacted.roles,
-            "default_provider": ui.default_provider.unwrap_or_else(|| redacted.roles.solver.provider.cli_name().to_string()),
-            "default_model": ui.default_model.unwrap_or_else(|| redacted.roles.solver.model.clone()),
-            "pinned_conventions": ui.pinned_conventions.unwrap_or_default(),
-            "role_presets": ui.role_presets.unwrap_or_else(|| json!({})),
-            "auto_approve_tools": ui.auto_approve_tools,
-            "agent_models": ui.agent_models,
-            "paper_readers_enabled": ui.paper_readers_enabled,
-            "paper_reader_max_parallel": ui.paper_reader_max_parallel,
-        }))
-    }
-
     pub fn build_transport(
         &self,
         provider: ProviderKind,
@@ -570,17 +471,4 @@ pub fn write_private_file(tmp: &Path, dst: &Path, bytes: &[u8]) -> Result<(), St
 
 pub use crate::upload_codec::decode_base64;
 pub(crate) use crate::upload_codec::{parse_multipart_files, UploadedFile};
-
-pub fn update_provider_roles_from_ui(roles: &mut RoleAssignment, ui: &UiSettings) {
-    if let Some(p_raw) = &ui.default_provider {
-        if let Ok(pk) = ProviderKind::parse(p_raw) {
-            roles.solver.provider = pk;
-            if let Some(m) = &ui.default_model {
-                if !m.trim().is_empty() {
-                    roles.solver.model = pk.resolve_model(m);
-                }
-            }
-        }
-    }
-}
 
