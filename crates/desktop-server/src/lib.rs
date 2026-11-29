@@ -96,6 +96,7 @@ pub mod subagents;
 pub mod turn_control;
 pub mod turn_runner;
 mod upload_codec;
+pub mod usage_stats;
 mod validation_plans;
 pub mod workspace_ops;
 

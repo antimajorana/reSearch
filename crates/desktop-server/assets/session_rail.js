@@ -98,6 +98,7 @@ export function renderSessionRailList(containerEl, opts = {}) {
   const sessions = Array.isArray(opts.sessions) ? opts.sessions : [];
   const activeSessionId = opts.activeSessionId || null;
   globalThis.__reSearchModeStages?.syncFromRail?.(activeSessionId, sessions);
+  globalThis.__reSearchUsageTracker?.syncSession?.(activeSessionId, sessions);
   const query = String(opts.query || '').trim().toLowerCase();
   const showArchived = opts.filterMode === 'archived';
 
