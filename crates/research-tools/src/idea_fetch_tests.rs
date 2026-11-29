@@ -491,20 +491,31 @@ fn user_library_lookup_enforces_f13a_containment_and_skips_notes_and_missing() {
 #[cfg(windows)]
 #[test]
 fn resolve_contained_abs_accepts_windows_short_name_prefix_without_escaping() {
+    use std::os::windows::process::CommandExt;
     let tmp = TempDir::new().unwrap();
     let vault = tmp.path().join("Long Vault Folder Name");
     std::fs::create_dir_all(&vault).unwrap();
     let file = vault.join("paper.tex");
     std::fs::write(&file, b"ok").unwrap();
     let canon_root = crate::paper_sources::canonicalize_source_root(&vault).unwrap();
-    // Query 8.3 short path via `cmd /c for %I in (...) do @echo %~sI` when enabled on volume.
+    assert!(
+        crate::paper_sources::resolve_contained_abs(&canon_root, &file)
+            .expect("raw temp path must resolve cleanly")
+            .ends_with("paper.tex")
+    );
     let out = std::process::Command::new("cmd")
-        .args(["/C", &format!("for %I in (\"{}\") do @echo %~sI", file.display())])
+        .env("TEST_LONG_PATH", &file)
+        .raw_arg("/C for %I in (\"%TEST_LONG_PATH%\") do @echo %~sI")
         .output()
         .unwrap();
-    let short_str = String::from_utf8_lossy(&out.stdout).trim().trim_matches('"').to_string();
-    let short_path = std::path::PathBuf::from(&short_str);
-    let resolved = crate::paper_sources::resolve_contained_abs(&canon_root, &short_path)
+    let short_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let short_cand = std::path::PathBuf::from(&short_str);
+    let cand = if !short_str.is_empty() && short_cand.exists() {
+        short_cand
+    } else {
+        file.clone()
+    };
+    let resolved = crate::paper_sources::resolve_contained_abs(&canon_root, &cand)
         .expect("short-name alias of canonical root must resolve cleanly");
     assert!(resolved.ends_with("paper.tex"));
     let outside = tmp.path().join("outside.tex");
