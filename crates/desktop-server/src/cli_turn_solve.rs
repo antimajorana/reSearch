@@ -234,22 +234,31 @@ pub fn resolve_cli_verifier_status(
         });
     };
 
-    let explicit_verifier = verifier_override
-        .filter(|r| !r.provider.trim().is_empty())
-        .or_else(|| setup.map(|s| &s.roles.verifier).filter(|r| !r.provider.trim().is_empty()));
-
-    match resolve_api_verifier_transport_for_cli(state, explicit_verifier) {
-        Ok(Some((_transport, provider, model))) => json!({
-            "on_cli_route": true,
-            "cli_provider": kind.provider_id(),
-            "api_verifier_configured": true,
-            "automatic_review_available": true,
-            "cli_helper_rejected": false,
-            "verifier_transport": "in_core_api",
-            "verifier": { "provider": provider, "model": model },
-            "s14_verifier_loop_ready": true,
-            "notice": Value::Null,
-        }),
+    let ui = state.load_ui_settings();
+    let setup_roles = setup.map(|s| &s.roles);
+    let verifier_override_clean = verifier_override.filter(|r| !r.provider.trim().is_empty());
+    match crate::solve_cli_verifier::resolve_assigned_solve_verifier(
+        state,
+        &ui,
+        setup_roles,
+        verifier_override_clean,
+        solver_override.or_else(|| setup.map(|s| &s.roles.solver)),
+    ) {
+        Ok(Some(route)) => {
+            let role = route.role();
+            let is_api = matches!(route, crate::solve_cli_verifier::SolveVerifierRoute::InCore(_));
+            json!({
+                "on_cli_route": true,
+                "cli_provider": kind.provider_id(),
+                "api_verifier_configured": is_api,
+                "automatic_review_available": true,
+                "cli_helper_rejected": false,
+                "verifier_transport": route.transport_label(),
+                "verifier": { "provider": role.provider, "model": role.model },
+                "s14_verifier_loop_ready": true,
+                "notice": Value::Null,
+            })
+        }
         Ok(None) => json!({
             "on_cli_route": true,
             "cli_provider": kind.provider_id(),
@@ -261,22 +270,25 @@ pub fn resolve_cli_verifier_status(
             "s14_verifier_loop_ready": false,
             "notice": D16_CLI_REVIEW_UNAVAILABLE_NOTICE,
         }),
-        Err(reason) => json!({
+        Err((_, reason)) => json!({
             "on_cli_route": true,
             "cli_provider": kind.provider_id(),
             "api_verifier_configured": false,
             "automatic_review_available": false,
-            "cli_helper_rejected": reason == D16_CLI_VERIFIER_REJECTED_NOTICE,
+            "cli_helper_rejected": false,
             "verifier_transport": Value::Null,
-            "verifier": Value::Null,
+            "verifier": verifier_override_clean
+                .or_else(|| setup.map(|s| &s.roles.verifier).filter(|r| !r.provider.trim().is_empty()))
+                .map(|r| json!({ "provider": r.provider, "model": r.model }))
+                .unwrap_or(Value::Null),
             "s14_verifier_loop_ready": false,
             "notice": reason,
         }),
     }
 }
 
-/// Run automatic post-CLI-turn API `verifier_loop` review (CP2) when `Mode::Solve` completes
-/// on a subscription-CLI route and an in-core API verifier is configured (`solve.md` 5.2-5.3, D16).
+/// Run automatic post-CLI-turn Solve review when `Mode::Solve` completes on a subscription-CLI
+/// route and a verifier (in-core API/ChatGPT/Ollama OR `claude-cli`/`antigravity`) is configured.
 pub fn maybe_run_post_cli_solve_review(
     state: &Arc<DesktopState>,
     research: &Arc<ResearchEnv>,
@@ -294,9 +306,15 @@ pub fn maybe_run_post_cli_solve_review(
     if setup.review == ReviewPolicy::Off {
         return Ok(());
     }
-    let explicit_verifier = Some(&setup.roles.verifier).filter(|r| !r.provider.trim().is_empty());
-    let Some((transport, provider, model)) =
-        resolve_api_verifier_transport_for_cli(state, explicit_verifier)?
+    let ui = state.load_ui_settings();
+    let Some(route) = crate::solve_cli_verifier::resolve_assigned_solve_verifier(
+        state,
+        &ui,
+        Some(&setup.roles),
+        None,
+        Some(&setup.roles.solver),
+    )
+    .map_err(|(_, msg)| msg)?
     else {
         return Ok(());
     };
@@ -307,89 +325,170 @@ pub fn maybe_run_post_cli_solve_review(
         return Err("turn stopped by the user".to_string());
     }
 
-    let factory: Arc<dyn IsolatedWorkerFactory> =
-        Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(state)));
-    let contained = factory.isolated_workers_contained();
-    let containment = if contained {
-        "AppContainer isolated verifier worker".to_string()
-    } else {
-        "desktop host (no sandboxed Python verifier worker configured)".to_string()
-    };
-    let approver: Arc<dyn Approver> =
-        Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
-    let config = SolveVerifierConfig::new(RoleModel { provider, model });
-    let ctx = SolveVerifierRunCtx {
-        transport: transport.as_ref(),
-        ledger: &ledger,
-        env: Arc::clone(research),
-        session: session_id,
-        config: &config,
-        approver,
-        factory: &factory,
-        cancel: Some(&cancel),
-    };
+    match route {
+        crate::solve_cli_verifier::SolveVerifierRoute::InCore(target) => {
+            let factory: Arc<dyn IsolatedWorkerFactory> =
+                Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(state)));
+            let contained = factory.isolated_workers_contained();
+            let containment = if contained {
+                "AppContainer isolated verifier worker".to_string()
+            } else {
+                "desktop host (no sandboxed Python verifier worker configured)".to_string()
+            };
+            let approver: Arc<dyn Approver> =
+                Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
+            let config = SolveVerifierConfig::new(target.role);
+            let ctx = SolveVerifierRunCtx {
+                transport: target.transport.as_ref(),
+                ledger: &ledger,
+                env: Arc::clone(research),
+                session: session_id,
+                config: &config,
+                approver,
+                factory: &factory,
+                cancel: Some(&cancel),
+            };
+            if let Some(ref done) = folded.done {
+                let summary = run_finish_review_batches(&ctx, &done.final_entry_id)?;
+                if summary.batches_run > 0 {
+                    let independence = summary.outcomes.first().map(|o| o.independence());
+                    let completed = summary
+                        .outcomes
+                        .iter()
+                        .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
+                    state.sse.emit(
+                        session_id,
+                        "solve_updated",
+                        json!({
+                            "session": session_id,
+                            "review_completed": completed,
+                            "independence": independence,
+                        }),
+                    );
+                }
+                return Ok(());
+            }
 
-    if let Some(ref done) = folded.done {
-        let summary = run_finish_review_batches(&ctx, &done.final_entry_id)?;
-        if summary.batches_run > 0 {
-            let independence = summary.outcomes.first().map(|o| o.independence());
-            let completed = summary
-                .outcomes
-                .iter()
-                .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
-            state.sse.emit(
-                session_id,
-                "solve_updated",
-                json!({
-                    "session": session_id,
-                    "review_completed": completed,
-                    "independence": independence,
-                }),
-            );
+            if setup.review != ReviewPolicy::All {
+                return Ok(());
+            }
+            let remaining = setup
+                .budgets
+                .max_review_loops
+                .saturating_sub(count_review_loops(&events));
+            let remaining_loops = usize::try_from(remaining).unwrap_or(usize::MAX);
+            if remaining_loops == 0 {
+                return Ok(());
+            }
+            let targets: Vec<String> = folded
+                .active_entries()
+                .into_iter()
+                .filter(|e| e.origin != Some(StepOrigin::Given))
+                .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
+                .map(|e| e.entry_id.clone())
+                .collect();
+            if targets.is_empty() {
+                return Ok(());
+            }
+            for batch in batch_review_targets(&targets).into_iter().take(remaining_loops) {
+                if stop.is_stopped() {
+                    cancel.cancel();
+                    return Err("turn stopped by the user".to_string());
+                }
+                let outcome = run_solve_verifier_loop(&ctx, &batch)?;
+                state.sse.emit(
+                    session_id,
+                    "solve_updated",
+                    json!({
+                        "session": session_id,
+                        "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
+                        "independence": outcome.independence(),
+                    }),
+                );
+            }
+            Ok(())
         }
-        return Ok(());
-    }
+        crate::solve_cli_verifier::SolveVerifierRoute::Cli(target) => {
+            if let Some(ref done) = folded.done {
+                let summary = crate::solve_cli_verifier::run_cli_finish_review_batches(
+                    state,
+                    research,
+                    session_id,
+                    &target,
+                    &done.final_entry_id,
+                    Some(stop),
+                    Some(&cancel),
+                )?;
+                if summary.batches_run > 0 {
+                    let independence = summary.outcomes.first().map(|o| o.independence());
+                    let completed = summary
+                        .outcomes
+                        .iter()
+                        .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
+                    state.sse.emit(
+                        session_id,
+                        "solve_updated",
+                        json!({
+                            "session": session_id,
+                            "review_completed": completed,
+                            "independence": independence,
+                        }),
+                    );
+                }
+                return Ok(());
+            }
 
-    if setup.review != ReviewPolicy::All {
-        return Ok(());
-    }
-
-    let remaining_u32 = setup
-        .budgets
-        .max_review_loops
-        .saturating_sub(count_review_loops(&events));
-    let remaining_loops = usize::try_from(remaining_u32).unwrap_or(usize::MAX);
-    if remaining_loops == 0 {
-        return Ok(());
-    }
-
-    let targets: Vec<String> = folded
-        .active_entries()
-        .into_iter()
-        .filter(|e| e.origin != Some(StepOrigin::Given))
-        .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
-        .map(|e| e.entry_id.clone())
-        .collect();
-    if targets.is_empty() {
-        return Ok(());
-    }
-
-    for batch in batch_review_targets(&targets).into_iter().take(remaining_loops) {
-        if stop.is_stopped() {
-            cancel.cancel();
-            return Err("turn stopped by the user".to_string());
+            if setup.review != ReviewPolicy::All {
+                return Ok(());
+            }
+            let remaining = setup
+                .budgets
+                .max_review_loops
+                .saturating_sub(count_review_loops(&events));
+            let remaining_loops = usize::try_from(remaining).unwrap_or(usize::MAX);
+            if remaining_loops == 0 {
+                return Ok(());
+            }
+            let targets: Vec<String> = folded
+                .active_entries()
+                .into_iter()
+                .filter(|e| e.origin != Some(StepOrigin::Given))
+                .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
+                .map(|e| e.entry_id.clone())
+                .collect();
+            if targets.is_empty() {
+                return Ok(());
+            }
+            for (idx, batch) in batch_review_targets(&targets)
+                .into_iter()
+                .take(remaining_loops)
+                .enumerate()
+            {
+                if stop.is_stopped() {
+                    cancel.cancel();
+                    return Err("turn stopped by the user".to_string());
+                }
+                let outcome = crate::solve_cli_verifier::run_cli_solve_verifier_batch(
+                    state,
+                    research,
+                    session_id,
+                    &target,
+                    &batch,
+                    idx as u32 + 1,
+                    Some(stop),
+                    Some(&cancel),
+                )?;
+                state.sse.emit(
+                    session_id,
+                    "solve_updated",
+                    json!({
+                        "session": session_id,
+                        "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
+                        "independence": outcome.independence(),
+                    }),
+                );
+            }
+            Ok(())
         }
-        let outcome = run_solve_verifier_loop(&ctx, &batch)?;
-        state.sse.emit(
-            session_id,
-            "solve_updated",
-            json!({
-                "session": session_id,
-                "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
-                "independence": outcome.independence(),
-            }),
-        );
     }
-
-    Ok(())
 }

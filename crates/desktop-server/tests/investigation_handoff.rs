@@ -210,6 +210,12 @@ fn v16_set_c_derive_in_solve_packet_closure_symbols_notes_and_full_quote_surviva
     assert_eq!(thm_ask.task_kind, TaskKind::Prove);
     assert_eq!(thm_ask.target.form, TargetForm::Proof);
     assert!(thm_ask.symbols.iter().any(|s| s.name.contains("\\Lap")), "expected \\Lap symbol");
+    assert!(
+        !thm_req.packet.title.contains(&thm_tag),
+        "title `{}` must strip internal tag `{thm_tag}`",
+        thm_req.packet.title
+    );
+    assert_eq!(thm_req.packet.from.id, thm_tag);
 
     let HandoffAsk::Solve(ref eq_ask) = eq_req.packet.ask else { panic!("expected eq solve ask"); };
     assert_eq!(eq_ask.task_kind, TaskKind::Calculate);
@@ -283,6 +289,12 @@ fn v16_extend_and_search_wider_carry_origin_exclusion_and_bib_seeds() {
         assert_eq!(ask.origin_paper.as_ref().map(|p| &p.key), Some(&PaperKey::from_arxiv("2401.10002").unwrap()));
         assert!(ask.seed_papers.iter().any(|p| p.key == toy_key), "resolved bibliography seed should travel");
         assert!(!ask.seed_papers.iter().any(|p| p.key == PaperKey::from_arxiv("2401.10002").unwrap()), "origin must stay excluded from seeds");
+        assert!(
+            !req.packet.title.contains(&thm_tag),
+            "Explore handoff title `{}` must strip internal tag `{thm_tag}`",
+            req.packet.title
+        );
+        assert_eq!(req.packet.from.id, thm_tag);
     }
     assert!(prior_req.packet.ask.expected_target_mode() == Mode::Explore);
     assert!(serde_json::to_string(&prior_req.packet).unwrap().to_lowercase().contains("earlier"));

@@ -2,144 +2,21 @@
 // Holds all owner-accepted display strings as single named constants so wording stays
 // aligned with `00-overview.md` 2.10, 5.1, 8.1-8.3 and `solve.md` D1, D2, D4, D15, D20, D21.
 
-// Task kinds (`solve.md` 4.1; `00-overview.md` 3.1 row 9).
-export const TASK_KINDS = Object.freeze([
-  Object.freeze({ id: 'calculate', label: 'Calculate' }),
-  Object.freeze({ id: 'prove', label: 'Prove' }),
-  Object.freeze({ id: 'check_derivation', label: 'Check a derivation' }),
-]);
-// Owner decision `00-overview.md` 8.3 question 9 & `solve.md` D21.
-export const PROVE_PROSE_NOTICE =
-  'a proof in prose is reviewed by a model; only calculations are computed';
-// `solve.md` section 2 & D2.
-export const SAME_MODEL_WARNING = 'Same model: reviews will be labelled as weaker';
-export const SAME_MODEL_DETAIL =
-  'The same model will review its own work — prose reviews are labelled "Model agreed (same model)", not independent review. Pick or connect a second model for independent verification.';
-export const SOLVE_PROVIDERS_HINT =
-  'Solver can use any signed-in provider (including Claude Code and Antigravity). Automatic Verifier review uses an API, ChatGPT, or Ollama model when connected.';
-// `00-overview.md` 5.1: works with zero model connected.
-export const NO_MODEL_BANNER =
-  'No model connected. Setup, prefill, and re-running checks of earlier sessions work without a model.';
-// Owner clarification 2026-11-26 (`00-overview.md` 2.10, S2 `solve_badge.rs`).
-export const TIER_VERIFIED_WORD = 'Verified';
-export const TIER_NUMERIC_WORD = 'Numerically checked';
-export const TIER_MODEL_AGREED_WORD = 'Model agreed';
-export const TIER_GIVEN_WORD = 'Given';
-export const ASK_BEFORE_RUNNING_LABEL = 'Ask before running';
-export const DEFAULT_SOLVE_BUDGETS = Object.freeze({
-  max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
-});
-export const SYMBOL_ASSUMPTION_PRESETS = Object.freeze([
-  'real', 'real, positive', 'positive', 'integer', 'complex', 'nonzero',
-]);
+import {
+  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, NO_MODEL_BANNER, PROVE_PROSE_NOTICE,
+  SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_PROVIDERS_HINT, SYMBOL_ASSUMPTION_PRESETS,
+  TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD, TIER_VERIFIED_WORD,
+  defaultCriteriaForKind, defaultTargetForKind, formatCriterionLabel, formatTierName,
+  isSameModelSelection, isValidRole, pickDistinctVerifierModel, resolveAutoApproveFlag,
+} from './solve_state_roles.js';
 
-const CLI_ROLE_PROVIDERS = new Set(['claude-cli', 'antigravity']);
-
-function canonicalProviderFamily(raw) {
-  const norm = String(raw || '').trim().toLowerCase();
-  if (['anthropic', 'anthropic-messages', 'claude-cli', 'claude'].includes(norm)) return 'anthropic';
-  if (['openai', 'openai-chat', 'chatgpt', 'chatgpt-responses'].includes(norm)) return 'openai';
-  if (['gemini', 'gemini-generate-content', 'google', 'antigravity'].includes(norm)) return 'gemini';
-  if (['ollama', 'ollama-chat'].includes(norm)) return 'ollama';
-  return norm;
-}
-
-function isValidRole(role) { return Boolean(String(role?.provider || '').trim()); }
-function isInCoreRole(role) {
-  const p = String(role?.provider || '').trim().toLowerCase();
-  return Boolean(p && !CLI_ROLE_PROVIDERS.has(p));
-}
-
-export function isSameModelSelection(solver, verifier, connectedModels = null) {
-  let sp = String(solver?.provider || '').trim().toLowerCase();
-  let sm = String(solver?.model || '').trim().toLowerCase();
-  const vp = String(verifier?.provider || '').trim().toLowerCase();
-  const vm = String(verifier?.model || '').trim().toLowerCase();
-  if ((!sp || !sm) && Array.isArray(connectedModels) && connectedModels.length === 1) {
-    sp = String(connectedModels[0]?.provider || '').trim().toLowerCase();
-    sm = String(connectedModels[0]?.model || '').trim().toLowerCase();
-  }
-  if (!sp || !sm) return false;
-  if (!vp || !vm) return true;
-  return canonicalProviderFamily(sp) === canonicalProviderFamily(vp) && sm === vm;
-}
-
-export function pickDistinctVerifierModel(solver, connectedModels) {
-  const list = (Array.isArray(connectedModels) ? connectedModels : [])
-    .filter((m) => isInCoreRole(m) && String(m?.model || '').trim());
-  const sp = String(solver?.provider || '').trim();
-  const sm = String(solver?.model || '').trim();
-  if (list.length === 0 || ((!sp || !sm) && list.length <= 1)) return null;
-  const eff = sp && sm ? { provider: sp, model: sm } : { provider: String(list[0].provider), model: String(list[0].model) };
-  const fam = canonicalProviderFamily(eff.provider);
-  const mod = eff.model.toLowerCase();
-  const diffProv = list.find((m) => canonicalProviderFamily(m.provider) !== fam);
-  if (diffProv) return { provider: String(diffProv.provider), model: String(diffProv.model) };
-  const diffMod = list.find((m) => !(canonicalProviderFamily(m.provider) === fam && String(m.model).trim().toLowerCase() === mod));
-  return diffMod ? { provider: String(diffMod.provider), model: String(diffMod.model) } : null;
-}
-
-function resolveAutoApproveFlag(src, fallback) {
-  if (typeof src?.auto_approve_tools === 'boolean') return src.auto_approve_tools;
-  if (typeof src?.approval_grants?.auto_approve_tools === 'boolean') return src.approval_grants.auto_approve_tools;
-  return Boolean(fallback);
-}
-
-export function defaultTargetForKind(taskKind) {
-  if (taskKind === 'prove') return { description: 'Proof of the statement', form: 'proof' };
-  if (taskKind === 'check_derivation') return { description: 'Per-step verdict for the supplied derivation', form: 'per_step_verdict' };
-  return { description: 'Final calculated expression', form: 'closed_form' };
-}
-
-const TIER_NAMES = Object.freeze({
-  verified: TIER_VERIFIED_WORD, checked_numerically: TIER_NUMERIC_WORD,
-  model_agreed: TIER_MODEL_AGREED_WORD, checked_by_you: 'Checked by you',
-  model_agreed_same_model: 'Model agreed (same model)',
-});
-
-export function defaultCriteriaForKind(taskKind, allowNumericTarget = false) {
-  const tier = allowNumericTarget ? 'checked_numerically' : 'verified';
-  if (taskKind === 'prove') return [
-    { id: 'final_different_model_review', kind: 'final_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
-    { id: 'closure_model_agreed', kind: 'closure_tier_at_least', params: { tier: 'model_agreed', require_different_model: true }, enabled: true },
-    { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
-  ];
-  if (taskKind === 'check_derivation') return [
-    { id: 'closure_checked', kind: 'closure_tier_at_least', params: { tier }, enabled: true },
-    { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
-    { id: 'confirm_transcriptions', kind: 'user_confirms', params: { text: 'Confirm side-by-side TeX transcriptions' }, enabled: true },
-  ];
-  return [
-    { id: 'final_result_tier', kind: 'final_tier_at_least', params: { tier }, enabled: true },
-    { id: 'closure_model_agreed', kind: 'closure_tier_at_least', params: { tier: 'model_agreed' }, enabled: true },
-    { id: 'no_open_flags', kind: 'no_open_flags', params: {}, enabled: true },
-  ];
-}
-
-export function formatTierName(rawTier) {
-  const key = String(rawTier || '').trim();
-  return TIER_NAMES[key] || (key || 'Unchecked');
-}
-
-export function formatCriterionLabel(criterion) {
-  if (!criterion || typeof criterion !== 'object') return '';
-  const p = criterion.params || {};
-  if (criterion.kind === 'final_tier_at_least') {
-    if (p.require_different_model) return `Final result is ${formatTierName(p.tier)} by a different model`;
-    return p.tier === 'checked_numerically' ? `Final result is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}` : `Final result is ${formatTierName(p.tier)}`;
-  }
-  if (criterion.kind === 'closure_tier_at_least') {
-    if (p.require_different_model) return `Everything it rests on is at least ${formatTierName(p.tier)} (different model)`;
-    return p.tier === 'checked_numerically' ? `Every step it rests on is ${TIER_VERIFIED_WORD} or ${TIER_NUMERIC_WORD}` : `Everything it rests on is at least ${formatTierName(p.tier)}`;
-  }
-  if (criterion.kind === 'named_check_passed') {
-    const extra = p.expression ? ` (${p.expression}${p.order_variable ? `, order ${p.order_variable}^${p.order_power ?? 1}` : ''})` : '';
-    return `Named check \`${String(p.check || 'check')}\` passes${extra}`;
-  }
-  if (criterion.kind === 'no_open_flags') return 'No unacknowledged model assumptions or open flags';
-  if (criterion.kind === 'user_confirms') return String(p.text || 'User confirmation required');
-  return String(criterion.id || criterion.kind || 'Criterion');
-}
+export {
+  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, NO_MODEL_BANNER, PROVE_PROSE_NOTICE,
+  SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_PROVIDERS_HINT, SYMBOL_ASSUMPTION_PRESETS,
+  TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD, TIER_VERIFIED_WORD,
+  defaultCriteriaForKind, defaultTargetForKind, formatCriterionLabel, formatTierName,
+  isSameModelSelection, pickDistinctVerifierModel,
+};
 
 const cloneTarget = (t) => (t && typeof t === 'object' ? { ...t } : null);
 const cloneSymbols = (list) => (Array.isArray(list) ? list : []).map((s) => ({
@@ -430,7 +307,7 @@ export function applyPrefillToState(state, resp) {
   };
   if (!state.solverTouched && isValidRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
   if (!state.verifierTouched) {
-    if (isInCoreRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
+    if (isValidRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
     else if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, next.connectedModels)) {
       const distinct = pickDistinctVerifierModel(next.solver, next.connectedModels);
       if (distinct) next.verifier = distinct;

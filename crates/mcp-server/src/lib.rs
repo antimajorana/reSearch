@@ -2,4 +2,5 @@
 //! for `core` binary startup and integration tests (`solve-s15-cli-parity`).
 
 pub mod approver;
+pub mod solve_verifier_wire;
 pub mod solve_wire;

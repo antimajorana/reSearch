@@ -193,7 +193,7 @@ test('V16 node card activates right half-badge, mounts action buttons, and trigg
         parent_node_id: 'n-thm1',
         target_mode: 'solve',
         action_kind: 'derive_solve',
-        title: 'Derive in Solve — Theorem 1: Main (n-thm1)',
+        title: 'Derive in Solve — Theorem 1: Main',
         state: 'finished',
         label: 'Opened in Solve: Done',
       },

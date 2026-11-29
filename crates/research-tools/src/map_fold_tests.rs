@@ -581,4 +581,20 @@ fn unresolved_rejected_deduplicates_retries_and_survives_blob_spilled_tool_reque
     assert_eq!(folded.tasks[0].unresolved_rejected_items, 1, "same unresolved tag counts once");
 }
 
+#[test]
+fn fold_tasks_counts_live_model_requests_while_running() {
+    let skel = make_skeleton();
+    let events = vec![
+        ev(1, MARKER_INVESTIGATION_STARTED, json!({})),
+        ev(2, EVENT_INVESTIGATION_SKELETON, json!({ "source_id": "src1" })),
+        ev(3, MARKER_TASK_REQUESTED, json!({ "task": "orient", "source_id": "src1", "skeleton_seq": 2, "cap": 8 })),
+        ev(4, "model.request", json!({ "turn": 1 })),
+        ev(5, "model.request", json!({ "turn": 2 })),
+    ];
+    let folded = fold_map(&skel, &events, true);
+    assert_eq!(folded.tasks.len(), 1);
+    assert_eq!(folded.tasks[0].model_calls.used, 2);
+    assert_eq!(folded.tasks[0].model_calls.cap, 8);
+}
+
 

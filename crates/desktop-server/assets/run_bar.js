@@ -74,6 +74,15 @@ export const RUN_STATES = Object.freeze({
     canContinue: false,
     canRetry: false,
   }),
+  idle: Object.freeze({
+    key: 'idle',
+    label: 'Not started',
+    icon: 'info',
+    tone: 'neutral',
+    canStop: false,
+    canContinue: false,
+    canRetry: false,
+  }),
 });
 
 const STATE_ALIASES = Object.freeze({
@@ -99,6 +108,8 @@ const STATE_ALIASES = Object.freeze({
   finished: 'done',
   done_open_items: 'done_open_items',
   finished_open_items: 'done_open_items',
+  idle: 'idle',
+  not_started: 'idle',
 });
 
 export function normalizeRunState(rawState) {

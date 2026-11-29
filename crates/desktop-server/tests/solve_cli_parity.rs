@@ -10,7 +10,6 @@ mod common;
 use common::{raw_http, test_cfg};
 use desktop_server::cli_turn_solve::{
     resolve_api_verifier_transport_for_cli, D16_CLI_REVIEW_UNAVAILABLE_NOTICE,
-    D16_CLI_VERIFIER_REJECTED_NOTICE,
 };
 use desktop_server::start_desktop_server;
 use desktop_server::state::DesktopState;
@@ -165,7 +164,9 @@ fn d16_cli_review_notices_helper_role_guard_and_api_verifier_resolution() {
     assert!(!notice.to_ascii_lowercase().contains("verified"), "{notice}");
     assert!(!notice.to_ascii_lowercase().contains("proved"), "{notice}");
 
-    // 2. Assigning a CLI provider to the verifier role is rejected per agent_models.rs helper-role rule.
+    // 2. Assigning a CLI provider (`antigravity`) to the verifier role when Antigravity CLI is not
+    //    connected is NEVER rejected by the old D16 helper-role ban, and surfaces an honest
+    //    disconnected notice instead.
     let cli_verifier_body = serde_json::to_vec(&json!({
         "statement": "Compute derivative of x^3",
         "solver": { "provider": "claude-cli", "model": "sonnet" },
@@ -176,9 +177,16 @@ fn d16_cli_review_notices_helper_role_guard_and_api_verifier_resolution() {
         raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/prefill"), &hdrs, &cli_verifier_body);
     assert_eq!(st, 200);
     let resp2: Value = serde_json::from_slice(&raw).unwrap();
-    assert_eq!(resp2["cli_review"]["cli_helper_rejected"], true);
+    assert_eq!(resp2["cli_review"]["cli_helper_rejected"], false);
     assert_eq!(resp2["cli_review"]["api_verifier_configured"], false);
-    assert_eq!(resp2["cli_review"]["notice"], D16_CLI_VERIFIER_REJECTED_NOTICE);
+    assert_eq!(resp2["cli_review"]["automatic_review_available"], false);
+    assert!(
+        resp2["cli_review"]["notice"]
+            .as_str()
+            .is_some_and(|n| n.contains("not connected")),
+        "expected honest disconnected notice, got: {}",
+        resp2["cli_review"]
+    );
     srv.shutdown();
 
     // 3. Configured in-core API verifier resolves a real API Transport (CP2 seam for S14).

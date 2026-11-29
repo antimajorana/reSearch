@@ -129,6 +129,14 @@ pub(crate) fn lookup_extended_asset(clean: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/idea_sharpen_ui.js"),
         }),
+        "/assets/solve_handoff_seed.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/solve_handoff_seed.js"),
+        }),
+        "/assets/solve_state_roles.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/solve_state_roles.js"),
+        }),
         _ => None,
     }
 }

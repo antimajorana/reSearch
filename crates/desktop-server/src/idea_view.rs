@@ -453,6 +453,8 @@ fn build_run_bar(
             Some("continue"),
             None,
         )
+    } else if budget.state == "idle" {
+        ("idle", "Not started", None, None, None)
     } else {
         ("done", RUN_STATE_LABEL_DONE, None, None, None)
     };

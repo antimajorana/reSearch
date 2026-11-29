@@ -403,7 +403,7 @@ export function createInvestigationV3Controller(deps = {}) {
           } else if (actionId === 'ask') {
             const input = typeof document !== 'undefined' ? document.getElementById('composer-input') : null;
             if (input) {
-              if (!input.value) input.value = `Regarding ${node.label} (${node.id}): `;
+              if (!input.value) input.value = `Regarding ${node.label}: `;
               input.dispatchEvent?.(new Event('input', { bubbles: true }));
               input.focus?.();
             }

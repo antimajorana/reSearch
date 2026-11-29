@@ -443,7 +443,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render) {
       state.solverEffort = eff;
       state.solverTouched = true;
     }),
-    modelField('Verifier model', 'solve-verifier', false, state.verifier, state.verifierEffort, (v, eff) => {
+    modelField('Verifier model', 'solve-verifier', true, state.verifier, state.verifierEffort, (v, eff) => {
       state.verifier = v;
       state.verifierEffort = eff;
       state.verifierTouched = true;

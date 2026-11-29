@@ -440,7 +440,7 @@ export function selectRunBarModel(state) {
     ? rb.openItems
     : Array.isArray(rb.open_items) ? rb.open_items : [];
   return {
-    state: rb.state || 'done',
+    state: rb.state || 'idle',
     reason: rb.reason || '',
     extras: Array.isArray(rb.extras)
       ? rb.extras

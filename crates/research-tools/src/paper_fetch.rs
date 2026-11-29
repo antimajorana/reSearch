@@ -145,9 +145,17 @@ impl FetchOutcome {
 /// `raw_blob`). User-uploaded or workspace-local files (`upload`, `workspace:...`, local
 /// filenames) are not counted as fetched external sources.
 pub fn fetched_sources(events: &[Event]) -> usize {
+    fetched_sources_since(events, 0)
+}
+
+/// Count distinct fetched sources ingested strictly after `after_seq`.
+///
+/// Hand-off sessions inherit origin papers BEFORE `handoff.packet` (`after_seq`); those
+/// inherited origins must not count against the child session's own fetch budget.
+pub fn fetched_sources_since(events: &[Event], after_seq: u64) -> usize {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for ev in events {
-        if ev.kind != "source.ingested" {
+        if ev.seq <= after_seq || ev.kind != "source.ingested" {
             continue;
         }
         let origin = ev.payload["origin"].as_str().unwrap_or("");
@@ -193,7 +201,12 @@ impl FetchBudgetStatus {
 
 /// Check whether `events` still has room under `limit` fetched sources (`limit` is a parameter).
 pub fn check_fetch_budget(events: &[Event], limit: usize) -> Result<FetchBudgetStatus, String> {
-    let used = fetched_sources(events);
+    check_fetch_budget_since(events, 0, limit)
+}
+
+/// Check whether `events` strictly after `after_seq` still has room under `limit` fetched sources.
+pub fn check_fetch_budget_since(events: &[Event], after_seq: u64, limit: usize) -> Result<FetchBudgetStatus, String> {
+    let used = fetched_sources_since(events, after_seq);
     let status = FetchBudgetStatus { used, limit };
     if !status.can_fetch() {
         return Err(format!(

@@ -410,42 +410,45 @@ pub fn handle_models(state: &DesktopState, query: &HashMap<String, String>) -> A
     if claude_status(state).connected {
         groups.push(claude_group());
     }
+    // One thread per provider (including Antigravity and ChatGPT), so a slow provider does not hold up the others.
+    let (agy, chatgpt, fetched): (Option<Value>, Option<Value>, Vec<(ProviderKind, Option<Fetched>)>) =
+        std::thread::scope(|s| {
+            let store = &store;
+            let ui = &ui;
+            let agy_handle = s.spawn(move || crate::antigravity::model_group(state, refresh));
+            let cg_handle = s.spawn(move || chatgpt_group(state, store, ui, refresh, since));
+            let handles: Vec<_> = API_PROVIDERS
+                .iter()
+                .map(|&p| {
+                    s.spawn(move || {
+                        let fetched = match list_access(state, p, store) {
+                            Ok(ListAccess::Call(key)) => Some(state.catalog.fetch(state, store, p, key.as_ref(), refresh, since)),
+                            // Connected, but no list call may go out (a launch --api-base):
+                            // the built-in names, with the reason as the error.
+                            Ok(ListAccess::NoCall(reason)) if p != ProviderKind::Ollama => Some(Fetched {
+                                models: fallback(p, store, &state.load_ui_settings()),
+                                error: Some(reason),
+                                stale: true,
+                                source: "fallback",
+                                fetched_ms: None,
+                                ever_ok: false,
+                            }),
+                            // A key that cannot be used is reported by /api/connections.
+                            Ok(_) | Err(_) => None,
+                        };
+                        (p, fetched)
+                    })
+                })
+                .collect();
+            let ag = agy_handle.join().ok().flatten();
+            let cg = cg_handle.join().ok().flatten();
+            let api = handles.into_iter().filter_map(|h| h.join().ok()).collect();
+            (ag, cg, api)
+        });
     // Only once found and with a clean environment.
-    if let Some(g) = crate::antigravity::model_group(state, refresh) {
+    if let Some(g) = agy {
         groups.push(g);
     }
-    // One thread per provider (including ChatGPT), so a slow provider does not hold up the others.
-    let (chatgpt, fetched): (Option<Value>, Vec<(ProviderKind, Option<Fetched>)>) = std::thread::scope(|s| {
-        let store = &store;
-        let ui = &ui;
-        let cg_handle = s.spawn(move || chatgpt_group(state, store, ui, refresh, since));
-        let handles: Vec<_> = API_PROVIDERS
-            .iter()
-            .map(|&p| {
-                s.spawn(move || {
-                    let fetched = match list_access(state, p, store) {
-                        Ok(ListAccess::Call(key)) => Some(state.catalog.fetch(state, store, p, key.as_ref(), refresh, since)),
-                        // Connected, but no list call may go out (a launch --api-base):
-                        // the built-in names, with the reason as the error.
-                        Ok(ListAccess::NoCall(reason)) if p != ProviderKind::Ollama => Some(Fetched {
-                            models: fallback(p, store, &state.load_ui_settings()),
-                            error: Some(reason),
-                            stale: true,
-                            source: "fallback",
-                            fetched_ms: None,
-                            ever_ok: false,
-                        }),
-                        // A key that cannot be used is reported by /api/connections.
-                        Ok(_) | Err(_) => None,
-                    };
-                    (p, fetched)
-                })
-            })
-            .collect();
-        let cg = cg_handle.join().ok().flatten();
-        let api = handles.into_iter().filter_map(|h| h.join().ok()).collect();
-        (cg, api)
-    });
     if let Some(g) = chatgpt {
         groups.push(g);
     }

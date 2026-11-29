@@ -17,7 +17,8 @@ use crate::ingest::IngestRequest;
 use crate::library::{Library, ORIGIN_USER_LIBRARY};
 use crate::net_rate::{global_gate, NetRateGate};
 use crate::paper_fetch::{
-    check_fetch_budget, fetch_with_gate, parse_paper_input, FetchOutcome, FetchWant, SourceOrigin,
+    check_fetch_budget_since, fetch_with_gate, parse_paper_input, FetchOutcome, FetchWant,
+    SourceOrigin,
 };
 use crate::paper_key::{PaperIds, PaperKey, PaperRef};
 use crate::prior_work::TextBasis;
@@ -259,10 +260,11 @@ pub(crate) fn fetch_and_ingest_one_paper(
 
     let sandbox = env.sandbox();
     let paper_ref = resolve_paper_ref_from_context(&env.data_dir, session_events, key);
+    let packet_seq = session_events.iter().find(|e| e.kind == "handoff.packet").map_or(0, |e| e.seq);
 
     // 1. Check F10/F3 fetch cache (`library`) first — zero network requests on hit.
     if let Some(hit) = cache::lookup_library_cache(&env.data_dir, &paper_ref)? {
-        if let Err(reason) = check_fetch_budget(session_events, max_papers) {
+        if let Err(reason) = check_fetch_budget_since(session_events, packet_seq, max_papers) {
             return Ok(stopped_at_cap_record(key, &reason));
         }
         (progress.on_row_state)("from_library", "from your library");
@@ -290,7 +292,7 @@ pub(crate) fn fetch_and_ingest_one_paper(
     }
 
     // 3. Enforce F3 fetch budget before any external arXiv request (Rule P3).
-    if let Err(reason) = check_fetch_budget(session_events, max_papers) {
+    if let Err(reason) = check_fetch_budget_since(session_events, packet_seq, max_papers) {
         return Ok(stopped_at_cap_record(key, &reason));
     }
 

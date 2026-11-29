@@ -324,7 +324,7 @@ test('all 4 modes (Chat, Investigate, Solve, Explore) share the 3-step picker an
     assert.ok(invSlot.querySelector('[data-testid="investigate-model-effort"]'));
     delete globalThis.__unifiedApiFixture;
 
-    // 2. Solve shows ChatGPT, Claude Code, Antigravity, Ollama in Solver; Verifier excludes CLI routes.
+    // 2. Solve shows ChatGPT, Claude Code, Antigravity, Ollama in BOTH Solver and Verifier.
     const solveHost = dom.makeEl('div');
     const connectedModels = normalizeConnectedModels(data.providers);
     const solveView = createSolveSetupView(solveHost, { initial: { modelConnected: true, connectedModels } });
@@ -334,7 +334,7 @@ test('all 4 modes (Chat, Investigate, Solve, Explore) share the 3-step picker an
     );
     assert.deepEqual(
       solveHost.querySelector('[data-testid="solve-verifier-provider"]').querySelectorAll('option').map((o) => o.value),
-      ['chatgpt', 'ollama'],
+      ['chatgpt', 'claude-cli', 'antigravity', 'ollama'],
     );
     const solverProv = solveHost.querySelector('[data-testid="solve-solver-provider"]');
     solverProv.value = 'claude-cli';
@@ -345,6 +345,12 @@ test('all 4 modes (Chat, Investigate, Solve, Explore) share the 3-step picker an
     solverEff.dispatch('change');
     assert.deepEqual(solveView.getState().solver, { provider: 'claude-cli', model: 'claude-sonnet-5-5' });
     assert.equal(solveView.getState().solverEffort, 'max');
+
+    const verifierProv = solveHost.querySelector('[data-testid="solve-verifier-provider"]');
+    verifierProv.value = 'antigravity';
+    verifierProv.dispatch('change');
+    assert.equal(solveView.getState().verifier.provider, 'antigravity');
+    assert.ok(String(solveView.getState().verifier.model || '').length > 0);
 
     // 3. Explore setup + Explore session share 3-step picker and wire chosen model & effort.
     const exploreSetupHost = dom.makeEl('div');

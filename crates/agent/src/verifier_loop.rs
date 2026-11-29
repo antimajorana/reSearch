@@ -18,6 +18,11 @@ pub use self::finish::{
     select_finish_review_targets, select_finish_review_targets_for, FinishReviewSummary,
 };
 pub use self::support::build_solve_review_prompt;
+pub use research_tools::solve_verifier_core::{
+    SolveStepVerdictRecord, EVENT_VERIFIER_INCOMPLETE, SOLVE_VERIFIER_CLOSURE_CHAR_BUDGET,
+    SOLVE_VERIFIER_KIND, SOLVE_VERIFIER_MAX_BATCH_SIZE, SOLVE_VERIFIER_MAX_MODEL_CALLS,
+    SOLVE_VERIFIER_MAX_TOKENS,
+};
 
 use self::handle_sources::extract_sympy_code_by_call;
 use self::support::{
@@ -28,7 +33,6 @@ use crate::runner::EVENT_VERSION;
 use crate::transport::{
     CancelToken, ContentBlock, Message, ModelRequest, Role, StopReason, StreamObserver, Transport,
 };
-use crate::verifier_parse::VerificationVerdict;
 use crate::verifier_tools::{
     build_verifier_router, dispatch_verifier_registry_tool, verifier_model_tool_specs,
     IsolatedWorkerFactory, REPORT_VERDICT,
@@ -39,25 +43,13 @@ use research_tools::proof_closure::closure_entries;
 use research_tools::solve_gates::detect_g6_verification_stuck;
 use research_tools::solve_model::{compute_review_independence, ReviewIndependence, RoleModel};
 use research_tools::solve_state::SolveState;
+use research_tools::solve_verifier_core::effective_solver_role;
 use research_tools::ResearchEnv;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tools::Approver;
-
-/// Maximum model calls per verifier batch (`solve.md` 5.3).
-pub const SOLVE_VERIFIER_MAX_MODEL_CALLS: u32 = 12;
-/// Token ceiling per verifier model call (`solve.md` 5.3).
-pub const SOLVE_VERIFIER_MAX_TOKENS: u32 = 16_384;
-/// Maximum number of target steps reviewed in one verifier loop (`solve.md` 5.2 & 5.3).
-pub const SOLVE_VERIFIER_MAX_BATCH_SIZE: usize = 5;
-/// Default character budget for the serialized union closure prompt (deepest-first clipping).
-pub const SOLVE_VERIFIER_CLOSURE_CHAR_BUDGET: usize = 48_000;
-/// Event kind written when a verifier loop exhausts model calls without a valid verdict (`solve.md` 5.3).
-pub const EVENT_VERIFIER_INCOMPLETE: &str = "verifier.incomplete";
-/// `kind` tag recorded on Solve verifier ledger events (`verifier.request`, `proof.verification`, `verifier.incomplete`).
-pub const SOLVE_VERIFIER_KIND: &str = "solve_review";
 
 struct CancelOnlyObserver<'a>(Option<&'a CancelToken>);
 impl StreamObserver for CancelOnlyObserver<'_> {
@@ -86,19 +78,6 @@ impl SolveVerifierConfig {
             run_id: None,
         }
     }
-}
-
-/// Per-step verdict persisted as `proof.verification` by the Solve verifier loop.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SolveStepVerdictRecord {
-    pub entry_id: String,
-    pub verdict: VerificationVerdict,
-    pub summary: String,
-    pub counterexample: Option<String>,
-    pub issues: Vec<Value>,
-    pub checks_cited: Vec<String>,
-    pub entry_sha256: String,
-    pub event_seq: u64,
 }
 
 /// Outcome of one Solve verifier loop (`Completed` or `Incomplete` after exhausting model calls).
@@ -207,27 +186,7 @@ pub fn run_solve_verifier_loop(
         .max_model_calls
         .clamp(1, SOLVE_VERIFIER_MAX_MODEL_CALLS);
     let max_tokens = ctx.config.max_tokens.clamp(256, SOLVE_VERIFIER_MAX_TOKENS);
-    let effective_solver = if !setup.roles.solver.provider.trim().is_empty()
-        && !setup.roles.solver.model.trim().is_empty()
-    {
-        setup.roles.solver.clone()
-    } else {
-        events
-            .iter()
-            .rev()
-            .find_map(|ev| {
-                if !matches!(ev.kind.as_str(), "session.start" | "session.resume") {
-                    return None;
-                }
-                let p = ev.payload.get("provider").and_then(Value::as_str).map(str::trim).unwrap_or("");
-                let m = ev.payload.get("model").and_then(Value::as_str).map(str::trim).unwrap_or("");
-                (!p.is_empty() && !m.is_empty()).then(|| RoleModel {
-                    provider: p.to_string(),
-                    model: m.to_string(),
-                })
-            })
-            .unwrap_or_else(|| setup.roles.solver.clone())
-    };
+    let effective_solver = effective_solver_role(&setup, &events);
     let independence = compute_review_independence(&effective_solver, &ctx.config.verifier_role);
 
     let mut messages = vec![Message {

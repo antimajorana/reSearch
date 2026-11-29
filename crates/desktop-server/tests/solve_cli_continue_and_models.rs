@@ -235,7 +235,7 @@ fn solve_recognizes_cli_connected_model_and_continue_dispatches_claude_cli_turn(
         json!({ "type": "result", "subtype": "success", "is_error": false, "result": "Derived on CLI.", "num_turns": 1, "duration_ms": 5 }).to_string(),
     ]);
 
-    // Check D16 verifier rejection when a CLI provider is put in roles.verifier via prefill.
+    // Check connected Claude CLI verifier is accepted in roles.verifier via prefill (`#22`).
     let (st, _, raw) = raw_http(
         port,
         "POST",
@@ -252,7 +252,12 @@ fn solve_recognizes_cli_connected_model_and_continue_dispatches_claude_cli_turn(
     assert_eq!(st, 200);
     let prefill = parse_body(&raw);
     assert_eq!(prefill["cli_review"]["on_cli_route"], true);
-    assert_eq!(prefill["cli_review"]["cli_helper_rejected"], true);
+    assert_eq!(prefill["cli_review"]["cli_helper_rejected"], false);
+    assert_eq!(prefill["cli_review"]["automatic_review_available"], true);
+    assert_eq!(prefill["cli_review"]["verifier_transport"], "claude_cli");
+    assert_eq!(prefill["cli_review"]["s14_verifier_loop_ready"], true);
+    assert_eq!(prefill["cli_review"]["verifier"]["provider"], "claude-cli");
+    assert_eq!(prefill["cli_review"]["notice"], Value::Null);
 
     // Save Solve setup targeting claude-cli solver with reasoning_effort = xhigh.
     let (st, _, raw) = raw_http(
