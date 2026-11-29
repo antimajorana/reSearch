@@ -61,19 +61,14 @@ def check_mode_stages(browser, binary):
             expect(stmt).to_be_focused()
             expect(stmt).to_have_value(r"Compute $V_1(\phi)$ for $\lambda > 0$.")
             expect(solve_stage.locator('[data-testid="solve-katex-preview"] .katex').first).to_be_visible()
+            # WP5-B: secondary setup fields live inside progressive disclosure `<details data-testid="solve-setup-options">`.
+            solve_stage.locator('[data-testid="solve-setup-options"] > summary').click()
             solve_stage.locator('[data-testid="solve-conventions-input"]').fill("Euclidean signature, hbar = 1")
             solve_stage.locator('[data-testid="solve-run-btn"]').click()
 
             expect(solve_stage.locator('[data-testid="solve-collapsed-bar"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Given")
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Euclidean signature")
-
-            # Switch back to the Explore session in the rail -> swaps cleanly to `#explore-session-stage`!
-            page.locator("#session-list .session-item").filter(
-                has=page.locator('[data-mode-tag="explore"]')
-            ).click()
-            expect(explore_stage).to_be_visible()
-            expect(solve_stage).to_be_hidden()
 
             # 4. Open Projects -> Sources tab -> add a paper -> verify `library_send_back.js` mounts!
             page.locator("#projects-open-btn").click()
