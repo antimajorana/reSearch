@@ -221,11 +221,29 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
         })
         .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string());
 
-    let provider = opt_string(val.get("provider"), "provider")?.map(str::trim).filter(|s| !s.is_empty());
-    let model_req = opt_string(val.get("model"), "model")?.map(str::trim).filter(|s| !s.is_empty());
-    let route = provider
+    let req_provider = opt_string(val.get("provider"), "provider")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let req_model = opt_string(val.get("model"), "model")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let req_effort = agent::normalize_reasoning_effort(
+        opt_string(val.get("reasoning_effort"), "reasoning_effort")?
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    );
+    let route = req_provider
+        .as_deref()
         .and_then(|p| crate::cli_turn::CliRouteKind::from_provider(&p.to_ascii_lowercase()))
         .map(|k| k.provider_id().to_string());
+    let (default_provider, default_model) = match (req_provider, req_model) {
+        (Some(p), Some(m)) => (Some(p), Some(m)),
+        (Some(p), None) => (Some(p), ui.default_model),
+        (None, Some(m)) => (ui.default_provider, Some(m)),
+        (None, None) => (ui.default_provider, ui.default_model),
+    };
     let meta = SessionMeta {
         id: id.clone(),
         title: title.clone(),
@@ -236,9 +254,9 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
         verification_mode: false,
         calculation_mode: false,
         model_preset: None,
-        default_provider: provider.map(str::to_string).or(ui.default_provider),
-        default_model: model_req.map(str::to_string).or(ui.default_model),
-        reasoning_effort: None,
+        default_provider,
+        default_model,
+        reasoning_effort: req_effort,
         created_ms: now_ms(),
         fork_info: None,
         route,
@@ -291,6 +309,9 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
             "created_ms": meta.created_ms,
             "mode": api_mode_name(Mode::Explore),
             "route": meta.route,
+            "default_provider": meta.default_provider,
+            "default_model": meta.default_model,
+            "reasoning_effort": meta.reasoning_effort,
             "project_id": project_id,
             "idea": view,
         }),

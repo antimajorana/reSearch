@@ -170,6 +170,7 @@ function makeStageDom() {
 
   const prevDoc = globalThis.document;
   const prevStages = globalThis.__reSearchModeStages;
+  const docListeners = new Map();
   const doc = {
     head,
     createElement: (tag) => { const n = makeEl(tag, null); n.ownerDocument = doc; return n; },
@@ -177,6 +178,9 @@ function makeStageDom() {
     createTextNode: (txt) => { const n = makeEl('#text', null); n.textContent = String(txt ?? ''); n.ownerDocument = doc; return n; },
     getElementById: (id) => byId.get(id) || null,
     querySelector: (sel) => head.querySelector(sel) || shell.querySelector(sel) || null,
+    addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, []); docListeners.get(type).push(fn); },
+    removeEventListener(type, fn) { const l = docListeners.get(type); if (l) docListeners.set(type, l.filter((x) => x !== fn)); },
+    dispatchEvent(ev) { for (const fn of [...(docListeners.get(ev?.type) || [])]) fn(ev); },
   };
   for (const n of [head, shell, homeExplore, exploreStage, solveStage, activeTitle]) n.ownerDocument = doc;
   globalThis.document = doc;
@@ -489,6 +493,51 @@ test('project_library.js mounts library_send_back.js (Export BibTeX + Send to Ka
     assert.equal(posted[1].body.user_initiated, true);
   } finally {
     globalThis.fetch = prevFetch;
+    dom.restore();
+  }
+});
+
+test('mode_stages.js populates Solver 3-step picker with all signed-in providers and refreshes on research:models-updated', async () => {
+  const dom = makeStageDom();
+  try {
+    const stages = createModeStagesController({
+      isModelConnected: () => true,
+      solveOpts: { debounceMs: 0 },
+      listConnectedModels: async () => [
+        { id: 'claude-cli', label: 'Claude Code', short_label: 'Claude', route: 'claude-cli', models: [{ id: 'sonnet', label: 'Sonnet' }] },
+        { id: 'chatgpt', label: 'ChatGPT', route: 'api', models: [{ id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' }, { id: 'gpt-5.4', label: 'gpt-5.4' }] },
+      ],
+      fetchJson: async (_method, url) => {
+        if (url === '/api/sessions/s-run-auto/solve/view') return { setup: null, steps: [], model_connected: true };
+        if (url === '/api/sessions/s-run-auto/solve/prefill') return { prefill: {}, model_connected: true };
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    });
+    await stages.syncFromRail('s-run-auto', [{ id: 's-run-auto', mode: 'solve' }]);
+    const solverProvider = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
+    assert.ok(solverProvider && dom.solveStage.querySelector('[data-testid="solve-solver-effort"]'));
+    assert.deepEqual(solverProvider.querySelectorAll('option').map((o) => o.value), ['claude-cli', 'chatgpt']);
+    solverProvider.value = 'chatgpt';
+    solverProvider.dispatch('change');
+    const solverSelect = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
+    assert.deepEqual(solverSelect.querySelectorAll('option').map((o) => o.value), ['', 'chatgpt::gpt-6.2-sol', 'chatgpt::gpt-5.4']);
+
+    const stmt = dom.solveStage.querySelector('[data-testid="solve-statement-input"]');
+    stmt.value = 'Compute $\\int_0^1 x^2\\,dx$.';
+    stmt.dispatch('input');
+    await new Promise((r) => setTimeout(r, 5));
+    globalThis.document.dispatchEvent?.({
+      type: 'research:models-updated',
+      detail: { providers: [{ id: 'openai', label: 'OpenAI', route: 'api', models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }] }] },
+    });
+    const refreshedProv = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
+    assert.ok(refreshedProv.querySelectorAll('option').some((o) => o.value === 'openai'));
+    refreshedProv.value = 'openai';
+    refreshedProv.dispatch('change');
+    const refreshedSel = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
+    assert.deepEqual(refreshedSel.querySelectorAll('option').map((o) => o.value), ['', 'openai::gpt-4.1']);
+    assert.equal(dom.solveStage.querySelector('[data-testid="solve-statement-input"]').value, 'Compute $\\int_0^1 x^2\\,dx$.');
+  } finally {
     dom.restore();
   }
 });

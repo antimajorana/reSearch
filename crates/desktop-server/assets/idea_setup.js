@@ -12,6 +12,7 @@ import {
   formatPresetSummary,
   isBarePaperIdentifier,
 } from './idea_state.js';
+import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { createBadge } from './ui_badge.js';
 
 function el(tag, className, text) {
@@ -32,6 +33,8 @@ function unicodeCharCount(str) {
   return [...String(str || '')].length;
 }
 
+const activeSetupPickers = new WeakMap();
+
 /**
  * Render the Explore setup card inside `containerEl`.
  */
@@ -49,6 +52,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   let lastPreview = null;
   let lastPreviewKey = null;
   let checkedQueries = new Set();
+  let selectedModel = { provider: '', model: '', effort: '' };
 
   const card = el('section', 'idea-setup-card');
   card.setAttribute('data-explore-setup', 'true');
@@ -142,6 +146,23 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
 
   controlsRow.append(presetGroup, offlineLabel);
 
+  activeSetupPickers.get(containerEl)?.destroy?.();
+  const modelGroup = el('div', 'idea-field-group');
+  modelGroup.append(el('label', 'idea-field-label', 'Model (optional)'));
+  const modelHost = el('div', 'idea-model-bar');
+  const modelPicker = createThreeStepModelPicker(modelHost, {
+    testIdPrefix: 'explore-model',
+    allowEmpty: true,
+    allowCli: true,
+    modelValueMode: 'key',
+    ...(opts.providers !== undefined ? { providers: opts.providers } : {}),
+    onChange: (sel) => {
+      selectedModel = { provider: sel.provider || '', model: sel.model || '', effort: sel.effort || '' };
+    },
+  });
+  activeSetupPickers.set(containerEl, modelPicker);
+  modelGroup.append(modelHost);
+
   const previewBox = el('div', 'idea-preview-box');
   previewBox.setAttribute('data-idea-preview', 'true');
   previewBox.hidden = true;
@@ -157,7 +178,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   submitBtn.disabled = true;
   actionRow.append(el('span', 'idea-card-meta', 'First queries run only as shown above.'), submitBtn);
 
-  form.append(textGroup, seedGroup, controlsRow, previewBox, statusEl, actionRow);
+  form.append(textGroup, seedGroup, controlsRow, modelGroup, previewBox, statusEl, actionRow);
   card.append(form);
   containerEl.replaceChildren(card);
 
@@ -419,6 +440,13 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
         preset: selectedPreset,
         offline,
         queries,
+        ...(selectedModel.provider && selectedModel.model
+          ? {
+              provider: selectedModel.provider,
+              model: selectedModel.model,
+              ...(selectedModel.effort ? { reasoning_effort: selectedModel.effort } : {}),
+            }
+          : {}),
       });
       if (typeof opts.onCreated === 'function') opts.onCreated(res);
       return res;
@@ -448,11 +476,23 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
     void submitExplore(ev);
   });
 
+  function destroy() {
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    modelPicker?.destroy?.();
+    if (activeSetupPickers.get(containerEl) === modelPicker) {
+      activeSetupPickers.delete(containerEl);
+    }
+  }
+
   updateSubmitState();
   return {
     element: card,
     runPreviewNow,
     submitExplore,
+    destroy,
     getState: () => ({
       text: textarea.value,
       preset: selectedPreset,
@@ -461,6 +501,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
       preview: lastPreview,
       previewCurrent: isPreviewCurrent(currentInputSnapshot()),
       selectedQueries: selectedQueryPayload(),
+      selectedModel: { ...selectedModel },
     }),
   };
 }

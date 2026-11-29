@@ -86,6 +86,7 @@ export function initInvestigation(options) {
     if (source) openOriginalPdf({ sessionId, sourceId: source.source_id, label: source.title || source.origin });
   });
   byId('investigation-setup').addEventListener('submit', buildMap);
+  globalThis.__reSearchModelPicker?.mountInvestigationSetupPicker?.(byId('investigation-model-slot'));
   document.addEventListener?.('research:approvals', event => {
     if (event?.detail?.sessionId !== sessionId || session?.mode !== 'investigation') return;
     approvalWaiting = Boolean(event.detail.waiting);
@@ -125,6 +126,7 @@ function syncSetupControls() {
       : (setup.querySelector?.('button') ? [setup.querySelector('button')] : []);
     for (const btn of buttons) btn.disabled = locked;
   }
+  globalThis.__reSearchModelPicker?.syncInvestigationSetupPicker?.(locked);
 }
 
 function syncPdfButton() {

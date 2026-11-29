@@ -22,6 +22,7 @@
 use crate::connections::{
     api_label, claude_status, list_access, ListAccess, API_PROVIDERS, CLAUDE_CLI_LABEL, SUBSCRIPTION_NOTE,
 };
+use crate::model_catalog_families::{build_provider_catalog, bundled_fallback_models, short_provider_label};
 use crate::routes_session::ApiResult;
 use crate::state::{now_ms, DesktopState, UiSettings, CLAUDE_CLI_ROUTE};
 use agent::model_list::{describe_list_error, list_models, ListedModel};
@@ -272,16 +273,39 @@ fn saved_default(p: ProviderKind, store: &ProviderKeyStore, ui: &UiSettings) -> 
     store.providers.get(p.cli_name()).and_then(|e| e.default_model.clone()).or(from_ui)
 }
 
-/// The built-in list when a provider has never answered: the saved default model, if
-/// any, and re:Search's default for that provider.
+/// The built-in list when a provider has never answered: the saved default model (if any)
+/// plus the bundled offline fallback list for that provider.
 fn fallback(p: ProviderKind, store: &ProviderKeyStore, ui: &UiSettings) -> Vec<ListedModel> {
+    let bundled = bundled_fallback_models(p);
     let mut out: Vec<ListedModel> = Vec::new();
-    for id in saved_default(p, store, ui).into_iter().chain([p.default_model().to_string()]) {
-        if !id.trim().is_empty() && !out.iter().any(|m| m.id == id) {
-            out.push(ListedModel { label: id.clone(), id, created_s: None });
+    if let Some(saved) = saved_default(p, store, ui) {
+        if !saved.trim().is_empty() {
+            let label = bundled
+                .iter()
+                .find(|(id, _)| *id == saved)
+                .map(|(_, l)| (*l).to_string())
+                .unwrap_or_else(|| saved.clone());
+            out.push(ListedModel { id: saved, label, created_s: None });
         }
     }
+    for (id, label) in bundled {
+        if !id.trim().is_empty() && !out.iter().any(|m| m.id == id) {
+            out.push(ListedModel { id: id.to_string(), label: label.to_string(), created_s: None });
+        }
+    }
+    let def = p.default_model();
+    if !def.trim().is_empty() && !out.iter().any(|m| m.id == def) {
+        out.push(ListedModel { id: def.to_string(), label: def.to_string(), created_s: None });
+    }
     out
+}
+
+fn catalog_for_listed(provider_id: &str, models: &[ListedModel], default: Option<&str>) -> Vec<Value> {
+    let tuples: Vec<(String, String, Option<i64>, bool)> = models
+        .iter()
+        .map(|m| (m.id.clone(), m.label.clone(), m.created_s, default == Some(m.id.as_str())))
+        .collect();
+    build_provider_catalog(provider_id, &tuples)
 }
 
 fn default_id(p: ProviderKind, models: &[ListedModel], store: &ProviderKeyStore, ui: &UiSettings) -> Option<String> {
@@ -300,13 +324,20 @@ fn claude_group() -> Value {
     let default = crate::cli_turn::DEFAULT_CLI_MODEL;
     let models: Vec<Value> =
         CLAUDE_ALIASES.iter().map(|(id, label)| model_json(CLAUDE_CLI_ROUTE, id, label, *id == default)).collect();
+    let catalog_in: Vec<(String, String, Option<i64>, bool)> = CLAUDE_ALIASES
+        .iter()
+        .map(|(id, label)| ((*id).to_string(), (*label).to_string(), None, *id == default))
+        .collect();
+    let catalog = build_provider_catalog(CLAUDE_CLI_ROUTE, &catalog_in);
     json!({
         "id": CLAUDE_CLI_ROUTE,
         "label": CLAUDE_CLI_LABEL,
+        "short_label": short_provider_label(CLAUDE_CLI_ROUTE),
         "kind": "subscription",
         "route": CLAUDE_CLI_ROUTE,
         "session_note": SUBSCRIPTION_NOTE,
         "models": models,
+        "catalog": catalog,
         "source": "cli-aliases",
         "stale": false,
         "error": null,
@@ -351,13 +382,16 @@ fn chatgpt_group(state: &DesktopState, store: &ProviderKeyStore, ui: &UiSettings
     let default = default_id(p, &f.models, store, ui);
     let models: Vec<Value> =
         f.models.iter().map(|m| model_json(CHATGPT_ID, &m.id, &m.label, default.as_deref() == Some(m.id.as_str()))).collect();
+    let catalog = catalog_for_listed(CHATGPT_ID, &f.models, default.as_deref());
     Some(json!({
         "id": CHATGPT_ID,
         "label": CHATGPT_LABEL,
+        "short_label": short_provider_label(CHATGPT_ID),
         "kind": "subscription",
         "route": "api",
         "session_note": CHATGPT_NOTE,
         "models": models,
+        "catalog": catalog,
         "source": f.source,
         "stale": f.stale,
         "error": f.error,
@@ -428,20 +462,30 @@ pub fn handle_models(state: &DesktopState, query: &HashMap<String, String>) -> A
             .iter()
             .map(|m| model_json(id, &m.id, &m.label, default.as_deref() == Some(m.id.as_str())))
             .collect();
+        let catalog = catalog_for_listed(id, &f.models, default.as_deref());
         groups.push(json!({
             "id": id,
             "label": api_label(p),
+            "short_label": short_provider_label(id),
             "kind": "api-key",
             "route": "api",
             "session_note": null,
             "models": models,
+            "catalog": catalog,
             "source": f.source,
             "stale": f.stale,
             "error": f.error,
             "fetched_ms": f.fetched_ms,
         }));
     }
-    Ok((200, json!({ "providers": groups, "cache_ttl_s": CACHE_TTL.as_secs() })))
+    Ok((
+        200,
+        json!({
+            "providers": groups,
+            "cache_ttl_s": CACHE_TTL.as_secs(),
+            "picker_settings": crate::ui_settings::model_picker_json(&ui),
+        }),
+    ))
 }
 
 #[cfg(test)]

@@ -11,9 +11,9 @@ import {
   renderSearchPlanApproval,
   renderWhereILooked,
 } from './idea_search.js';
+import { renderSharpenedIdeaCard } from './idea_sharpen_ui.js';
 import {
   NO_MODEL_NOTICE,
-  SHARPENED_IDEA_TITLE,
   createInitialIdeaState,
   highlightSubclaimQuotes,
   ideaReducer,
@@ -22,8 +22,13 @@ import {
   selectRunBarModel,
   selectStageRail,
 } from './idea_state.js';
+import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { createRunBar } from './run_bar.js';
 import { createBadge } from './ui_badge.js';
+
+export { renderSharpenedIdeaCard };
+
+const activeExplorePickers = new WeakMap();
 
 const STOPWORDS = new Set([
   'that', 'this', 'with', 'from', 'have', 'were', 'been', 'will', 'their', 'about', 'into',
@@ -105,6 +110,22 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     onRetry: callbacks.onRetry,
   });
   shell.append(runBarHost);
+
+  activeExplorePickers.get(hostEl)?.destroy?.();
+  activeExplorePickers.delete(hostEl);
+  const modelBarHost = el('div', 'idea-model-bar');
+  modelBarHost.setAttribute('data-idea-section', 'model-picker');
+  const picker = createThreeStepModelPicker(modelBarHost, {
+    testIdPrefix: 'explore-session-model',
+    allowEmpty: true,
+    allowCli: true,
+    modelValueMode: 'key',
+    ...(callbacks.providers !== undefined ? { providers: callbacks.providers } : {}),
+    value: callbacks.modelChoice || { provider: '', model: '', effort: '' },
+    onChange: (sel) => { if (typeof callbacks.onModelChange === 'function') callbacks.onModelChange(sel); },
+  });
+  activeExplorePickers.set(hostEl, picker);
+  shell.append(modelBarHost);
 
   // 3. No-model banner (`explore.md` 3).
   if (!state?.hasModel) {
@@ -278,6 +299,11 @@ export function createExploreSessionController(hostEl, deps = {}) {
   const runOp = deps.postIdeaOp || postIdeaOp;
   const sendApproval = deps.decideIdeaApproval || decideIdeaApproval;
   let state = createInitialIdeaState({ hasModel: Boolean(deps.hasModel) });
+  let modelChoice = {
+    provider: String(deps.modelChoice?.provider || ''),
+    model: String(deps.modelChoice?.model || ''),
+    effort: String(deps.modelChoice?.effort || ''),
+  };
   let loadSeq = 0;
   let selectedMapNodeId = null;
   let handoffsView = null;
@@ -321,6 +347,16 @@ export function createExploreSessionController(hostEl, deps = {}) {
 
   function render() {
     renderExploreSession(hostEl, state, {
+      ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
+      modelChoice,
+      onModelChange: (sel) => {
+        modelChoice = {
+          provider: String(sel?.provider || ''),
+          model: String(sel?.model || ''),
+          effort: String(sel?.effort || ''),
+        };
+        if (typeof deps.onModelChange === 'function') deps.onModelChange({ ...modelChoice });
+      },
       onFilterChange: (patch) => dispatch({ type: 'SET_FILTER', patch }, { candidatesOnly: true }),
       onStop: () => void invokeOp('stop'),
       onContinue: () => void handleContinueClick(),
@@ -359,14 +395,23 @@ export function createExploreSessionController(hostEl, deps = {}) {
     });
   }
 
+  function modelPayload() {
+    if (!modelChoice.provider || !modelChoice.model) return {};
+    return {
+      provider: modelChoice.provider,
+      model: modelChoice.model,
+      ...(modelChoice.effort ? { reasoning_effort: modelChoice.effort } : {}),
+    };
+  }
+
   async function handleContinueClick() {
     const rb = selectRunBarModel(state);
     const atCap = rb.state === 'paused' && (state.view?.budget?.state === 'stopped_at_cap'
       || (state.view?.stages || []).some((s) => s.stored_state === 'stopped_at_cap'));
-    return invokeOp('continue', atCap ? { extra_queries: 6, extra_papers: 2, extra_model_calls: 6 } : {});
+    return invokeOp('continue', atCap ? { extra_queries: 6, extra_papers: 2, extra_model_calls: 6, ...modelPayload() } : modelPayload());
   }
 
-  async function handleRetryClick() { return invokeOp('continue', {}); }
+  async function handleRetryClick() { return invokeOp('continue', modelPayload()); }
 
   async function invokeOp(op, payload = {}) {
     const sid = state.sessionId;
@@ -397,6 +442,14 @@ export function createExploreSessionController(hostEl, deps = {}) {
     try {
       const data = await fetchSession(sessionId);
       if (seq !== loadSeq) return null;
+      const meta = data?.meta || data;
+      if (meta?.default_provider && meta?.default_model) {
+        modelChoice = {
+          provider: String(meta.default_provider),
+          model: String(meta.default_model),
+          effort: String(meta.reasoning_effort || ''),
+        };
+      }
       dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null });
       void fetchExploreHandoffsSafe(sessionId, deps.getExploreHandoffs).then((next) => {
         if (next && seq === loadSeq && state.sessionId === sessionId) { handoffsView = next; render(); }
@@ -428,159 +481,12 @@ export function createExploreSessionController(hostEl, deps = {}) {
 
   function resetFilters() { dispatch({ type: 'RESET_FILTERS' }); }
 
-  return { loadSession, setSessionView, handleSseEvent, invokeOp, resetFilters, getState: () => state };
-}
-
-/**
- * Render the `"Sharpened idea"` card (`00-overview.md` 3.2 row 18 — never show `"brief"` on
- * screen): restatement, assumptions, checkable parts, terms/aliases, editable perspective queries,
- * and clarifying questions with defaults. Zero `innerHTML`.
- */
-export function renderSharpenedIdeaCard(sharpened, opts = {}) {
-  if (!sharpened || typeof sharpened !== 'object') return null;
-  const answersMap = { ...(sharpened.answers || {}), ...(opts.answers || {}) };
-  const onSave = typeof opts.onSave === 'function' ? opts.onSave : null;
-  const onPlan = typeof opts.onPlan === 'function' ? opts.onPlan : null;
-
-  const section = el('section', 'idea-setup-card');
-  section.setAttribute('data-idea-section', 'sharpened-idea');
-  section.setAttribute('aria-label', SHARPENED_IDEA_TITLE);
-
-  const head = el('div', 'idea-card-head');
-  head.append(
-    el('h3', 'idea-card-title', SHARPENED_IDEA_TITLE),
-    createBadge({ text: '(model)', icon: 'info', tone: 'info', border: 'dashed' }),
-  );
-  section.append(head);
-
-  const restateInput = el('textarea', 'idea-textarea');
-  restateInput.rows = 2;
-  restateInput.value = String(sharpened.restatement || '');
-  restateInput.setAttribute('aria-label', 'Restatement');
-  restateInput.setAttribute('data-sharpen-field', 'restatement');
-  section.append(el('span', 'idea-field-label', 'Restatement (model)'), restateInput);
-
-  const assumptions = Array.isArray(sharpened.assumptions) ? sharpened.assumptions : [];
-  if (assumptions.length > 0) {
-    const ul = el('ul', 'idea-not-searched');
-    for (const a of assumptions) ul.append(el('li', '', String(a)));
-    section.append(el('span', 'idea-field-label', 'Assumptions'), ul);
+  function destroy() {
+    loadSeq += 1;
+    activeExplorePickers.get(hostEl)?.destroy?.();
+    activeExplorePickers.delete(hostEl);
   }
 
-  const subclaims = Array.isArray(sharpened.subclaims) ? sharpened.subclaims : [];
-  if (subclaims.length > 0) {
-    const list = el('div', 'idea-query-list');
-    list.setAttribute('data-sharpen-section', 'subclaims');
-    for (const sc of subclaims) {
-      const row = el('div', 'idea-query-chip');
-      row.setAttribute('data-subclaim-id', String(sc.id || ''));
-      row.append(
-        createBadge({ text: String(sc.id || 'sc'), icon: 'quote', tone: 'info' }),
-        el('span', '', String(sc.text || '')),
-        el('span', 'idea-card-meta', sc.idea_quote ? `"${sc.idea_quote}"` : ''),
-      );
-      list.append(row);
-    }
-    section.append(el('span', 'idea-field-label', 'Checkable parts'), list);
-  }
-
-  const terms = Array.isArray(sharpened.terms) ? sharpened.terms : [];
-  if (terms.length > 0) {
-    const row = el('div', 'idea-chip-row');
-    for (const tg of terms) {
-      const aliases = Array.isArray(tg.aliases) && tg.aliases.length > 0
-        ? ` (${tg.aliases.join(', ')})`
-        : '';
-      row.append(el('span', 'idea-chip', `${tg.term || ''}${aliases}`));
-    }
-    section.append(el('span', 'idea-field-label', 'Terms and aliases'), row);
-  }
-
-  const perspectives = Array.isArray(sharpened.perspectives) ? sharpened.perspectives : [];
-  const editedPerspectives = perspectives.map((p) => ({
-    id: String(p.id || ''),
-    kind: String(p.kind || 'exact'),
-    question: String(p.question || ''),
-    queries: (Array.isArray(p.queries) ? p.queries : []).map((q) => ({
-      provider: String(q.provider || 'arxiv'),
-      q: String(q.q || ''),
-    })),
-  }));
-  if (editedPerspectives.length > 0) {
-    const pWrap = el('div', 'idea-query-list');
-    pWrap.setAttribute('data-sharpen-section', 'perspectives');
-    for (const p of editedPerspectives) {
-      const card = el('div', 'idea-preview-box');
-      card.setAttribute('data-perspective-id', p.id);
-      card.append(el('strong', '', `${p.id} · ${p.kind}: ${p.question}`));
-      for (const q of p.queries) {
-        const qRow = el('div', 'idea-query-chip');
-        const qInput = el('input', 'text-input');
-        qInput.type = 'text';
-        qInput.value = q.q;
-        qInput.setAttribute('aria-label', `${p.id} ${q.provider} query`);
-        qInput.addEventListener('input', () => { q.q = qInput.value; });
-        qRow.append(el('span', 'idea-query-provider', q.provider), qInput);
-        card.append(qRow);
-      }
-      pWrap.append(card);
-    }
-    section.append(el('span', 'idea-field-label', 'Search perspectives and editable queries'), pWrap);
-  }
-
-  const questions = Array.isArray(sharpened.questions) ? sharpened.questions : [];
-  const currentAnswers = { ...answersMap };
-  if (questions.length > 0) {
-    const qWrap = el('div', 'idea-query-list');
-    qWrap.setAttribute('data-sharpen-section', 'questions');
-    for (const q of questions) {
-      const qid = String(q.id || '');
-      const selected = currentAnswers[qid] ?? String(q.default || '');
-      currentAnswers[qid] = selected;
-      const qRow = el('div', 'idea-query-chip');
-      const sel = el('select', 'text-input');
-      sel.setAttribute('aria-label', String(q.question || qid));
-      sel.setAttribute('data-question-id', qid);
-      for (const opt of Array.isArray(q.options) ? q.options : []) {
-        const o = el('option', '', String(opt));
-        o.value = String(opt);
-        if (String(opt) === selected) o.selected = true;
-        sel.append(o);
-      }
-      sel.value = selected;
-      sel.addEventListener('change', () => { currentAnswers[qid] = sel.value; });
-      qRow.append(el('span', '', String(q.question || '')), sel);
-      qWrap.append(qRow);
-    }
-    section.append(el('span', 'idea-field-label', 'Clarifying questions (defaults applied)'), qWrap);
-  }
-
-  if (onSave || onPlan) {
-    const actions = el('div', 'idea-controls-row');
-    if (onSave) {
-      const saveBtn = el('button', 'pill-btn sm', 'Save edits');
-      saveBtn.type = 'button';
-      saveBtn.setAttribute('data-action', 'save-sharpen-edits');
-      saveBtn.addEventListener('click', () => {
-        const payload = {};
-        const trimmedRestate = String(restateInput.value || '').trim();
-        if (trimmedRestate) payload.restatement = trimmedRestate;
-        if (editedPerspectives.length > 0) payload.perspectives = editedPerspectives;
-        if (Object.keys(currentAnswers).length > 0) payload.answers = currentAnswers;
-        onSave(payload);
-      });
-      actions.append(saveBtn);
-    }
-    if (onPlan) {
-      const planBtn = el('button', 'pill-btn sm primary', 'Prepare search plan');
-      planBtn.type = 'button';
-      planBtn.setAttribute('data-action', 'prepare-plan');
-      planBtn.addEventListener('click', () => onPlan());
-      actions.append(planBtn);
-    }
-    section.append(actions);
-  }
-
-  return section;
+  return { loadSession, setSessionView, handleSseEvent, invokeOp, resetFilters, destroy, getModelChoice: () => ({ ...modelChoice }), getState: () => state };
 }
 

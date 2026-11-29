@@ -17,10 +17,27 @@ const HOW_TO: &str = "Install the Antigravity CLI (`agy`) and sign in once by ru
 /// Model used when neither the request nor the session names one and the list has it.
 pub const DEFAULT_AGY_MODEL: &str = "gemini-3.8-flash-medium";
 /// Shown when `agy models` has never answered (from the 1.5.13 list captured by the builder).
-pub const FALLBACK_MODELS: [(&str, &str); 3] = [
-    ("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
+pub const FALLBACK_MODELS: [(&str, &str); 20] = [
+    ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+    ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
     ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+    ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+    ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+    ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+    ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+    ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
+    ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
+    ("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
+    ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+    ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+    ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+    ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
     ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+    ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
 ];
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const ERROR_TTL: Duration = Duration::from_secs(30);
@@ -269,14 +286,21 @@ pub fn model_group(state: &DesktopState, refresh: bool) -> Option<Value> {
         .or_else(|| has(DEFAULT_AGY_MODEL).then(|| DEFAULT_AGY_MODEL.to_string()))
         .or_else(|| models.first().map(|m| m.id.clone()));
     let list: Vec<Value> = models.iter().map(|m| model_json(&m.id, &m.label, default.as_deref() == Some(m.id.as_str()))).collect();
+    let catalog_in: Vec<(String, String, Option<i64>, bool)> = models
+        .iter()
+        .map(|m| (m.id.clone(), m.label.clone(), None, default.as_deref() == Some(m.id.as_str())))
+        .collect();
+    let catalog = crate::model_catalog_families::build_provider_catalog(ANTIGRAVITY_ROUTE, &catalog_in);
     Some(json!({
         "id": ANTIGRAVITY_ROUTE,
         "label": AGY_LABEL,
+        "short_label": crate::model_catalog_families::short_provider_label(ANTIGRAVITY_ROUTE),
         "kind": "subscription",
         "route": ANTIGRAVITY_ROUTE,
         "confinement": agy::CONFINEMENT,
         "session_note": AGY_NOTE,
         "models": list,
+        "catalog": catalog,
         "source": source,
         "stale": stale,
         "error": entry.error,

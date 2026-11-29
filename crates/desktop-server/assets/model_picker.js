@@ -1,31 +1,47 @@
-// The composer's single model dropdown: one <optgroup> per connected provider, filled from
-// GET /api/models. Choosing an entry sets both provider and model for the next message.
-// Model ids and labels come from providers: they are only ever set as option text/values
-// (textContent), never as HTML. localStorage holds only the last choice (no secret).
-// A session whose first turn has started is bound to its route (the Claude subscription
-// CLI, the Antigravity CLI, or the API route): the other routes' groups are disabled and
-// never picked, so a send the server would refuse (409) is never attempted.
+// The composer's unified 3-step model picker (Provider -> Model -> Effort), backed by
+// GET /api/models and model_catalog_client.js. Falls back cleanly to single-select mode
+// when only #composer-model exists (minimal DOM unit tests).
+// Zero hardcoded model IDs; zero innerHTML writes.
 import * as api from '/assets/api.js';
+import {
+  formatShortModelLabel,
+  getCatalogSnapshot,
+  getPickerSettings,
+  getVisibleCatalogForProvider,
+  matchCatalogEntry,
+  normalizeEffortId,
+  notifyCatalogSubscribers,
+  resolveWireSelection,
+  setCatalogSnapshot,
+  subscribeCatalog,
+} from '/assets/model_catalog_client.js';
+import { createThreeStepModelPicker, mountInvestigationSetupPicker } from '/assets/model_picker_3step.js';
+
+export { formatShortModelLabel };
 
 const CONNECT_VALUE = '__connect__';
 const REFRESH_VALUE = '__refresh__';
 const PLACEHOLDER_VALUE = '__none__';
 const CLI_ROUTE_ID = 'claude-cli';
 const AGY_ROUTE_ID = 'antigravity';
-// Ledger route of a session's first start -> the `route` of the provider groups it may use.
 const LEDGER_ROUTES = { 'claude-code-cli': CLI_ROUTE_ID, antigravity: AGY_ROUTE_ID };
 const GLOBAL_KEY = 're-search-model-choice';
 const SESSION_KEY = 're-search-model-by-session';
 const KNOWN_MODELS_KEY = 're-search-known-models';
 const MAX_REMEMBERED_SESSIONS = 200;
 
+let providerEl = null;
 let selectEl = null;
+let effortEl = null;
 let noteEl = null;
+let threeStep = null;
+let invSetupPicker = null;
 let callbacks = {};
 let groups = [];
 let loadedAt = 0;
 let ttlMs = 10 * 60 * 1000;
-let choice = null; // { provider, model }
+let choice = null; // { provider, model, effort? }
+let currentEffort = '';
 let sessionId = null;
 let sessionRouteNote = '';
 let loading = null;
@@ -33,17 +49,16 @@ let loadRevision = 0;
 let connectBtn = null;
 let newModelKeys = new Set();
 let pollTimer = null;
-// Route the active session is bound to: CLI_ROUTE_ID, AGY_ROUTE_ID, 'api', or null.
 let routeLock = null;
+let pendingPreferred = null;
+let unsubCatalog = null;
+let suppressCatalogSync = false;
 
-// The route a provider group runs on: the server's `route` field ("claude-cli" or "api";
-// the ChatGPT plan is a subscription on the in-core "api" route), else derived as before.
 function routeOf(g) {
   if (g && typeof g.route === 'string' && g.route) return g.route;
   return g?.id === CLI_ROUTE_ID || g?.id === AGY_ROUTE_ID ? g.id : 'api';
 }
 
-// Whether a provider group may be used in the active session.
 function allowed(g) {
   if (!g || !routeLock) return true;
   return routeOf(g) === routeLock;
@@ -53,95 +68,156 @@ function readStore(key, fallback) {
   try {
     const raw = window.localStorage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
+  } catch { return fallback; }
 }
 
 function writeStore(key, value) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage unavailable: the choice lasts for this page only.
-  }
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ }
 }
 
 function validChoice(c) {
-  return c && typeof c.provider === 'string' && typeof c.model === 'string' ? { provider: c.provider, model: c.model } : null;
+  if (!c || typeof c.provider !== 'string' || typeof c.model !== 'string') return null;
+  const p = c.provider.trim(), m = c.model.trim();
+  if (!p || !m) return null;
+  return { provider: p, model: m, ...(typeof c.effort === 'string' ? { effort: normalizeEffortId(c.effort) } : {}) };
 }
 
 function findModel(c) {
   if (!c) return null;
+  const settings = getPickerSettings();
   for (const g of groups) {
     if (g.id !== c.provider || !allowed(g)) continue;
+    const matched = matchCatalogEntry(g, c.model);
+    if (matched) {
+      const resolved = resolveWireSelection(g, matched.entry, c.effort !== undefined ? c.effort : matched.effort);
+      return { group: g, entry: matched.entry, resolved };
+    }
+    const vis = getVisibleCatalogForProvider(g, settings, c.model);
+    const entry = vis.find((e) => e.id === c.model || e.base_id === c.model);
+    if (entry) {
+      const resolved = resolveWireSelection(g, entry, c.effort !== undefined ? c.effort : entry.default_effort);
+      return { group: g, entry, resolved };
+    }
     for (const m of g.models || []) {
-      if (m.id === c.model) return { group: g, model: m };
+      if (m.id === c.model) {
+        return { group: g, entry: { id: m.id, base_id: m.id, label: m.label || m.id, efforts: [{ id: '', label: 'Default' }], default_effort: '' }, resolved: { provider: g.id, model: m.id, baseModel: m.id, label: m.label || m.id, effort: '', efforts: [{ id: '', label: 'Default' }] } };
+      }
     }
   }
   return null;
 }
 
 function firstDefault() {
+  const settings = getPickerSettings();
   for (const g of groups.filter(allowed)) {
+    const visible = getVisibleCatalogForProvider(g, settings, null);
+    const entry = visible.find((x) => x.default) || visible[0];
+    if (entry) {
+      const resolved = resolveWireSelection(g, entry, undefined);
+      return { provider: g.id, model: resolved.model, effort: resolved.effort };
+    }
     const models = g.models || [];
     const m = models.find((x) => x.default) || models[0];
-    if (m) return { provider: g.id, model: m.id };
+    if (m) return { provider: g.id, model: m.id, effort: '' };
   }
   return null;
 }
 
+function syncEffortCallbacks(found) {
+  if (!found) return;
+  currentEffort = found.resolved.effort;
+  if (typeof callbacks.onEffortSync === 'function') {
+    callbacks.onEffortSync(found.resolved.effort, found.resolved.efforts);
+  }
+}
+
+function applyUserSelection(sel, { notifySelect = true } = {}) {
+  if (!sel || !sel.provider || !sel.model) return;
+  choice = { provider: sel.provider, model: sel.model, effort: normalizeEffortId(sel.effort) };
+  currentEffort = choice.effort;
+  writeStore(GLOBAL_KEY, { provider: choice.provider, model: choice.model, effort: choice.effort });
+  if (threeStep) threeStep.setValue(choice);
+  if (invSetupPicker) invSetupPicker.setValue(choice);
+  updateNote();
+  const found = findModel(choice);
+  if (found) syncEffortCallbacks(found);
+  if (notifySelect && typeof callbacks.onModelSelected === 'function') {
+    callbacks.onModelSelected({
+      provider: choice.provider,
+      model: choice.model,
+      label: sel.label || found?.resolved?.label || choice.model,
+      effort: currentEffort,
+      efforts: sel.efforts || found?.resolved?.efforts || [],
+    });
+  }
+}
+
 export function initModelPicker(opts = {}) {
   callbacks = opts;
+  providerEl = document.getElementById('composer-provider');
   selectEl = document.getElementById('composer-model');
+  effortEl = document.getElementById('composer-effort');
   noteEl = document.getElementById('composer-route-note');
   connectBtn = document.getElementById('composer-connect');
   if (connectBtn) connectBtn.addEventListener('click', openConnect);
   if (!selectEl) return;
-  // Re-read the list when the dropdown is about to open after the cache time.
-  const maybeReload = () => {
-    if (Date.now() - loadedAt > ttlMs) loadModels(false);
-  };
-  selectEl.addEventListener('focus', maybeReload);
-  selectEl.addEventListener('mousedown', maybeReload);
-  window.addEventListener('focus', () => {
-    if (Date.now() - loadedAt > ttlMs) loadModels(true);
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && Date.now() - loadedAt > ttlMs) loadModels(true);
-  });
+
+  const maybeReload = () => { if (Date.now() - loadedAt > ttlMs) loadModels(false); };
+  for (const el of [providerEl, selectEl, effortEl]) {
+    if (!el) continue;
+    el.addEventListener('focus', maybeReload);
+    el.addEventListener('mousedown', maybeReload);
+  }
+  window.addEventListener('focus', () => { if (Date.now() - loadedAt > ttlMs) loadModels(true); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - loadedAt > ttlMs) loadModels(true); });
   if (!pollTimer) {
     pollTimer = setInterval(() => {
-      if (!document.hidden && loadedAt > 0 && Date.now() - loadedAt >= ttlMs) {
-        loadModels(true);
-      }
+      if (!document.hidden && loadedAt > 0 && Date.now() - loadedAt >= ttlMs) loadModels(true);
     }, 60_000);
+    pollTimer.unref?.();
   }
-  selectEl.addEventListener('change', () => {
-    const value = selectEl.value;
-    if (value === CONNECT_VALUE) {
-      render();
-      openConnect();
-      return;
-    }
-    if (value === REFRESH_VALUE) {
-      render();
-      loadModels(true).then(() => notify('Model lists refreshed from connected providers.'));
-      return;
-    }
-    const [gi, mi] = value.split(':').map((n) => Number.parseInt(n, 10));
-    const g = groups[gi];
-    const m = g && g.models ? g.models[mi] : null;
-    if (!m || !allowed(g)) {
-      render();
-      return;
-    }
-    choice = { provider: g.id, model: m.id };
-    writeStore(GLOBAL_KEY, choice);
-    updateNote();
-    if (typeof callbacks.onModelSelected === 'function') {
-      callbacks.onModelSelected({ ...choice, label: m.label || m.id });
-    }
+
+  if (providerEl && effortEl) {
+    threeStep = createThreeStepModelPicker(
+      { providerSelect: providerEl, modelSelect: selectEl, effortSelect: effortEl },
+      {
+        allowEmpty: false,
+        allowCli: true,
+        includeActions: true,
+        routeLock,
+        modelValueMode: 'id',
+        autoSubscribe: false,
+        onChange: (sel) => applyUserSelection(sel, { notifySelect: true }),
+        onAction: (action) => {
+          if (action === 'connect') openConnect();
+          else if (action === 'refresh') loadModels(true).then(() => notify('Model lists refreshed from connected providers.'));
+        },
+      },
+    );
+  } else {
+    threeStep = null;
+    selectEl.addEventListener('change', () => {
+      const value = selectEl.value;
+      if (value === CONNECT_VALUE) { render(); openConnect(); return; }
+      if (value === REFRESH_VALUE) { render(); loadModels(true).then(() => notify('Model lists refreshed from connected providers.')); return; }
+      const [gi, mi] = value.split(':').map((n) => Number.parseInt(n, 10));
+      const g = groups[gi];
+      const m = g && g.models ? g.models[mi] : null;
+      if (!m || !allowed(g)) { render(); return; }
+      applyUserSelection({ provider: g.id, model: m.id, label: m.label || m.id, effort: currentEffort }, { notifySelect: true });
+    });
+  }
+
+  if (unsubCatalog) unsubCatalog();
+  unsubCatalog = subscribeCatalog((snap) => {
+    if (suppressCatalogSync) return;
+    groups = snap.providers;
+    const pref = groups.length > 0 ? pendingPreferred : null;
+    if (groups.length > 0) pendingPreferred = null;
+    pickChoice(pref);
+    render();
   });
+
   render();
 }
 
@@ -177,14 +253,16 @@ export function loadModels(refresh = false) {
   const revision = ++loadRevision;
   loading = (async () => {
     const first = loadedAt === 0;
+    let updatedCatalog = false;
     try {
       const data = await api.getModels(refresh);
       if (revision !== loadRevision) return;
-      groups = Array.isArray(data && data.providers) ? data.providers : [];
-      if (data && Number.isFinite(data.cache_ttl_s) && data.cache_ttl_s > 0) ttlMs = data.cache_ttl_s * 1000;
-      loadedAt = Date.now();
+      const snap = setCatalogSnapshot(data, { notify: false });
+      updatedCatalog = true;
+      groups = snap.providers;
+      ttlMs = snap.ttlMs;
+      loadedAt = snap.loadedAt;
       detectNewlyDiscoveredModels(groups);
-      // Say so once (at start or on an explicit refresh), not on every background reload.
       for (const g of groups.filter((x) => x.error && (first || refresh))) {
         const shown = g.source === 'fallback' ? 'a built-in list' : 'the last list';
         notify(`${g.label}: could not fetch the model list (${g.error}); showing ${shown}.`);
@@ -195,8 +273,20 @@ export function loadModels(refresh = false) {
       if (revision === loadRevision) loading = null;
     }
     if (revision !== loadRevision) return;
-    pickChoice(null);
+    const pref = groups.length > 0 ? pendingPreferred : null;
+    if (groups.length > 0) pendingPreferred = null;
+    pickChoice(pref);
     render();
+    if (updatedCatalog) {
+      suppressCatalogSync = true;
+      try { notifyCatalogSubscribers(); } finally { suppressCatalogSync = false; }
+    }
+    try {
+      if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        const snap = getCatalogSnapshot();
+        document.dispatchEvent(new CustomEvent('research:models-updated', { detail: { providers: groups, picker_settings: snap.pickerSettings } }));
+      }
+    } catch { /* non-DOM test harness */ }
   })();
   return loading;
 }
@@ -207,10 +297,6 @@ function openConnect() {
 
 const AGY_FALLBACK_NOTE = 'Antigravity CLI · vendor-sandboxed';
 
-// The route a session is bound to, as the server decides it: fixed once a turn has
-// recorded `session.start` (route "claude-code-cli" or "antigravity" for a subscription
-// CLI, else the API route). A binding without a start is provisional on the server, so it
-// locks nothing.
 function lockOf(sess) {
   const events = Array.isArray(sess && sess.events) ? sess.events : [];
   const started = events.some((e) => e && (e.kind === 'session.start' || e.kind === 'session.resume'))
@@ -219,47 +305,81 @@ function lockOf(sess) {
   return LEDGER_ROUTES[sess.route] || 'api';
 }
 
-// Called when a session is selected (and again after each of its turns): its remembered
-// model, else what the server stored for it, else the last choice overall, always on the
-// session's route.
 export function applySession(id, sess) {
   sessionId = id || null;
   routeLock = lockOf(sess);
   const meta = (sess && sess.meta) || {};
+  const metaEffort = typeof meta.reasoning_effort === 'string' && meta.reasoning_effort.trim()
+    ? normalizeEffortId(meta.reasoning_effort)
+    : undefined;
   const remembered = sessionId ? validChoice(readStore(SESSION_KEY, {})[sessionId]) : null;
-  // What the server stored counts only once the session has been used: a fresh session
-  // keeps the model already chosen in the dropdown.
+  if (remembered && remembered.effort === undefined && metaEffort !== undefined
+    && remembered.provider === String(meta.default_provider || '')
+    && remembered.model === String(meta.default_model || '')) {
+    remembered.effort = metaEffort;
+  }
   const used = Array.isArray(sess && sess.messages) && sess.messages.length > 0;
   const fromMeta = used && meta.default_provider && meta.default_model
-    ? { provider: String(meta.default_provider), model: String(meta.default_model) }
+    ? {
+        provider: String(meta.default_provider),
+        model: String(meta.default_model),
+        ...(metaEffort !== undefined ? { effort: metaEffort } : {}),
+      }
     : null;
   const routeGroup = meta.route ? groups.find((g) => g.id === meta.route) : null;
   const isAgy = routeLock === AGY_ROUTE_ID || meta.route === AGY_ROUTE_ID || (sess && sess.route === AGY_ROUTE_ID);
   sessionRouteNote = routeGroup && routeGroup.session_note
     ? String(routeGroup.session_note)
     : (isAgy ? String((sess && sess.route_label) || (meta && meta.route_label) || AGY_FALLBACK_NOTE) : '');
-  // A provisional binding (meta.route without a started turn) is only a preference; the
-  // route lock above is enforced by findModel/firstDefault for every candidate.
   const onRoute = (c) => (c && (!meta.route || c.provider === meta.route) ? c : null);
-  pickChoice(onRoute(remembered) || onRoute(fromMeta) || remembered || fromMeta);
+  const preferred = onRoute(remembered) || onRoute(fromMeta) || remembered || fromMeta;
+  pendingPreferred = groups.length === 0 ? preferred : null;
+  pickChoice(preferred);
   render();
 }
 
 function pickChoice(preferred) {
   const candidates = [validChoice(preferred), choice, validChoice(readStore(GLOBAL_KEY, null))];
-  choice = candidates.find((c) => findModel(c)) || firstDefault();
+  for (const cand of candidates) {
+    const found = findModel(cand);
+    if (found) {
+      choice = { provider: found.resolved.provider, model: found.resolved.model, effort: found.resolved.effort };
+      syncEffortCallbacks(found);
+      return;
+    }
+  }
+  const def = firstDefault();
+  choice = def;
+  const found = findModel(choice);
+  if (found) syncEffortCallbacks(found);
 }
 
-// Provider and model for the next message, or null when nothing usable is connected.
+export function setComposerEffort(effort) {
+  currentEffort = normalizeEffortId(effort);
+  const found = choice ? findModel({ ...choice, effort: currentEffort }) : null;
+  if (found) {
+    choice = { provider: found.resolved.provider, model: found.resolved.model, effort: found.resolved.effort };
+    currentEffort = choice.effort;
+    writeStore(GLOBAL_KEY, { provider: choice.provider, model: choice.model, effort: choice.effort });
+    syncEffortCallbacks(found);
+    if (threeStep) threeStep.setValue(choice);
+    if (invSetupPicker) invSetupPicker.setValue(choice);
+    updateNote();
+  }
+}
+
 export function getModelChoice() {
-  return choice && findModel(choice) ? { ...choice } : null;
+  const found = choice ? findModel(choice) : null;
+  return found ? { provider: found.resolved.provider, model: found.resolved.model } : null;
 }
 
-// Why getModelChoice() is null when models exist but none fits the session's route
-// (null when the reason is simply that nothing is connected).
+export function getConnectedModelGroups() {
+  return groups.map((g) => ({ ...g, models: Array.isArray(g.models) ? [...g.models] : [], catalog: Array.isArray(g.catalog) ? [...g.catalog] : [] }));
+}
+
 export function noModelReason() {
   if (getModelChoice() || !routeLock) return null;
-  if (!groups.some((g) => (g.models || []).length > 0)) return null;
+  if (!groups.some((g) => (g.models || []).length > 0 || (g.catalog || []).length > 0)) return null;
   if (routeLock === CLI_ROUTE_ID) {
     return 'This session runs on your Claude subscription (Claude Code), which is not available right now. Start a new session to use another model.';
   }
@@ -269,28 +389,39 @@ export function noModelReason() {
   return "This session runs in re:Search's own loop (an API provider or your ChatGPT plan), and none is connected right now. Start a new session to use a subscription CLI.";
 }
 
-// Remember the model a message was sent with, for this session.
 export function rememberForSession(id, c) {
   if (!id || !c) return;
+  const eff = typeof c.effort === 'string' ? normalizeEffortId(c.effort) : currentEffort;
   const map = readStore(SESSION_KEY, {});
   delete map[id];
-  map[id] = { provider: c.provider, model: c.model };
+  map[id] = { provider: c.provider, model: c.model, ...(typeof eff === 'string' ? { effort: eff } : {}) };
   const keys = Object.keys(map);
   for (const k of keys.slice(0, Math.max(0, keys.length - MAX_REMEMBERED_SESSIONS))) delete map[k];
   writeStore(SESSION_KEY, map);
   writeStore(GLOBAL_KEY, map[id]);
 }
 
+function makeOption(label, value) {
+  const opt = document.createElement('option');
+  opt.textContent = String(label);
+  opt.value = String(value);
+  return opt;
+}
+
 function render() {
   if (!selectEl) return;
-  selectEl.replaceChildren();
-  const hasModels = groups.some((g) => (g.models || []).length > 0);
-  const current = findModel(choice);
+  const hasModels = groups.some((g) => (g.catalog || g.models || []).length > 0);
   if (connectBtn) connectBtn.hidden = hasModels;
+  if (threeStep) {
+    threeStep.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
+    if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
+    updateNote();
+    return;
+  }
+  selectEl.replaceChildren();
+  const current = findModel(choice);
   if (!hasModels || !current) {
-    // A disabled placeholder holds the selection, so choosing the Connect entry below is
-    // a real change; the Connect button beside the dropdown opens the panel as well.
-    const placeholder = new Option(hasModels ? 'No model for this session' : 'No model connected', PLACEHOLDER_VALUE);
+    const placeholder = makeOption(hasModels ? 'No model for this session' : 'No model connected', PLACEHOLDER_VALUE);
     placeholder.disabled = true;
     placeholder.selected = true;
     selectEl.append(placeholder);
@@ -303,21 +434,22 @@ function render() {
     const name = String(g.label || g.id);
     const usable = allowed(g);
     og.label = !usable ? `${name} (not available in this session)` : g.stale ? `${name} (saved list)` : name;
+    og.setAttribute?.('label', og.label);
     og.disabled = !usable;
     models.forEach((m, mi) => {
       const isNew = newModelKeys.has(`${g.id}::${m.id}`);
-      const label = `${String(m.label || m.id)}${isNew ? ' ✦ New' : ''}`;
-      const opt = new Option(label, `${gi}:${mi}`);
+      const shortName = formatShortModelLabel(m.label || m.id, m.id, name, g.id);
+      const opt = makeOption(`${shortName}${isNew ? ' ✦ New' : ''}`, `${gi}:${mi}`);
       opt.title = String(m.id);
-      if (current && current.group === g && current.model === m) opt.selected = true;
+      if (current && current.group === g && current.resolved.model === m.id) opt.selected = true;
       og.append(opt);
     });
     selectEl.append(og);
   });
   const more = document.createElement('optgroup');
   more.label = 'More';
-  if (hasModels) more.append(new Option('Refresh model lists...', REFRESH_VALUE));
-  more.append(new Option(hasModels ? 'Connect another provider...' : 'Open Connect...', CONNECT_VALUE));
+  if (hasModels) more.append(makeOption('Refresh model lists...', REFRESH_VALUE));
+  more.append(makeOption(hasModels ? 'Connect another provider...' : 'Open Connect...', CONNECT_VALUE));
   selectEl.append(more);
   if (!current) selectEl.value = PLACEHOLDER_VALUE;
   updateNote();
@@ -341,4 +473,23 @@ function updateNote() {
 
 function notify(msg) {
   if (typeof callbacks.onNotify === 'function') callbacks.onNotify(msg);
+}
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.__reSearchModelPicker = {
+    getModelChoice,
+    setComposerEffort,
+    mountInvestigationSetupPicker(slotEl) {
+      if (invSetupPicker) { invSetupPicker.destroy(); invSetupPicker = null; }
+      invSetupPicker = mountInvestigationSetupPicker(slotEl, {
+        getChoice: () => choice || undefined,
+        setChoice: (sel) => applyUserSelection(sel, { notifySelect: false }),
+      });
+      if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
+      return invSetupPicker;
+    },
+    syncInvestigationSetupPicker(locked) {
+      invSetupPicker?.setDisabled?.(locked);
+    },
+  };
 }
