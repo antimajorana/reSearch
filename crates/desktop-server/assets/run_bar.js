@@ -193,6 +193,8 @@ export function formatRunSummary(stateObj = {}) {
   if (stateObj.modelCallsUsed != null || stateObj.modelCallsMax != null) {
     parts.push(formatModelCallBudget(stateObj.modelCallsUsed, stateObj.modelCallsMax));
   }
+  const bd = formatModelCallsBreakdown(stateObj.modelCallsBreakdown);
+  if (bd) parts.push(bd);
   return parts.join(' · ');
 }
 

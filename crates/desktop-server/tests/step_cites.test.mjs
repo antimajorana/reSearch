@@ -229,13 +229,14 @@ test('#24 & #25: buildAssistantMessageRow and Conversation view stream link [e-N
     onOpenLineCite: (sid, src, start, end) => openedLines.push({ sid, src, start, end }),
   });
 
+  // Real desktop-server GET /api/sessions/{id} returns mode: "investigation" and answers[].seq (without request_seq).
   streamMod.renderSessionStream('inv-1', {
-    mode: 'investigate',
+    mode: 'investigation',
     sources: [{ source_id: 'src-1', primary_path: 'src-1/paper.tex' }],
     investigation: {
       source_id: 'src-1',
       answers: [{
-        request_seq: 5,
+        seq: 3,
         text: 'Confirmed [L12] and unconfirmed [L368–370] supporting [e-7].',
         cites: [
           { start: 12, end: 12, read: true },
@@ -244,21 +245,34 @@ test('#24 & #25: buildAssistantMessageRow and Conversation view stream link [e-N
       }],
     },
     messages: [
-      { role: 'assistant', seq: 5, text: 'Confirmed [L12] and unconfirmed [L368–370] supporting [e-7].' },
+      { role: 'assistant', seq: 9, text: 'Confirmed [L12] and unconfirmed [L368–370] supporting [e-7].' },
+      { role: 'assistant', seq: 15, text: 'Conversation follow-up on [L42–45].' },
     ],
   });
 
   const lineBtns = streamRoot.querySelectorAll('.line-cite');
-  assert.equal(lineBtns.length, 2);
+  assert.equal(lineBtns.length, 3);
   assert.equal(lineBtns[0].className, 'line-cite');
   assert.equal(lineBtns[1].className, 'line-cite line-cite--unconfirmed');
+  assert.equal(lineBtns[2].className, 'line-cite line-cite--unconfirmed');
   lineBtns[1].click();
-  assert.deepEqual(openedLines, [{
-    sid: 'inv-1',
-    src: { source_id: 'src-1', path: 'src-1/paper.tex' },
-    start: 368,
-    end: 370,
-  }]);
+  lineBtns[2].click();
+  assert.deepEqual(openedLines, [
+    { sid: 'inv-1', src: { source_id: 'src-1', path: 'src-1/paper.tex' }, start: 368, end: 370 },
+    { sid: 'inv-1', src: { source_id: 'src-1', path: 'src-1/paper.tex' }, start: 42, end: 45 },
+  ]);
   const convStepBtns = streamRoot.querySelectorAll('.step-cite');
   assert.deepEqual(convStepBtns.map((b) => b.getAttribute('data-entry-id')), ['e-7']);
+
+  // Live finalizeLiveAssistant also links [e-N] and [L...] on mode: "investigation".
+  streamMod.handleTextDelta({ delta: 'Live [e-8] cites [L9].' });
+  streamMod.finalizeLiveAssistant('Live [e-8] cites [L9].', { seq: 20 }, {
+    mode: 'investigation',
+    sources: [{ source_id: 'src-1', primary_path: 'src-1/paper.tex' }],
+    investigation: { source_id: 'src-1', answers: [{ seq: 19, text: 'Live [e-8] cites [L9].', cites: [{ start: 9, end: 9, read: true }] }] },
+  });
+  const allLineBtns = streamRoot.querySelectorAll('.line-cite');
+  assert.equal(allLineBtns.length, 4);
+  assert.equal(allLineBtns[3].className, 'line-cite');
+  assert.deepEqual(streamRoot.querySelectorAll('.step-cite').map((b) => b.getAttribute('data-entry-id')), ['e-7', 'e-8']);
 });

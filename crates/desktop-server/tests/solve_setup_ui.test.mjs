@@ -23,6 +23,7 @@ import {
   summarizeCollapsedSetup,
 } from '../assets/solve_state.js';
 import { createSolveSetupView, renderSafeMathPreview } from '../assets/solve_setup.js';
+import { renderSessionTitleSafe } from '../assets/solve_handoff_seed.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const crateRoot = path.resolve(here, '..');
@@ -557,6 +558,23 @@ test('#23: collapsed setup bar renders KaTeX math without raw $, and summarizeCo
     assert.ok(twoFormulas.length >= 120);
     const clippedTwo = summarizeCollapsedSetup({ revision: 1, task_kind: 'calculate', statement: twoFormulas, symbols: [] });
     assert.equal(countUnescapedDollars(clippedTwo), 2, `expected first pair kept intact: ${clippedTwo}`);
+
+    // renderSessionTitleSafe renders KaTeX on topbar titles when window.katex is present and falls back cleanly without it.
+    const prevWin = globalThis.window;
+    try {
+      globalThis.window = { katex: stubKatex };
+      const titleEl = dom.makeEl('h1');
+      renderSessionTitleSafe(titleEl, 'Compute $\\int_0^1 x^2\\,dx$');
+      assert.ok(titleEl.querySelector('.katex'));
+      assert.ok(!titleEl.textContent.includes('$'));
+
+      globalThis.window = {};
+      const plainTitleEl = dom.makeEl('h1');
+      renderSessionTitleSafe(plainTitleEl, 'Compute $\\int_0^1 x^2\\,dx$');
+      assert.equal(plainTitleEl.textContent, 'Compute $\\int_0^1 x^2\\,dx$');
+    } finally {
+      globalThis.window = prevWin;
+    }
   } finally {
     dom.restore();
   }

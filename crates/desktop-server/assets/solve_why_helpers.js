@@ -88,6 +88,9 @@ export function collectProducingCodeEntries(step, view, receiptMap) {
 }
 
 export function resolveCheckClaim(step, check) {
+  if (check?.claim_sha256 && step?.claim_sha256 && String(check.claim_sha256) !== String(step.claim_sha256)) {
+    return null;
+  }
   const claims = Array.isArray(step?.claims) ? step.claims : [];
   const rawIdx = check?.claim_index;
   if (rawIdx == null || rawIdx === '') return null;
@@ -130,15 +133,23 @@ export function detectIdenticalSides(check, claim, handleMap) {
     return { isIdentical: true, reason: `both sides reference ${lhsKey}` };
   }
   if (lhsExpr && rhsExpr) {
-    const ls = normStr(lhsExpr.srepr_sha256);
-    const rs = normStr(rhsExpr.srepr_sha256);
-    if (ls && rs && ls === rs) {
-      return { isIdentical: true, reason: 'both handles have identical structural SHA-256' };
+    const ls = normStr(lhsExpr.unevaluated_srepr_sha256) || normStr(lhsExpr.srepr_sha256);
+    const rs = normStr(rhsExpr.unevaluated_srepr_sha256) || normStr(rhsExpr.srepr_sha256);
+    if (ls && rs) {
+      if (ls === rs) {
+        return { isIdentical: true, reason: 'both handles have identical structural SHA-256' };
+      }
+      return { isIdentical: false, reason: null };
     }
     const lr = normStr(lhsExpr.srepr);
     const rr = normStr(rhsExpr.srepr);
     if (lr && rr && lr === rr) {
       return { isIdentical: true, reason: 'both handles have identical structural representation' };
+    }
+    const lexpr = normStr(lhsExpr.source_expr);
+    const rexpr = normStr(rhsExpr.source_expr);
+    if (lexpr && rexpr && lexpr !== rexpr) {
+      return { isIdentical: false, reason: null };
     }
     const lt = normTex(lhsExpr.latex);
     const rt = normTex(rhsExpr.latex);

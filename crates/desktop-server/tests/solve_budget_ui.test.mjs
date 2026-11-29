@@ -12,7 +12,7 @@ import {
   markFieldOwned,
   switchTaskKind,
 } from '../assets/solve_state.js';
-import { formatModelCallsBreakdown, renderRunBar } from '../assets/run_bar.js';
+import { formatModelCallsBreakdown, formatRunSummary, renderRunBar } from '../assets/run_bar.js';
 import { createSolveWorkspace } from '../assets/solve_steps.js';
 
 function makeFakeDom() {
@@ -133,6 +133,10 @@ test('#30: run_bar and solve_steps surface solver/verifier/delegated model_calls
     assert.equal(formatModelCallsBreakdown({ solver: 3, verifier: 1, delegated: 0 }), '(solver 3 · verifier 1)');
     assert.equal(formatModelCallsBreakdown({ solver: 3, verifier: 1, delegated: 2 }), '(solver 3 · verifier 1 · delegated 2)');
     assert.equal(formatModelCallsBreakdown({ solver: 0, verifier: 0, delegated: 0 }), '');
+    assert.equal(
+      formatRunSummary({ state: 'running', modelCallsUsed: 4, modelCallsMax: 24, modelCallsBreakdown: { solver: 3, verifier: 1, delegated: 0 } }),
+      'Running · 4 of at most 24 model calls · (solver 3 · verifier 1)',
+    );
 
     const bar = renderRunBar({
       state: 'running',

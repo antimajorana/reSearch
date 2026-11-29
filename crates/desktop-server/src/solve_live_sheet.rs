@@ -67,15 +67,22 @@ fn evaluate_not_done_criteria(state: &SolveState) -> Option<Value> {
         }
     }
     // `done.final_entry_id` is superseded/missing OR closure/criteria evaluation failed:
-    // force every criterion to `met: false` so the sheet never displays stale `"Met"` items.
+    // force every criterion to `met: false` and scrub any stale `"actual": "verified"` wording.
+    let actual_reason = if final_active { "unavailable" } else { "superseded" };
     let forced: Vec<Value> = if !done.criteria.is_empty() {
         done.criteria
             .iter()
             .map(|c| {
+                let mut ev = c.evidence.clone();
+                if let Some(obj) = ev.as_object_mut() {
+                    if obj.contains_key("actual") {
+                        obj.insert("actual".into(), json!(actual_reason));
+                    }
+                }
                 json!({
                     "id": c.id,
                     "met": false,
-                    "evidence": c.evidence,
+                    "evidence": ev,
                 })
             })
             .collect()
@@ -87,7 +94,7 @@ fn evaluate_not_done_criteria(state: &SolveState) -> Option<Value> {
                 json!({
                     "id": dc.id,
                     "met": false,
-                    "evidence": { "kind": dc.kind },
+                    "evidence": { "kind": dc.kind, "actual": actual_reason },
                 })
             })
             .collect()
@@ -430,6 +437,7 @@ mod tests {
         let sheet_sup = build_ledger_result_sheet(&SolveState::from_events(&events_sup));
         assert_eq!(sheet_sup["done"], false);
         assert_eq!(sheet_sup["criteria"][0]["met"], false, "got: {sheet_sup}");
+        assert_eq!(sheet_sup["criteria"][0]["evidence"]["actual"], "superseded", "got: {sheet_sup}");
         assert_eq!(sheet_sup["criteria"][1]["met"], false, "got: {sheet_sup}");
     }
 }

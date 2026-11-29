@@ -86,7 +86,8 @@ function clearHeroIfPresent() {
 }
 
 function resolvePrimarySourceRef(sess) {
-  if (!sess || sess.mode !== 'investigate') return null;
+  const mode = String(sess?.mode || '').trim().toLowerCase();
+  if (!sess || (mode !== 'investigate' && mode !== 'investigation')) return null;
   const sources = Array.isArray(sess.sources) ? sess.sources : [];
   const pinnedId = sess.investigation?.source_id;
   const source = sources.find((s) => s?.source_id === pinnedId) || sources[0];
@@ -100,8 +101,9 @@ function resolveLineCiteCites(sess, text, msgMeta) {
   if (Array.isArray(msgMeta?.cites)) return { src, cites: msgMeta.cites };
   const answers = Array.isArray(sess?.investigation?.answers) ? sess.investigation.answers : [];
   const matched = answers.find((a) =>
-    (msgMeta?.seq != null && Number(a?.request_seq) === Number(msgMeta.seq))
-    || (a?.text && a.text === text));
+    (msgMeta?.seq != null && a?.request_seq != null && Number(a.request_seq) === Number(msgMeta.seq))
+    || (msgMeta?.seq != null && a?.seq != null && Number(a.seq) === Number(msgMeta.seq))
+    || (a?.text && (a.text === text || (text.length > 24000 && text.startsWith(a.text)))));
   if (Array.isArray(matched?.cites)) return { src, cites: matched.cites };
   return { src, cites: extractTextLineCites(text) };
 }

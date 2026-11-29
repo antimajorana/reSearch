@@ -281,13 +281,14 @@ export function createSolveBadgeGroup(stepBadge = {}, opts = {}) {
         restsEl.appendChild(makeText(doc, ' '));
       }
       const links = makeEl(doc, 'span', 'solve-rests-on-links');
-      for (const depId of depIds) {
+      depIds.forEach((depId, idx) => {
+        if (idx > 0) links.appendChild(makeText(doc, ', '));
         const btn = makeEl(doc, 'button', 'solve-step-link', String(depId));
         btn.type = 'button';
         btn.setAttribute('data-jump-step', String(depId));
         btn.addEventListener('click', () => opts.onSelectStep(String(depId)));
         links.appendChild(btn);
-      }
+      });
       restsEl.appendChild(links);
     }
     wrap.appendChild(restsEl);

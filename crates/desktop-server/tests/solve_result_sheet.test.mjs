@@ -397,13 +397,24 @@ test('#28: rests-on sections include colon and comma separators in result sheet 
       own: 'unchecked',
       effective: 'unchecked',
       label: 'Unchecked',
-      rests_on_line: 'rests on e-2 (unchecked)',
-      unchecked_deps: ['e-2'],
+      rests_on_line: 'rests on e-2 (unchecked), e-3 (unchecked)',
+      unchecked_deps: ['e-2', 'e-3'],
     }, { onSelectStep: () => {} });
     const badgeRests = group.querySelector('[data-badge-role="rests-on"]');
     assert.ok(badgeRests);
-    assert.match(badgeRests.textContent, /rests on e-2 \(unchecked\) e-2/);
+    assert.match(badgeRests.textContent, /rests on e-2 \(unchecked\), e-3 \(unchecked\) e-2, e-3/);
     assert.doesNotMatch(badgeRests.textContent, /\)e-2/);
+    assert.doesNotMatch(badgeRests.textContent, /e-2e-3/);
+
+    // Superseded weakest dependency in done.rests_on must display "superseded", not stale "Verified".
+    const supView = loadFixture();
+    supView.done.rests_on = { given: [], cited: [], assumed_by_model: [], weakest: [{ entry_id: 'e-7', tier: 'verified' }] };
+    supView.result_sheet = { done: false, status: 'not_done', status_line: 'Not done: 1 step stale', criteria: [] };
+    const existingE7 = supView.steps.find((s) => s.entry_id === 'e-7');
+    existingE7.superseded_by = 'e-9';
+    existingE7.badge = { own: 'verified', effective: 'verified', label: 'Verified' };
+    const supSheet = renderSolveResultSheet(globalThis.document, supView, new Map(), { katex: null });
+    assert.match(supSheet.querySelector('[data-testid="solve-result-rests"]')?.textContent || '', /Rests on: e-7 \(superseded\)/);
     assert.equal(dom.innerHtmlWrites, 0);
   } finally {
     dom.restore();

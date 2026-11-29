@@ -152,6 +152,17 @@ test('#29: Why panel renders compared expressions via KaTeX, handles portable=fa
             latex: 'A', srepr_sha256: 'sha-same',
             produced_by: { call_id: 'call-13', result_seq: 4 },
           },
+          {
+            handle: 'int_lhs@1', name: 'int_lhs', version: 1, portable: true,
+            latex: '8', str_preview: '8', srepr_sha256: 'sha-8',
+            unevaluated_srepr_sha256: 'sha-uneval-integral',
+            produced_by: { call_id: 'call-14', result_seq: 5 },
+          },
+          {
+            handle: 'val_rhs@1', name: 'val_rhs', version: 1, portable: true,
+            latex: '8', str_preview: '8', srepr_sha256: 'sha-8',
+            produced_by: { call_id: 'call-14', result_seq: 6 },
+          },
         ],
         receipts: [],
         checks: [
@@ -182,6 +193,29 @@ test('#29: Why panel renders compared expressions via KaTeX, handles portable=fa
             receipt: { call_id: 'call-chk-2', result_seq: 6 },
             evidence: {},
           },
+          {
+            check_id: 'chk-3',
+            claim_sha256: 'csha',
+            claim_index: 2,
+            entry_id: 'e-1',
+            math_sha256: 'm-1',
+            name: 'identity_symbolic',
+            outcome: 'pass',
+            asked_by: 'host',
+            receipt: { call_id: 'call-chk-3', result_seq: 7 },
+            evidence: {},
+          },
+          {
+            check_id: 'chk-stale-sha',
+            claim_sha256: 'old-claim-sha',
+            claim_index: 0,
+            entry_id: 'e-1',
+            math_sha256: 'old-m',
+            name: 'identity_symbolic',
+            outcome: 'pass',
+            asked_by: 'host',
+            evidence: {},
+          },
         ],
       };
       const step = {
@@ -192,6 +226,7 @@ test('#29: Why panel renders compared expressions via KaTeX, handles portable=fa
         claims: [
           { lhs: 'lhs@1', relation: 'eq', rhs: 'rhs@1' },
           { lhs: 'np_a@1', relation: 'eq', rhs: 'np_b@1' },
+          { lhs: 'int_lhs@1', relation: 'eq', rhs: 'val_rhs@1' },
         ],
         badge: { own: 'verified', effective: 'verified', label: 'Verified' },
       };
@@ -238,6 +273,16 @@ test('#29: Why panel renders compared expressions via KaTeX, handles portable=fa
       const trivWarn = c2.querySelector('[data-testid="solve-why-trivial-warning"]');
       assert.ok(trivWarn, 'identical sides must raise trivial warning');
       assert.match(trivWarn.textContent, /Trivial \(identical sides\)/);
+
+      // Third check has matching evaluated srepr/latex ('8') but distinct unevaluated_srepr_sha256 -> NOT trivial!
+      const c3 = host.querySelector('[data-check-id="chk-3"]');
+      assert.ok(c3.querySelector('[data-testid="solve-why-check-claim"]'));
+      assert.equal(c3.querySelector('[data-testid="solve-why-trivial-warning"]'), null,
+        'distinct unevaluated_srepr_sha256 must not trigger false trivial warning');
+
+      // Stale check with mismatched claim_sha256 must not display current step claim[0].
+      const cStale = host.querySelector('[data-check-id="chk-stale-sha"]');
+      assert.equal(cStale.querySelector('[data-testid="solve-why-check-claim"]'), null);
 
       assert.ok(katexCalls.length >= 1);
       pop.destroy();

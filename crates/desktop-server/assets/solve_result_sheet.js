@@ -185,7 +185,6 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   if (!done || typeof done !== 'object') return null;
 
   const resultSheet = view?.result_sheet && typeof view.result_sheet === 'object' ? view.result_sheet : null;
-  const liveSheet = resultSheet && resultSheet.done === true ? resultSheet : null;
   const effectiveStatus = String(resultSheet?.status || done.status || '');
   const sheet = el(doc, 'section', 'solve-result-sheet');
   sheet.setAttribute('data-testid', 'solve-result-sheet');
@@ -300,7 +299,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       if (!w?.entry_id) continue;
       if (weakestCount > 0) restsSec.append(makeText(doc, ', '));
       const wStep = steps.find((s) => String(s?.entry_id) === String(w.entry_id));
-      const tierText = wStep?.badge?.stale ? SOLVE_TIER_LABELS.stale : formatSafeWeakestTier(w.tier);
+      const tierText = wStep?.superseded_by
+        ? 'superseded'
+        : (wStep?.badge?.stale ? SOLVE_TIER_LABELS.stale : formatSafeWeakestTier(w.tier));
       const btn = el(doc, 'button', 'solve-step-link', `${w.entry_id} (${tierText})`);
       btn.type = 'button';
       btn.addEventListener('click', () => opts.onSelectStep?.(String(w.entry_id)));

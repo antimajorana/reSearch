@@ -3,6 +3,7 @@
 // "transcription (model), unconfirmed" flag, and [Confirm] / [Confirm all] (D13).
 // Plain ES module; zero `innerHTML` writes (DOM via createElement + textContent only).
 
+import { renderRichInline } from './rich_render.js';
 import {
   SOLVE_TIER_LABELS, createSolveBadgeGroup, normalizeSolveTier,
 } from './solve_badges.js';
@@ -349,7 +350,12 @@ export function createSolveTranscribeView(host, initialView = {}, opts = {}) {
     const head = el(doc, 'div', 'solve-transcribe-card-head');
     const idBtn = el(doc, 'button', 'solve-step-id-btn', String(step.entry_id || ''), { type: 'button' });
     idBtn.addEventListener('click', () => opts.onSelectStep?.(String(step.entry_id)));
-    head.append(idBtn, el(doc, 'span', 'solve-transcribe-summary', String(step.summary || '')));
+    const sumEl = el(doc, 'span', 'solve-transcribe-summary');
+    const summaryText = String(step.summary || '');
+    const kx = opts.katex ?? globalThis.window?.katex;
+    if (typeof kx?.renderToString === 'function') renderRichInline(sumEl, summaryText, { katex: kx });
+    else sumEl.textContent = summaryText;
+    head.append(idBtn, sumEl);
 
     const rawBadge = step.badge || {};
     const displayBadge = confirmed && Array.isArray(rawBadge.flags)

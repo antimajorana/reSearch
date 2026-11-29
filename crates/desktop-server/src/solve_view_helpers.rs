@@ -76,6 +76,7 @@ pub fn build_handles_json(state: &SolveState) -> Vec<Value> {
                 "latex": expr.latex,
                 "str_preview": expr.str_preview,
                 "srepr_sha256": expr.srepr_sha256,
+                "unevaluated_srepr_sha256": expr.unevaluated_srepr_sha256,
                 "free_symbols": expr.free_symbols,
                 "produced_by": expr.produced_by,
                 "owner_entry": expr.owner_entry,
