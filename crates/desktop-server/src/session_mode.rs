@@ -95,8 +95,8 @@ const DESKTOP_MODE_SOLVE_ENABLED: bool = true;
 /// Desktop-server gate for Explore Conversation turns on frozen profile `explore/1` (enabled in X15).
 pub(crate) const DESKTOP_MODE_EXPLORE_ENABLED: bool = true;
 
-/// Desktop-server CLI-route gate for Explore Conversation turns (remains false until X18).
-pub(crate) const DESKTOP_MODE_EXPLORE_CLI_ENABLED: bool = false;
+/// Desktop-server CLI-route gate for Explore Conversation turns (`explore/1`, enabled in X18).
+pub(crate) const DESKTOP_MODE_EXPLORE_CLI_ENABLED: bool = true;
 
 /// Resolve the built [`ToolProfile`] for a mode, returning a plain user-facing error when
 /// that mode's desktop session flow or tool profile has not been built yet (never faking

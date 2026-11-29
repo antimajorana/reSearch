@@ -60,39 +60,41 @@ pub fn validate_explore_turn_preconditions(
     }
     let meta = state.load_meta(session_id);
     let ui = state.load_ui_settings();
-    if meta
-        .as_ref()
-        .and_then(|m| m.route.as_deref())
-        .is_some_and(is_cli_provider_str)
-    {
-        return Err((400, EXPLORE_CHAT_CLI_UNSUPPORTED_MSG.to_string()));
-    }
-    let req_prov = req
-        .get("provider")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let effective_prov = req_prov
-        .or_else(|| {
-            meta.as_ref()
-                .and_then(|m| m.default_provider.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| {
-            ui.agent_models
-                .get("orchestrator")
-                .map(|r| r.provider.trim())
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| {
-            ui.default_provider
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        });
-    if effective_prov.is_some_and(is_cli_provider_str) {
-        return Err((400, EXPLORE_CHAT_CLI_UNSUPPORTED_MSG.to_string()));
+    if !crate::session_mode::DESKTOP_MODE_EXPLORE_CLI_ENABLED {
+        if meta
+            .as_ref()
+            .and_then(|m| m.route.as_deref())
+            .is_some_and(is_cli_provider_str)
+        {
+            return Err((400, EXPLORE_CHAT_CLI_UNSUPPORTED_MSG.to_string()));
+        }
+        let req_prov = req
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let effective_prov = req_prov
+            .or_else(|| {
+                meta.as_ref()
+                    .and_then(|m| m.default_provider.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                ui.agent_models
+                    .get("orchestrator")
+                    .map(|r| r.provider.trim())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                ui.default_provider
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+        if effective_prov.is_some_and(is_cli_provider_str) {
+            return Err((400, EXPLORE_CHAT_CLI_UNSUPPORTED_MSG.to_string()));
+        }
     }
     let budget = budget_snapshot(pre_events, false);
     if budget.model_calls.is_exhausted() {
