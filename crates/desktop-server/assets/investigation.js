@@ -11,7 +11,7 @@ import { latestRequestEvent, paperViewState, setupButtonLabel } from '/assets/in
 
 let callbacks, paperMap, conventionCatalog, answerCard, scopeChip, sessionId, session, view, readRevision = 0, submitting = false, creating = false;
 let summaryTimer = null, statusTimer = null, uploadingKind = null, runStartedAt = null;
-let approvalWaiting = false, localStatus = '';
+let approvalWaiting = false, localStatus = '', orientRunBarVisible = false;
 const byId = id => document.getElementById(id);
 const setupDrafts = new Map();
 
@@ -191,16 +191,13 @@ function syncStatus() {
   const state = paperViewState(inv, {
     ...session, uploading: uploadingKind, startedAtMs: runStartedAt, approvalWaiting,
   }, Date.now());
-  if (localStatus && !state.timerActive && !state.showApprovalButton) {
-    renderStatus(localStatus, false);
-  } else {
-    renderStatus(state.statusText, state.showApprovalButton);
-  }
-  if (state.timerActive) {
-    if (!statusTimer) statusTimer = setInterval(syncStatus, 1000);
-  } else {
-    clearStatusTimer();
-  }
+  const v3Host = byId('investigation-v3-shell');
+  const runBarActive = orientRunBarVisible || Boolean(v3Host && !v3Host.hidden && v3Host.getAttribute?.('data-orient-runbar') === 'true');
+  if (localStatus && !state.timerActive && !state.showApprovalButton) renderStatus(localStatus, false);
+  else if (runBarActive && !state.showApprovalButton) renderStatus('', false);
+  else renderStatus(state.statusText, state.showApprovalButton);
+  if (state.timerActive) { if (!statusTimer) statusTimer = setInterval(syncStatus, 1000); }
+  else clearStatusTimer();
 }
 
 function renderOrigin(origin) {
@@ -360,7 +357,7 @@ export function showInvestigationSession(id, data) {
     submitting = false;
     uploadingKind = null;
     runStartedAt = null;
-    approvalWaiting = false;
+    approvalWaiting = false; orientRunBarVisible = false;
     localStatus = '';
     clearStatusTimer();
     paperMap.reset();
@@ -381,10 +378,11 @@ export function showInvestigationSession(id, data) {
   renderOrigin(data?.investigation?.origin);
   if (data?.mode !== 'investigation') {
     globalThis.__reSearchInvestigationV3?.syncSession(null, null);
-    clearStatusTimer();
-    answerCard.reset();
-    scopeChip.reset();
+    orientRunBarVisible = false; clearStatusTimer();
+    answerCard.reset(); scopeChip.reset();
     byId('app-shell').setAttribute('data-investigation-has-paper', 'false');
+    byId('app-shell').setAttribute('data-investigation-v3', 'false');
+    if (byId('investigation-map')) byId('investigation-map').hidden = false;
     setComposerPlaceholder(null);
     return;
   }
@@ -432,8 +430,9 @@ export function showInvestigationSession(id, data) {
       const src = data.sources?.find(s => s.source_id === anchor.source_id && s.format === 'pdf');
       if (src) openOriginalPdf({ sessionId: id, sourceId: src.source_id, path: anchor.path, startLine: anchor.start_line, label: anchor.label || src.title || src.origin });
     },
-    isModelConnected: () => { const m = byId('composer-model'); return Boolean(m && !m.hidden && m.value && m.value !== '__none__' && byId('composer-connect')?.hidden); },
+    isModelConnected: () => { const m = byId('composer-model'); return Boolean(m && !m.hidden && !m.classList?.contains?.('is-empty') && m.value && m.value !== '__none__' && m.value !== '__connect__' && m.value !== '__refresh__'); },
     getTaskModelOptions: () => { try { const o = callbacks.requestOptions?.(); return o?.provider && o?.model && !['claude-cli', 'claude-code-cli', 'antigravity'].includes(o.provider) ? { provider: o.provider, model: o.model } : null; } catch { return null; } },
+    onOrientRunBarChange: (visible) => { orientRunBarVisible = Boolean(visible); syncStatus(); },
     refresh: refreshInvestigation, showStatus, openSession: callbacks?.open,
   });
 }

@@ -11,7 +11,6 @@ let formEl = null;
 let inputEl = null;
 let sendEl = null;
 let stopEl = null;
-let topbarStopEl = null;
 let uploadEl = null;
 let filesBoxEl = null;
 let workspaceBtn = null;
@@ -42,7 +41,6 @@ export function initComposer(opts = {}) {
   sendEl = document.getElementById('composer-send');
   defaultSendHtml = sendEl ? sendEl.innerHTML : 'Send';
   stopEl = document.getElementById('composer-stop');
-  topbarStopEl = document.getElementById('topbar-stop-btn');
   uploadEl = document.getElementById('composer-upload-input');
   filesBoxEl = document.getElementById('composer-files');
   workspaceBtn = document.getElementById('workspace-attach-btn');
@@ -91,7 +89,6 @@ export function initComposer(opts = {}) {
   };
 
   if (stopEl) stopEl.addEventListener('click', triggerStop);
-  if (topbarStopEl) topbarStopEl.addEventListener('click', triggerStop);
 
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || ev.defaultPrevented || ev.repeat || ev.isComposing || ev.keyCode === 229) return;
@@ -105,6 +102,7 @@ export function initComposer(opts = {}) {
       closeEffortWindow();
       return;
     }
+    if (document.getElementById('topbar-session-menu')?.open) return;
     if (!turnRunning || document.getElementById('project-overview')?.hidden === false) return;
     const convOpen = document.getElementById('conventions-popover');
     if (convOpen && !convOpen.hidden) return;
@@ -260,10 +258,6 @@ function syncButtons() {
   if (stopEl) {
     stopEl.hidden = !turnRunning;
     stopEl.disabled = Boolean(stopRequest);
-  }
-  if (topbarStopEl) {
-    topbarStopEl.hidden = !turnRunning;
-    topbarStopEl.disabled = Boolean(stopRequest);
   }
 }
 

@@ -1,6 +1,5 @@
 // Project notebook, session links, and research notes.
 import * as api from '/assets/api.js';
-import { wireTabKeys } from '/assets/connect.js';
 import { renderMathTextInto, renderRichInto } from '/assets/math.js';
 import { reconcileEdits, showSavedValues } from '/assets/project_edits.js';
 import { focusProjectSource, initProjectLibrary, renderProjectLibrary } from '/assets/project_library.js';
@@ -8,13 +7,21 @@ import { initProjectValidation, loadProjectValidation, setValidationProject } fr
 import {
   initProjectExperiments, loadProjectExperiments, refreshExperimentSessions, setExperimentProject,
 } from '/assets/experiments.js';
+import {
+  createProjectTabController, downloadProjectBackup, normalizeProjectTab,
+  renderProjectNotesList, renderProjectSessionsList, restoreProjectBackup,
+  selectOption, setupProjectActionsMenu,
+} from '/assets/projects_tabs.js';
+
+export { normalizeProjectTab };
 
 const byId = (id) => document.getElementById(`project-${id}`);
 const sessionIds = (project) => project?.session_ids || [];
-const itemLabels = { finding: 'Finding', failed_approach: 'Failed approach', open_question: 'Open question' };
 const settingLabels = { title: 'Project name', question: 'Research question', conventions: 'Pinned conventions' };
 const drafts = new Map();
 let callbacks = {};
+let tabController = null;
+let actionsMenu = null;
 let projects = [];
 let currentProject = null;
 let loadRequest = 0;
@@ -61,8 +68,12 @@ export function initProjects(opts) {
   byId('new-session').addEventListener('click', createProjectSession);
   byId('link-session-form').addEventListener('submit', linkSession);
   byId('restore-btn')?.addEventListener('click', () => byId('restore-file').click());
-  byId('backup-btn')?.addEventListener('click', downloadBackup);
-  byId('restore-file')?.addEventListener('change', restoreBackup);
+  byId('backup-btn')?.addEventListener('click', () => downloadProjectBackup(currentProject, byId('backup-btn'), showStatus));
+  byId('restore-file')?.addEventListener('change', (ev) => restoreProjectBackup(ev, byId('restore-btn'), {
+    showStatus,
+    onSessionsChanged: callbacks.onSessionsChanged,
+    onOpenProject: openProjects,
+  }));
   byId('promote-cancel').addEventListener('click', () => { promotion = null; renderPromotion(); });
   byId('promote-form').addEventListener('submit', savePromotion);
   byId('promote-source').addEventListener('change', updatePromotionEvidenceInputs);
@@ -73,12 +84,15 @@ export function initProjects(opts) {
   }
   byId('finding-kind').addEventListener('change', rememberDraft);
 
-  const tabs = Array.from(byId('tabs').querySelectorAll('[role="tab"]'));
-  for (const tab of tabs) tab.addEventListener('click', () => selectSection(tab.dataset.projectTab));
-  wireTabKeys(tabs);
+  actionsMenu = setupProjectActionsMenu(byId);
+  tabController = createProjectTabController({
+    byId,
+    onLoadValidation: loadProjectValidation,
+    onLoadExperiments: loadProjectExperiments,
+  });
 }
 
-export async function openProjects(preferredId = null, section = 'question') {
+export async function openProjects(preferredId = null, section = 'overview') {
   const opening = byId('overview').hidden;
   byId('overview').hidden = false;
   document.getElementById('app-shell').setAttribute('data-project-overview', 'true');
@@ -115,6 +129,7 @@ export async function openProjects(preferredId = null, section = 'question') {
 
 export function closeProjects(restoreFocus = false) {
   if (byId('overview')?.hidden !== false) return;
+  actionsMenu?.close();
   byId('overview').hidden = true;
   document.getElementById('app-shell').removeAttribute('data-project-overview');
   const toggle = document.getElementById('projects-open-btn');
@@ -176,7 +191,8 @@ function displayProject(project) {
     byId('open-question-text').value = draft?.question || '';
   }
   currentProject = project;
-  byId('backup-btn').hidden = !project;
+  const backupBtn = byId('backup-btn');
+  if (backupBtn) backupBtn.hidden = !project;
   if (project) rememberProject(project.id);
   renderPicker();
   byId('notebook').hidden = !project || Boolean(edit) || loading;
@@ -193,78 +209,26 @@ function displayProject(project) {
   renderPromotion();
 }
 
-async function downloadBackup() {
-  const project = currentProject;
-  if (!project) return;
-  const button = byId('backup-btn');
-  button.disabled = true;
-  try {
-    showStatus('Preparing project backup…');
-    const { ticket } = await api.prepareProjectBackup(project.id);
-    const link = document.createElement('a');
-    link.href = `/api/projects/${encodeURIComponent(project.id)}/export?format=backup&ticket=${encodeURIComponent(ticket)}`;
-    link.download = `${project.id}.research-backup.zip`;
-    link.click();
-    showStatus('Project backup download started.');
-  } catch (err) {
-    showStatus(err.message, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function restoreBackup(event) {
-  const file = event.target.files?.[0];
-  event.target.value = '';
-  if (!file) return;
-  const button = byId('restore-btn');
-  button.disabled = true;
-  try {
-    if (file.size > 60 * 1024 * 1024) throw new Error('Project backups can be up to 60 MiB.');
-    showStatus('Checking the backup and restoring its project…');
-    const response = await fetch('/api/projects/restore', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'X-ReSearch-Token': api.getCsrfToken(), 'Content-Type': 'application/zip' },
-      body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Could not restore the project.');
-    await callbacks.onSessionsChanged?.();
-    await openProjects(result.id);
-    showStatus(`Restored ${result.title} (${result.sessions} sessions). Reattach any manuscript folder under Research options.`);
-  } catch (err) {
-    showStatus(err.message, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
 function selectSection(section) {
-  for (const tab of byId('tabs').querySelectorAll('[role="tab"]')) {
-    const selected = tab.dataset.projectTab === section;
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
-  }
-  if (section === 'validation') loadProjectValidation();
-  if (section === 'experiments') loadProjectExperiments();
+  return tabController?.selectSection(section) || normalizeProjectTab(section);
 }
 
 function renderPicker() {
   const select = byId('select');
   select.replaceChildren();
   if (projects.length === 0) {
-    select.append(option('', 'No projects'));
+    select.append(selectOption('', 'No projects'));
     select.disabled = true;
     return;
   }
   select.disabled = false;
-  for (const project of projects) select.append(option(project.id, project.title));
+  for (const project of projects) select.append(selectOption(project.id, project.title));
   if (currentProject) select.value = currentProject.id;
 }
 
 function editProject(project) {
   edit = { original: project, id: project?.id };
+  actionsMenu?.close();
   byId('edit-form').hidden = false;
   byId('edit-conflicts').hidden = true;
   byId('edit-save').textContent = 'Save project';
@@ -333,9 +297,8 @@ async function saveProject(ev) {
     if (request === edit) {
       closeEditor();
       displayProject(project);
-      const section = promotion ? 'findings' : 'question';
-      selectSection(section);
-      if (!byId('overview').hidden) byId(`tab-${section}`).focus();
+      const section = selectSection(promotion ? 'findings' : 'overview');
+      if (!byId('overview').hidden) tabController?.getTabButton(section)?.focus();
       showStatus('');
     }
     callbacks.onNotify('Project saved.');
@@ -350,35 +313,7 @@ async function saveProject(ev) {
 
 export function refreshProjectSessions() {
   if (!currentProject) return;
-  const bySession = new Map(callbacks.getSessions().map((session) => [session.id, session]));
-  const linked = sessionIds(currentProject);
-  const list = byId('session-list');
-  list.replaceChildren();
-  if (linked.length === 0) list.append(emptyItem('No sessions linked.'));
-  for (const id of linked) {
-    const li = document.createElement('li');
-    const session = bySession.get(id);
-    if (session) {
-      const title = session.title || id;
-      const link = action(title, () => callbacks.onOpenSession(id), 'project-session-link');
-      renderMathTextInto(link, title);
-      link.title = title;
-      li.append(link);
-    } else {
-      li.textContent = 'Session unavailable';
-      li.className = 'project-empty';
-    }
-    list.append(li);
-  }
-
-  const pick = byId('link-session-select');
-  const selectedId = pick.value;
-  const available = [...bySession.values()].filter((session) => !session.project_id && !linked.includes(session.id));
-  pick.replaceChildren(option('', available.length ? 'Select a session' : 'No unlinked sessions'));
-  for (const session of available) pick.append(option(session.id, session.title || session.id));
-  if (available.some((session) => session.id === selectedId)) pick.value = selectedId;
-  pick.disabled = available.length === 0;
-  byId('link-session-btn').disabled = available.length === 0 || linking;
+  renderProjectSessionsList(byId, currentProject, callbacks.getSessions(), linking, callbacks.onOpenSession);
   refreshExperimentSessions();
 }
 
@@ -416,50 +351,16 @@ async function linkSession(ev) {
 }
 
 function renderNotes(project, questions) {
-  const list = byId(questions ? 'open-question-list' : 'finding-list');
-  const notes = (project.items || []).filter((item) => (item.kind === 'open_question') === questions);
-  list.replaceChildren();
-  if (notes.length === 0) {
-    list.append(emptyItem(questions ? 'No open questions recorded.' : 'No findings or failed approaches recorded.'));
-  }
-  for (const note of notes) {
-    const li = document.createElement('li');
-    li.className = 'project-note';
-    if (note.kind === 'failed_approach') {
-      const badge = document.createElement('span');
-      badge.className = 'badge warn';
-      badge.textContent = itemLabels.failed_approach;
-      li.append(badge);
-    }
-    const body = document.createElement('div');
-    body.className = 'rich-prose';
-    renderRichInto(body, note.text);
-    li.append(body);
-    if (note.quote) {
-      const quote = document.createElement('blockquote');
-      renderMathTextInto(quote, note.quote);
-      li.append(quote);
-    }
-    const actions = document.createElement('div');
-    actions.className = 'project-actions';
-    if (note.session_id) {
-      const label = note.entry_id ? `Open proof step ${note.entry_id}` : 'Open session';
-      actions.append(action(label, () => callbacks.onOpenSession(note.session_id, note.entry_id)));
-    }
-    if (note.source_id) {
-      actions.append(action(note.location ? `Open paper · ${note.location}` : 'Open paper', () => {
-        selectSection('sources');
-        if (!focusProjectSource(note.source_id) && note.session_id) {
-          callbacks.onOpenSourceSession?.(note.session_id, note.source_id);
-        }
-      }));
-    }
-    const remove = action('Remove', () => removeNote(project.id, note), 'project-remove-note');
-    remove.setAttribute('aria-label', `Remove ${itemLabels[note.kind]?.toLowerCase() || 'note'}`);
-    actions.append(remove);
-    li.append(actions);
-    list.append(li);
-  }
+  renderProjectNotesList(byId(questions ? 'open-question-list' : 'finding-list'), project, questions, {
+    onOpenSession: (sid, eid) => callbacks.onOpenSession(sid, eid),
+    onOpenPaper: (note) => {
+      selectSection('sources');
+      if (!focusProjectSource(note.source_id) && note.session_id) {
+        callbacks.onOpenSourceSession?.(note.session_id, note.source_id);
+      }
+    },
+    onRemove: removeNote,
+  });
 }
 
 function rememberDraft() {
@@ -536,8 +437,8 @@ function renderPromotion() {
   const sources = currentProject.sources || [];
   const select = byId('promote-source');
   const previousSource = select.value;
-  select.replaceChildren(option('', sources.length ? 'No paper selected' : 'No project papers'));
-  for (const source of sources) select.append(option(source.id, source.title));
+  select.replaceChildren(selectOption('', sources.length ? 'No paper selected' : 'No project papers'));
+  for (const source of sources) select.append(selectOption(source.id, source.title));
   const sameSource = sources.some((source) => source.id === previousSource);
   select.value = sameSource ? previousSource : '';
   select.disabled = sources.length === 0;
@@ -599,29 +500,6 @@ function showStatus(text, error = false) {
   status.hidden = !text;
   status.textContent = text;
   status.dataset.error = String(error);
-}
-
-function action(label, onClick, extraClass = '') {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = `pill-btn sm ${extraClass}`;
-  button.textContent = label;
-  button.addEventListener('click', onClick);
-  return button;
-}
-
-function option(value, text) {
-  const node = document.createElement('option');
-  node.value = value;
-  node.textContent = text;
-  return node;
-}
-
-function emptyItem(text) {
-  const li = document.createElement('li');
-  li.className = 'project-empty';
-  li.textContent = text;
-  return li;
 }
 
 function rememberedProject() {
