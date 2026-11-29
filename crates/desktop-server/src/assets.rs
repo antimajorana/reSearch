@@ -167,9 +167,17 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/solve_state.js"),
         }),
+        "/assets/dom_focus.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/dom_focus.js"),
+        }),
         "/assets/solve_setup.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/solve_setup.js"),
+        }),
+        "/assets/solve_setup_fields.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/solve_setup_fields.js"),
         }),
         "/assets/solve_badges.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -178,6 +186,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/solve_steps.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/solve_steps.js"),
+        }),
+        "/assets/solve_result_sheet.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/solve_result_sheet.js"),
         }),
         "/assets/solve_why.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -478,6 +490,22 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/usage_tracker.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/usage_tracker.js"),
+        }),
+        "/assets/app_topbar.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/app_topbar.js"),
+        }),
+        "/assets/app_sse.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/app_sse.js"),
+        }),
+        "/assets/canvas_sources_search.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/canvas_sources_search.js"),
+        }),
+        "/assets/projects_tabs.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/projects_tabs.js"),
         }),
         "/assets/app.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",

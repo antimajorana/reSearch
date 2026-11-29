@@ -1,0 +1,330 @@
+// Regression tests for WP3-B Solve & Model Picker UX improvements (Items 2, 3, 6, 7).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ACTIVE_GRANTS_NOTE,
+  AUTO_APPROVE_TOOLS_NOTE,
+  GRANT_KIND_SESSION_CAPABILITY,
+  GRANT_KIND_WORKER_SESSION,
+  NO_AUTO_APPROVE_NOTE,
+  createApprovalCard,
+} from '../assets/approval_card.js';
+import { normalizeConnectedModels } from '../assets/mode_stages.js';
+import { createSolveSetupView } from '../assets/solve_setup.js';
+import {
+  SAME_MODEL_DETAIL,
+  SAME_MODEL_WARNING,
+  SOLVE_PROVIDERS_HINT,
+  pickDistinctVerifierModel,
+} from '../assets/solve_state.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const crateRoot = path.resolve(here, '..');
+
+function makeFakeDom() {
+  let innerHtmlWrites = 0;
+  let doc = null;
+  const makeNode = (tag = 'div', ns = null) => {
+    let text = '';
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      namespaceURI: ns,
+      ownerDocument: doc,
+      children: [],
+      style: {},
+      type: '',
+      value: '',
+      label: '',
+      title: '',
+      placeholder: '',
+      checked: false,
+      selected: false,
+      disabled: false,
+      rows: 0,
+      get className() { return [...classes].join(' '); },
+      set className(v) {
+        classes.clear();
+        for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c);
+      },
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      get textContent() {
+        return this.children.length ? this.children.map((c) => c.textContent ?? '').join('') : text;
+      },
+      set textContent(v) { this.children = []; text = String(v ?? ''); },
+      get innerHTML() { return ''; },
+      set innerHTML(_) { innerHtmlWrites += 1; },
+      setAttribute(k, v) { attrs.set(String(k), String(v)); },
+      getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
+      contains(target) {
+        if (!target) return false;
+        if (target === this) return true;
+        return this.children.some((c) => typeof c?.contains === 'function' && c.contains(target));
+      },
+      focus() { if (doc) doc.activeElement = this; },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(n) { this.children.push(n); return n; },
+      replaceChildren(...nodes) { this.children = [...nodes]; text = ''; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event = {}) {
+        const ev = { target: this, preventDefault() {}, stopPropagation() {}, ...event };
+        for (const fn of listeners.get(type) || []) fn(ev);
+        return ev;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const match = (n) => {
+          if (!n || !n.tagName) return false;
+          if (sel.startsWith('.')) return n.classList.contains(sel.slice(1));
+          const attr = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+          if (attr) {
+            const val = n.getAttribute(attr[1]);
+            return attr[2] === undefined ? val !== null : val === attr[2];
+          }
+          return n.tagName === sel.toUpperCase();
+        };
+        const visit = (n) => {
+          for (const c of n.children || []) {
+            if (match(c)) out.push(c);
+            visit(c);
+          }
+        };
+        visit(this);
+        return out;
+      },
+    };
+    return node;
+  };
+  const prevDoc = globalThis.document;
+  doc = { activeElement: null, createElement: (t) => makeNode(t, null), createElementNS: (ns, t) => makeNode(t, ns) };
+  globalThis.document = doc;
+  return {
+    makeEl: (t = 'div') => makeNode(t, null),
+    get innerHtmlWrites() { return innerHtmlWrites; },
+    restore() { globalThis.document = prevDoc; },
+  };
+}
+
+test('Item 2: approval card & Solve setup reflect auto_approve_tools honestly for true, false, and active-grant states', () => {
+  const dom = makeFakeDom();
+  try {
+    // 1. Direct approval_card with autoApproveTools: true never claims "nothing is auto-approved".
+    const hostAuto = dom.makeEl('div');
+    createApprovalCard(hostAuto, {
+      autoApproveTools: true,
+      preTurnSupported: false,
+      grants: [
+        { id: 'w1', kind: GRANT_KIND_WORKER_SESSION, caller: 'solver:solve', tool_id: 'sympy_eval', label: 'SymPy', granted: false },
+      ],
+    });
+    assert.ok(hostAuto.textContent.includes(AUTO_APPROVE_TOOLS_NOTE));
+    assert.ok(hostAuto.textContent.includes('Settings → Advanced'));
+    assert.ok(!/nothing is auto-approved/i.test(hostAuto.textContent));
+
+    // 2. Direct approval_card with autoApproveTools: false and no active grants shows NO_AUTO_APPROVE_NOTE.
+    const hostManual = dom.makeEl('div');
+    const manualCard = createApprovalCard(hostManual, {
+      autoApproveTools: false,
+      preTurnSupported: false,
+      grants: [
+        { id: 's1', kind: GRANT_KIND_SESSION_CAPABILITY, effect: 'network-read', label: 'Literature', granted: false },
+      ],
+    });
+    assert.ok(hostManual.textContent.includes(NO_AUTO_APPROVE_NOTE));
+    assert.ok(hostManual.textContent.includes('nothing is auto-approved'));
+
+    // 3. Once a grant is active (autoApproveTools: false), card must stop claiming "nothing is auto-approved".
+    manualCard.update([
+      { id: 's1', kind: GRANT_KIND_SESSION_CAPABILITY, effect: 'network-read', label: 'Literature', granted: true },
+    ]);
+    assert.ok(hostManual.textContent.includes(ACTIVE_GRANTS_NOTE));
+    assert.ok(!/nothing is auto-approved/i.test(hostManual.textContent));
+
+    // 4. Solve setup view propagates auto_approve_tools from applyView and applyPrefill.
+    const solveHost = dom.makeEl('div');
+    const view = createSolveSetupView(solveHost, {
+      initial: {
+        approvalGrants: { pre_turn_approver_supported: false, auto_approve_tools: true, grants: [] },
+      },
+    });
+    const approvalHost = () => solveHost.querySelector('[data-testid="solve-approval-host"]');
+    assert.ok(approvalHost().textContent.includes(AUTO_APPROVE_TOOLS_NOTE));
+    assert.ok(!/nothing is auto-approved/i.test(approvalHost().textContent));
+
+    view.applyView({
+      auto_approve_tools: false,
+      approval_grants: { pre_turn_approver_supported: false, auto_approve_tools: false, grants: [] },
+    });
+    assert.ok(approvalHost().textContent.includes(NO_AUTO_APPROVE_NOTE));
+
+    view.applyPrefill({
+      prefill: { task_kind: 'calculate' },
+      auto_approve_tools: true,
+      approval_grants: { pre_turn_approver_supported: false, auto_approve_tools: true, grants: [] },
+    });
+    assert.ok(approvalHost().textContent.includes(AUTO_APPROVE_TOOLS_NOTE));
+    assert.ok(!/nothing is auto-approved/i.test(approvalHost().textContent));
+
+    // 5. Server Rust sources expose auto_approve_tools on both view and prefill payloads.
+    const solveViewRs = fs.readFileSync(path.join(crateRoot, 'src', 'solve_view.rs'), 'utf8');
+    const solveRs = fs.readFileSync(path.join(crateRoot, 'src', 'solve.rs'), 'utf8');
+    assert.ok(solveViewRs.includes('"auto_approve_tools"'));
+    assert.ok(solveRs.includes('"auto_approve_tools"'));
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('Item 3: default Verifier picks a distinct connected model (preferring different provider) and 1-model shows prominent warning', () => {
+  const dom = makeFakeDom();
+  try {
+    // (a) Multiple models across providers -> prefers different provider over same-provider second model.
+    const multiProvider = [
+      { provider: 'openai', model: 'gpt-5', providerLabel: 'OpenAI API', label: 'gpt-5' },
+      { provider: 'openai', model: 'gpt-4.1', providerLabel: 'OpenAI API', label: 'gpt-4.1' },
+      { provider: 'anthropic', model: 'claude-sonnet-4-6', providerLabel: 'Anthropic API', label: 'claude-sonnet-4-6' },
+    ];
+    assert.deepEqual(
+      pickDistinctVerifierModel({ provider: 'openai', model: 'gpt-5' }, multiProvider),
+      { provider: 'anthropic', model: 'claude-sonnet-4-6' },
+    );
+
+    const host2 = dom.makeEl('div');
+    const view2 = createSolveSetupView(host2, {
+      initial: {
+        modelConnected: true,
+        connectedModels: multiProvider,
+        solver: { provider: 'openai', model: 'gpt-5' },
+      },
+    });
+    assert.deepEqual(view2.getState().solver, { provider: 'openai', model: 'gpt-5' });
+    assert.deepEqual(view2.getState().verifier, { provider: 'anthropic', model: 'claude-sonnet-4-6' });
+    assert.equal(view2.getState().sameModel, false);
+    assert.equal(host2.querySelector('[data-testid="solve-same-model-warning"]'), null);
+
+    // Same-provider fallback when only 2 models on one provider are connected.
+    const sameProvModels = [
+      { provider: 'openai', model: 'gpt-5', providerLabel: 'OpenAI API', label: 'gpt-5' },
+      { provider: 'openai', model: 'gpt-4.1', providerLabel: 'OpenAI API', label: 'gpt-4.1' },
+    ];
+    assert.deepEqual(
+      pickDistinctVerifierModel({ provider: 'openai', model: 'gpt-5' }, sameProvModels),
+      { provider: 'openai', model: 'gpt-4.1' },
+    );
+
+    // Selecting the same model as Solver triggers prominent warning banner.
+    const verSel = host2.querySelector('[data-testid="solve-verifier-select"]');
+    verSel.value = 'openai::gpt-5';
+    verSel.dispatch('change');
+    const manualWarn = host2.querySelector('[data-testid="solve-same-model-warning"]');
+    assert.ok(manualWarn);
+    assert.ok(manualWarn.classList.contains('solve-same-model-banner'));
+    assert.equal(manualWarn.getAttribute('role'), 'alert');
+    assert.ok(manualWarn.textContent.includes(SAME_MODEL_WARNING));
+    assert.ok(manualWarn.textContent.includes('Model agreed (same model)'));
+    assert.ok(manualWarn.textContent.includes(SAME_MODEL_DETAIL));
+
+    // (b) Single connected model -> prominent same-model warning is visible immediately.
+    const host1 = dom.makeEl('div');
+    const view1 = createSolveSetupView(host1, {
+      initial: {
+        modelConnected: true,
+        connectedModels: [{ provider: 'openai', model: 'gpt-5', providerLabel: 'OpenAI API', label: 'gpt-5' }],
+      },
+    });
+    assert.equal(view1.getState().sameModel, true);
+    const singleWarn = host1.querySelector('[data-testid="solve-same-model-warning"]');
+    assert.ok(singleWarn, '1 connected model must render prominent same-model warning');
+    assert.ok(singleWarn.classList.contains('solve-same-model-banner'));
+    assert.equal(singleWarn.getAttribute('role'), 'alert');
+    assert.ok(singleWarn.textContent.includes('Model agreed (same model)'));
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('Items 6 & 7: Solve role dropdowns use provider <optgroup> headings, concise short model names, exact values, and one-line provider hint', () => {
+  const dom = makeFakeDom();
+  try {
+    const normalized = normalizeConnectedModels({
+      providers: [
+        { id: 'claude-cli', label: 'Claude Code', route: 'claude-cli', models: [{ id: 'sonnet', label: 'Sonnet' }] },
+        { id: 'antigravity', label: 'Antigravity', route: 'antigravity', models: [{ id: 'gemini-3.8', label: 'Gemini 3.8' }] },
+        {
+          id: 'chatgpt',
+          label: 'ChatGPT (your subscription, Sign in with ChatGPT)',
+          route: 'api',
+          models: [
+            { id: 'gpt-5.4', label: 'gpt-5.4' },
+            { id: 'o4-mini', label: 'ChatGPT / o4-mini' },
+          ],
+        },
+        {
+          id: 'anthropic',
+          label: 'Anthropic API',
+          route: 'api',
+          models: [
+            { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Anthropic API)' },
+          ],
+        },
+      ],
+    });
+    assert.equal(normalized.length, 3, 'CLI routes must be excluded from Solve models');
+
+    const host = dom.makeEl('div');
+    createSolveSetupView(host, {
+      initial: { modelConnected: true, connectedModels: normalized },
+    });
+
+    for (const testId of ['solve-solver-select', 'solve-verifier-select']) {
+      const sel = host.querySelector(`[data-testid="${testId}"]`);
+      const groups = sel.querySelectorAll('optgroup');
+      assert.equal(groups.length, 2, `${testId} should have one <optgroup> per connected provider`);
+      assert.equal(groups[0].getAttribute('label'), 'ChatGPT (your subscription, Sign in with ChatGPT)');
+      assert.deepEqual(
+        groups[0].children.map((o) => ({ text: o.textContent, value: o.value })),
+        [
+          { text: 'gpt-5.4', value: 'chatgpt::gpt-5.4' },
+          { text: 'o4-mini', value: 'chatgpt::o4-mini' },
+        ],
+      );
+      assert.equal(groups[1].getAttribute('label'), 'Anthropic API');
+      assert.deepEqual(
+        groups[1].children.map((o) => ({ text: o.textContent, value: o.value })),
+        [{ text: 'Claude Sonnet 4.6', value: 'anthropic::claude-sonnet-4-6' }],
+      );
+      // Ensure long provider suffixes are NOT repeated on individual options.
+      for (const opt of sel.querySelectorAll('option')) {
+        assert.ok(!opt.textContent.includes('Sign in with ChatGPT'));
+        assert.ok(!opt.textContent.includes('Anthropic API'));
+      }
+    }
+
+    // Item 7: one-line hint explaining why Solve lists only in-core providers.
+    const hint = host.querySelector('[data-testid="solve-models-provider-hint"]');
+    assert.ok(hint, 'Solve provider hint must be rendered');
+    assert.equal(hint.textContent, SOLVE_PROVIDERS_HINT);
+    assert.ok(hint.textContent.includes('API-key'));
+    assert.ok(hint.textContent.includes('ChatGPT'));
+    assert.ok(hint.textContent.includes('CLI routes'));
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});

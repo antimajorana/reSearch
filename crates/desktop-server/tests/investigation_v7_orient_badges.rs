@@ -5,7 +5,10 @@
 
 mod common;
 
-use common::{raw_http, test_cfg};
+use common::{
+    raw_http, read_http_request, test_cfg, validate_provider_http_request, write_bad_request,
+    write_http_response,
+};
 use desktop_server::{start_desktop_server, RunningDesktopServer};
 use ledger::Ledger;
 use research_tools::investigation_markers::MARKER_TASK_FINISHED;
@@ -13,7 +16,6 @@ use research_tools::map_defs::{READ_MAP_NODE, RECORD_MAP_READING};
 use research_tools::{ingest_bytes, IngestRequest, ResearchEnv};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -70,36 +72,21 @@ impl ScriptedAnthropic {
         let seen_bg = Arc::clone(&seen);
         std::thread::spawn(move || {
             while let Ok((mut stream, _)) = listener.accept() {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut content_len = 0usize;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
-                        break;
-                    }
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
+                let Ok(req) = read_http_request(&mut stream) else {
+                    continue;
+                };
+                if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+                    write_bad_request(&mut stream, &err_body);
+                    continue;
                 }
-                let mut body = vec![0u8; content_len];
-                if content_len > 0 { let _ = reader.read_exact(&mut body); }
-                let body_str = String::from_utf8_lossy(&body).into_owned();
+                let body_str = String::from_utf8_lossy(&req.body).into_owned();
                 seen_bg.lock().unwrap().push(body_str.clone());
                 let mut reply = q_bg.lock().unwrap().pop_front().unwrap_or_else(|| ant_text("Completed."));
                 if let Some(rseq) = extract_request_seq(&body_str) {
                     patch_zero_request_seq(&mut reply, rseq);
                 }
                 let bytes = serde_json::to_vec(&reply).unwrap();
-                let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    bytes.len()
-                );
-                let _ = stream.write_all(hdr.as_bytes());
-                let _ = stream.write_all(&bytes);
-                let _ = stream.flush();
+                write_http_response(&mut stream, "200 OK", "application/json", &bytes);
             }
         });
         Self { base_url: format!("http://{addr}"), replies: queue, seen_requests: seen }

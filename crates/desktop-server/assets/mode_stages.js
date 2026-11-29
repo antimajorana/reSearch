@@ -72,14 +72,19 @@ export function normalizeConnectedModels(raw) {
   const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.providers) ? raw.providers : []);
   const out = [];
   const seen = new Set();
-  const pushItem = (provider, model, label) => {
+  const pushItem = (provider, model, label, providerLabel = '') => {
     const p = String(provider || '').trim();
     const m = String(model || '').trim();
     if (!p || !m || CLI_ROUTE_PROVIDERS.has(p)) return;
     const key = `${p}::${m}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ provider: p, model: m, label: String(label || `${p} / ${m}`) });
+    out.push({
+      provider: p,
+      model: m,
+      providerLabel: String(providerLabel || '').trim(),
+      label: String(label || m),
+    });
   };
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
@@ -91,10 +96,10 @@ export function normalizeConnectedModels(raw) {
         const prov = m.provider || item.id;
         const modId = m.id || m.model;
         const modLabel = String(m.label || modId || '').trim();
-        pushItem(prov, modId, groupLabel ? `${groupLabel} / ${modLabel}` : modLabel);
+        pushItem(prov, modId, modLabel, groupLabel);
       }
     } else {
-      pushItem(item.provider, item.model || item.id, item.label);
+      pushItem(item.provider, item.model || item.id, item.label, item.providerLabel || '');
     }
   }
   return out;
@@ -294,6 +299,16 @@ export function createModeStagesController(deps = {}) {
         }, deps.pollIntervalMs ?? 1000);
       };
 
+      const solveDagSig = (v) => `${(Array.isArray(v?.steps) ? v.steps : []).map((s) => `${s?.entry_id || ''}:${s?.badge?.label || ''}:${s?.badge?.own || ''}`).join(',')}|${Array.isArray(v?.checks) ? v.checks.length : 0}|${v?.done ? `${v.done.seq || ''}:${v.done.status || ''}:${v.done.final_entry_id || ''}` : ''}`;
+      let lastDagSig = solveDagSig(currentView);
+      const notifyDagIfChanged = (v) => {
+        const nextSig = solveDagSig(v);
+        if (nextSig === lastDagSig) return;
+        lastDagSig = nextSig;
+        if (typeof deps.refreshDag === 'function') { try { deps.refreshDag(sessionId); } catch { /* ignore */ } }
+        else if (typeof document !== 'undefined') import('./canvas_dag.js').then((m) => m.refreshDag?.(sessionId)).catch(() => {});
+      };
+
       const applyUpdatedView = (nextView, { updateSetup = true } = {}) => {
         if (!nextView || typeof nextView !== 'object' || seq !== syncSeq) return currentView;
         currentView = { ...(currentView || {}), ...nextView };
@@ -305,6 +320,7 @@ export function createModeStagesController(deps = {}) {
           if (activeLessonsWidget) activeLessonsWidget.update(currentView.lessons_supplied);
           else activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, deps);
         }
+        notifyDagIfChanged(currentView);
         scheduleRunningPoll();
         return currentView;
       };
@@ -391,6 +407,8 @@ export function createModeStagesController(deps = {}) {
         token: resolveAuthToken(apiMod),
         getToken: artifactOpts.getToken,
         fetch: artifactOpts.fetchFn,
+        urlApi: artifactOpts.urlApi,
+        scheduleRevoke: artifactOpts.scheduleRevoke,
         katex: katexImpl,
         extraTabs: [SOLVE_TRANSCRIBE_TAB, artifactsTab],
         reviewEnabled: true,
@@ -484,7 +502,7 @@ export function createModeStagesController(deps = {}) {
     if (activeSessionId === mountedSessionId && (mountedMode === 'solve' || mountedMode === 'explore') && (!cachedMode || cachedMode === mountedMode)) {
       return mountedMode === 'solve' ? activeSolveView : activeExploreCtrl;
     }
-    if (inFlightMount?.sessionId === activeSessionId && (!cachedMode || cachedMode === 'solve')) {
+    if (inFlightMount?.sessionId === activeSessionId && inFlightMount.seq === syncSeq && (!cachedMode || cachedMode === 'solve')) {
       try { return await inFlightMount.promise; } catch { return null; }
     }
     const seq = ++syncSeq;
@@ -506,7 +524,7 @@ export function createModeStagesController(deps = {}) {
       return mode === 'solve' ? activeSolveView : activeExploreCtrl;
     }
     if (mode === 'solve') {
-      if (inFlightMount?.sessionId === activeSessionId) {
+      if (inFlightMount?.sessionId === activeSessionId && inFlightMount.seq === syncSeq) {
         try { return await inFlightMount.promise; } catch { return null; }
       }
       try { return await mountSolveStage(activeSessionId, seq); } catch { return null; }
@@ -536,7 +554,7 @@ export function createModeStagesController(deps = {}) {
       const handled = rail
         ? await rail.upsertSession?.({ id, title, mode: 'solve', archived: false }, { select: true })
         : false;
-      if (inFlightMount?.sessionId === id) {
+      if (inFlightMount?.sessionId === id && inFlightMount.seq === syncSeq) {
         await inFlightMount.promise;
       } else if (!handled || mountedSessionId !== id || mountedMode !== 'solve') {
         await mountSolveStage(id, ++syncSeq);

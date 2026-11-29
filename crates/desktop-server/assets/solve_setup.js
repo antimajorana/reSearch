@@ -2,125 +2,40 @@
 // `00-overview.md` 5.1, 8.3 #9). Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
 import { createApprovalCard } from './approval_card.js';
-import { katexOptions } from './math_katex.js';
-import { extractMath } from './math_scan.js';
+import { keepFocus } from './dom_focus.js';
+import {
+  checkboxRow,
+  el,
+  formatOptionsHint,
+  hasPendingApprovalAttention,
+  renderChecklistSection,
+  renderConventionsSection,
+  renderDimensionsSection,
+  renderModelsSection,
+  renderSafeMathPreview,
+  renderSymbolsSection,
+} from './solve_setup_fields.js';
 import {
   ASK_BEFORE_RUNNING_LABEL,
   NO_MODEL_BANNER,
   PROVE_PROSE_NOTICE,
   SAME_MODEL_WARNING,
-  SYMBOL_ASSUMPTION_PRESETS,
   TASK_KINDS,
-  TIER_NUMERIC_WORD,
-  TIER_VERIFIED_WORD,
   applyPrefillToState,
   applySolveViewToState,
   buildLocalGivenPreviewSteps,
   buildSetupSubmission,
   createInitialSolveState,
-  defaultCriteriaForKind,
-  defaultTargetForKind,
-  formatCriterionLabel,
   isSameModelSelection,
+  pickDistinctVerifierModel,
+  prefillTaskKindOverride,
+  setupCardSig,
   summarizeCollapsedSetup,
+  switchTaskKind,
 } from './solve_state.js';
 import { createBadge } from './ui_badge.js';
 
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
-
-function textInput(cls, placeholder, value, onInput) {
-  const inp = el('input', cls);
-  inp.type = 'text';
-  inp.placeholder = placeholder;
-  inp.value = value;
-  inp.addEventListener('input', (ev) => onInput(ev.target.value));
-  return inp;
-}
-
-function checkboxRow(labelText, checked, testId, onChange) {
-  const row = el('label', 'solve-check-row');
-  const box = el('input');
-  box.type = 'checkbox';
-  box.checked = Boolean(checked);
-  if (testId) box.setAttribute('data-testid', testId);
-  box.addEventListener('change', (ev) => onChange(Boolean(ev.target.checked)));
-  row.append(box, el('span', '', labelText));
-  return row;
-}
-
-// Live statement math preview with zero innerHTML (uses katex.render + textContent only).
-export function renderSafeMathPreview(container, rawText, katexImpl = globalThis.window?.katex) {
-  if (!container) return;
-  const text = String(rawText ?? '');
-  container.replaceChildren();
-  if (!text.trim()) {
-    container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
-    return;
-  }
-  const tokens = [];
-  const marked = extractMath(text.replace(/\u0000/g, ''), tokens, {
-    protectInlineCode: true,
-    allowSingleDollar: true,
-  });
-  let last = 0;
-  for (const m of marked.matchAll(/\u0000M(\d+)\u0000/g)) {
-    const plain = marked.slice(last, m.index);
-    if (plain) container.append(el('span', 'solve-preview-text', plain));
-    const tok = tokens[Number(m[1])];
-    if (tok) {
-      const mathEl = el('span', tok.display ? 'solve-preview-math is-display' : 'solve-preview-math');
-      if (katexImpl && typeof katexImpl.render === 'function') {
-        try {
-          katexImpl.render(tok.tex, mathEl, katexOptions(tok.display));
-        } catch {
-          mathEl.textContent = tok.tex;
-        }
-      } else {
-        mathEl.textContent = tok.tex;
-      }
-      container.append(mathEl);
-    }
-    last = m.index + m[0].length;
-  }
-  const tail = marked.slice(last);
-  if (tail) container.append(el('span', 'solve-preview-text', tail));
-}
-
-function buildModelOptions(selectEl, models, current) {
-  selectEl.replaceChildren();
-  const noneOpt = el('option', '', 'Not selected');
-  noneOpt.value = '';
-  selectEl.append(noneOpt);
-  const currentKey = current?.provider && current?.model ? `${current.provider}::${current.model}` : '';
-  let seenCurrent = false;
-  for (const item of Array.isArray(models) ? models : []) {
-    const key = `${item.provider}::${item.model}`;
-    if (key === currentKey) seenCurrent = true;
-    const opt = el('option', '', item.label || `${item.provider} / ${item.model}`);
-    opt.value = key;
-    if (key === currentKey) opt.selected = true;
-    selectEl.append(opt);
-  }
-  if (currentKey && !seenCurrent) {
-    const opt = el('option', '', `${current.provider} / ${current.model}`);
-    opt.value = currentKey;
-    opt.selected = true;
-    selectEl.append(opt);
-  }
-  selectEl.value = currentKey;
-}
-
-function parseModelKey(val) {
-  const s = String(val || '');
-  const idx = s.indexOf('::');
-  if (idx < 0) return { provider: '', model: '' };
-  return { provider: s.slice(0, idx), model: s.slice(idx + 2) };
-}
+export { renderSafeMathPreview };
 
 export function createSolveSetupView(host, options = {}) {
   if (!host) throw new Error('createSolveSetupView requires a host element');
@@ -134,10 +49,15 @@ export function createSolveSetupView(host, options = {}) {
   const katexImpl = options.katex ?? globalThis.window?.katex ?? null;
 
   let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
+  let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
   function updateSameModelFlags() {
+    if (!state.verifierTouched && isSameModelSelection(state.solver, state.verifier, state.connectedModels)) {
+      const distinct = pickDistinctVerifierModel(state.solver, state.connectedModels);
+      if (distinct) state.verifier = distinct;
+    }
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
   }
@@ -147,8 +67,12 @@ export function createSolveSetupView(host, options = {}) {
     const seq = ++prefillSeq;
     try {
       const resp = await onPrefill({
-        statement: state.statement, conventions: state.conventions, task_kind: null,
-        solver: state.solver, verifier: state.verifier, allow_numeric_target: state.allowNumericTarget,
+        statement: state.statement,
+        conventions: state.conventions,
+        task_kind: prefillTaskKindOverride(state),
+        solver: state.solver,
+        verifier: state.verifier,
+        allow_numeric_target: state.allowNumericTarget,
       });
       if (seq !== prefillSeq) return;
       if (resp) { state = applyPrefillToState(state, resp); render(); }
@@ -159,8 +83,8 @@ export function createSolveSetupView(host, options = {}) {
     }
   }
 
-  function schedulePrefill() {
-    if (!onPrefill) return;
+  function schedulePrefill(ev) {
+    if (!onPrefill || ev?.isComposing) return;
     if (prefillTimer) clearTimeout(prefillTimer);
     prefillTimer = setTimeout(() => { triggerPrefill(); }, options.debounceMs ?? 250);
   }
@@ -216,6 +140,8 @@ export function createSolveSetupView(host, options = {}) {
     editBtn.setAttribute('data-action', 'edit-setup');
     editBtn.addEventListener('click', () => {
       state.phase = 'revising';
+      optionsManualOpen = null;
+      lastAutoExpand = false;
       render();
     });
     btns.append(editBtn);
@@ -227,7 +153,7 @@ export function createSolveSetupView(host, options = {}) {
       if (onRecheck) {
         await onRecheck(state.setup);
       } else {
-        state.recheckNotice = 'Re-running checks works without a model once checks exist (S9).';
+        state.recheckNotice = 'Re-running checks works without a model once checks exist.';
         render();
       }
     });
@@ -272,133 +198,6 @@ export function createSolveSetupView(host, options = {}) {
     root.append(givenWrap);
   }
 
-  function renderSymbolsSection(card) {
-    const sec = el('div', 'solve-field');
-    const head = el('div', 'solve-field-head');
-    head.append(el('label', 'solve-label', 'Symbols and assumptions'));
-    const addBtn = el('button', 'pill-btn sm', '+ Add symbol');
-    addBtn.type = 'button';
-    addBtn.setAttribute('data-action', 'add-symbol');
-    addBtn.addEventListener('click', () => {
-      state.symbols.push({ name: '', assumptions: ['real'] });
-      render();
-    });
-    head.append(addBtn);
-    sec.append(head);
-
-    const table = el('div', 'solve-table');
-    table.setAttribute('data-testid', 'solve-symbols-table');
-    if (state.symbols.length === 0) {
-      table.append(el('div', 'solve-muted', 'Detected symbols from your statement appear here.'));
-    }
-    state.symbols.forEach((sym, idx) => {
-      const row = el('div', 'solve-table-row');
-      const nameIn = el('input', 'text-input solve-sym-name');
-      nameIn.type = 'text';
-      nameIn.value = sym.name;
-      nameIn.placeholder = 'symbol';
-      nameIn.setAttribute('aria-label', `Symbol ${idx + 1} name`);
-      nameIn.addEventListener('input', (ev) => { sym.name = ev.target.value; });
-
-      const assumpSel = el('select', 'compact-select solve-sym-assump');
-      assumpSel.setAttribute('aria-label', `Symbol ${idx + 1} assumptions`);
-      const curText = sym.assumptions.join(', ') || 'real';
-      const presets = SYMBOL_ASSUMPTION_PRESETS.includes(curText)
-        ? SYMBOL_ASSUMPTION_PRESETS
-        : [curText, ...SYMBOL_ASSUMPTION_PRESETS];
-      for (const preset of presets) {
-        const opt = el('option', '', preset);
-        opt.value = preset;
-        if (preset === curText) opt.selected = true;
-        assumpSel.append(opt);
-      }
-      assumpSel.value = curText;
-      assumpSel.addEventListener('change', (ev) => {
-        sym.assumptions = String(ev.target.value || '').split(',').map((x) => x.trim()).filter(Boolean);
-      });
-
-      const delBtn = el('button', 'pill-btn sm', 'Remove');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => {
-        state.symbols.splice(idx, 1);
-        render();
-      });
-      row.append(nameIn, assumpSel, delBtn);
-      table.append(row);
-    });
-    sec.append(table);
-    card.append(sec);
-  }
-
-  function renderDimensionsSection(card) {
-    const sec = el('div', 'solve-field');
-    const head = el('div', 'solve-field-head');
-    head.append(el('label', 'solve-label', 'Dimensions (optional)'));
-    const addBtn = el('button', 'pill-btn sm', '+ Add dimension');
-    addBtn.type = 'button';
-    addBtn.setAttribute('data-action', 'add-dimension');
-    addBtn.addEventListener('click', () => {
-      state.dimensions.push({ symbol: '', base: 'mass', power: '1' });
-      render();
-    });
-    head.append(addBtn);
-    sec.append(head);
-
-    const table = el('div', 'solve-table');
-    table.setAttribute('data-testid', 'solve-dimensions-table');
-    state.dimensions.forEach((dim, idx) => {
-      const row = el('div', 'solve-table-row');
-      const symIn = textInput('text-input', 'symbol', dim.symbol, (v) => { dim.symbol = v; });
-      const baseIn = textInput('text-input', 'base (e.g. mass)', dim.base, (v) => { dim.base = v; });
-      const powIn = textInput('text-input', 'power (e.g. 1)', dim.power, (v) => { dim.power = v; });
-      const delBtn = el('button', 'pill-btn sm', 'Remove');
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', () => { state.dimensions.splice(idx, 1); render(); });
-      row.append(symIn, baseIn, powIn, delBtn);
-      table.append(row);
-    });
-    sec.append(table);
-    card.append(sec);
-  }
-
-  function renderChecklistSection(card) {
-    const sec = el('div', 'solve-field');
-    sec.append(el('label', 'solve-label', 'Done checklist'));
-
-    if (state.taskKind !== 'prove') {
-      const tierRow = el('div', 'solve-tier-toggle');
-      tierRow.append(
-        checkboxRow(
-          `Allow ${TIER_NUMERIC_WORD} (instead of requiring exact ${TIER_VERIFIED_WORD})`,
-          state.allowNumericTarget,
-          'solve-allow-numeric-toggle',
-          (checked) => {
-            state.allowNumericTarget = checked;
-            const targetTier = checked ? 'checked_numerically' : 'verified';
-            for (const item of state.done) {
-              if (item.id === 'final_result_tier' || item.id === 'closure_checked') {
-                item.params = { ...(item.params || {}), tier: targetTier };
-              }
-            }
-            render();
-          },
-        ),
-        checkboxRow(`Every step ${TIER_VERIFIED_WORD}`, state.everyStepVerified, 'solve-every-step-verified', (c) => {
-          state.everyStepVerified = c;
-        }),
-      );
-      sec.append(tierRow);
-    }
-
-    const list = el('div', 'solve-checklist');
-    list.setAttribute('data-testid', 'solve-done-checklist');
-    state.done.forEach((crit) => {
-      list.append(checkboxRow(formatCriterionLabel(crit), crit.enabled !== false, null, (c) => { crit.enabled = c; }));
-    });
-    sec.append(list);
-    card.append(sec);
-  }
-
   function renderSetupCard() {
     const card = el('div', 'solve-setup-card');
     card.setAttribute('data-testid', 'solve-setup-card');
@@ -420,12 +219,7 @@ export function createSolveSetupView(host, options = {}) {
       btn.setAttribute('data-kind', kind.id);
       btn.setAttribute('aria-pressed', state.taskKind === kind.id ? 'true' : 'false');
       btn.addEventListener('click', () => {
-        if (state.taskKind === kind.id) return;
-        state.taskKind = kind.id;
-        state.target = defaultTargetForKind(kind.id);
-        state.proveNotice = kind.id === 'prove' ? PROVE_PROSE_NOTICE : null;
-        state.done = defaultCriteriaForKind(kind.id, state.allowNumericTarget);
-        render();
+        if (switchTaskKind(state, kind.id)) render();
       });
       kindBar.append(btn);
     }
@@ -452,62 +246,62 @@ export function createSolveSetupView(host, options = {}) {
     stmtIn.addEventListener('input', (ev) => {
       state.statement = ev.target.value;
       renderSafeMathPreview(preview, state.statement, katexImpl);
+      schedulePrefill(ev);
+    });
+    stmtIn.addEventListener('compositionend', (ev) => {
+      state.statement = ev.target.value;
+      renderSafeMathPreview(preview, state.statement, katexImpl);
       schedulePrefill();
     });
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
 
-    renderSymbolsSection(card);
+    renderModelsSection(card, state, updateSameModelFlags, render);
 
-    // Conventions textarea (max 2,000 chars).
-    const convField = el('div', 'solve-field');
-    convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
-    const convIn = el('textarea', 'text-input solve-conventions-input');
-    convIn.rows = 2;
-    convIn.value = state.conventions;
-    convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';
-    convIn.setAttribute('maxlength', '2000');
-    convIn.setAttribute('data-testid', 'solve-conventions-input');
-    convIn.addEventListener('input', (ev) => { state.conventions = ev.target.value; });
-    convField.append(convIn);
-    card.append(convField);
-
-    renderDimensionsSection(card);
-    renderChecklistSection(card);
-
-    // Solver / Verifier model selectors + D2 same-model warning.
-    const modelSec = el('div', 'solve-models-grid');
-    const modelField = (label, testId, current, assign) => {
-      const wrap = el('div', 'solve-field');
-      wrap.append(el('label', 'solve-label', label));
-      const sel = el('select', 'compact-select');
-      sel.setAttribute('data-testid', testId);
-      buildModelOptions(sel, state.connectedModels, current);
-      sel.addEventListener('change', (ev) => {
-        assign(parseModelKey(ev.target.value));
-        updateSameModelFlags();
-        render();
-      });
-      wrap.append(sel);
-      return wrap;
-    };
-    modelSec.append(
-      modelField('Solver model', 'solve-solver-select', state.solver, (v) => { state.solver = v; state.solverTouched = true; }),
-      modelField('Verifier model', 'solve-verifier-select', state.verifier, (v) => { state.verifier = v; state.verifierTouched = true; }),
-    );
-    card.append(modelSec);
-
-    if (state.sameModel) {
-      const warn = el('div', 'solve-warning-banner');
-      warn.setAttribute('data-testid', 'solve-same-model-warning');
-      warn.append(
-        el('span', '', state.sameModelWarning || SAME_MODEL_WARNING),
-        checkboxRow('Accept same-model review', state.acceptSameModel, 'solve-accept-same-model', (c) => {
-          state.acceptSameModel = c;
-        }),
-      );
-      card.append(warn);
+    // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
+    const autoExpand = state.phase === 'revising'
+      || Boolean(state.error)
+      || hasPendingApprovalAttention(state);
+    if (autoExpand && !lastAutoExpand && optionsManualOpen === false) {
+      optionsManualOpen = null;
     }
+    lastAutoExpand = autoExpand;
+    const isOptionsOpen = optionsManualOpen !== null ? optionsManualOpen : autoExpand;
+    lastRenderedOptionsOpen = isOptionsOpen;
+
+    const optionsDetails = el('details', 'solve-options-disclosure');
+    optionsDetails.setAttribute('data-testid', 'solve-setup-options');
+    optionsDetails.open = isOptionsOpen;
+    if (isOptionsOpen) optionsDetails.setAttribute('open', '');
+    else if (typeof optionsDetails.removeAttribute === 'function') optionsDetails.removeAttribute('open');
+    optionsDetails.addEventListener('toggle', () => {
+      if (optionsDetails !== activeOptionsDetails) return;
+      const nextOpen = Boolean(optionsDetails.open);
+      if (nextOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = nextOpen;
+        lastRenderedOptionsOpen = nextOpen;
+      }
+    });
+    activeOptionsDetails = optionsDetails;
+
+    const summary = el('summary', 'solve-options-summary');
+    summary.setAttribute('data-testid', 'solve-setup-options-summary');
+    summary.append(el('span', 'solve-options-title', 'Options'));
+    const hintMeta = formatOptionsHint(state);
+    const hintEl = el(
+      'span',
+      hintMeta.attention ? 'solve-options-hint solve-options-hint--attention' : 'solve-options-hint',
+      hintMeta.text,
+    );
+    hintEl.setAttribute('data-testid', 'solve-setup-options-hint');
+    summary.append(hintEl);
+    optionsDetails.append(summary);
+
+    const optionsBody = el('div', 'solve-options-body');
+    renderConventionsSection(optionsBody, state);
+    renderSymbolsSection(optionsBody, state, render);
+    renderDimensionsSection(optionsBody, state, render);
+    renderChecklistSection(optionsBody, state, render);
 
     // Shared approval card (S5a, D5).
     const approvalHost = el('div', 'solve-approval-host');
@@ -516,13 +310,17 @@ export function createSolveSetupView(host, options = {}) {
       title: 'Approvals for this Solve run',
       grants: state.approvalGrants?.grants || [],
       preTurnSupported: state.approvalGrants?.pre_turn_approver_supported !== false,
+      autoApproveTools: Boolean(state.autoApproveTools),
+      activeSessionGrants: state.approvalGrants?.active_session_grants || [],
       onAllowGrant,
       onDenyGrant,
       onChange: (nextGrants) => {
         state.approvalGrants = { ...(state.approvalGrants || {}), grants: nextGrants };
       },
     });
-    card.append(approvalHost);
+    optionsBody.append(approvalHost);
+    optionsDetails.append(optionsBody);
+    card.append(optionsDetails);
 
     // D20 opt-in switch + Run button.
     const footer = el('div', 'solve-setup-footer');
@@ -558,18 +356,29 @@ export function createSolveSetupView(host, options = {}) {
   }
 
   function render() {
-    activeRunBtn = null;
-    root.replaceChildren();
-    if (!state.modelConnected) {
-      const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
-      banner.setAttribute('data-testid', 'solve-no-model-banner');
-      root.append(banner);
+    if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
+      const liveOpen = Boolean(activeOptionsDetails.open);
+      if (liveOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = liveOpen;
+        lastRenderedOptionsOpen = liveOpen;
+      }
     }
-    if (state.phase === 'collapsed' && state.setup) {
-      renderCollapsed();
-    } else {
-      renderSetupCard();
-    }
+    keepFocus(root, () => {
+      activeRunBtn = null;
+      activeOptionsDetails = null;
+      root.replaceChildren();
+      if (!state.modelConnected) {
+        const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
+        banner.setAttribute('data-testid', 'solve-no-model-banner');
+        root.append(banner);
+      }
+      if (state.phase === 'collapsed' && state.setup) {
+        lastAutoExpand = false;
+        renderCollapsed();
+      } else {
+        renderSetupCard();
+      }
+    });
   }
 
   host.replaceChildren(root);
@@ -584,7 +393,12 @@ export function createSolveSetupView(host, options = {}) {
       render();
     },
     applyView(view) {
+      const prevPhase = state.phase;
+      const prevSig = setupCardSig(state);
       state = applySolveViewToState(state, view);
+      if (prevPhase !== 'collapsed' && state.phase !== 'collapsed' && setupCardSig(state) === prevSig) {
+        return;
+      }
       render();
     },
     submitSetup,

@@ -43,7 +43,6 @@ pub mod cli_turn_setup;
 pub mod cli_turn_solve;
 pub mod connections;
 mod explain_export;
-// Rust 1.100 clippy false positive on filtered match arm in untouched evidence.rs.
 #[allow(clippy::manual_unwrap_or)]
 mod evidence;
 mod experiments;
@@ -82,6 +81,7 @@ mod session_view;
 pub mod solve;
 pub mod solve_artifacts_route;
 pub mod solve_check_routes;
+pub mod solve_dag_labels;
 pub(crate) mod solve_host_hooks;
 pub mod solve_intake;
 pub mod solve_migrate;

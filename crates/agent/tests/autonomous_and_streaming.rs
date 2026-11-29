@@ -3,6 +3,8 @@
 //! live token/reasoning SSE streaming (`ChatGptTransport::send_prepared_streaming`),
 //! and cooperative `CancelToken` mid-stream Stop cancellation.
 
+mod common;
+
 use agent::{
     explore_worker_tools, resume_autonomous_research_loop, run_autonomous_research_loop,
     AgentConfig, AutonomousConfig, AutonomousRoles, BearerSource, CancelToken, ChatGptConfig,
@@ -12,11 +14,12 @@ use agent::{
     TransportError, TransportInfo, ASK_USER, DEFAULT_MAX_TOKENS, DELEGATE_EXPLORE,
     EXPLORE_BRANCH_MAX_TURNS, RESEARCH_SYSTEM_PROMPT,
 };
+use common::strict_fake_validation::{read_http_request, validate_provider_http_request, write_bad_request};
 use ledger::{AppendedEvent, Ledger};
 use research_tools::{register_research_tools, research_policy, ResearchEnv};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -350,25 +353,15 @@ impl BearerSource for FixedBearer {
     }
 }
 
-fn drain_http_req(stream: &mut TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut reader = BufReader::new(stream);
-    let mut len = 0usize;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                len = v.trim().parse().unwrap_or(0);
-            }
-        }
+fn read_and_validate_provider_req(stream: &mut TcpStream) -> bool {
+    let Ok(req) = read_http_request(stream) else {
+        return false;
+    };
+    if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+        write_bad_request(stream, &err_body);
+        return false;
     }
-    if len > 0 {
-        let mut body = vec![0u8; len];
-        let _ = reader.read_exact(&mut body);
-    }
+    true
 }
 
 #[test]
@@ -378,7 +371,9 @@ fn chatgpt_streaming_delivers_live_deltas_and_cancel_token_aborts_promptly() {
     let addr = listener.local_addr().unwrap();
     let srv = std::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
-        drain_http_req(&mut s);
+        if !read_and_validate_provider_req(&mut s) {
+            return;
+        }
         let sse = concat!(
             "event: response.output_item.added\n",
             "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n",
@@ -442,7 +437,9 @@ fn chatgpt_streaming_delivers_live_deltas_and_cancel_token_aborts_promptly() {
     let slow_addr = slow_listener.local_addr().unwrap();
     std::thread::spawn(move || {
         if let Ok((mut s, _)) = slow_listener.accept() {
-            drain_http_req(&mut s);
+            if !read_and_validate_provider_req(&mut s) {
+                return;
+            }
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
             std::thread::sleep(Duration::from_secs(15));
         }

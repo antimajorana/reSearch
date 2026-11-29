@@ -283,3 +283,42 @@ test('mountWriteupButton drops stale in-flight download when update switches ses
   assert.equal(clickedLinks.length, 0, 'stale download must not trigger browser save');
   assert.equal(ctrl.statusEl.textContent, '', 'stale completion must not overwrite new session status');
 });
+
+test('mountWriteupButton applies styled control classes, separates note onto its own block line, and solve.css styles every control', () => {
+  const { doc } = createMockDom();
+  const host = doc.createElement('div');
+  const ctrl = mountWriteupButton(host, { sessionId: 's-style', document: doc });
+
+  assert.equal(ctrl.root.className, 'writeup-btn-bar');
+  assert.equal(ctrl.root.children.length, 2, 'root should contain controls row + separate note');
+  const controlsRow = ctrl.root.children[0];
+  assert.equal(controlsRow.className, 'writeup-controls-row');
+  assert.ok(ctrl.formatSelect.className.split(/\s+/).includes('compact-select'));
+  assert.ok(ctrl.formatSelect.className.split(/\s+/).includes('writeup-format-select'));
+  assert.ok(ctrl.button.className.split(/\s+/).includes('pill-btn'));
+  assert.ok(ctrl.button.className.split(/\s+/).includes('writeup-download-btn'));
+  assert.equal(ctrl.inlineCheckbox.className, 'writeup-inline-checkbox');
+  assert.equal(ctrl.inlineCheckbox.parentNode.className, 'writeup-inline-label');
+  assert.equal(ctrl.statusEl.parentNode, controlsRow);
+  assert.equal(ctrl.noteEl.tagName, 'P');
+  assert.equal(ctrl.noteEl.className, 'writeup-note');
+  assert.equal(ctrl.noteEl.parentNode, ctrl.root, 'note must sit separately below the controls row');
+  assert.notEqual(ctrl.noteEl.parentNode, controlsRow);
+
+  const solveCss = fs.readFileSync(
+    path.join(REPO_ROOT, 'crates', 'desktop-server', 'assets', 'solve.css'),
+    'utf8',
+  );
+  for (const selector of [
+    '.writeup-btn-bar',
+    '.writeup-controls-row',
+    '.writeup-format-select',
+    '.writeup-inline-label',
+    '.writeup-inline-checkbox',
+    '.writeup-download-btn',
+    '.writeup-status',
+    '.writeup-note',
+  ]) {
+    assert.ok(solveCss.includes(selector), `solve.css must style ${selector}`);
+  }
+});

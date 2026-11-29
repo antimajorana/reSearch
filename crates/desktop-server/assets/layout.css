@@ -5,6 +5,30 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+/* Mode-specific chrome deduplication */
+#app-shell:is([data-session-mode="solve"], [data-mode-stage="solve"]) #tab-dag,
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) :is(#pipeline-bar, #stream-status-pill),
+#app-shell[data-investigation-v3="true"] :is(#investigation-map, #investigation-legacy) {
+  display: none;
+}
+
+.rail-folders:not(.has-folders) {
+  justify-content: flex-end;
+  padding-bottom: 4px;
+}
+
+.rail-folders-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
 html,
 body {
   margin: 0;
@@ -157,6 +181,41 @@ body {
   gap: 10px;
   flex-shrink: 0;
 }
+
+/* Top-bar session overflow menu */
+.topbar-session-menu { position: relative; }
+.topbar-session-menu > summary { list-style: none; font-size: 17px; line-height: 1; }
+.topbar-session-menu > summary::-webkit-details-marker { display: none; }
+.topbar-session-menu[open] > summary { background: var(--bg-hover); color: var(--ink-primary); }
+.topbar-session-menu-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 50;
+  min-width: 148px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+.topbar-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.topbar-menu-item:hover, .topbar-menu-item:focus-visible { background: var(--bg-hover); outline: none; }
+.topbar-menu-item.danger-hover:hover, .topbar-menu-item.danger-hover:focus-visible { background: var(--status-err-bg); color: var(--status-err); }
 
 .session-heading {
   margin: 0;
@@ -397,7 +456,7 @@ body {
   .topbar-right { margin-inline-start: auto; gap: 5px; }
   .topbar-left { gap: 3px; }
   .session-heading { max-width: 100%; flex-shrink: 1; }
-  #active-workspace-pill, #topbar-delete-btn, #topbar-archive-btn { display: none; }
+  #active-workspace-pill { display: none; }
   #session-grants-pill { max-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   #composer-pill { border-radius: 18px; padding: 9px 11px; }
   .toolbar-row .toolbar-group { flex-wrap: wrap; }
