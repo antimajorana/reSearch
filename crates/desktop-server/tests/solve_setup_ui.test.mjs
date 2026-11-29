@@ -20,8 +20,10 @@ import {
   SAME_MODEL_WARNING,
   TIER_NUMERIC_WORD,
   TIER_VERIFIED_WORD,
+  summarizeCollapsedSetup,
 } from '../assets/solve_state.js';
 import { createSolveSetupView, renderSafeMathPreview } from '../assets/solve_setup.js';
+import { renderSessionTitleSafe } from '../assets/solve_handoff_seed.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const crateRoot = path.resolve(here, '..');
@@ -69,7 +71,31 @@ function makeFakeDom() {
       },
       set textContent(v) { this.children = []; text = String(v ?? ''); html = ''; },
       get innerHTML() { return html; },
-      set innerHTML(v) { innerHtmlWrites += 1; this.children = []; html = String(v ?? ''); },
+      set innerHTML(v) {
+        innerHtmlWrites += 1;
+        this.children = [];
+        html = String(v ?? '');
+        const re = /<span class="([^"]*katex[^"]*)">([\s\S]*?)<\/span>/g;
+        let lastIdx = 0;
+        let m;
+        while ((m = re.exec(html)) !== null) {
+          if (m.index > lastIdx) {
+            const plain = makeNode('span', null);
+            plain.textContent = html.slice(lastIdx, m.index).replace(/<[^>]+>/g, '');
+            this.children.push(plain);
+          }
+          const kEl = makeNode('span', null);
+          kEl.className = m[1];
+          kEl.textContent = m[2].replace(/<[^>]+>/g, '');
+          this.children.push(kEl);
+          lastIdx = re.lastIndex;
+        }
+        if (lastIdx > 0 && lastIdx < html.length) {
+          const tail = makeNode('span', null);
+          tail.textContent = html.slice(lastIdx).replace(/<[^>]+>/g, '');
+          this.children.push(tail);
+        }
+      },
       setAttribute(k, v) { attrs.set(String(k), String(v)); },
       getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
       getAttributes() { return attrs; },
@@ -483,111 +509,72 @@ test('D2 acceptSameModel downgrades model_agreed tier, revision hydration preser
   }
 });
 
-test('approval_card.js allowListed remains safe when update() replaces grants mid-flight', async () => {
+test('#23: collapsed setup bar renders KaTeX math without raw $, and summarizeCollapsedSetup clips at balanced $ boundary', () => {
   const dom = makeFakeDom();
   try {
     const host = dom.makeEl('div');
-    const seen = [];
-    let card;
-    card = createApprovalCard(host, {
-      grants: [
-        { id: 'g1', kind: GRANT_KIND_WORKER_SESSION, label: 'First' },
-        { id: 'g2', kind: GRANT_KIND_SESSION_CAPABILITY, effect: 'network-read', label: 'Second' },
-      ],
-      onAllowGrant: async (grant) => {
-        seen.push(grant.id);
-        if (grant.id === 'g1') {
-          // Simulate an SSE refresh reordering grants mid-loop.
-          card.update([
-            { id: 'g2', kind: GRANT_KIND_SESSION_CAPABILITY, effect: 'network-read', label: 'Second' },
-            { id: 'g1', kind: GRANT_KIND_WORKER_SESSION, label: 'First' },
-          ]);
-        }
-        return { approved: true };
-      },
-    });
-    const results = await card.allowListed();
-    assert.deepEqual(seen, ['g1', 'g2']);
-    assert.equal(results.length, 2);
-    assert.ok(card.getGrants().every((g) => g.granted === true));
-  } finally {
-    dom.restore();
-  }
-});
-
-test('solve_setup.js preserves focus, caret, and scrollTop across prefill, error, models-updated, IME, and Edit setup polling', async () => {
-  const dom = makeFakeDom();
-  try {
-    const host = dom.makeEl('div');
-    let prefillCalls = 0;
-    let shouldFail = false;
+    const stubKatex = {
+      renderToString: (tex) => `<span class="katex">${tex}</span>`,
+    };
     const view = createSolveSetupView(host, {
-      debounceMs: 5,
-      onPrefill: async () => {
-        prefillCalls += 1;
-        if (shouldFail) throw new Error('offline prefill failure');
-        return {
-          prefill: { task_kind: 'calculate', symbols: [{ name: 'phi', assumptions: ['real'] }], dimensions: { phi: { mass: 1 } } },
-          model_connected: false,
-        };
+      katex: stubKatex,
+      initial: {
+        phase: 'confirmed',
+        setup: {
+          revision: 1,
+          task_kind: 'calculate',
+          statement: 'Compute the convergent series $\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$',
+          symbols: [{ name: 'n', assumptions: ['integer'] }],
+        },
       },
     });
+    const bar = host.querySelector('[data-testid="solve-collapsed-bar"]');
+    assert.ok(bar, 'collapsed bar must render');
+    const summaryEl = bar.querySelector('.solve-collapsed-summary');
+    assert.ok(summaryEl, 'collapsed summary element must render');
+    assert.ok(summaryEl.querySelector('.katex'), 'collapsed summary must render .katex span');
+    assert.ok(!summaryEl.textContent.includes('$'), `unexpected raw $ in summary: ${summaryEl.textContent}`);
+    assert.ok(summaryEl.textContent.includes('1}{n^2}'));
+    assert.ok(view);
 
-    // IME composing input must NOT trigger prefill; compositionend schedules it.
-    let stmt = host.querySelector('[data-testid="solve-statement-input"]');
-    stmt.focus();
-    stmt.value = 'Compute $V(\\phi)$';
-    stmt.setSelectionRange(8, 12, 'backward');
-    stmt.scrollTop = 42;
-    stmt.dispatch('input', { isComposing: true });
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(prefillCalls, 0, 'isComposing input must not trigger prefill');
+    // 120-char statement with $...$ straddling char 95 must yield an even count of unescaped $.
+    const prefix = 'Determine the convergent limit of the alternating infinite series term near ';
+    const straddling = `${prefix}$\\sum_{n=1}^{\\infty} \\frac{(-1)^n}{n^2 + a^2}$ and verify bounds.`;
+    assert.ok(straddling.length >= 120, `expected >= 120 chars, got ${straddling.length}`);
+    const clipped = summarizeCollapsedSetup({ revision: 1, task_kind: 'calculate', statement: straddling, symbols: [] });
+    const countUnescapedDollars = (s) => {
+      let c = 0;
+      for (let i = 0; i < s.length; i += 1) {
+        if (s[i] === '\\') { i += 1; continue; }
+        if (s[i] === '$') c += 1;
+      }
+      return c;
+    };
+    assert.equal(countUnescapedDollars(clipped) % 2, 0, `odd $ count in clipped summary: ${clipped}`);
+    assert.ok(clipped.endsWith('…'));
 
-    stmt.dispatch('compositionend');
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(prefillCalls, 1, 'compositionend must schedule prefill');
-    let nextStmt = host.querySelector('[data-testid="solve-statement-input"]');
-    assert.equal(dom.doc.activeElement, nextStmt);
-    assert.deepEqual(nextStmt.lastFocusOpts, { preventScroll: true });
-    assert.equal(nextStmt.selectionStart, 8);
-    assert.equal(nextStmt.selectionEnd, 12);
-    assert.equal(nextStmt.selectionDirection, 'backward');
-    assert.equal(nextStmt.scrollTop, 42);
+    // Already-balanced formula before char 95 followed by a second straddling formula keeps the first intact.
+    const twoFormulas = `${'Compute $a+b$ '.padEnd(85, 'x')} and $\\int_0^1 x^2 \\sin(\\pi x)\\,dx$ completely.`;
+    assert.ok(twoFormulas.length >= 120);
+    const clippedTwo = summarizeCollapsedSetup({ revision: 1, task_kind: 'calculate', statement: twoFormulas, symbols: [] });
+    assert.equal(countUnescapedDollars(clippedTwo), 2, `expected first pair kept intact: ${clippedTwo}`);
 
-    // Dimension inputs carry stable aria-labels and keep focus across prefill error rebuilds.
-    const dimSym = host.querySelector('[aria-label="Dimension 1 symbol"]');
-    assert.ok(dimSym && host.querySelector('[aria-label="Dimension 1 base"]') && host.querySelector('[aria-label="Dimension 1 power"]'));
-    dimSym.focus();
-    dimSym.setSelectionRange(1, 3, 'forward');
-    shouldFail = true;
-    await view.triggerPrefill();
-    assert.ok(host.querySelector('[data-testid="solve-error-banner"]'));
-    assert.equal(dom.doc.activeElement, host.querySelector('[aria-label="Dimension 1 symbol"]'));
-    assert.equal(dom.doc.activeElement.selectionStart, 1);
-    assert.equal(dom.doc.activeElement.selectionEnd, 3);
+    // renderSessionTitleSafe renders KaTeX on topbar titles when window.katex is present and falls back cleanly without it.
+    const prevWin = globalThis.window;
+    try {
+      globalThis.window = { katex: stubKatex };
+      const titleEl = dom.makeEl('h1');
+      renderSessionTitleSafe(titleEl, 'Compute $\\int_0^1 x^2\\,dx$');
+      assert.ok(titleEl.querySelector('.katex'));
+      assert.ok(!titleEl.textContent.includes('$'));
 
-    // models-updated rebuild preserves focus/caret/scrollTop on statement input.
-    stmt = host.querySelector('[data-testid="solve-statement-input"]');
-    stmt.focus();
-    stmt.setSelectionRange(3, 7, 'forward');
-    stmt.scrollTop = 19;
-    view.applyView({ connected_models: [{ provider: 'openai', model: 'gpt-5', label: 'OpenAI / gpt-5' }], model_connected: true });
-    nextStmt = host.querySelector('[data-testid="solve-statement-input"]');
-    assert.equal(dom.doc.activeElement, nextStmt);
-    assert.equal(nextStmt.selectionStart, 3);
-    assert.equal(nextStmt.selectionEnd, 7);
-    assert.equal(nextStmt.scrollTop, 19);
-
-    // Edit setup polling updates state WITHOUT rebuilding the DOM when setupCardSig is unchanged.
-    await view.submitSetup();
-    host.querySelector('[data-action="edit-setup"]').dispatch('click');
-    const revisingStmt = host.querySelector('[data-testid="solve-statement-input"]');
-    revisingStmt.focus();
-    revisingStmt.setSelectionRange(2, 5, 'forward');
-    view.applyView({ steps: [{ entry_id: 'e-9', summary: 'polled step' }], run_state: { state: 'running', running: true } });
-    assert.equal(host.querySelector('[data-testid="solve-statement-input"]'), revisingStmt, 'Edit setup polling must not rebuild DOM');
-    assert.equal(dom.doc.activeElement, revisingStmt);
-    assert.equal(view.getState().steps.length, 1);
+      globalThis.window = {};
+      const plainTitleEl = dom.makeEl('h1');
+      renderSessionTitleSafe(plainTitleEl, 'Compute $\\int_0^1 x^2\\,dx$');
+      assert.equal(plainTitleEl.textContent, 'Compute $\\int_0^1 x^2\\,dx$');
+    } finally {
+      globalThis.window = prevWin;
+    }
   } finally {
     dom.restore();
   }

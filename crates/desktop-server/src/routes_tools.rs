@@ -472,6 +472,7 @@ pub fn handle_dag(state: &DesktopState, session_id: &str) -> ApiResult {
         .map_err(|e| internal(e.to_string()))?;
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     crate::solve_dag_labels::relabel_for_solve(&mut dag, &events);
+    crate::solve_dag_labels::relabel_unreviewed(&mut dag, &events);
     Ok((200, dag))
 }
 

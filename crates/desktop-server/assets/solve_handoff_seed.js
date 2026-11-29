@@ -1,6 +1,15 @@
 // Deterministic Solve setup seeding from hand-off packets (#8-9) plus fast loading
 // placeholder and fetch helpers extracted from `mode_stages.js`.
 // Zero `innerHTML` writes; DOM nodes use `textContent` and attributes only.
+import { renderRichInline } from './rich_render.js';
+
+export function renderSessionTitleSafe(el, title) {
+  if (!el) return;
+  const text = String(title ?? '');
+  const kx = typeof globalThis !== 'undefined' ? globalThis.window?.katex : null;
+  if (typeof kx?.renderToString === 'function') renderRichInline(el, text, { katex: kx });
+  else el.textContent = text;
+}
 
 export function solveInitialFromHandoff(handoffs) {
   const p = handoffs?.prefill;

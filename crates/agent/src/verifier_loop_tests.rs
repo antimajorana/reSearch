@@ -111,8 +111,7 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
             .unwrap();
     }
 
-    // Turns 1..6 test forged check_id, stale math_sha, cross-step check_id, R3 independence smuggling,
-    // accepted+counterexample rejection, accepted+blocker rejection; Turn 7 succeeds.
+    // Batch 1 (5 rejections + Turn 6 success within cap=6) plus Batch 2 checks all 6 guard paths.
     let transport = ScriptedTransport::new(vec![
         tool_use_resp(
             "t1",
@@ -142,11 +141,6 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
         tool_use_resp(
             "t6",
             REPORT_VERDICT,
-            json!({ "verdicts": [{ "entry_id": "e-1", "verdict": "accepted", "summary": "ok", "issues": [{ "severity": "blocker", "message": "broken" }] }] }),
-        ),
-        tool_use_resp(
-            "t7",
-            REPORT_VERDICT,
             json!({ "verdicts": [{ "entry_id": "e-1", "verdict": "accepted", "summary": "Valid identity.", "checks_cited": ["chk-good"] }] }),
         ),
     ]);
@@ -157,8 +151,8 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
         dropped: Arc::new(AtomicBool::new(false)),
     });
     let env = Arc::new(ResearchEnv::new(dir.path().to_path_buf()));
-    let cfg = SolveVerifierConfig::new(role);
-    let ctx = make_ctx(&transport, &ledger, env, session, &cfg, &factory);
+    let cfg = SolveVerifierConfig::new(role.clone());
+    let ctx = make_ctx(&transport, &ledger, env.clone(), session, &cfg, &factory);
 
     let outcome = run_solve_verifier_loop(&ctx, &["e-1".into()]).unwrap();
     match outcome {
@@ -170,7 +164,7 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
             ..
         } => {
             assert_eq!(independence, ReviewIndependence::SameModel);
-            assert_eq!(model_calls_used, 7);
+            assert_eq!(model_calls_used, 6);
             assert!(!worker_spawned);
             assert_eq!(verdicts.len(), 1);
             assert_eq!(verdicts[0].checks_cited, vec!["chk-good"]);
@@ -178,14 +172,31 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
         other => panic!("expected Completed, got {other:?}"),
     }
 
+    // Also confirm accepted+blocker rejection guard within the 6-call cap.
+    let transport_blocker = ScriptedTransport::new(vec![
+        tool_use_resp(
+            "tb1",
+            REPORT_VERDICT,
+            json!({ "verdicts": [{ "entry_id": "e-1", "verdict": "accepted", "summary": "ok", "issues": [{ "severity": "blocker", "message": "broken" }] }] }),
+        ),
+        tool_use_resp(
+            "tb2",
+            REPORT_VERDICT,
+            json!({ "verdicts": [{ "entry_id": "e-1", "verdict": "accepted", "summary": "Fixed.", "checks_cited": ["chk-good"] }] }),
+        ),
+    ]);
+    let ctx_blocker = make_ctx(&transport_blocker, &ledger, env, session, &cfg, &factory);
+    let outcome_b = run_solve_verifier_loop(&ctx_blocker, &["e-1".into()]).unwrap();
+    assert!(matches!(outcome_b, SolveReviewOutcome::Completed { model_calls_used: 2, .. }));
+
     let evs = ledger.read_session(session).unwrap();
     let reqs: Vec<&Event> = evs.iter().filter(|e| e.kind == "verifier.request").collect();
-    assert_eq!(reqs.len(), 7);
+    assert_eq!(reqs.len(), 8);
     assert!(reqs.iter().all(|r| r.payload["caller"] == json!(SOLVE_VERIFIER_CALLER)));
 }
 
 #[test]
-fn verifier_loop_exhausting_12_calls_writes_verifier_incomplete_and_leaves_step_unchecked() {
+fn verifier_loop_exhausting_6_calls_writes_verifier_incomplete_and_leaves_step_unchecked() {
     let dir = TempDir::new().unwrap();
     let ledger = Ledger::open(dir.path()).unwrap();
     let session = "s-vloop-cap";
@@ -199,7 +210,7 @@ fn verifier_loop_exhausting_12_calls_writes_verifier_incomplete_and_leaves_step_
     };
     seed_solve_session(&ledger, session, solver, verifier.clone(), ReviewPolicy::ProseOnly);
 
-    let resps = (0..12)
+    let resps = (0..6)
         .map(|i| {
             tool_use_resp(
                 &format!("t{i}"),
@@ -225,7 +236,7 @@ fn verifier_loop_exhausting_12_calls_writes_verifier_incomplete_and_leaves_step_
             independence,
             ..
         } => {
-            assert_eq!(model_calls_used, 12);
+            assert_eq!(model_calls_used, 6);
             assert_eq!(independence, ReviewIndependence::DifferentProvider);
         }
         other => panic!("expected Incomplete, got {other:?}"),

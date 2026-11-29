@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { linkLineCitations } = await import(
+const { extractTextLineCites, linkLineCitations } = await import(
   new URL('../assets/paper_cites.js', import.meta.url).href
 );
 
@@ -109,13 +109,14 @@ test('parses [L12], [L3–5], and [L3-5, L9] and opens exact line ranges on clic
   assert.deepEqual(opened, [[12, 12], [3, 5], [3, 5], [9, 9]]);
 });
 
-test('leaves unread and reversed ranges as plain text', t => {
+test('links unread cites as unconfirmed while leaving reversed and zero ranges as plain text', t => {
   withDom(t);
   const root = makeEl('div');
   const p = makeEl('p');
   p.append('Read [L4], unread [L99], reversed [L8-3], mixed [L4, L99], zero [L0].');
   root.append(p);
 
+  const opened = [];
   linkLineCitations(
     root,
     [
@@ -124,12 +125,48 @@ test('leaves unread and reversed ranges as plain text', t => {
       { start: 8, end: 3, read: true },
       { start: 0, end: 0, read: true },
     ],
-    () => {},
+    (s, e) => opened.push([s, e]),
   );
 
   const buttons = root.querySelectorAll('.line-cite');
-  assert.deepEqual(buttons.map(b => b.textContent), ['L4', 'L4']);
+  assert.deepEqual(buttons.map(b => b.textContent), ['L4', 'L99', 'L4', 'L99']);
+  assert.equal(buttons[0].className, 'line-cite');
+  assert.equal(buttons[1].className, 'line-cite line-cite--unconfirmed');
   assert.equal(p.textContent, 'Read [L4], unread [L99], reversed [L8-3], mixed [L4, L99], zero [L0].');
+});
+
+test('#25: read:false cite renders line-cite--unconfirmed and opens lines while read:true keeps plain line-cite', t => {
+  withDom(t);
+  const root = makeEl('div');
+  const p = makeEl('p');
+  p.append('See [L368–370] and [L10].');
+  root.append(p);
+
+  const opened = [];
+  linkLineCitations(
+    root,
+    [
+      { start: 368, end: 370, read: false },
+      { start: 10, end: 10, read: true },
+    ],
+    (start, end) => opened.push([start, end]),
+  );
+
+  const unconfirmed = root.querySelectorAll('.line-cite--unconfirmed');
+  assert.equal(unconfirmed.length, 1);
+  assert.equal(unconfirmed[0].className, 'line-cite line-cite--unconfirmed');
+  assert.equal(
+    unconfirmed[0].title,
+    'Opens these lines. The app could not confirm the model read them in this turn.',
+  );
+  unconfirmed[0].click();
+
+  const allBtns = root.querySelectorAll('.line-cite');
+  assert.equal(allBtns.length, 2);
+  assert.equal(allBtns[1].className, 'line-cite');
+  allBtns[1].click();
+  assert.deepEqual(opened, [[368, 370], [10, 10]]);
+  assert.deepEqual(extractTextLineCites('Check [L368–370] and [L5–3]'), [{ start: 368, end: 370, read: false }]);
 });
 
 test('skips code, pre, and .katex subtrees', t => {

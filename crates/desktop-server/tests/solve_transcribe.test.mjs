@@ -390,6 +390,21 @@ test('S17b audit regressions: workspace forwards onTranscribe/update, non-optimi
     api2.update(view1);
     assert.equal(host.querySelectorAll('[data-testid="solve-transcription-unconfirmed"]').length, 2);
     api2.destroy();
+
+    // #23: transcription summary passes math through KaTeX when available without raw $ in rendered HTML.
+    const katexCalls = [];
+    const mathHost = dom.makeEl('div');
+    const mathApi = createSolveTranscribeView(mathHost, {
+      handles: [],
+      steps: [{
+        entry_id: 'e-m', entry_type: 'derivation', origin: 'given',
+        summary: 'Compute $x^2 + y^2$', details: 'x^2 + y^2', depends_on: [],
+        entry_sha256: 'sha-m', transcription: { source_tex_sha256: 'tm' }, claims: [],
+        badge: { own: 'unchecked', effective: 'unchecked', label: 'Unchecked', flags: ['transcription unconfirmed'], stale: false },
+      }],
+    }, { katex: { renderToString: (tex) => { katexCalls.push(tex); return `<span class="katex">${tex}</span>`; } } });
+    assert.deepEqual(katexCalls, ['x^2 + y^2']);
+    mathApi.destroy();
   } finally {
     dom.restore();
   }

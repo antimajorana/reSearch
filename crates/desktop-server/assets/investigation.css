@@ -39,9 +39,10 @@
 .investigation-earlier-answers { margin-top: .75rem; }
 .investigation-earlier-answers > summary { cursor: pointer; color: var(--ink-secondary); font-size: .88rem; }
 .investigation-earlier-item { border-top: 1px solid var(--border-subtle); margin-top: .7rem; padding-top: .65rem; }
-.line-cite { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit;
+.line-cite, .step-cite { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit;
   color: var(--accent); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
-.line-cite:hover, .line-cite:focus-visible { text-decoration-style: solid; }
+.line-cite--unconfirmed { text-decoration-style: dashed; }
+.line-cite:hover, .line-cite:focus-visible, .step-cite:hover, .step-cite:focus-visible { text-decoration-style: solid; }
 .investigation-scope-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin: .35rem 0 .85rem; padding: .28rem .65rem; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-surface); font-size: .84rem; color: var(--ink-secondary); }
 .investigation-scope-chip-label { color: var(--ink-primary); font-weight: 600; }
 #investigation-original { margin: .5rem 0; }

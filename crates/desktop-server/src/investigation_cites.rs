@@ -532,3 +532,7 @@ pub(crate) fn answer_cites_for_session(
 #[cfg(test)]
 #[path = "investigation_cites_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "investigation_cites_worker_tests.rs"]
+mod worker_tests;

@@ -16,6 +16,7 @@ import {
 import { createSolveSetupView } from './solve_setup.js';
 import {
   defaultFetchJson,
+  renderSessionTitleSafe,
   renderSolveLoadingPlaceholder,
   resolveAuthToken,
   solveInitialFromHandoff,
@@ -504,7 +505,7 @@ export function createModeStagesController(deps = {}) {
     }
     if (!activeSessionId) { syncSeq += 1; resetStages(null, null); return null; }
     const cachedMode = modeBySession.get(activeSessionId) || null;
-    if (activeSessionId === mountedSessionId && mountedMode && (!cachedMode || cachedMode === mountedMode)) {
+    if (!inFlightMount && activeSessionId === mountedSessionId && mountedMode && (!cachedMode || cachedMode === mountedMode)) {
       return mountedMode === 'solve' ? activeSolveView : mountedMode === 'explore' ? activeExploreCtrl : null;
     }
     if (inFlightMount?.sessionId === activeSessionId && inFlightMount.seq === syncSeq && (!cachedMode || cachedMode === 'solve')) {
@@ -525,7 +526,7 @@ export function createModeStagesController(deps = {}) {
         mode = 'research';
       }
     }
-    if (mode === mountedMode && activeSessionId === mountedSessionId && (mode === 'solve' || mode === 'explore')) {
+    if (!inFlightMount && mode === mountedMode && activeSessionId === mountedSessionId && (mode === 'solve' || mode === 'explore')) {
       return mode === 'solve' ? activeSolveView : activeExploreCtrl;
     }
     if (mode === 'solve') {
@@ -555,7 +556,7 @@ export function createModeStagesController(deps = {}) {
       const title = String(res?.title || res?.session?.title || 'Solve');
       const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
       if (projEl) projEl.hidden = true;
-      if (titleEl) titleEl.textContent = title;
+      if (titleEl) renderSessionTitleSafe(titleEl, title);
       const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
       const seq1 = syncSeq;
       const handled = rail ? await rail.upsertSession?.({ id, title, mode: 'solve', archived: false }, { select: true }) : false;
@@ -575,7 +576,7 @@ export function createModeStagesController(deps = {}) {
     modeBySession.set(id, 'explore');
     const title = String(res?.title || res?.session?.title || 'Explore');
     const titleEl = getEl('active-session-title');
-    if (titleEl && (res?.title || res?.session?.title)) titleEl.textContent = title;
+    if (titleEl && (res?.title || res?.session?.title)) renderSessionTitleSafe(titleEl, title);
     const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
     await rail?.upsertSession?.({ id, title, mode: 'explore', archived: false }, { select: false });
     const initialChoice = res?.default_provider && res?.default_model

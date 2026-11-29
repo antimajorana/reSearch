@@ -141,6 +141,17 @@ export function formatModelCallBudget(used, max) {
   return `${u} ${noun}`;
 }
 
+export function formatModelCallsBreakdown(bd) {
+  if (!bd || typeof bd !== 'object') return '';
+  const solver = Math.max(0, Math.round(Number(bd.solver ?? 0) || 0));
+  const verifier = Math.max(0, Math.round(Number(bd.verifier ?? 0) || 0));
+  const delegated = Math.max(0, Math.round(Number(bd.delegated ?? 0) || 0));
+  if (solver === 0 && verifier === 0 && delegated === 0) return '';
+  const parts = [`solver ${solver}`, `verifier ${verifier}`];
+  if (delegated > 0) parts.push(`delegated ${delegated}`);
+  return `(${parts.join(' · ')})`;
+}
+
 // Map raw backend error strings to plain user-facing wording without internal jargon.
 export function describeRunError(err, state, _modelCalls) {
   const raw = err && typeof err === 'object' && 'message' in err ? err.message : err;
@@ -182,6 +193,8 @@ export function formatRunSummary(stateObj = {}) {
   if (stateObj.modelCallsUsed != null || stateObj.modelCallsMax != null) {
     parts.push(formatModelCallBudget(stateObj.modelCallsUsed, stateObj.modelCallsMax));
   }
+  const bd = formatModelCallsBreakdown(stateObj.modelCallsBreakdown);
+  if (bd) parts.push(bd);
   return parts.join(' · ');
 }
 
@@ -249,6 +262,15 @@ export function renderRunBar(stateObj = {}, callbacks = {}) {
     budgetEl.setAttribute('data-run-field', 'budget');
     budgetEl.textContent = formatModelCallBudget(stateObj.modelCallsUsed, stateObj.modelCallsMax);
     primary.appendChild(budgetEl);
+  }
+
+  const breakdownText = formatModelCallsBreakdown(stateObj.modelCallsBreakdown);
+  if (breakdownText) {
+    const bdEl = document.createElement('span');
+    bdEl.className = 'ui-run-bar-extra ui-run-bar-breakdown';
+    bdEl.setAttribute('data-run-field', 'breakdown');
+    bdEl.textContent = breakdownText;
+    primary.appendChild(bdEl);
   }
 
   bar.appendChild(primary);

@@ -407,7 +407,7 @@ export function connectSessionSse(ctx, id) {
         const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
         renderSessionGrantsPill(ctx.el.grantsPill, sess.session_grants || []);
         if (d && d.text) {
-          finalizeLiveAssistant(d.text, lastMsg?.role === 'assistant' ? lastMsg : null);
+          finalizeLiveAssistant(d.text, lastMsg?.role === 'assistant' ? lastMsg : null, sess);
           resetLiveTurnState();
         } else if (lastMsg?.role === 'assistant') {
           resetLiveTurnState();

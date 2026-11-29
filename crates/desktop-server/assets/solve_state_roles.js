@@ -24,9 +24,34 @@ export const TIER_NUMERIC_WORD = 'Numerically checked';
 export const TIER_MODEL_AGREED_WORD = 'Model agreed';
 export const TIER_GIVEN_WORD = 'Given';
 export const ASK_BEFORE_RUNNING_LABEL = 'Ask before running';
-export const DEFAULT_SOLVE_BUDGETS = Object.freeze({
-  max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
+export const SOLVE_BUDGETS_BY_KIND = Object.freeze({
+  calculate: Object.freeze({
+    max_model_calls: 24, max_wall_minutes: 10, max_model_calls_per_leg: 16, max_review_loops: 2, max_gate_bounces: 2,
+  }),
+  prove: Object.freeze({
+    max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
+  }),
+  check_derivation: Object.freeze({
+    max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
+  }),
 });
+export const DEFAULT_SOLVE_REVIEW_BY_KIND = Object.freeze({
+  calculate: 'final_only',
+  prove: 'prose_only',
+  check_derivation: 'prose_only',
+});
+export const DEFAULT_SOLVE_BUDGETS = SOLVE_BUDGETS_BY_KIND.prove;
+
+export function defaultBudgetsForKind(kind) {
+  const key = String(kind || 'calculate');
+  const src = SOLVE_BUDGETS_BY_KIND[key] || SOLVE_BUDGETS_BY_KIND.calculate;
+  return { ...src };
+}
+
+export function defaultReviewForKind(kind) {
+  const key = String(kind || 'calculate');
+  return DEFAULT_SOLVE_REVIEW_BY_KIND[key] || 'final_only';
+}
 export const SYMBOL_ASSUMPTION_PRESETS = Object.freeze([
   'real', 'real, positive', 'positive', 'integer', 'complex', 'nonzero',
 ]);

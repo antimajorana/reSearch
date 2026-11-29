@@ -3,6 +3,8 @@
 import * as api from '/assets/api.js';
 import { escapeHtml, highlightPython, highlightUnifiedDiff } from '/assets/math.js';
 import { renderRichBlock, renderRichInline, renderRichStream } from '/assets/rich_render.js';
+import { linkStepCitations } from '/assets/step_cites.js';
+import { extractTextLineCites, linkLineCitations } from '/assets/paper_cites.js';
 import { buildStructuredTraceCard } from '/assets/trace_cards.js';
 import {
   attachAssistantFooterCards, buildAssistantMessageRow, buildEmptyHero, buildLiveAssistantRow,
@@ -12,9 +14,11 @@ import {
 let streamEl = null;
 let statusPillEl = null;
 let currentSessionId = null;
+let currentSessionPayload = null;
 let onPromptPick = null;
 let onNotify = null;
 let onInspectStep = null;
+let onOpenLineCite = null;
 let attachClaimTrace = null;
 let onRecoveryAction = null;
 let onOpenConnect = null;
@@ -35,6 +39,7 @@ export function initStream(opts = {}) {
   onPromptPick = opts.onPromptPick || null;
   onNotify = opts.onNotify || null;
   onInspectStep = opts.onInspectStep || null;
+  onOpenLineCite = opts.onOpenLineCite || null;
   attachClaimTrace = opts.attachClaimTrace || null;
   onRecoveryAction = opts.onRecoveryAction || null;
   onOpenConnect = opts.onOpenConnect || null;
@@ -80,10 +85,45 @@ function clearHeroIfPresent() {
   return inner;
 }
 
+function resolvePrimarySourceRef(sess) {
+  const mode = String(sess?.mode || '').trim().toLowerCase();
+  if (!sess || (mode !== 'investigate' && mode !== 'investigation')) return null;
+  const sources = Array.isArray(sess.sources) ? sess.sources : [];
+  const pinnedId = sess.investigation?.source_id;
+  const source = sources.find((s) => s?.source_id === pinnedId) || sources[0];
+  const path = source?.primary_path || source?.files?.[0];
+  return source?.source_id && path ? { source_id: source.source_id, path } : null;
+}
+
+function resolveLineCiteCites(sess, text, msgMeta) {
+  const src = resolvePrimarySourceRef(sess);
+  if (!src) return null;
+  if (Array.isArray(msgMeta?.cites)) return { src, cites: msgMeta.cites };
+  const answers = Array.isArray(sess?.investigation?.answers) ? sess.investigation.answers : [];
+  const matched = answers.find((a) =>
+    (msgMeta?.seq != null && a?.request_seq != null && Number(a.request_seq) === Number(msgMeta.seq))
+    || (msgMeta?.seq != null && a?.seq != null && Number(a.seq) === Number(msgMeta.seq))
+    || (a?.text && (a.text === text || (text.length > 24000 && text.startsWith(a.text)))));
+  if (Array.isArray(matched?.cites)) return { src, cites: matched.cites };
+  return { src, cites: extractTextLineCites(text) };
+}
+
+function applyCiteLinkers(body, text, msgMeta = null) {
+  if (!body) return;
+  linkStepCitations(body, onInspectStep);
+  if (onOpenLineCite) {
+    const resolved = resolveLineCiteCites(currentSessionPayload, text, msgMeta);
+    if (resolved?.cites?.length) {
+      linkLineCitations(body, resolved.cites, (start, end) => onOpenLineCite(currentSessionId, resolved.src, start, end));
+    }
+  }
+}
+
 export function renderSessionStream(sessionId, sessionPayload) {
   const scrollTop = streamEl?.scrollTop ?? 0;
   if (sessionId !== currentSessionId) followStreamEnd = true;
   currentSessionId = sessionId;
+  currentSessionPayload = sessionPayload && typeof sessionPayload === 'object' ? sessionPayload : null;
   liveStreamText = '';
   liveRenderPending = false;
   const inner = getInnerContainer();
@@ -163,11 +203,14 @@ export function appendWarningLine(text, action = null) {
 export function appendAssistantMessage(text, thinkingText = '', toolTraces = [], msgMeta = null) {
   const inner = clearHeroIfPresent();
   if (!inner) return;
+  const resolved = onOpenLineCite ? resolveLineCiteCites(currentSessionPayload, text, msgMeta) : null;
   const row = buildAssistantMessageRow(text, thinkingText, toolTraces, msgMeta, {
     sessionId: currentSessionId,
     onInspectStep,
     attachClaimTrace,
     onRecoveryAction,
+    lineCiteCites: resolved?.cites || null,
+    onOpenLineCite: resolved ? ((start, end) => onOpenLineCite(currentSessionId, resolved.src, start, end)) : null,
   });
   inner.appendChild(row);
   scrollToBottom();
@@ -268,7 +311,8 @@ export function handleRoundReset() {
   }
 }
 
-export function finalizeLiveAssistant(finalText, msgMeta = null) {
+export function finalizeLiveAssistant(finalText, msgMeta = null, sessionPayload = null) {
+  if (sessionPayload && typeof sessionPayload === 'object') currentSessionPayload = sessionPayload;
   const text = (finalText && String(finalText).trim()) ? String(finalText) : liveStreamText;
   liveStreamText = '';
   liveRenderPending = false;
@@ -278,7 +322,10 @@ export function finalizeLiveAssistant(finalText, msgMeta = null) {
     delete liveRow.dataset.live;
     if (text && text.trim()) {
       const body = liveRow.querySelector('.msg-assistant-body');
-      if (body) renderRichBlock(body, text);
+      if (body) {
+        renderRichBlock(body, text);
+        applyCiteLinkers(body, text, msgMeta);
+      }
       if (msgMeta?.seq && msgMeta.text === text) attachClaimTrace?.(liveRow, text, msgMeta, currentSessionId);
       attachAssistantFooterCards(liveRow, msgMeta, { onInspectStep, onRecoveryAction });
       scrollToBottom();
@@ -304,7 +351,10 @@ export function finalizeLiveOnError() {
       liveRow.remove();
     } else {
       const body = liveRow.querySelector('.msg-assistant-body');
-      if (body) renderRichBlock(body, partial);
+      if (body) {
+        renderRichBlock(body, partial);
+        applyCiteLinkers(body, partial, null);
+      }
     }
   }
 }
@@ -315,7 +365,10 @@ export function handleToolTrace(data) {
     if (liveRow) {
       if (liveStreamText && liveStreamText.trim()) {
         const body = liveRow.querySelector('.msg-assistant-body');
-        if (body) renderRichBlock(body, liveStreamText);
+        if (body) {
+          renderRichBlock(body, liveStreamText);
+          applyCiteLinkers(body, liveStreamText, null);
+        }
       } else {
         liveRow.remove();
       }

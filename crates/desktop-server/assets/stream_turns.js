@@ -2,6 +2,8 @@
 // and thinking + tool trace accordions. Builds DOM nodes without assigning untrusted HTML.
 import { renderMathInContainer } from '/assets/math.js';
 import { renderRichBlock, renderRichInline } from '/assets/rich_render.js';
+import { linkStepCitations } from '/assets/step_cites.js';
+import { linkLineCitations } from '/assets/paper_cites.js';
 import { buildHonestyNoticeCard, buildStructuredTraceCard, buildVerificationVerdictCard } from '/assets/trace_cards.js';
 
 export const STARTER_PROMPTS = [
@@ -231,6 +233,10 @@ export function buildAssistantMessageRow(text, thinkingText, toolTraces, msgMeta
   if (text && String(text).trim()) {
     const { wrap, body } = buildAssistantBodyWrap();
     renderRichBlock(body, text);
+    linkStepCitations(body, ctx.onInspectStep);
+    if (ctx.lineCiteCites?.length && ctx.onOpenLineCite) {
+      linkLineCitations(body, ctx.lineCiteCites, ctx.onOpenLineCite);
+    }
     row.appendChild(wrap);
     if (msgMeta?.seq && !msgMeta.narrator) ctx.attachClaimTrace?.(row, text, msgMeta, ctx.sessionId);
   }

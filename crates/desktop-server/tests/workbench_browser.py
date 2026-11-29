@@ -17,6 +17,7 @@ from recovery_example_browser import check_recovery_example
 from investigation_browser import check_investigation
 from session_folders_browser import check_session_folders
 from mode_stages_browser import check_mode_stages
+from pkg3_browser import check_pkg3
 
 
 def check_workbench(browser, binary, width, height):
@@ -165,6 +166,7 @@ def main():
         ("investigation", lambda b: check_investigation(b, binary)),
         ("session folders", lambda b: check_session_folders(b, binary)),
         ("mode stages", lambda b: check_mode_stages(b, binary)),
+        ("pkg3 honesty rendering citations budgets", lambda b: check_pkg3(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:

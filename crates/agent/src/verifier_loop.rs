@@ -2,7 +2,7 @@
 //! rules R3, R4, R13, G6, D2, D3; package S14).
 //!
 //! Runs under the stable caller id `"verifier:solve"` (`SOLVE_VERIFIER_CALLER`),
-//! up to 12 model calls and 16,384 tokens per batch of 1..=5 target steps.
+//! up to 6 model calls and 16,384 tokens per batch of 1..=5 target steps.
 //! Spawns an isolated verifier Python worker lazily via [`IsolatedWorkerFactory`]
 //! and drops it when the loop ends.
 

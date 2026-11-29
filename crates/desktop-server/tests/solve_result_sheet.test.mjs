@@ -17,6 +17,7 @@ import {
   resolveDoneHeading,
 } from '../assets/solve_steps.js';
 import { renderSolveResultSheet as renderResultSheetDirect } from '../assets/solve_result_sheet.js';
+import { createSolveBadgeGroup } from '../assets/solve_badges.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const crateRoot = path.resolve(here, '..');
@@ -134,6 +135,7 @@ function makeFakeDom() {
   globalThis.document = {
     createElement: (tag) => makeEl(tag, null),
     createElementNS: (ns, tag) => makeEl(tag, ns),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t ?? ''), data: String(t ?? '') }),
   };
   return {
     makeEl,
@@ -309,6 +311,110 @@ test('GATE-9: result_sheet.status_line drives Not done heading, model labels & o
     assert.ok(openSec.textContent.includes('Confirm sign convention'));
 
     ws.destroy();
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('#27: result_sheet.criteria overrides done.criteria even when done=false and never parrots Met on stale/not-done sheets', () => {
+  const dom = makeFakeDom();
+  try {
+    const view = {
+      setup: {
+        done: [{ id: 'final_result_tier', kind: 'final_tier_at_least', params: { tier: 'verified' } }],
+      },
+      done: {
+        final_entry_id: 'e-8',
+        status: 'finished',
+        criteria: [{ id: 'final_result_tier', kind: 'final_tier_at_least', met: true, evidence: {} }],
+        rests_on: { given: [], cited: [], assumed_by_model: [], weakest: [] },
+      },
+      result_sheet: {
+        done: false,
+        status: 'not_done',
+        status_line: 'Not done: 1 step stale',
+        criteria: [{ id: 'final_result_tier', kind: 'final_tier_at_least', met: false, evidence: { actual: 'stale' } }],
+      },
+      steps: [{
+        entry_id: 'e-8',
+        entry_type: 'final_answer',
+        summary: 'Final answer',
+        badge: { own: 'verified', effective: 'stale', stale: true, label: 'Stale' },
+      }],
+    };
+    const sheet = renderSolveResultSheet(globalThis.document, view, new Map(), { katex: null });
+    assert.equal(sheet.querySelector('[data-testid="solve-done-heading"]')?.textContent, 'Not done: 1 step stale');
+    const li = sheet.querySelector('li[data-criterion-id="final_result_tier"]');
+    assert.equal(li?.getAttribute('data-met'), 'false');
+    assert.ok(li?.textContent.includes('Open'));
+    assert.ok(!li?.textContent.includes('Met'));
+
+    // Without result_sheet.criteria, done=false must fall back to [] and never leak done.criteria met=true.
+    const noCritSheet = renderSolveResultSheet(globalThis.document, {
+      ...view,
+      result_sheet: { done: false, status: 'not_done' },
+    }, new Map(), { katex: null });
+    assert.equal(noCritSheet.querySelector('[data-testid="solve-done-heading"]')?.textContent, 'Not done');
+    assert.equal(noCritSheet.querySelectorAll('li[data-met="true"]').length, 0);
+    assert.equal(resolveDoneHeading(view.done, { done: false }), 'Not done');
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('#28: rests-on sections include colon and comma separators in result sheet and space in step badge', () => {
+  const dom = makeFakeDom();
+  try {
+    const view = loadFixture();
+    view.result_sheet = {
+      done: true,
+      status: 'finished',
+      status_line: 'Done',
+      criteria: [{ id: 'final_result_tier', met: true }],
+      rests_on: {
+        given: [],
+        cited: [],
+        assumed_by_model: [],
+        weakest: [
+          { entry_id: 'e-7', tier: 'verified' },
+          { entry_id: 'e-6', tier: 'verified' },
+        ],
+      },
+    };
+    view.steps.push(
+      { entry_id: 'e-7', entry_type: 'derivation', badge: { own: 'verified', effective: 'verified', label: 'Verified' } },
+      { entry_id: 'e-6', entry_type: 'derivation', badge: { own: 'verified', effective: 'verified', label: 'Verified' } },
+    );
+    const sheet = renderSolveResultSheet(globalThis.document, view, new Map(), { katex: null });
+    const restsEl = sheet.querySelector('[data-testid="solve-result-rests"]');
+    assert.ok(restsEl, 'rests section must render');
+    assert.match(restsEl.textContent, /Rests on: e-7 \(.*\), e-6 \(.*\)/);
+    assert.doesNotMatch(restsEl.textContent, /one-7/);
+
+    const group = createSolveBadgeGroup({
+      own: 'unchecked',
+      effective: 'unchecked',
+      label: 'Unchecked',
+      rests_on_line: 'rests on e-2 (unchecked), e-3 (unchecked)',
+      unchecked_deps: ['e-2', 'e-3'],
+    }, { onSelectStep: () => {} });
+    const badgeRests = group.querySelector('[data-badge-role="rests-on"]');
+    assert.ok(badgeRests);
+    assert.match(badgeRests.textContent, /rests on e-2 \(unchecked\), e-3 \(unchecked\) e-2, e-3/);
+    assert.doesNotMatch(badgeRests.textContent, /\)e-2/);
+    assert.doesNotMatch(badgeRests.textContent, /e-2e-3/);
+
+    // Superseded weakest dependency in done.rests_on must display "superseded", not stale "Verified".
+    const supView = loadFixture();
+    supView.done.rests_on = { given: [], cited: [], assumed_by_model: [], weakest: [{ entry_id: 'e-7', tier: 'verified' }] };
+    supView.result_sheet = { done: false, status: 'not_done', status_line: 'Not done: 1 step stale', criteria: [] };
+    const existingE7 = supView.steps.find((s) => s.entry_id === 'e-7');
+    existingE7.superseded_by = 'e-9';
+    existingE7.badge = { own: 'verified', effective: 'verified', label: 'Verified' };
+    const supSheet = renderSolveResultSheet(globalThis.document, supView, new Map(), { katex: null });
+    assert.match(supSheet.querySelector('[data-testid="solve-result-rests"]')?.textContent || '', /Rests on: e-7 \(superseded\)/);
     assert.equal(dom.innerHtmlWrites, 0);
   } finally {
     dom.restore();

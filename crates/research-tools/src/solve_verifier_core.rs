@@ -30,7 +30,7 @@ use tools::{ApprovalScope, ToolDef};
 /// Terminal host-handled tool used by the Solve verifier to submit its verdict batch.
 pub const REPORT_VERDICT: &str = "report_verdict";
 /// Maximum model calls per verifier batch (`solve.md` 5.3).
-pub const SOLVE_VERIFIER_MAX_MODEL_CALLS: u32 = 12;
+pub const SOLVE_VERIFIER_MAX_MODEL_CALLS: u32 = 6;
 /// Token ceiling per verifier model call (`solve.md` 5.3).
 pub const SOLVE_VERIFIER_MAX_TOKENS: u32 = 16_384;
 /// Maximum number of target steps reviewed in one verifier batch (`solve.md` 5.2 & 5.3).

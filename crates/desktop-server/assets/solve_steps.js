@@ -113,7 +113,8 @@ function mapRunStateToBarProps(runState, view = {}) {
   return {
     state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
     detail: rs.detail || '', elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
-    modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max, openItems,
+    modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,
+    modelCallsBreakdown: rs.model_calls_breakdown || null, openItems,
   };
 }
 

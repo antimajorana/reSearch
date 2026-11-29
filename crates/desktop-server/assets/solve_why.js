@@ -12,67 +12,23 @@ import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
 import { createQuoteChip } from './quote_chip.js';
 import { createRememberThisCard } from './lesson_remember.js';
 import { classifyCheckReason, formatReceiptEnv, parseSourceIdentifier } from './solve_state_roles.js';
+import { buildHandleLookup, renderClaimFormula } from './solve_exprs.js';
+import {
+  CHECK_OUTCOMES,
+  SOLVE_CHECK_NAMES,
+  collectProducingCodeEntries,
+  detectIdenticalSides,
+  formatEvidenceSummary,
+  formatMetricValue,
+  getClaimHandleProvenance,
+  partitionStepChecks,
+  resolveCheckClaim,
+} from './solve_why_helpers.js';
 
-export const SOLVE_CHECK_NAMES = Object.freeze([
-  'identity_symbolic', 'identity_numeric', 'series_match', 'vanishes_to_order',
-  'counterexample_search', 'dimensions', 'limit_case', 'symmetry',
-  'conservation', 'convergence', 'matrix_property',
-]);
+export { SOLVE_CHECK_NAMES, partitionStepChecks, formatEvidenceSummary };
 export const REVIEW_DISABLED_NOTICE =
   'Review with another model is available once verifier review (S14) lands.';
 export const RECHECK_CHANGED_WARNING = 'result changed on re-run';
-
-const EVIDENCE_KEYS = Object.freeze([
-  'residual', 'points', 'seed', 'digits', 'precision', 'tolerance',
-  'order', 'counterexample', 'dimensions', 'reason', 'comparison',
-]);
-const CHECK_OUTCOMES = Object.freeze({
-  pass: Object.freeze({ text: 'Pass', icon: 'check', tone: 'ok' }),
-  fail: Object.freeze({ text: 'Fail', icon: 'error', tone: 'err' }),
-  inconclusive: Object.freeze({ text: 'Inconclusive', icon: 'warn', tone: 'warn' }),
-  not_run: Object.freeze({ text: 'Not run', icon: 'info', tone: 'muted' }),
-  trivial: Object.freeze({ text: 'Identical sides (nothing checked)', icon: 'warn', tone: 'warn' }),
-});
-
-function formatMetricValue(val) {
-  if (val == null) return '';
-  if (typeof val !== 'object') return String(val);
-  try { return JSON.stringify(val); } catch { return String(val); }
-}
-
-export function partitionStepChecks(step, allChecks = [], currentMathSha = null) {
-  const stepEntryId = step?.entry_id ? String(step.entry_id) : null;
-  const stepClaimSha = step?.claim_sha256 ? String(step.claim_sha256) : null;
-  const mathSha = currentMathSha ? String(currentMathSha) : null;
-  const current = [];
-  const stale = [];
-  for (const check of Array.isArray(allChecks) ? allChecks : []) {
-    if (!check || typeof check !== 'object') continue;
-    const isCurrent = Boolean(stepClaimSha)
-      && check.claim_sha256 === stepClaimSha
-      && (!mathSha || check.math_sha256 === mathSha);
-    if (isCurrent) {
-      current.push(check);
-    } else if ((stepEntryId && check.entry_id === stepEntryId)
-      || (stepClaimSha && check.claim_sha256 === stepClaimSha)) {
-      stale.push(check);
-    }
-  }
-  return { current, stale };
-}
-
-export function formatEvidenceSummary(evidence) {
-  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return [];
-  const rows = [];
-  for (const key of EVIDENCE_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(evidence, key)) continue;
-    const raw = evidence[key];
-    if (raw == null || raw === '') continue;
-    const value = formatMetricValue(raw).trim();
-    if (value) rows.push({ key, value });
-  }
-  return rows;
-}
 
 function el(doc, tag, className, text, attrs) {
   const node = doc.createElement(tag);
@@ -150,32 +106,6 @@ function renderLoweringSection(doc, step, onSelectStep) {
   return box;
 }
 
-function collectProducingCodeEntries(step, view, receiptMap) {
-  const handlesByKey = new Map();
-  for (const h of Array.isArray(view?.handles) ? view.handles : []) {
-    if (!h || typeof h !== 'object') continue;
-    if (h.handle) handlesByKey.set(String(h.handle), h);
-    if (h.name && h.version != null) handlesByKey.set(`${h.name}@${h.version}`, h);
-  }
-  const callIds = [];
-  const pushCall = (cid) => {
-    const s = String(cid || '').trim();
-    if (s && !callIds.includes(s)) callIds.push(s);
-  };
-  for (const rr of Array.isArray(step?.receipt_refs) ? step.receipt_refs : []) pushCall(rr?.call_id);
-  for (const claim of Array.isArray(step?.claims) ? step.claims : []) {
-    pushCall(handlesByKey.get(String(claim?.lhs || ''))?.produced_by?.call_id);
-    pushCall(handlesByKey.get(String(claim?.rhs || ''))?.produced_by?.call_id);
-  }
-  const entries = [];
-  for (const cid of callIds) {
-    const rec = receiptMap.get(cid);
-    const code = typeof rec?.code === 'string' && rec.code.trim() ? rec.code : '';
-    if (code) entries.push({ call_id: cid, code });
-  }
-  return entries;
-}
-
 function buildQuoteSpec(step) {
   const sr = step.source_ref;
   const badge = step.badge || {};
@@ -226,12 +156,16 @@ export function createSolveWhyPopover(host, props = {}) {
     }
   }
 
-  function renderCheckCard(check, isStale, idx, receiptMap, producingCodes) {
-    const step = currentProps.step;
+  function renderCheckCard(check, isStale, idx, receiptMap, producingCodes, handleMap, stepArg) {
+    const step = stepArg || currentProps.step;
     const card = el(doc, 'article', `solve-why-check${isStale ? ' solve-why-check--stale' : ''}`, null, {
       'data-check-id': String(check.check_id || idx), 'data-check-name': String(check.name || ''),
       ...(isStale ? { 'data-stale': 'true' } : {}),
     });
+    const claim = resolveCheckClaim(step, check);
+    const { lhsKey, rhsKey, lhsCallId, rhsCallId } = getClaimHandleProvenance(claim, handleMap);
+    const trivialInfo = detectIdenticalSides(check, claim, handleMap);
+
     const head = el(doc, 'div', 'solve-why-check-head');
     head.appendChild(el(doc, 'code', 'solve-why-check-name', String(check.name || 'check')));
 
@@ -239,6 +173,13 @@ export function createSolveWhyPopover(host, props = {}) {
     const outcomeBadge = createBadge({ ...(CHECK_OUTCOMES[outcomeKey] || CHECK_OUTCOMES.not_run), border: isStale ? BORDER_DASHED : BORDER_SOLID });
     outcomeBadge.setAttribute('data-check-outcome', outcomeKey);
     head.appendChild(outcomeBadge);
+    if (trivialInfo.isIdentical) {
+      const trivWarn = createBadge({
+        text: 'Trivial (identical sides)', icon: 'warn', tone: 'warn', border: BORDER_DASHED,
+      });
+      trivWarn.setAttribute('data-testid', 'solve-why-trivial-warning');
+      head.appendChild(trivWarn);
+    }
     if (isStale) {
       const staleBadge = createBadge({ text: 'Stale', icon: 'warn', tone: 'muted', border: BORDER_DASHED });
       staleBadge.setAttribute('data-check-stale', 'true');
@@ -246,6 +187,18 @@ export function createSolveWhyPopover(host, props = {}) {
     }
     if (check.asked_by) head.appendChild(el(doc, 'span', 'solve-why-asked-by', `Asked by: ${String(check.asked_by)}`));
     card.appendChild(head);
+
+    if (claim) {
+      const claimRow = el(doc, 'div', 'solve-why-check-claim', null, { 'data-testid': 'solve-why-check-claim' });
+      claimRow.appendChild(el(doc, 'span', 'solve-why-claim-label', 'Compared: '));
+      const formulaEl = el(doc, 'span', 'solve-why-claim-formula');
+      renderClaimFormula(formulaEl, claim, handleMap, currentProps.katex, { display: false, document: doc });
+      claimRow.appendChild(formulaEl);
+      const lhsDesc = lhsCallId ? `${lhsKey} [${lhsCallId}]` : (lhsKey || '?');
+      const rhsDesc = rhsCallId ? `${rhsKey} [${rhsCallId}]` : (rhsKey || '?');
+      claimRow.appendChild(el(doc, 'span', 'solve-why-claim-handles', ` (${lhsDesc} vs ${rhsDesc})`));
+      card.appendChild(claimRow);
+    }
 
     const reason = classifyCheckReason(check.evidence, formatMetricValue);
     if (reason) {
@@ -285,7 +238,9 @@ export function createSolveWhyPopover(host, props = {}) {
       card.appendChild(el(doc, 'pre', 'solve-why-code', JSON.stringify({
         call_id: receipt?.call_id ?? callId ?? null, code_sha256: receipt?.code_sha256 ?? null,
         wall_ms: receipt?.wall_ms ?? null, process: receipt?.process ?? null,
-        env: receipt?.env ?? null, evidence: check.evidence ?? null,
+        env: receipt?.env ?? null,
+        claim: claim ? { ...claim, lhs_produced_by: lhsCallId, rhs_produced_by: rhsCallId } : null,
+        evidence: check.evidence ?? null,
       }, null, 2), { 'data-testid': 'solve-why-code' }));
       if (producingCodes.length > 0) {
         const prodWrap = el(doc, 'div', 'solve-why-producing-code', null, { 'data-testid': 'solve-why-producing-code' });
@@ -479,6 +434,7 @@ export function createSolveWhyPopover(host, props = {}) {
     for (const r of Array.isArray(view.receipts) ? view.receipts : []) {
       if (r && r.call_id) receiptMap.set(String(r.call_id), r);
     }
+    const handleMap = buildHandleLookup(view.handles);
     const producingCodes = collectProducingCodeEntries(step, view, receiptMap);
     const checksSection = el(doc, 'div', 'solve-why-section solve-why-checks');
     checksSection.appendChild(el(doc, 'h4', 'solve-section-title', 'Checks'));
@@ -487,13 +443,13 @@ export function createSolveWhyPopover(host, props = {}) {
     } else {
       if (current.length) {
         const curBox = el(doc, 'div', 'solve-why-checks-group', null, { 'data-checks-group': 'current' });
-        current.forEach((chk, i) => curBox.appendChild(renderCheckCard(chk, false, i, receiptMap, producingCodes)));
+        current.forEach((chk, i) => curBox.appendChild(renderCheckCard(chk, false, i, receiptMap, producingCodes, handleMap, step)));
         checksSection.appendChild(curBox);
       }
       if (stale.length) {
         const staleBox = el(doc, 'div', 'solve-why-checks-group solve-why-checks-group--stale', null, { 'data-checks-group': 'stale' });
         staleBox.appendChild(el(doc, 'h5', 'solve-why-subheading', 'Stale checks'));
-        stale.forEach((chk, i) => staleBox.appendChild(renderCheckCard(chk, true, i, receiptMap, producingCodes)));
+        stale.forEach((chk, i) => staleBox.appendChild(renderCheckCard(chk, true, i, receiptMap, producingCodes, handleMap, step)));
         checksSection.appendChild(staleBox);
       }
     }
