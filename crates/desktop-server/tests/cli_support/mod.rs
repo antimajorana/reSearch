@@ -4,6 +4,8 @@
 #![allow(dead_code)]
 
 use crate::common::{launch_cookie, raw_http, test_cfg};
+pub mod e2e_helpers;
+pub mod mcp_driver;
 use cli_route::testkit::FakeCli;
 use desktop_server::{start_desktop_server, RunningDesktopServer};
 use serde_json::{json, Value};

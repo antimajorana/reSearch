@@ -1,8 +1,6 @@
 //! Isolated Python worker factory (`IsolatedWorkerFactory`) and `POST /api/sessions/{id}/solve/review`
 //! route for Solve mode (`solve.md` 4.3, 5.3, rules R13, D2, D3; packages S14 & S20).
 
-use crate::agent_models::resolve_solve_verifier_transport;
-use crate::approver::UiApprover;
 use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult};
 use crate::session_lifecycle::{is_turn_running, reserve_turn};
 use crate::session_mode::session_mode;
@@ -450,33 +448,14 @@ pub fn handle_solve_review(state: &Arc<DesktopState>, session_id: &str, body: &[
         .ok_or_else(|| bad("Solve setup must be recorded before running a review."))?;
 
     let ui = state.load_ui_settings();
-    let target = resolve_solve_verifier_transport(
+    let outcome = crate::solve_cli_verifier::run_solve_review_route(
         state,
         &ui,
-        Some(&setup.roles),
-        Some(&val),
-        Some(&setup.roles.solver),
-    )?;
-    let factory: Arc<dyn IsolatedWorkerFactory> =
-        Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(state)));
-    let contained = factory.isolated_workers_contained();
-    let containment = if contained {
-        "AppContainer isolated verifier worker".to_string()
-    } else {
-        "desktop host (no sandboxed Python verifier worker configured)".to_string()
-    };
-    let approver: Arc<dyn Approver> =
-        Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
-
-    let outcome = run_solve_review_with_deps(
-        state,
         session_id,
+        setup,
         &entry_ids,
-        target.transport.as_ref(),
-        target.role,
-        approver,
-        &factory,
-        Some(&turn_guard.cancel),
+        &val,
+        &turn_guard.cancel,
     )?;
     drop(turn_guard);
     drop(reservation);

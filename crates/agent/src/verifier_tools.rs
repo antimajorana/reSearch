@@ -10,7 +10,7 @@ use crate::transport::ToolSpec;
 use ledger::{sha256_hex, Ledger};
 use research_tools::policy_preset::SOLVE_VERIFIER_CALLER;
 use research_tools::solve_checks::{check_run_handler, CheckProcessRunner};
-use research_tools::solve_defs::{CHECK_RUN, EXPR_SHOW};
+use research_tools::solve_defs::CHECK_RUN;
 use research_tools::solve_exprs::{stage_exprs_in, CheckCanonicalizer};
 use research_tools::tool_profile::{
     register_profile, solve_v1, ProfileHostTools, SolveCheckHost,
@@ -23,19 +23,11 @@ use std::time::{Duration, Instant};
 use tools::{Approver, CallCtx, CallOutcome, Registry, Router, ToolHandler, WorkerEpoch};
 
 /// Terminal host-handled tool used by the Solve verifier loop to submit its verdict batch.
-pub const REPORT_VERDICT: &str = "report_verdict";
+pub use research_tools::solve_verifier_core::{
+    clamp_ledger_query_output, report_verdict_tool_def, REPORT_VERDICT, VERIFIER_REGISTRY_TOOL_IDS,
+};
 /// Host-handled tool exposed to the Solve solver loop to invoke the verifier on 1..=5 steps.
 pub const REVIEW_STEPS: &str = "review_steps";
-
-/// Exact `solve/1` registry tools exposed to `verifier:solve` (`solve.md` 5.1 & 5.3).
-pub const VERIFIER_REGISTRY_TOOL_IDS: &[&str] = &[
-    "ledger_query",
-    EXPR_SHOW,
-    "sympy_eval",
-    CHECK_RUN,
-    "read_paper_lines",
-    "search_paper_passages",
-];
 
 /// Raw execution output returned by an [`IsolatedPythonWorker`].
 #[derive(Debug, Clone)]
@@ -182,59 +174,11 @@ impl WorkerEpoch for LazyWorkerEpoch {
 
 /// Terminal verifier tool spec (`solve.md` 5.3). Lives outside `tool_defs.txt` drift checks.
 pub fn report_verdict_tool_spec() -> ToolSpec {
+    let def = report_verdict_tool_def();
     ToolSpec {
-        name: REPORT_VERDICT.to_string(),
-        description: "Submit the final verification verdict for every target step in this batch. \
-                      Every `checks_cited` id must exist in the session ledger and match the \
-                      target step's current claim and setup mathematics."
-            .to_string(),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "verdicts": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 5,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "entry_id": { "type": "string", "maxLength": 64 },
-                            "verdict": { "type": "string", "enum": ["accepted", "rejected"] },
-                            "summary": { "type": "string", "maxLength": 4000 },
-                            "counterexample": { "type": ["string", "null"], "maxLength": 2000 },
-                            "issues": {
-                                "type": "array",
-                                "items": {
-                                    "oneOf": [
-                                        { "type": "string", "maxLength": 1000 },
-                                        {
-                                            "type": "object",
-                                            "properties": {
-                                                "severity": {
-                                                    "type": "string",
-                                                    "enum": ["info", "warning", "error", "blocker"]
-                                                },
-                                                "message": { "type": "string", "maxLength": 1000 }
-                                            },
-                                            "required": ["message"],
-                                            "additionalProperties": false
-                                        }
-                                    ]
-                                }
-                            },
-                            "checks_cited": {
-                                "type": "array",
-                                "items": { "type": "string", "maxLength": 64 }
-                            }
-                        },
-                        "required": ["entry_id", "verdict", "summary"],
-                        "additionalProperties": false
-                    }
-                }
-            },
-            "required": ["verdicts"],
-            "additionalProperties": false
-        }),
+        name: def.id,
+        description: def.description,
+        input_schema: def.input_schema,
     }
 }
 
@@ -380,36 +324,6 @@ pub fn dispatch_verifier_registry_tool(
         clamp_ledger_query_output(&mut value, closure_ids);
     }
     Ok(value)
-}
-
-fn clamp_ledger_query_output(value: &mut Value, closure_ids: &BTreeSet<String>) {
-    let Some(obj) = value.as_object_mut() else {
-        return;
-    };
-    if let Some(entries) = obj.get_mut("entries").and_then(Value::as_array_mut) {
-        entries.retain(|e| {
-            e.get("entry_id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| closure_ids.contains(id))
-        });
-    }
-    if let Some(edges) = obj.get_mut("edges").and_then(Value::as_array_mut) {
-        edges.retain(|edge| {
-            edge.as_array().is_some_and(|pair| {
-                pair.len() == 2
-                    && pair[0]
-                        .as_str()
-                        .is_some_and(|a| closure_ids.contains(a))
-                    && pair[1]
-                        .as_str()
-                        .is_some_and(|b| closure_ids.contains(b))
-            })
-        });
-    }
-    // Strip session-wide summary fields that reflect steps outside the verifier's closure.
-    obj.remove("latest_full_verification_accepted");
-    obj.remove("unverified_computations");
-    obj.insert("closure_scoped".into(), json!(true));
 }
 
 #[cfg(test)]

@@ -5,18 +5,155 @@
 //! registration with stub handlers. So the `system/init` check compares against exactly
 //! the registry `core.exe` will serve for the same research setting.
 
-use policy::Policy;
+use policy::{Decision, EffectClass, Match, Policy, Rule};
+use research_tools::policy_preset::SOLVE_VERIFIER_CALLER;
+use research_tools::solve_defs;
+use research_tools::solve_verifier_core::{
+    report_verdict_tool_def, REPORT_VERDICT, VERIFIER_MCP_TOOL_IDS, VERIFIER_REGISTRY_TOOL_IDS,
+};
 use research_tools::tool_profile::{
-    lookup as lookup_profile, register_profile, ProfileHostTools, SolveCheckHost,
-    PROFILE_RESEARCH_V1,
+    lookup as lookup_profile, register_profile, solve_v1, ProfileHostTools, SolveCheckHost,
+    PROFILE_RESEARCH_V1, PROFILE_SOLVE_V1,
 };
 use research_tools::ResearchEnv;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use tools::{builtin, CallCtx, Registry, ToolDef, ToolHandler, WorkerEpoch};
 
 /// Environment variable naming the frozen tool profile served by `core.exe` (`00-overview.md` 2.2, F1).
 pub const CORE_TOOL_PROFILE_ENV: &str = "CORE_TOOL_PROFILE";
+/// Optional Solve role specialization alongside `CORE_TOOL_PROFILE=solve/1`.
+pub const CORE_SOLVE_ROLE_ENV: &str = "CORE_SOLVE_ROLE";
+/// Role value activating the host-scoped Solve verifier tool surface over MCP.
+pub const CORE_SOLVE_ROLE_VERIFIER: &str = "verifier";
+
+/// Host bindings for `CORE_TOOL_PROFILE=solve/1` + `CORE_SOLVE_ROLE=verifier`.
+pub struct SolveVerifierHost {
+    pub check_epoch: Arc<dyn WorkerEpoch>,
+    pub check_handler: Option<Arc<dyn ToolHandler>>,
+    pub ledger_query_handler: Option<Arc<dyn ToolHandler>>,
+    pub report_verdict_handler: Option<Arc<dyn ToolHandler>>,
+}
+
+impl SolveVerifierHost {
+    pub fn new(check_epoch: Arc<dyn WorkerEpoch>) -> Self {
+        Self {
+            check_epoch,
+            check_handler: None,
+            ledger_query_handler: None,
+            report_verdict_handler: None,
+        }
+    }
+}
+
+/// True iff `core_env` explicitly selects both `CORE_TOOL_PROFILE=solve/1` and `CORE_SOLVE_ROLE=verifier`.
+pub fn is_solve_verifier_role(core_env: &BTreeMap<String, String>) -> bool {
+    let profile_is_solve = core_env
+        .get(CORE_TOOL_PROFILE_ENV)
+        .map(String::as_str)
+        .map(str::trim)
+        == Some(PROFILE_SOLVE_V1);
+    let role_is_verifier = core_env
+        .get(CORE_SOLVE_ROLE_ENV)
+        .map(String::as_str)
+        .map(str::trim)
+        .is_some_and(|r| r.eq_ignore_ascii_case(CORE_SOLVE_ROLE_VERIFIER));
+    profile_is_solve && role_is_verifier
+}
+
+/// Register strictly the 7 Solve verifier MCP tools (`VERIFIER_MCP_TOOL_IDS`) and return
+/// the Solve policy augmented to permit `report_verdict` exclusively for `SOLVE_VERIFIER_CALLER`.
+pub fn register_solve_verifier_tools(
+    registry: &mut Registry,
+    sympy_epoch: Arc<dyn WorkerEpoch>,
+    sympy_handler: Arc<dyn ToolHandler>,
+    env: Arc<ResearchEnv>,
+    verifier_host: Option<SolveVerifierHost>,
+) -> Result<Policy, String> {
+    let profile = solve_v1();
+    let vhost = verifier_host.unwrap_or_else(|| SolveVerifierHost::new(Arc::new(NoWorker)));
+    let check_epoch = vhost.check_epoch;
+    let check_handler = vhost
+        .check_handler
+        .unwrap_or_else(solve_defs::check_run_stub_handler);
+    let ledger_query_override = vhost.ledger_query_handler;
+    let report_verdict_handler = vhost.report_verdict_handler.unwrap_or_else(|| {
+        Arc::new(|_: &CallCtx<'_>, _: &Value| {
+            Err("report_verdict host handler is not configured".to_string())
+        })
+    });
+
+    // Build a temporary `solve/1` registry using stub worker bindings so canonical `ToolDef`s
+    // and stateless/read handlers (`expr_show`, `read_paper_lines`, `search_paper_passages`,
+    // `ledger_query`) come from the single frozen profile definition without touching golden tables.
+    let stub: Arc<dyn ToolHandler> =
+        Arc::new(|_: &CallCtx<'_>, _: &Value| Err("solver worker unavailable in verifier".into()));
+    let mut full = Registry::new();
+    let mut policy = register_profile(
+        &profile,
+        &mut full,
+        env,
+        ProfileHostTools {
+            sympy_epoch: Arc::new(NoWorker),
+            sympy_handler: stub,
+            session_title_handler: None,
+            solve_check: None,
+        },
+    )?;
+
+    registry.register_worker_session(builtin::sympy_eval_def(), sympy_epoch, sympy_handler);
+    registry.register_worker_session(solve_defs::check_run_def(), check_epoch, check_handler);
+    for &id in VERIFIER_REGISTRY_TOOL_IDS {
+        if id == "sympy_eval" || id == solve_defs::CHECK_RUN {
+            continue;
+        }
+        let (def, default_handler) = full
+            .get(id)
+            .ok_or_else(|| format!("solve/1 profile missing verifier tool `{id}`"))?;
+        let handler = if id == "ledger_query" {
+            ledger_query_override
+                .clone()
+                .unwrap_or_else(|| Arc::clone(default_handler))
+        } else {
+            Arc::clone(default_handler)
+        };
+        registry.register(def.clone(), handler);
+    }
+    registry.register(report_verdict_tool_def(), report_verdict_handler);
+
+    let defs = registry.defs();
+    let registered_ids: Vec<&str> = defs.iter().map(|d| d.id.as_str()).collect();
+    let mut expected_ids: Vec<&str> = VERIFIER_MCP_TOOL_IDS.to_vec();
+    expected_ids.sort_unstable();
+    if registered_ids != expected_ids {
+        return Err(format!(
+            "verifier registry mismatch: expected {expected_ids:?}, got {registered_ids:?}"
+        ));
+    }
+
+    policy.rules.push(Rule {
+        id: "verifier-solve-report_verdict-allow".to_string(),
+        caller: Match::Exact(SOLVE_VERIFIER_CALLER.to_string()),
+        tool: Match::Exact(REPORT_VERDICT.to_string()),
+        effect: Some(EffectClass::ObserveLocal),
+        tool_def_hash: None,
+        decision: Decision::Allow,
+    });
+    Ok(policy)
+}
+
+/// What `core.exe` serves under `CORE_TOOL_PROFILE=solve/1` + `CORE_SOLVE_ROLE=verifier`.
+pub fn core_verifier_tool_set(env: Arc<ResearchEnv>) -> Result<CoreToolSet, String> {
+    let mut registry = Registry::new();
+    let stub: Arc<dyn ToolHandler> =
+        Arc::new(|_: &CallCtx<'_>, _: &Value| Err("tool is served by core.exe, not here".into()));
+    let policy = register_solve_verifier_tools(&mut registry, Arc::new(NoWorker), stub, env, None)?;
+    Ok(CoreToolSet {
+        defs: registry.defs().into_iter().cloned().collect(),
+        policy_version: policy.version,
+    })
+}
 
 fn cli_title_handler() -> Arc<dyn ToolHandler> {
     Arc::new(|ctx: &CallCtx<'_>, input: &Value| {
@@ -157,6 +294,13 @@ pub fn core_tool_set(research: Option<Arc<ResearchEnv>>) -> CoreToolSet {
 ///
 /// Used where a tool config must name the tools (Antigravity's `enabledTools`).
 pub fn core_tool_ids_for(core_env: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    if is_solve_verifier_role(core_env) {
+        let env = Arc::new(ResearchEnv::new(std::env::temp_dir()));
+        return match core_verifier_tool_set(env) {
+            Ok(set) => set.defs.into_iter().map(|d| d.id).collect(),
+            Err(_) => core_tool_set(None).defs.into_iter().map(|d| d.id).collect(),
+        };
+    }
     if let Some(profile_name) = core_env
         .get(CORE_TOOL_PROFILE_ENV)
         .map(String::as_str)
@@ -294,5 +438,71 @@ mod tests {
 
         let legacy_off = BTreeMap::new();
         assert_eq!(core_tool_ids_for(&legacy_off), vec!["ledger_note".to_string(), "sympy_eval".to_string()]);
+    }
+
+    #[test]
+    fn verifier_role_restricts_solve_v1_to_7_verifier_tools_and_requires_solve_profile() {
+        let verifier_env = BTreeMap::from([
+            (CORE_TOOL_PROFILE_ENV.to_string(), PROFILE_SOLVE_V1.to_string()),
+            (CORE_SOLVE_ROLE_ENV.to_string(), CORE_SOLVE_ROLE_VERIFIER.to_string()),
+        ]);
+        let ids = core_tool_ids_for(&verifier_env);
+        assert_eq!(ids.len(), 7, "expected exact 7 verifier tools: {ids:?}");
+        for req in VERIFIER_MCP_TOOL_IDS {
+            assert!(ids.iter().any(|id| id == req), "missing verifier tool `{req}` in {ids:?}");
+        }
+        for forbidden in [
+            "step_record",
+            "solve_finish",
+            "ledger_supersede",
+            builtin::SET_SESSION_TITLE,
+            "fs_read",
+            "fs_write",
+            "arxiv_search",
+            "literature_search",
+        ] {
+            assert!(!ids.iter().any(|id| id == forbidden), "verifier must exclude `{forbidden}`");
+        }
+
+        // Setting CORE_SOLVE_ROLE=verifier without CORE_TOOL_PROFILE=solve/1 must fail closed.
+        let stray_role_env = BTreeMap::from([(
+            CORE_SOLVE_ROLE_ENV.to_string(),
+            CORE_SOLVE_ROLE_VERIFIER.to_string(),
+        )]);
+        assert!(!is_solve_verifier_role(&stray_role_env));
+        assert_eq!(
+            core_tool_ids_for(&stray_role_env),
+            vec!["ledger_note".to_string(), "sympy_eval".to_string()]
+        );
+
+        let mut reg = Registry::new();
+        let env = Arc::new(ResearchEnv::new(std::env::temp_dir()));
+        let stub: Arc<dyn ToolHandler> = Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(serde_json::json!({})));
+        let policy = register_solve_verifier_tools(&mut reg, Arc::new(NoWorker), stub, env, None).unwrap();
+        let report_hash = reg.get(REPORT_VERDICT).unwrap().0.def_hash();
+        let allow_req = policy::Request {
+            schema_version: policy::SCHEMA_VERSION,
+            caller: SOLVE_VERIFIER_CALLER.to_string(),
+            tool_id: REPORT_VERDICT.to_string(),
+            tool_def_hash: report_hash.clone(),
+            effect: EffectClass::ObserveLocal,
+            canonical_args: "{}".into(),
+            policy_version: policy.version.clone(),
+        };
+        assert_eq!(policy::evaluate(&policy, &allow_req).decision, Decision::Allow);
+
+        for other in ["solver:solve", research_tools::policy_preset::SOLVE_CHECK_CALLER] {
+            let deny_req = policy::Request {
+                caller: other.to_string(),
+                ..allow_req.clone()
+            };
+            assert_eq!(policy::evaluate(&policy, &deny_req).decision, Decision::Deny);
+        }
+        let step_req = policy::Request {
+            tool_id: solve_defs::STEP_RECORD.to_string(),
+            tool_def_hash: "0".repeat(64),
+            ..allow_req
+        };
+        assert_eq!(policy::evaluate(&policy, &step_req).decision, Decision::Deny);
     }
 }

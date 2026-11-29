@@ -311,7 +311,7 @@ test('CLI-only Solve continues on CLI route and surfaces D16 notice, transient p
   }
 });
 
-test('Prefill filters out CLI roles, preserves user Not-selected choice, and checks provider-family sameModel', () => {
+test('Prefill accepts CLI roles in both Solver and Verifier, preserves user Not-selected choice, and checks provider-family sameModel', () => {
   const dom = makeDom();
   try {
     assert.equal(isSameModelSelection({ provider: 'openai', model: 'gpt-5.4' }, { provider: 'chatgpt', model: 'gpt-5.4' }), true);
@@ -329,20 +329,22 @@ test('Prefill filters out CLI roles, preserves user Not-selected choice, and che
       initial: {
         modelConnected: true,
         connectedModels: [
+          { provider: 'claude-cli', model: 'sonnet', label: 'Claude Code / sonnet' },
+          { provider: 'antigravity', model: 'gemini-3.8', label: 'Antigravity / gemini-3.8' },
           { provider: 'chatgpt', model: 'gpt-6.2-sol', label: 'ChatGPT / gpt-6.2-sol' },
           { provider: 'openai', model: 'gpt-4.1', label: 'OpenAI / gpt-4.1' },
         ],
       },
     });
 
-    // Solver accepts CLI routes (Claude Code / Antigravity); Verifier still rejects CLI routes.
+    // Both Solver and Verifier accept CLI routes (Claude Code / Antigravity).
     view.applyPrefill({
       prefill: { task_kind: 'calculate' },
-      roles: { solver: { provider: 'claude-cli', model: 'sonnet' }, verifier: { provider: 'claude-cli', model: 'haiku' } },
+      roles: { solver: { provider: 'claude-cli', model: 'sonnet' }, verifier: { provider: 'antigravity', model: 'gemini-3.8' } },
       model_connected: true,
     });
     assert.deepEqual(view.getState().solver, { provider: 'claude-cli', model: 'sonnet' });
-    assert.deepEqual(view.getState().verifier, { provider: 'openai', model: 'gpt-4.1' });
+    assert.deepEqual(view.getState().verifier, { provider: 'antigravity', model: 'gemini-3.8' });
 
     // Once user explicitly picks "Not selected" for Verifier, subsequent prefill must not overwrite it.
     const verSel = host.querySelector('[data-testid="solve-verifier-select"]');

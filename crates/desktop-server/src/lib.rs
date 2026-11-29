@@ -110,6 +110,7 @@ mod session_view;
 pub mod solve;
 pub mod solve_artifacts_route;
 pub mod solve_check_routes;
+pub mod solve_cli_verifier;
 pub mod solve_dag_labels;
 pub(crate) mod solve_host_hooks;
 pub mod solve_intake;

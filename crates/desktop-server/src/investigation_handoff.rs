@@ -87,6 +87,9 @@ pub fn handle_build_handoff_packet(state: &DesktopState, session_id: &str, body:
         .ok_or_else(|| bad("Provide `action` (`derive_solve`, `extend_explore`, or `prior_work_explore`)."))?;
     let action = HandoffActionKind::parse(action_raw)
         .ok_or_else(|| bad(format!("Unknown handoff action `{action_raw}`.")))?;
+    if action != HandoffActionKind::DeriveInSolve && !crate::session_mode::is_mode_built(Mode::Explore) {
+        return Err(bad("Explore mode is not built yet."));
+    }
     let tag = obj
         .get("tag")
         .and_then(Value::as_str)
@@ -224,7 +227,7 @@ pub fn build_investigation_handoff_request(
             let (task_kind, form) = solve_kind_and_form(node.kind);
             let symbols = collect_relevant_symbols(&rec.skeleton, node, &closure_tags, &stmt_text, &context);
             let desc = non_empty_description(&node_label, &stmt_text);
-            let title = clamp_chars(&format!("Derive in Solve — {node_label} ({tag})"), MAX_TITLE_CHARS);
+            let title = clamp_chars(&format!("Derive in Solve — {node_label}"), MAX_TITLE_CHARS);
             let ask = HandoffAsk::Solve(SolveHandoffAsk {
                 task_kind,
                 target: SolveTarget { description: desc, form, order: None, digits: None },
@@ -237,7 +240,7 @@ pub fn build_investigation_handoff_request(
             (Mode::Solve, title, ask)
         }
         HandoffActionKind::HasBeenExtended => {
-            let title = clamp_chars(&format!("Has this been extended? — {node_label} ({tag})"), MAX_TITLE_CHARS);
+            let title = clamp_chars(&format!("Has this been extended? — {node_label}"), MAX_TITLE_CHARS);
             let idea_text = clamp_chars(
                 &format!("Has this result been extended or generalized? {}: {}", node_label, non_empty_preview(&stmt_text, &node_label)),
                 MAX_STATEMENT_CHARS,
@@ -252,7 +255,7 @@ pub fn build_investigation_handoff_request(
             (Mode::Explore, title, ask)
         }
         HandoffActionKind::SearchWiderInExplore => {
-            let title = clamp_chars(&format!("Search wider in Explore — {node_label} ({tag})"), MAX_TITLE_CHARS);
+            let title = clamp_chars(&format!("Search wider in Explore — {node_label}"), MAX_TITLE_CHARS);
             let idea_text = clamp_chars(
                 &format!("Is this result earlier? Search wider in literature for {}: {}", node_label, non_empty_preview(&stmt_text, &node_label)),
                 MAX_STATEMENT_CHARS,

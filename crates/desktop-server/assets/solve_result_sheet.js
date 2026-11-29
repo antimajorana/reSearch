@@ -173,9 +173,11 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   const done = view?.done;
   if (!done || typeof done !== 'object') return null;
 
+  const liveSheet = view?.result_sheet && view.result_sheet.done === true ? view.result_sheet : null;
+  const effectiveStatus = String(liveSheet?.status || done.status || '');
   const sheet = el(doc, 'section', 'solve-result-sheet');
   sheet.setAttribute('data-testid', 'solve-result-sheet');
-  sheet.setAttribute('data-done-status', String(done.status || ''));
+  sheet.setAttribute('data-done-status', effectiveStatus);
 
   const head = el(doc, 'div', 'solve-result-head');
   const liveStatusLine = String(view?.result_sheet?.status_line || '').trim();
@@ -214,7 +216,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     sheet.append(ansBox);
   }
 
-  const criteria = Array.isArray(done.criteria) ? done.criteria : [];
+  const criteria = Array.isArray(liveSheet?.criteria)
+    ? liveSheet.criteria
+    : (Array.isArray(done.criteria) ? done.criteria : []);
   const setupCriteria = Array.isArray(view?.setup?.done) ? view.setup.done : [];
   if (criteria.length > 0) {
     const list = el(doc, 'ul', 'solve-result-criteria');
@@ -234,7 +238,7 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     sheet.append(list);
   }
 
-  const rests = done.rests_on || {};
+  const rests = liveSheet?.rests_on || done.rests_on || {};
   const assumed = Array.isArray(rests.assumed_by_model) ? rests.assumed_by_model : [];
   const weakest = Array.isArray(rests.weakest) ? rests.weakest : [];
   if (assumed.length > 0 || weakest.length > 0) {

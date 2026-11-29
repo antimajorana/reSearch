@@ -349,3 +349,160 @@ fn handoff_end_to_end_across_modes_projects_quote_reverification_and_readonly_st
     assert_eq!(origin_after.len(), origin_before.len());
     assert_eq!(origin_after.last().unwrap().event_hash, head_before);
 }
+
+#[test]
+fn handoff_child_get_handoffs_returns_nonempty_solve_prefill_statement() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let tok = srv.info.token.clone();
+    let auth = [("X-ReSearch-Token", tok.as_str())];
+
+    let origin = "s-inv-prefill";
+    seed_origin_with_source(&data_dir, port, &tok, origin, "src-pf", "Line 1: Kernel def.\n");
+
+    let req = serde_json::to_vec(&json!({
+        "packet": {
+            "from": { "session": origin, "mode": "investigate", "id": "n-1" },
+            "target_mode": "solve",
+            "title": "Derive in Solve — Theorem 1",
+            "statement": { "text": "Show that int_0^inf exp(-x) dx = 1.", "quotes": [] },
+            "conventions": "Real x >= 0.",
+            "ask": {
+                "kind": "solve",
+                "fields": {
+                    "task_kind": "calculate",
+                    "target": { "description": "Evaluate integral", "form": "closed_form" },
+                    "symbols": [{ "name": "x", "assumptions": ["real", "nonnegative"] }]
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{origin}/handoff"), &auth, &req);
+    assert_eq!(st, 201, "{}", String::from_utf8_lossy(&raw));
+    let child_id = serde_json::from_slice::<Value>(&raw).unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, _, hs_raw) = raw_http(port, "GET", &format!("/api/sessions/{child_id}/handoffs"), &auth, b"");
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&hs_raw));
+    let hs: Value = serde_json::from_slice(&hs_raw).unwrap();
+    assert_eq!(hs["prefill"]["target_mode"], "solve");
+    assert_eq!(
+        hs["prefill"]["statement"],
+        "Show that int_0^inf exp(-x) dx = 1."
+    );
+    assert_eq!(hs["prefill"]["conventions"], "Real x >= 0.");
+    assert_eq!(hs["prefill"]["symbols"][0]["name"], "x");
+}
+
+#[test]
+fn explore_bare_handoff_is_idle_not_started_and_excludes_inherited_origin_paper_count() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let ledger = Ledger::open(&data_dir).unwrap();
+    let sid = "s-exp-bare-idle";
+    ledger
+        .append_new_session(
+            sid,
+            &[
+                (
+                    "source.ingested",
+                    1,
+                    &json!({ "source_id": "src-origin", "origin": "https://arxiv.org/abs/2401.00001" }),
+                ),
+                ("handoff.packet", 1, &json!({ "from": { "session": "s-orig", "mode": "investigate", "id": "n-1" } })),
+                ("idea.started", 1, &json!({ "preset": "standard", "offline": false })),
+            ],
+        )
+        .unwrap();
+    let events = ledger.read_session(sid).unwrap();
+    let budget = desktop_server::idea::budget_snapshot(&events, false);
+    assert_eq!(budget.papers_fetched, 0, "inherited origin source before handoff.packet must not count");
+    assert_eq!(budget.state, "idle");
+    assert_eq!(desktop_server::idea::next_stage(&events), Some(desktop_server::idea::IdeaStage::Idea));
+    let view = desktop_server::idea_view::view(&events, false);
+    assert_eq!(view["run_bar"]["state"], "idle");
+    assert_eq!(view["run_bar"]["label"], "Not started");
+    assert_eq!(view["budget"]["papers_fetched"], 0);
+
+    // Finished Directions session still projects "done".
+    let sid_done = "s-exp-finished-done";
+    ledger
+        .append_new_session(
+            sid_done,
+            &[
+                ("idea.started", 1, &json!({ "preset": "standard", "offline": false })),
+                ("idea.stated", 1, &json!({ "rev": 1, "text": "Test finished state" })),
+                ("idea.directions", 1, &json!({ "directions": [] })),
+                ("idea.stage", 1, &json!({ "stage": "directions", "state": "finished" })),
+            ],
+        )
+        .unwrap();
+    let done_events = ledger.read_session(sid_done).unwrap();
+    let done_view = desktop_server::idea_view::view(&done_events, false);
+    assert_eq!(done_view["run_bar"]["state"], "done");
+}
+
+#[test]
+fn explore_handoff_child_receives_idea_stated_from_ask_idea_text_and_shows_idle() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let tok = srv.info.token.clone();
+    let auth = [("X-ReSearch-Token", tok.as_str())];
+
+    let origin = "s-inv-exp-seed";
+    seed_origin_with_source(&data_dir, port, &tok, origin, "src-es", "Line 1: Theorem A.\n");
+    let ledger = Ledger::open_existing(&data_dir).unwrap();
+    ledger
+        .append(
+            origin,
+            "source.ingested",
+            1,
+            &json!({ "source_id": "src-arxiv-orig", "origin": "https://arxiv.org/abs/2401.99999" }),
+        )
+        .unwrap();
+
+    let idea_question = "Has Theorem A been extended to weighted manifolds?";
+    let explore_req = serde_json::to_vec(&json!({
+        "packet": {
+            "from": { "session": origin, "mode": "investigate", "id": "n-1" },
+            "target_mode": "explore",
+            "title": "Has this been extended? — Theorem A",
+            "statement": { "text": "Theorem A holds on flat space.", "quotes": [] },
+            "ask": {
+                "kind": "explore",
+                "fields": {
+                    "idea_text": idea_question,
+                    "question_kind": "extended",
+                    "origin_paper": { "key": "arxiv:2401.99999", "version": "v1", "ids": { "arxiv": "2401.99999" } },
+                    "seed_papers": [{ "key": "arxiv:2312.00002", "version": "v1", "ids": { "arxiv": "2312.00002" } }]
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{origin}/handoff"), &auth, &explore_req);
+    assert_eq!(st, 201, "{}", String::from_utf8_lossy(&raw));
+    let exp_child = serde_json::from_slice::<Value>(&raw).unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let child_events = ledger.read_session(&exp_child).unwrap();
+    let stated = child_events.iter().find(|e| e.kind == "idea.stated").expect("idea.stated seeded in Explore child");
+    assert_eq!(stated.payload["text"], idea_question);
+
+    let (st_get, _, sess_raw) = raw_http(port, "GET", &format!("/api/sessions/{exp_child}"), &auth, b"");
+    assert_eq!(st_get, 200, "{}", String::from_utf8_lossy(&sess_raw));
+    let sess: Value = serde_json::from_slice(&sess_raw).unwrap();
+    assert_eq!(sess["idea"]["statement"]["text"], idea_question);
+    assert_eq!(sess["idea"]["budget"]["papers_fetched"], 0);
+    assert_eq!(sess["idea"]["run_bar"]["state"], "idle");
+    assert_eq!(sess["idea"]["run_bar"]["label"], "Not started");
+}

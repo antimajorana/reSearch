@@ -337,6 +337,12 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   let notesCtrl = null;
 
   // 7. Action bar.
+  const builtTargetsList = Array.isArray(opts.handoff?.builtTargets)
+    ? opts.handoff.builtTargets
+    : (Array.isArray(mapview?.handoff_targets_built) ? mapview.handoff_targets_built : null);
+  const builtTargetsSet = builtTargetsList
+    ? new Set(builtTargetsList.map((t) => String(t).toLowerCase()))
+    : null;
   const actionsBar = document.createElement('div');
   actionsBar.className = 'inv-node-actions';
   actionsBar.setAttribute('role', 'toolbar');
@@ -348,12 +354,23 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     btn.setAttribute('data-action', action.id);
     btn.textContent = action.label;
     if (action.id === 'pdf_page' && !opts.hasPdf) btn.disabled = true;
+    if (action.id === 'extend_explore' && builtTargetsSet && !builtTargetsSet.has('explore')) {
+      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
+      btn.title = 'Explore mode is not built yet.';
+    }
+    if (action.id === 'derive_solve' && builtTargetsSet && !builtTargetsSet.has('solve')) {
+      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
+      btn.title = 'Solve mode is not built yet.';
+    }
     if (action.id === 'proof') {
       proofActionBtn = btn;
       btn.disabled = !proofNode && !hasProofText;
       if (proofSection) btn.setAttribute('aria-expanded', 'false');
     }
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       if (action.id === 'proof' && proofSection) toggleProof();
       if (action.id === 'note') notesCtrl?.focusInput?.();
       opts.onAction?.(action.id, node);

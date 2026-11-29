@@ -11,6 +11,7 @@ import {
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
 import { createQuoteChip } from './quote_chip.js';
 import { createRememberThisCard } from './lesson_remember.js';
+import { classifyCheckReason, formatReceiptEnv, parseSourceIdentifier } from './solve_state_roles.js';
 
 export const SOLVE_CHECK_NAMES = Object.freeze([
   'identity_symbolic', 'identity_numeric', 'series_match', 'vanishes_to_order',
@@ -71,44 +72,6 @@ export function formatEvidenceSummary(evidence) {
     if (value) rows.push({ key, value });
   }
   return rows;
-}
-
-function classifyCheckReason(evidence) {
-  if (!evidence || typeof evidence !== 'object') return null;
-  if (evidence.counterexample != null && evidence.counterexample !== '') {
-    return { kind: 'counterexample', label: 'Counterexample', text: formatMetricValue(evidence.counterexample) };
-  }
-  const text = String(evidence.reason ?? evidence.error ?? '').trim();
-  if (evidence.timeout === true || /\b(time\s*out|timed\s*out|timeout)\b/i.test(text)) {
-    return { kind: 'timeout', label: 'Timeout', text: text || 'check timed out' };
-  }
-  if (/\b(undecid\w*|cannot\s+decide|indeterminate)\b/i.test(text)) {
-    return { kind: 'undecidable', label: 'Undecidable', text };
-  }
-  return text ? { kind: 'reason', label: 'Reason', text } : null;
-}
-
-function formatReceiptEnv(env) {
-  if (!env || typeof env !== 'object') return '';
-  const keys = ['python', 'sympy', 'numpy', 'mpmath', 'scipy', ...Object.keys(env)];
-  const seen = new Set();
-  const parts = [];
-  for (const k of keys) {
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const v = env[k];
-    if (v != null && v !== '' && typeof v !== 'object') parts.push(`${k} ${String(v)}`);
-  }
-  return parts.join(' · ');
-}
-
-function parseSourceIdentifier(rawSource) {
-  const s = String(rawSource || '').trim();
-  if (/^(arxiv:|doi:|inspire:|s2:|openalex:|file:|sha256:|local:|url:|key:)/i.test(s)) return { library_key: s };
-  if (/^(\d{4}\.\d{4,5}(v\d+)?|[a-z-]+(\.[a-z]{2})?\/\d{7}(v\d+)?|https?:\/\/)/i.test(s)) {
-    return { arxiv_id: s };
-  }
-  return { source_id: s };
 }
 
 function el(doc, tag, className, text, attrs) {
@@ -284,7 +247,7 @@ export function createSolveWhyPopover(host, props = {}) {
     if (check.asked_by) head.appendChild(el(doc, 'span', 'solve-why-asked-by', `Asked by: ${String(check.asked_by)}`));
     card.appendChild(head);
 
-    const reason = classifyCheckReason(check.evidence);
+    const reason = classifyCheckReason(check.evidence, formatMetricValue);
     if (reason) {
       card.appendChild(el(doc, 'div', `solve-why-check-reason solve-why-reason--${reason.kind}`,
         `${reason.label}: ${reason.text}`, { 'data-reason-kind': reason.kind }));
@@ -424,6 +387,41 @@ export function createSolveWhyPopover(host, props = {}) {
       });
       return form;
     }
+
+    if (activeForm === 'review_model') {
+      const models = Array.isArray(currentProps.connectedModels) ? currentProps.connectedModels : [];
+      const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-review-model-form' });
+      const select = fieldEl(doc, 'select', 'solve-why-select', { name: 'verifier' }, {
+        'data-testid': 'solve-review-verifier-select',
+        'aria-label': 'Reviewer model',
+      });
+      const cfgV = currentProps.view?.setup?.roles?.verifier;
+      const cfgLabel = cfgV?.provider && cfgV?.model
+        ? `Configured verifier (${cfgV.provider} / ${cfgV.model})`
+        : 'Configured verifier';
+      select.appendChild(fieldEl(doc, 'option', '', { value: '', textContent: cfgLabel }));
+      for (const m of models) {
+        if (!m?.provider || !m?.model) continue;
+        const val = JSON.stringify({ provider: String(m.provider), model: String(m.model) });
+        const label = m.label ? String(m.label) : `${m.provider} / ${m.model}`;
+        select.appendChild(fieldEl(doc, 'option', '', { value: val, textContent: label }));
+      }
+      form.append(select, el(doc, 'button', 'solve-why-btn solve-why-btn--primary', 'Run review', {
+        type: 'submit', 'data-action': 'submit-review-model',
+      }));
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        let verifier = null;
+        if (select.value) {
+          try { verifier = JSON.parse(select.value); } catch { verifier = null; }
+        }
+        invokeCallback(
+          () => currentProps.onReviewModel?.(step, verifier ? { verifier } : undefined),
+          () => { activeForm = null; render(); },
+        );
+      });
+      return form;
+    }
     return null;
   }
 
@@ -538,8 +536,10 @@ export function createSolveWhyPopover(host, props = {}) {
     addBtn('correct_step', 'Correct this step', toggleForm('correct_step'));
 
     const canReview = currentProps.reviewEnabled === true && typeof currentProps.onReviewModel === 'function';
+    const hasReviewChoices = Array.isArray(currentProps.connectedModels) && currentProps.connectedModels.length > 0;
     const reviewBtn = addBtn('review_model', 'Review with another model', canReview
-      ? () => invokeCallback(() => currentProps.onReviewModel(step)) : null);
+      ? (hasReviewChoices ? toggleForm('review_model') : () => invokeCallback(() => currentProps.onReviewModel(step)))
+      : null);
     if (!canReview) {
       reviewBtn.disabled = true;
       reviewBtn.setAttribute('aria-disabled', 'true');

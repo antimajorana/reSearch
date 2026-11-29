@@ -1,9 +1,13 @@
 //! Desktop `SolveHostHooks` wiring S14 (`review_steps` & finish verifier batches) and
 //! S20 (`compute_blind`) into the in-core `solve/1` execution loop (`solve_turn_routes.rs`).
 
-use crate::agent_models::{resolve_in_core_role_model, resolve_solve_verifier_transport};
+use crate::agent_models::resolve_in_core_role_model;
 use crate::approver::UiApprover;
 use crate::cli_turn::CliRouteKind;
+use crate::solve_cli_verifier::{
+    handle_cli_review_steps, resolve_solve_verifier, run_cli_finish_review_batches,
+    SolveVerifierRoute,
+};
 use crate::solve_workers::DesktopIsolatedWorkerFactory;
 use crate::state::DesktopState;
 use agent::delegate_blind::{
@@ -119,14 +123,14 @@ impl DesktopSolveHostHooks {
         ))
     }
 
-    fn resolve_verifier_target(
+    fn resolve_verifier_route(
         &self,
         setup_roles: Option<&research_tools::solve_model::SolveRoles>,
-    ) -> Result<crate::agent_models::SolveVerifierTarget, (u16, String)> {
+    ) -> Result<SolveVerifierRoute, (u16, String)> {
         let ui = self.state.load_ui_settings();
         // Only forward an explicit `req.verifier` object: top-level `req.{provider,model}` is the solver's route.
         let verifier_req = self.req.get("verifier").map(|v| json!({ "verifier": v }));
-        resolve_solve_verifier_transport(
+        resolve_solve_verifier(
             &self.state,
             &ui,
             setup_roles,
@@ -148,25 +152,35 @@ impl DesktopSolveHostHooks {
         };
         let state = SolveState::from_events(&events);
         let setup_roles = state.setup.as_ref().map(|s| &s.roles);
-        let target = match self.resolve_verifier_target(setup_roles) {
-            Ok(t) => t,
+        let route = match self.resolve_verifier_route(setup_roles) {
+            Ok(r) => r,
             Err((_, msg)) => return (true, json!({ "error": msg }).to_string()),
         };
-        let (approver, factory) = self.approver_and_factory();
-        let config = SolveVerifierConfig::new(target.role);
-        let ctx = SolveVerifierRunCtx {
-            transport: target.transport.as_ref(),
-            ledger,
-            env: Arc::clone(&self.env),
-            session,
-            config: &config,
-            approver,
-            factory: &factory,
-            cancel,
-        };
-        match handle_review_steps(&ctx, input) {
-            Ok(val) => (false, val.to_string()),
-            Err(err) => (true, json!({ "error": err }).to_string()),
+        match route {
+            SolveVerifierRoute::InCore(target) => {
+                let (approver, factory) = self.approver_and_factory();
+                let config = SolveVerifierConfig::new(target.role);
+                let ctx = SolveVerifierRunCtx {
+                    transport: target.transport.as_ref(),
+                    ledger,
+                    env: Arc::clone(&self.env),
+                    session,
+                    config: &config,
+                    approver,
+                    factory: &factory,
+                    cancel,
+                };
+                match handle_review_steps(&ctx, input) {
+                    Ok(val) => (false, val.to_string()),
+                    Err(err) => (true, json!({ "error": err }).to_string()),
+                }
+            }
+            SolveVerifierRoute::Cli(target) => {
+                match handle_cli_review_steps(&self.state, &self.env, session, &target, input, cancel) {
+                    Ok(val) => (false, val.to_string()),
+                    Err(err) => (true, json!({ "error": err }).to_string()),
+                }
+            }
         }
     }
 
@@ -278,8 +292,8 @@ impl SolveHostHooks for DesktopSolveHostHooks {
             return Ok(None);
         }
 
-        let target = match self.resolve_verifier_target(Some(&setup.roles)) {
-            Ok(t) => t,
+        let route = match self.resolve_verifier_route(Some(&setup.roles)) {
+            Ok(r) => r,
             Err((_, msg)) => {
                 let reason = if cancel.is_some_and(CancelToken::is_cancelled) {
                     PauseReason::Interrupted
@@ -294,19 +308,33 @@ impl SolveHostHooks for DesktopSolveHostHooks {
             }
         };
 
-        let (approver, factory) = self.approver_and_factory();
-        let config = SolveVerifierConfig::new(target.role);
-        let ctx = SolveVerifierRunCtx {
-            transport: target.transport.as_ref(),
-            ledger,
-            env: Arc::clone(&self.env),
-            session,
-            config: &config,
-            approver,
-            factory: &factory,
-            cancel,
+        let finish_res = match route {
+            SolveVerifierRoute::InCore(target) => {
+                let (approver, factory) = self.approver_and_factory();
+                let config = SolveVerifierConfig::new(target.role);
+                let ctx = SolveVerifierRunCtx {
+                    transport: target.transport.as_ref(),
+                    ledger,
+                    env: Arc::clone(&self.env),
+                    session,
+                    config: &config,
+                    approver,
+                    factory: &factory,
+                    cancel,
+                };
+                run_finish_review_batches(&ctx, final_entry_id)
+            }
+            SolveVerifierRoute::Cli(target) => run_cli_finish_review_batches(
+                &self.state,
+                &self.env,
+                session,
+                &target,
+                final_entry_id,
+                None,
+                cancel,
+            ),
         };
-        match run_finish_review_batches(&ctx, final_entry_id) {
+        match finish_res {
             Ok(summary) => {
                 if let Some(stuck) = summary.verification_stuck {
                     let message = stuck

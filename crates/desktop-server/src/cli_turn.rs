@@ -183,7 +183,7 @@ pub(crate) fn run_cli_turn(
     } else {
         None
     };
-    let _session_guard = SessionGuard::create(&state.cfg.data_dir, &sdir, session_id)?;
+    let session_guard = SessionGuard::create(&state.cfg.data_dir, &sdir, session_id)?;
 
     let token = random_hex(32);
     let relay_decider = Arc::new(UiRelay { state: Arc::clone(state) });
@@ -283,6 +283,7 @@ pub(crate) fn run_cli_turn(
     let cli = kind.cli_name();
     match report.end {
         TurnEnd::Completed { exit_code: Some(0), init_verified: true } => {
+            drop(session_guard);
             if mode == Mode::Solve {
                 crate::cli_turn_solve::maybe_run_post_cli_solve_review(
                     state,

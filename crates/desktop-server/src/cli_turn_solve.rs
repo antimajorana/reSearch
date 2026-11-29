@@ -12,9 +12,14 @@ use agent::verifier_loop::{
 use agent::verifier_tools::IsolatedWorkerFactory;
 use agent::{CancelToken, ProviderKind, Transport};
 use cli_route::StopHandle;
+use research_tools::proof_closure::closure_for_target;
+use research_tools::solve_done::{
+    active_prior_finals_outside_closure, evaluate_done_criteria,
+    unacked_solver_assumptions_outside_closure,
+};
 use research_tools::solve_model::{ReviewPolicy, RoleModel, SolveDoneStatus, SolveSetup, StepOrigin};
 use research_tools::solve_state::SolveState;
-use research_tools::solve_status::Tier;
+use research_tools::solve_status::{rests_on_summary, Tier};
 use research_tools::ResearchEnv;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -40,20 +45,25 @@ pub const D16_CP2_PENDING_S14_NOTICE: &str =
     "In-core API verifier transport is configured for this subscription-CLI Solve session; \
      automatic verifier-loop execution activates when Solve S14 (`verifier_loop`) is wired.";
 
-/// Compute the ledger-driven Solve result sheet strictly from `SolveState` (`solve.md` 5.4,
-/// 12 risk 13; rules R15 & R22).
-///
-/// Never inspects CLI assistant prose (`model.text` or `cli.result`), so unchecked CLI output
-/// claiming `"Final answer is verified!"` without `solve_finish` still renders
-/// `"Not done: N steps unchecked"`. Post-`solve.done` invalidation (superseded final entry,
-/// failed checks, or stale steps after a D15 setup revision) also reverts the sheet to
-/// `"Not done"` and live tiers are always derived from `state.tier(...)` rather than cached
-/// `done.effective_tier`.
-pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
+#[derive(Debug, Clone)]
+pub(crate) struct LiveDoneProjection {
+    pub(crate) final_entry_id: String,
+    pub(crate) effective_status: SolveDoneStatus,
+    pub(crate) status_line: &'static str,
+    pub(crate) own_tier: Tier,
+    pub(crate) effective_tier: Tier,
+    pub(crate) badge_label: &'static str,
+    pub(crate) criteria: Value,
+    pub(crate) rests_on: Value,
+    pub(crate) unchecked_steps: usize,
+    pub(crate) failed_steps: usize,
+    pub(crate) stale_steps: usize,
+}
+
+fn step_tier_counts(state: &SolveState) -> (usize, usize, usize) {
     let mut unchecked_steps: usize = 0;
     let mut failed_steps: usize = 0;
     let mut stale_steps: usize = 0;
-
     for entry in state.active_entries() {
         let Some(tier) = state.tier(&entry.entry_id) else {
             unchecked_steps += 1;
@@ -67,41 +77,115 @@ pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
             unchecked_steps += 1;
         }
     }
+    (unchecked_steps, failed_steps, stale_steps)
+}
 
-    if let Some(done) = &state.done {
-        let final_active = state
-            .entry(&done.final_entry_id)
-            .is_some_and(|e| e.superseded_by.is_none());
-        let live_tier = final_active.then(|| state.tier(&done.final_entry_id)).flatten();
-        if let Some(tier) = live_tier {
-            if failed_steps == 0 && stale_steps == 0 {
-                let effective_status =
-                    if done.status == SolveDoneStatus::Finished && unchecked_steps > 0 {
-                        SolveDoneStatus::FinishedOpenItems
-                    } else {
-                        done.status
-                    };
-                let status_line = match effective_status {
-                    SolveDoneStatus::Finished => "Done",
-                    SolveDoneStatus::FinishedOpenItems => "Done with open items",
-                };
-                return json!({
-                    "done": true,
-                    "status": effective_status,
-                    "status_line": status_line,
-                    "unchecked_steps": unchecked_steps,
-                    "failed_steps": failed_steps,
-                    "stale_steps": stale_steps,
-                    "final_entry_id": done.final_entry_id,
-                    "own_tier": tier.own,
-                    "effective_tier": tier.effective,
-                    "badge_label": tier.effective.label(),
-                    "criteria": done.criteria,
-                    "rests_on": done.rests_on,
-                });
-            }
-        }
+/// Re-evaluate `solve.done` live against `SolveState` so post-CLI verification updates criteria,
+/// `rests_on`, and `FinishedOpenItems -> Finished` parity while preserving Gate G7/R15 honesty.
+pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection> {
+    let (unchecked_steps, failed_steps, stale_steps) = step_tier_counts(state);
+    let done = state.done.as_ref()?;
+    let final_active = state
+        .entry(&done.final_entry_id)
+        .is_some_and(|e| e.superseded_by.is_none());
+    let tier = final_active.then(|| state.tier(&done.final_entry_id)).flatten()?;
+    if failed_steps > 0 || stale_steps > 0 {
+        return None;
     }
+
+    let fallback_status = if done.status == SolveDoneStatus::Finished && unchecked_steps > 0 {
+        SolveDoneStatus::FinishedOpenItems
+    } else {
+        done.status
+    };
+    let (effective_status, criteria, rests_on) = if let Some(setup) = &state.setup {
+        if let Ok(closure) = closure_for_target(&state.entries, &done.final_entry_id) {
+            if let Ok(live_criteria) =
+                evaluate_done_criteria(setup, state, &done.final_entry_id, &closure)
+            {
+                let outside_assumed = unacked_solver_assumptions_outside_closure(state, &closure);
+                let prior_finals =
+                    active_prior_finals_outside_closure(state, &done.final_entry_id, &closure);
+                let all_met = live_criteria.iter().all(|c| c.met)
+                    && outside_assumed.is_empty()
+                    && prior_finals.is_empty()
+                    && unchecked_steps == 0;
+                let status = if all_met {
+                    SolveDoneStatus::Finished
+                } else {
+                    SolveDoneStatus::FinishedOpenItems
+                };
+                let crit_val =
+                    serde_json::to_value(&live_criteria).unwrap_or_else(|_| json!(done.criteria));
+                let rests_val = serde_json::to_value(rests_on_summary(state, &done.final_entry_id))
+                    .unwrap_or_else(|_| json!(done.rests_on));
+                (status, crit_val, rests_val)
+            } else {
+                (fallback_status, json!(done.criteria), json!(done.rests_on))
+            }
+        } else {
+            (fallback_status, json!(done.criteria), json!(done.rests_on))
+        }
+    } else {
+        (fallback_status, json!(done.criteria), json!(done.rests_on))
+    };
+
+    let status_line = match effective_status {
+        SolveDoneStatus::Finished => "Done",
+        SolveDoneStatus::FinishedOpenItems => "Done with open items",
+    };
+
+    Some(LiveDoneProjection {
+        final_entry_id: done.final_entry_id.clone(),
+        effective_status,
+        status_line,
+        own_tier: tier.own,
+        effective_tier: tier.effective,
+        badge_label: tier.effective.label(),
+        criteria,
+        rests_on,
+        unchecked_steps,
+        failed_steps,
+        stale_steps,
+    })
+}
+
+/// Compute the ledger-driven Solve result sheet strictly from `SolveState` (`solve.md` 5.4,
+/// 12 risk 13; rules R15 & R22).
+///
+/// Never inspects CLI assistant prose (`model.text` or `cli.result`), so unchecked CLI output
+/// claiming `"Final answer is verified!"` without `solve_finish` still renders
+/// `"Not done: N steps unchecked"`. Post-`solve.done` invalidation (superseded final entry,
+/// failed checks, or stale steps after a D15 setup revision) also reverts the sheet to
+/// `"Not done"` and live tiers are always derived from `state.tier(...)` rather than cached
+/// `done.effective_tier`.
+pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
+    let live = project_live_done(state);
+    build_ledger_result_sheet_with_live(state, live.as_ref())
+}
+
+pub(crate) fn build_ledger_result_sheet_with_live(
+    state: &SolveState,
+    live: Option<&LiveDoneProjection>,
+) -> Value {
+    if let Some(live) = live {
+        return json!({
+            "done": true,
+            "status": live.effective_status,
+            "status_line": live.status_line,
+            "unchecked_steps": live.unchecked_steps,
+            "failed_steps": live.failed_steps,
+            "stale_steps": live.stale_steps,
+            "final_entry_id": live.final_entry_id,
+            "own_tier": live.own_tier,
+            "effective_tier": live.effective_tier,
+            "badge_label": live.badge_label,
+            "criteria": live.criteria,
+            "rests_on": live.rests_on,
+        });
+    }
+
+    let (unchecked_steps, failed_steps, stale_steps) = step_tier_counts(state);
 
     let status_line = if failed_steps > 0 {
         let word = if failed_steps == 1 { "step" } else { "steps" };
@@ -234,22 +318,31 @@ pub fn resolve_cli_verifier_status(
         });
     };
 
-    let explicit_verifier = verifier_override
-        .filter(|r| !r.provider.trim().is_empty())
-        .or_else(|| setup.map(|s| &s.roles.verifier).filter(|r| !r.provider.trim().is_empty()));
-
-    match resolve_api_verifier_transport_for_cli(state, explicit_verifier) {
-        Ok(Some((_transport, provider, model))) => json!({
-            "on_cli_route": true,
-            "cli_provider": kind.provider_id(),
-            "api_verifier_configured": true,
-            "automatic_review_available": true,
-            "cli_helper_rejected": false,
-            "verifier_transport": "in_core_api",
-            "verifier": { "provider": provider, "model": model },
-            "s14_verifier_loop_ready": true,
-            "notice": Value::Null,
-        }),
+    let ui = state.load_ui_settings();
+    let setup_roles = setup.map(|s| &s.roles);
+    let verifier_override_clean = verifier_override.filter(|r| !r.provider.trim().is_empty());
+    match crate::solve_cli_verifier::resolve_assigned_solve_verifier(
+        state,
+        &ui,
+        setup_roles,
+        verifier_override_clean,
+        solver_override.or_else(|| setup.map(|s| &s.roles.solver)),
+    ) {
+        Ok(Some(route)) => {
+            let role = route.role();
+            let is_api = matches!(route, crate::solve_cli_verifier::SolveVerifierRoute::InCore(_));
+            json!({
+                "on_cli_route": true,
+                "cli_provider": kind.provider_id(),
+                "api_verifier_configured": is_api,
+                "automatic_review_available": true,
+                "cli_helper_rejected": false,
+                "verifier_transport": route.transport_label(),
+                "verifier": { "provider": role.provider, "model": role.model },
+                "s14_verifier_loop_ready": true,
+                "notice": Value::Null,
+            })
+        }
         Ok(None) => json!({
             "on_cli_route": true,
             "cli_provider": kind.provider_id(),
@@ -261,22 +354,25 @@ pub fn resolve_cli_verifier_status(
             "s14_verifier_loop_ready": false,
             "notice": D16_CLI_REVIEW_UNAVAILABLE_NOTICE,
         }),
-        Err(reason) => json!({
+        Err((_, reason)) => json!({
             "on_cli_route": true,
             "cli_provider": kind.provider_id(),
             "api_verifier_configured": false,
             "automatic_review_available": false,
-            "cli_helper_rejected": reason == D16_CLI_VERIFIER_REJECTED_NOTICE,
+            "cli_helper_rejected": false,
             "verifier_transport": Value::Null,
-            "verifier": Value::Null,
+            "verifier": verifier_override_clean
+                .or_else(|| setup.map(|s| &s.roles.verifier).filter(|r| !r.provider.trim().is_empty()))
+                .map(|r| json!({ "provider": r.provider, "model": r.model }))
+                .unwrap_or(Value::Null),
             "s14_verifier_loop_ready": false,
             "notice": reason,
         }),
     }
 }
 
-/// Run automatic post-CLI-turn API `verifier_loop` review (CP2) when `Mode::Solve` completes
-/// on a subscription-CLI route and an in-core API verifier is configured (`solve.md` 5.2-5.3, D16).
+/// Run automatic post-CLI-turn Solve review when `Mode::Solve` completes on a subscription-CLI
+/// route and a verifier (in-core API/ChatGPT/Ollama OR `claude-cli`/`antigravity`) is configured.
 pub fn maybe_run_post_cli_solve_review(
     state: &Arc<DesktopState>,
     research: &Arc<ResearchEnv>,
@@ -294,9 +390,15 @@ pub fn maybe_run_post_cli_solve_review(
     if setup.review == ReviewPolicy::Off {
         return Ok(());
     }
-    let explicit_verifier = Some(&setup.roles.verifier).filter(|r| !r.provider.trim().is_empty());
-    let Some((transport, provider, model)) =
-        resolve_api_verifier_transport_for_cli(state, explicit_verifier)?
+    let ui = state.load_ui_settings();
+    let Some(route) = crate::solve_cli_verifier::resolve_assigned_solve_verifier(
+        state,
+        &ui,
+        Some(&setup.roles),
+        None,
+        Some(&setup.roles.solver),
+    )
+    .map_err(|(_, msg)| msg)?
     else {
         return Ok(());
     };
@@ -307,89 +409,170 @@ pub fn maybe_run_post_cli_solve_review(
         return Err("turn stopped by the user".to_string());
     }
 
-    let factory: Arc<dyn IsolatedWorkerFactory> =
-        Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(state)));
-    let contained = factory.isolated_workers_contained();
-    let containment = if contained {
-        "AppContainer isolated verifier worker".to_string()
-    } else {
-        "desktop host (no sandboxed Python verifier worker configured)".to_string()
-    };
-    let approver: Arc<dyn Approver> =
-        Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
-    let config = SolveVerifierConfig::new(RoleModel { provider, model });
-    let ctx = SolveVerifierRunCtx {
-        transport: transport.as_ref(),
-        ledger: &ledger,
-        env: Arc::clone(research),
-        session: session_id,
-        config: &config,
-        approver,
-        factory: &factory,
-        cancel: Some(&cancel),
-    };
+    match route {
+        crate::solve_cli_verifier::SolveVerifierRoute::InCore(target) => {
+            let factory: Arc<dyn IsolatedWorkerFactory> =
+                Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(state)));
+            let contained = factory.isolated_workers_contained();
+            let containment = if contained {
+                "AppContainer isolated verifier worker".to_string()
+            } else {
+                "desktop host (no sandboxed Python verifier worker configured)".to_string()
+            };
+            let approver: Arc<dyn Approver> =
+                Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
+            let config = SolveVerifierConfig::new(target.role);
+            let ctx = SolveVerifierRunCtx {
+                transport: target.transport.as_ref(),
+                ledger: &ledger,
+                env: Arc::clone(research),
+                session: session_id,
+                config: &config,
+                approver,
+                factory: &factory,
+                cancel: Some(&cancel),
+            };
+            if let Some(ref done) = folded.done {
+                let summary = run_finish_review_batches(&ctx, &done.final_entry_id)?;
+                if summary.batches_run > 0 {
+                    let independence = summary.outcomes.first().map(|o| o.independence());
+                    let completed = summary
+                        .outcomes
+                        .iter()
+                        .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
+                    state.sse.emit(
+                        session_id,
+                        "solve_updated",
+                        json!({
+                            "session": session_id,
+                            "review_completed": completed,
+                            "independence": independence,
+                        }),
+                    );
+                }
+                return Ok(());
+            }
 
-    if let Some(ref done) = folded.done {
-        let summary = run_finish_review_batches(&ctx, &done.final_entry_id)?;
-        if summary.batches_run > 0 {
-            let independence = summary.outcomes.first().map(|o| o.independence());
-            let completed = summary
-                .outcomes
-                .iter()
-                .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
-            state.sse.emit(
-                session_id,
-                "solve_updated",
-                json!({
-                    "session": session_id,
-                    "review_completed": completed,
-                    "independence": independence,
-                }),
-            );
+            if setup.review != ReviewPolicy::All {
+                return Ok(());
+            }
+            let remaining = setup
+                .budgets
+                .max_review_loops
+                .saturating_sub(count_review_loops(&events));
+            let remaining_loops = usize::try_from(remaining).unwrap_or(usize::MAX);
+            if remaining_loops == 0 {
+                return Ok(());
+            }
+            let targets: Vec<String> = folded
+                .active_entries()
+                .into_iter()
+                .filter(|e| e.origin != Some(StepOrigin::Given))
+                .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
+                .map(|e| e.entry_id.clone())
+                .collect();
+            if targets.is_empty() {
+                return Ok(());
+            }
+            for batch in batch_review_targets(&targets).into_iter().take(remaining_loops) {
+                if stop.is_stopped() {
+                    cancel.cancel();
+                    return Err("turn stopped by the user".to_string());
+                }
+                let outcome = run_solve_verifier_loop(&ctx, &batch)?;
+                state.sse.emit(
+                    session_id,
+                    "solve_updated",
+                    json!({
+                        "session": session_id,
+                        "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
+                        "independence": outcome.independence(),
+                    }),
+                );
+            }
+            Ok(())
         }
-        return Ok(());
-    }
+        crate::solve_cli_verifier::SolveVerifierRoute::Cli(target) => {
+            if let Some(ref done) = folded.done {
+                let summary = crate::solve_cli_verifier::run_cli_finish_review_batches(
+                    state,
+                    research,
+                    session_id,
+                    &target,
+                    &done.final_entry_id,
+                    Some(stop),
+                    Some(&cancel),
+                )?;
+                if summary.batches_run > 0 {
+                    let independence = summary.outcomes.first().map(|o| o.independence());
+                    let completed = summary
+                        .outcomes
+                        .iter()
+                        .all(|o| matches!(o, SolveReviewOutcome::Completed { .. }));
+                    state.sse.emit(
+                        session_id,
+                        "solve_updated",
+                        json!({
+                            "session": session_id,
+                            "review_completed": completed,
+                            "independence": independence,
+                        }),
+                    );
+                }
+                return Ok(());
+            }
 
-    if setup.review != ReviewPolicy::All {
-        return Ok(());
-    }
-
-    let remaining_u32 = setup
-        .budgets
-        .max_review_loops
-        .saturating_sub(count_review_loops(&events));
-    let remaining_loops = usize::try_from(remaining_u32).unwrap_or(usize::MAX);
-    if remaining_loops == 0 {
-        return Ok(());
-    }
-
-    let targets: Vec<String> = folded
-        .active_entries()
-        .into_iter()
-        .filter(|e| e.origin != Some(StepOrigin::Given))
-        .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
-        .map(|e| e.entry_id.clone())
-        .collect();
-    if targets.is_empty() {
-        return Ok(());
-    }
-
-    for batch in batch_review_targets(&targets).into_iter().take(remaining_loops) {
-        if stop.is_stopped() {
-            cancel.cancel();
-            return Err("turn stopped by the user".to_string());
+            if setup.review != ReviewPolicy::All {
+                return Ok(());
+            }
+            let remaining = setup
+                .budgets
+                .max_review_loops
+                .saturating_sub(count_review_loops(&events));
+            let remaining_loops = usize::try_from(remaining).unwrap_or(usize::MAX);
+            if remaining_loops == 0 {
+                return Ok(());
+            }
+            let targets: Vec<String> = folded
+                .active_entries()
+                .into_iter()
+                .filter(|e| e.origin != Some(StepOrigin::Given))
+                .filter(|e| folded.tier(&e.entry_id).is_none_or(|t| t.own == Tier::Unchecked))
+                .map(|e| e.entry_id.clone())
+                .collect();
+            if targets.is_empty() {
+                return Ok(());
+            }
+            for (idx, batch) in batch_review_targets(&targets)
+                .into_iter()
+                .take(remaining_loops)
+                .enumerate()
+            {
+                if stop.is_stopped() {
+                    cancel.cancel();
+                    return Err("turn stopped by the user".to_string());
+                }
+                let outcome = crate::solve_cli_verifier::run_cli_solve_verifier_batch(
+                    state,
+                    research,
+                    session_id,
+                    &target,
+                    &batch,
+                    idx as u32 + 1,
+                    Some(stop),
+                    Some(&cancel),
+                )?;
+                state.sse.emit(
+                    session_id,
+                    "solve_updated",
+                    json!({
+                        "session": session_id,
+                        "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
+                        "independence": outcome.independence(),
+                    }),
+                );
+            }
+            Ok(())
         }
-        let outcome = run_solve_verifier_loop(&ctx, &batch)?;
-        state.sse.emit(
-            session_id,
-            "solve_updated",
-            json!({
-                "session": session_id,
-                "review_completed": matches!(outcome, SolveReviewOutcome::Completed { .. }),
-                "independence": outcome.independence(),
-            }),
-        );
     }
-
-    Ok(())
 }

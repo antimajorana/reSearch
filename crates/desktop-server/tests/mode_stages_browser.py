@@ -217,12 +217,14 @@ def check_mode_stages(browser, binary):
             page.locator("#composer-effort").select_option("xhigh")
             expect(page.locator("#composer-effort")).to_have_value("xhigh")
 
-            # Solve shows ALL signed-in providers in Solver, excludes CLI in Verifier.
+            # #22: Solve shows ALL signed-in providers (including Claude & Antigravity) in BOTH Solver AND Verifier.
             page.locator("#new-solve-btn").click()
             expect(solve_stage.locator('[data-testid="solve-solver-provider"] option')).to_have_count(3)
-            expect(solve_stage.locator('[data-testid="solve-verifier-provider"] option')).to_have_count(1)
+            expect(solve_stage.locator('[data-testid="solve-verifier-provider"] option')).to_have_count(3)
             solve_stage.locator('[data-testid="solve-solver-provider"]').select_option("chatgpt")
             assert "Astra 6.1" not in solve_stage.locator('[data-testid="solve-solver-select"]').inner_text()
+            solve_stage.locator('[data-testid="solve-verifier-provider"]').select_option("antigravity")
+            expect(solve_stage.locator('[data-testid="solve-verifier-provider"]')).to_have_value("antigravity")
 
             # Settings -> Models: toggle "Show older versions" ON + uncheck Sol 6.2 -> persists across reload!
             page.locator("#settings-btn").click()

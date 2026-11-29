@@ -9,7 +9,7 @@ use ledger::Event;
 use research_tools::proof_closure::topological_order;
 use research_tools::run_budget::{count_model_calls, RunScope, RunState};
 use research_tools::solve_model::{
-    event_kinds, SolveEntry, SolveRunStatus, StepOrigin,
+    event_kinds, SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin,
 };
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
@@ -102,6 +102,7 @@ fn build_run_state_json(
     events: &[Event],
     running: bool,
     pending_approvals_count: usize,
+    live_done: Option<&crate::cli_turn_solve::LiveDoneProjection>,
 ) -> Value {
     let model_calls_used = count_model_calls(events, RunScope::All);
     let model_calls_max = state.setup.as_ref().map(|s| s.budgets.max_model_calls).unwrap_or(60);
@@ -118,8 +119,15 @@ fn build_run_state_json(
     } else {
         match state.run_status {
             SolveRunStatus::Done(_) => {
-                let mapped = state.run_status.to_run_state().unwrap_or(RunState::Done);
-                (run_state_key(mapped), mapped.label(), None, helpers::done_open_items(state))
+                let mapped = live_done.map_or_else(
+                    || state.run_status.to_run_state().unwrap_or(RunState::Done),
+                    |live| match live.effective_status {
+                        SolveDoneStatus::Finished => RunState::Done,
+                        SolveDoneStatus::FinishedOpenItems => RunState::DoneWithOpenItems,
+                    },
+                );
+                let items = if mapped == RunState::Done { json!([]) } else { helpers::done_open_items(state) };
+                (run_state_key(mapped), mapped.label(), None, items)
             }
             SolveRunStatus::Paused(r) => {
                 let mapped = state.run_status.to_run_state().unwrap_or(RunState::Paused);
@@ -463,18 +471,29 @@ pub fn build_solve_view_with_ledger(
     let supplied_disclosure =
         research_tools::lessons_prompt::supplied_notes_disclosure(supplied_count);
 
+    let live_done = crate::cli_turn_solve::project_live_done(&state);
+    let mut done_json = serde_json::to_value(&state.done).unwrap_or(Value::Null);
+    if let (Some(obj), Some(live)) = (done_json.as_object_mut(), live_done.as_ref()) {
+        obj.insert("status".into(), json!(live.effective_status));
+        obj.insert("own_tier".into(), json!(live.own_tier));
+        obj.insert("effective_tier".into(), json!(live.effective_tier));
+        obj.insert("criteria".into(), live.criteria.clone());
+        obj.insert("rests_on".into(), live.rests_on.clone());
+    }
+    let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(&state, live_done.as_ref());
+
     json!({
         "setup": setup_json,
-        "run_state": build_run_state_json(&state, events, running, pending_count),
+        "run_state": build_run_state_json(&state, events, running, pending_count, live_done.as_ref()),
         "steps": steps,
         "graph": graph,
         "handles": handles,
         "receipts": receipts,
         "checks": state.checks,
         "artifacts": state.artifacts,
-        "done": state.done,
+        "done": done_json,
         "done_history": state.done_history,
-        "result_sheet": crate::cli_turn_solve::build_ledger_result_sheet(&state),
+        "result_sheet": result_sheet,
         "plan": state.plan,
         "toolbox": toolbox,
         "approval_grants": approval_grants,

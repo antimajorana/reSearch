@@ -15,7 +15,7 @@ use crate::routes_session::{bad, internal, not_found, ApiResult};
 use crate::session_mode::{api_mode_name, is_mode_built, mode_label};
 use crate::state::{now_ms, DesktopState};
 use export::handoff::{
-    build_prefill, execute_handoff, read_session_handoffs, HandoffRequest,
+    build_prefill, execute_handoff, read_session_handoffs, HandoffAsk, HandoffRequest,
 };
 use research_tools::paper_key::Mode;
 use research_tools::validate_session_id;
@@ -56,6 +56,36 @@ pub fn handle_create_handoff(state: &DesktopState, session_id: &str, body: &[u8]
 
     if let Some(project) = crate::projects::project_for_session(state, session_id)? {
         crate::projects::attach_session(state, &project.id, &receipt.child_session)?;
+    }
+
+    if receipt.target_mode == Mode::Explore {
+        if let HandoffAsk::Explore(ref ask) = req.packet.ask {
+            let trimmed = ask.idea_text.trim();
+            if !trimmed.is_empty() {
+                let capped: String = trimmed
+                    .chars()
+                    .take(research_tools::idea_terms::MAX_IDEA_TEXT_CHARS)
+                    .collect();
+                let seed_strs: Vec<String> = ask
+                    .seed_papers
+                    .iter()
+                    .take(crate::idea::MAX_SEEDS)
+                    .map(|p| p.key.to_string())
+                    .collect();
+                if let Ok(stmt) = crate::idea::build_idea_statement(1, &capped, &[], &seed_strs) {
+                    let ledger = state.open_ledger().map_err(internal)?;
+                    let stated = serde_json::to_value(&stmt).map_err(|e| internal(e.to_string()))?;
+                    ledger
+                        .append(
+                            &receipt.child_session,
+                            crate::idea::EVENT_IDEA_STATED,
+                            tools::EVENT_SCHEMA_VERSION,
+                            &stated,
+                        )
+                        .map_err(|e| internal(e.to_string()))?;
+                }
+            }
+        }
     }
 
     let investigate = if receipt.target_mode == Mode::Investigate {

@@ -184,7 +184,7 @@ test('run_bar renders all seven states of overview 3.3, elapsed time, call budge
   const dom = makeFakeDom();
   try {
     assert.deepEqual(Object.keys(RUN_STATES), [
-      'running', 'waiting', 'paused', 'interrupted', 'failed', 'done', 'done_open_items',
+      'running', 'waiting', 'paused', 'interrupted', 'failed', 'done', 'done_open_items', 'idle',
     ]);
     assert.equal(formatElapsed(134000), '02:14');
     assert.equal(formatElapsed(3902, { unit: 's' }), '1:05:02');
@@ -193,6 +193,13 @@ test('run_bar renders all seven states of overview 3.3, elapsed time, call budge
     assert.equal(normalizeRunState('stopped_at_cap').key, 'paused');
     assert.equal(normalizeRunState('transport_error').key, 'interrupted');
     assert.equal(normalizeRunState('finished_open_items').key, 'done_open_items');
+    const idleState = normalizeRunState('idle');
+    assert.equal(idleState.key, 'idle');
+    assert.equal(idleState.label, 'Not started');
+    assert.equal(idleState.tone, 'neutral');
+    assert.equal(idleState.canContinue, false);
+    assert.equal(idleState.canStop, false);
+    assert.equal(idleState.canRetry, false);
 
     const host = dom.makeEl('div');
     const calls = [];

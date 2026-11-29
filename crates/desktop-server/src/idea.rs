@@ -10,7 +10,9 @@ pub use search::*;
 
 use ledger::{sha256_hex, Event, Ledger};
 use research_tools::idea_terms::MAX_IDEA_TEXT_CHARS;
-use research_tools::paper_fetch::{check_fetch_budget, fetched_sources, parse_paper_input};
+use research_tools::paper_fetch::{
+    check_fetch_budget_since, fetched_sources_since, parse_paper_input,
+};
 use research_tools::paper_key::PaperKey;
 use research_tools::run_budget::{
     count_model_calls, explore_stage_run_state, ExploreStageState, ModelCallBudget, RunScope,
@@ -322,8 +324,9 @@ pub fn budget_snapshot(events: &[Event], running: bool) -> IdeaBudgetSnapshot {
         .find(|r| r.stage == IdeaStage::Directions)
         .is_some_and(|r| r.stored_state == Some(ExploreStageState::Finished));
     let model_calls = ModelCallBudget::new(cfg.max_model_calls, count_model_calls(events, RunScope::All));
-    let papers_fetched = fetched_sources(events);
-    let fetch_capped = cfg.max_papers > 0 && check_fetch_budget(events, cfg.max_papers).is_err();
+    let packet_seq = events.iter().find(|e| e.kind == "handoff.packet").map_or(0, |e| e.seq);
+    let papers_fetched = fetched_sources_since(events, packet_seq);
+    let fetch_capped = cfg.max_papers > 0 && check_fetch_budget_since(events, packet_seq, cfg.max_papers).is_err();
     let active_cap_stop = last_cap_stop_seq > last_budget_raise_seq
         && stages.iter().any(|r| r.stored_state == Some(ExploreStageState::StoppedAtCap));
 

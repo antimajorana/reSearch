@@ -16,11 +16,20 @@
 //!                                                        (also when sessions/<id>/sources exists)
 //!   RE_SEARCH_{ARXIV,INSPIRE,CROSSREF,S2,OPENALEX}_BASE  literature endpoint overrides
 
+use cli_route::core_tools::CORE_SOLVE_ROLE_ENV;
 use mcp_server::approver::{DenyAll, TcpApprover};
+use mcp_server::solve_verifier_wire::{
+    build_solve_verifier_router_with_bindings, build_verifier_worker, parse_verifier_targets,
+    verifier_sympy_handler, CORE_VERIFIER_BATCH_ID_ENV, CORE_VERIFIER_MODEL_ENV,
+    CORE_VERIFIER_PROVIDER_ENV, CORE_VERIFIER_PYCACHE_ENV, CORE_VERIFIER_RAW_BLOB_ENV,
+    CORE_VERIFIER_SCRATCH_ENV, CORE_VERIFIER_TARGETS_ENV,
+};
 use mcp_server::solve_wire::{
     self, build_check_worker, build_solve_router_with_bindings, parse_check_timeout,
     solve_sympy_handler, HarvestPreviews, McpCheckRunner, WorkerEpochAdapter,
 };
+use research_tools::policy_preset::SOLVE_VERIFIER_CALLER;
+use research_tools::solve_model::RoleModel;
 use research_tools::tool_profile::{PROFILE_EXPLORE_V1, PROFILE_SOLVE_V1};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
@@ -52,6 +61,13 @@ const EXPLORE_CORE_INSTRUCTIONS: &str =
      `idea_fetch_papers` (network reads requiring approval), plus `search_paper_passages` and \
      `read_paper_lines` (read-only access to ingested session papers). Cite only lines returned \
      by these tools; quotes are checked by code and shown as matched.";
+
+/// Solve Verifier (`solve/1` + `CORE_SOLVE_ROLE=verifier`) MCP instructions (`#22`).
+const SOLVE_VERIFIER_CORE_INSTRUCTIONS: &str =
+    "Local re:Search Solve Verifier (`verifier:solve`). Inspect the supplied closure, checks, and \
+     handle sources; run `sympy_eval` (isolated verifier worker with `expr(name)`), `check_run`, \
+     `expr_show`, `ledger_query`, `read_paper_lines`, and `search_paper_passages`; then submit \
+     every target verdict via `report_verdict` citing only non-trivial matching check IDs.";
 
 struct CoreServer {
     router: Arc<Router>,
@@ -269,9 +285,89 @@ fn build_router() -> Result<(Router, Option<HarvestPreviews>), String> {
 
     let timeout = Duration::from_secs(env("CORE_EVAL_TIMEOUT_S").and_then(|s| s.parse().ok()).unwrap_or(120));
     let is_explore = resolved_profile.as_deref() == Some(PROFILE_EXPLORE_V1);
+    let is_solve_verifier = resolved_profile.as_deref() == Some(PROFILE_SOLVE_V1)
+        && env(CORE_SOLVE_ROLE_ENV)
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|r| r.eq_ignore_ascii_case("verifier"));
     let python_cfg = (!is_explore)
         .then(|| env("CORE_PYTHON").zip(env("CORE_WORKER_SCRIPT")))
         .flatten();
+    if is_solve_verifier {
+        let r_env = build_research_env(&data_dir, workspace_root)?;
+        let targets = parse_verifier_targets(env(CORE_VERIFIER_TARGETS_ENV).as_deref())?;
+        let batch_id = env(CORE_VERIFIER_BATCH_ID_ENV).unwrap_or_else(|| "rv-cli-1".to_string());
+        let verifier_provider = env(CORE_VERIFIER_PROVIDER_ENV)
+            .ok_or("CORE_VERIFIER_PROVIDER must be set when CORE_SOLVE_ROLE=verifier")?;
+        let verifier_model = env(CORE_VERIFIER_MODEL_ENV)
+            .ok_or("CORE_VERIFIER_MODEL must be set when CORE_SOLVE_ROLE=verifier")?;
+        let raw_blob = env(CORE_VERIFIER_RAW_BLOB_ENV).unwrap_or_default();
+
+        let vrf_worker = match &python_cfg {
+            Some((python, script)) => build_verifier_worker(
+                &data_dir,
+                &session,
+                python,
+                script,
+                env(CORE_VERIFIER_SCRATCH_ENV),
+                env(CORE_VERIFIER_PYCACHE_ENV),
+            )?,
+            None => None,
+        };
+        let vrf_epoch_handle = vrf_worker.as_ref().map(Worker::epoch_handle);
+        let vrf_contained = vrf_worker.as_ref().is_some_and(|w| w.containment().is_contained());
+        let vrf_containment = match &vrf_worker {
+            Some(w) => w.containment().summary(),
+            None => "no verifier compute worker configured".to_string(),
+        };
+        let vrf_worker = Arc::new(Mutex::new(vrf_worker));
+        let vrf_epoch = Arc::new(WorkerEpochAdapter { epoch: vrf_epoch_handle, contained: vrf_contained });
+
+        let check_worker = match &python_cfg {
+            Some((python, script)) => build_check_worker(
+                &data_dir,
+                &session,
+                python,
+                script,
+                env("CORE_CHECK_SCRATCH"),
+                env("CORE_CHECK_PYCACHE"),
+            )?,
+            None => None,
+        };
+        let check_epoch_handle = check_worker.as_ref().map(Worker::epoch_handle);
+        let check_contained = check_worker.as_ref().is_some_and(|w| w.containment().is_contained());
+        let contained = vrf_contained && check_contained;
+        let containment = match &check_worker {
+            Some(cw) => format!("{vrf_containment}; check: {}", cw.containment().summary()),
+            None => format!("{vrf_containment}; check: not configured"),
+        };
+        let approver: Arc<dyn tools::Approver> = match (env("CORE_APPROVAL_ADDR"), env("CORE_SESSION_TOKEN")) {
+            (Some(addr), Some(token)) => {
+                Arc::new(TcpApprover { addr, token, containment, contained, wait: Duration::from_secs(900) })
+            }
+            _ => Arc::new(DenyAll),
+        };
+        let check_timeout = parse_check_timeout(env("CORE_CHECK_TIMEOUT_S"));
+        let check_runner = Arc::new(McpCheckRunner::new(check_worker, check_timeout));
+        let check_epoch = Arc::new(WorkerEpochAdapter { epoch: check_epoch_handle, contained: check_contained });
+        let sympy_handler = verifier_sympy_handler(vrf_worker, data_dir.clone(), timeout);
+        let router = build_solve_verifier_router_with_bindings(
+            r_env,
+            ledger,
+            &session,
+            &targets,
+            &batch_id,
+            RoleModel { provider: verifier_provider, model: verifier_model },
+            &raw_blob,
+            vrf_epoch,
+            sympy_handler,
+            check_epoch,
+            check_runner,
+            approver,
+        )?;
+        return Ok((router, None));
+    }
+
     let worker = match &python_cfg {
         Some((python, script)) => Some(build_worker(&data_dir, &session, python.clone(), script.clone())?),
         None => None,
@@ -411,7 +507,14 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    let instructions = if router.tool_profile() == Some(PROFILE_EXPLORE_V1) {
+    let is_solve_verifier = router.tool_profile() == Some(PROFILE_SOLVE_V1)
+        && env(CORE_SOLVE_ROLE_ENV)
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|r| r.eq_ignore_ascii_case("verifier"));
+    let instructions = if is_solve_verifier {
+        SOLVE_VERIFIER_CORE_INSTRUCTIONS
+    } else if router.tool_profile() == Some(PROFILE_EXPLORE_V1) {
         EXPLORE_CORE_INSTRUCTIONS
     } else {
         DEFAULT_CORE_INSTRUCTIONS
@@ -419,8 +522,13 @@ async fn main() {
     let router = Arc::new(router);
     // The route that started this server (it labels every tool call and is part of each
     // approval digest): `CORE_CALLER_ROUTE=antigravity` on the Antigravity route; anything
-    // else, or nothing, is the Claude Code route as before.
-    let caller = resolve_caller(router.session(), std::env::var("CORE_CALLER_ROUTE").ok().as_deref());
+    // else, or nothing, is the Claude Code route as before. Under `CORE_SOLVE_ROLE=verifier`,
+    // pin caller identity to `verifier:solve` so solve policy and verifier audit match.
+    let caller = if is_solve_verifier {
+        SOLVE_VERIFIER_CALLER.to_string()
+    } else {
+        resolve_caller(router.session(), std::env::var("CORE_CALLER_ROUTE").ok().as_deref())
+    };
     let server = CoreServer { router, caller, harvest_previews, instructions };
     match server.serve(rmcp::transport::io::stdio()).await {
         Ok(running) => {

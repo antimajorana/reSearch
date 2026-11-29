@@ -14,45 +14,14 @@ import {
   renderSolveArtifacts,
 } from './solve_artifacts.js';
 import { createSolveSetupView } from './solve_setup.js';
+import {
+  defaultFetchJson,
+  renderSolveLoadingPlaceholder,
+  resolveAuthToken,
+  solveInitialFromHandoff,
+} from './solve_handoff_seed.js';
 import { createSolveWorkspace } from './solve_steps.js';
 import { SOLVE_TRANSCRIBE_TAB } from './solve_transcribe.js';
-
-function resolveAuthToken(apiMod) {
-  const fromApi = typeof apiMod?.getCsrfToken === 'function' ? String(apiMod.getCsrfToken() || '').trim() : '';
-  if (fromApi) return fromApi;
-  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-    const meta = document.querySelector('meta[name="re-search-csrf"]');
-    if (meta && typeof meta.content === 'string' && meta.content.trim()) return meta.content.trim();
-  }
-  try {
-    if (typeof window !== 'undefined' && window?.sessionStorage) {
-      return String(window.sessionStorage.getItem('re-search-token') || '').trim();
-    }
-  } catch { /* sessionStorage unavailable */ }
-  return '';
-}
-
-async function defaultFetchJson(apiMod, method, path, body) {
-  const headers = {};
-  const token = resolveAuthToken(apiMod);
-  if (token) headers['X-ReSearch-Token'] = token;
-  const init = { method, credentials: 'same-origin', headers };
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
-  }
-  const resp = await fetch(path, init);
-  const text = await resp.text();
-  let data = null;
-  if (text) { try { data = JSON.parse(text); } catch { data = { raw: text }; } }
-  if (!resp.ok) {
-    const err = new Error((data && (data.error || data.message)) || `HTTP ${resp.status}`);
-    err.status = resp.status;
-    err.payload = data;
-    throw err;
-  }
-  return data;
-}
 
 function ensureIdeaStylesheet() {
   if (typeof document === 'undefined' || !document.head || typeof document.querySelector !== 'function') return;
@@ -221,15 +190,38 @@ export function createModeStagesController(deps = {}) {
       setShellStageAttr('solve');
       solveHost.hidden = false;
 
-      const encSid = encodeURIComponent(sessionId);
-      const [viewData, initialModels] = await Promise.all([
-        fetchJson('GET', `/api/sessions/${encSid}/solve/view`),
-        resolveConnectedModels(),
-      ]);
-      if (seq !== syncSeq) return null;
-      let connectedModels = initialModels;
-
       const doc = solveHost.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      renderSolveLoadingPlaceholder(doc, solveHost);
+
+      const encSid = encodeURIComponent(sessionId);
+      let connectedModels = [];
+      const modelsP = resolveConnectedModels().then((list) => {
+        connectedModels = list;
+        if (seq === syncSeq) {
+          if (activeSolveView) {
+            activeSolveView.applyView({
+              connected_models: connectedModels,
+              model_connected: connectedModels.length > 0 || detectModelConnected(deps),
+            });
+          }
+          if (activeSolveWorkspace) {
+            currentView = { ...(currentView || {}), connected_models: connectedModels };
+            activeSolveWorkspace.update(currentView);
+          }
+        }
+        return list;
+      });
+      const handoffsP = ((!customFetch || typeof deps.api?.getHandoffs === 'function')
+        && typeof apiMod?.getHandoffs === 'function'
+        ? apiMod.getHandoffs(sessionId)
+        : fetchJson('GET', `/api/sessions/${encSid}/handoffs`)).catch(() => null);
+      const [viewData, handoffs] = await Promise.all([
+        fetchJson('GET', `/api/sessions/${encSid}/solve/view`),
+        handoffsP,
+      ]);
+      await Promise.resolve();
+      if (seq !== syncSeq) return null;
+
       const makeSlot = (cls) => { const div = doc.createElement('div'); div.className = cls; return div; };
       const lessonsSlot = makeSlot('solve-stage-lessons-slot');
       const setupSlot = makeSlot('solve-stage-setup-slot');
@@ -239,7 +231,8 @@ export function createModeStagesController(deps = {}) {
       const artifactsSlot = makeSlot('solve-stage-artifacts-slot');
       solveHost.replaceChildren(lessonsSlot, setupSlot, bannerSlot, pendingSlot, workspaceSlot, artifactsSlot);
 
-      let currentView = viewData && typeof viewData === 'object' ? viewData : {};
+      let currentView = viewData && typeof viewData === 'object' ? { ...viewData } : {};
+      if (connectedModels.length > 0) currentView.connected_models = connectedModels;
       let pendingCardApi = null;
       const showStageBanner = (msg, tone = 'err') => {
         bannerSlot.replaceChildren();
@@ -332,10 +325,12 @@ export function createModeStagesController(deps = {}) {
         return { ok: false, error: err?.message || 'Solve action failed.' };
       });
 
+      const handoffSeed = !viewData?.setup ? solveInitialFromHandoff(handoffs) : null;
       const view = createSolveSetupView(setupSlot, {
         initial: {
           modelConnected: connectedModels.length > 0 || detectModelConnected(deps),
           connectedModels,
+          ...(handoffSeed || {}),
         },
         onPrefill: (body) => (seq === syncSeq ? fetchJson('POST', `/api/sessions/${encSid}/solve/prefill`, body) : Promise.resolve(null)),
         onSubmitSetup: async (body) => {
@@ -370,6 +365,7 @@ export function createModeStagesController(deps = {}) {
       if (viewData) {
         view.applyView({ ...viewData, model_connected: Boolean(viewData.model_connected || connectedModels.length > 0) });
       }
+      if (!viewData?.setup) void view.triggerPrefill();
       if (typeof doc?.addEventListener === 'function') {
         const onModelsUpdated = (ev) => {
           if (seq !== syncSeq || !activeSolveView) return;
@@ -378,6 +374,10 @@ export function createModeStagesController(deps = {}) {
             connected_models: connectedModels,
             model_connected: connectedModels.length > 0 || detectModelConnected(deps),
           });
+          if (activeSolveWorkspace) {
+            currentView = { ...(currentView || {}), connected_models: connectedModels };
+            activeSolveWorkspace.update(currentView);
+          }
         };
         doc.addEventListener('research:models-updated', onModelsUpdated);
         activeModelsCleanup = () => doc.removeEventListener?.('research:models-updated', onModelsUpdated);
@@ -407,7 +407,10 @@ export function createModeStagesController(deps = {}) {
         katex: katexImpl,
         extraTabs: [SOLVE_TRANSCRIBE_TAB, artifactsTab],
         reviewEnabled: true,
-        onReviewModel: (step) => safePost(`/api/sessions/${encSid}/solve/review`, step?.entry_id ? { entry_id: step.entry_id } : {}),
+        onReviewModel: (step, reviewOpts) => safePost(`/api/sessions/${encSid}/solve/review`, {
+          ...(step?.entry_id ? { entry_id: step.entry_id } : {}),
+          ...(reviewOpts?.verifier ? { verifier: reviewOpts.verifier } : {}),
+        }),
         onAck: (_step, payload) => postAndRefresh(`/api/sessions/${encSid}/solve/ack`, payload),
         onAttachSource: (_step, payload) => postAndRefresh(`/api/sessions/${encSid}/solve/attach-source`, payload),
         onAddCheck: (_step, payload) => postAndRefresh(`/api/sessions/${encSid}/solve/check`, payload),

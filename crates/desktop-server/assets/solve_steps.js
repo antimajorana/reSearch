@@ -286,6 +286,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       onAttachSource: opts.onAttachSource, onAck: opts.onAck, onAddCheck: opts.onAddCheck,
       onRerunChecks: opts.onRerunChecks, onStepCorrected: opts.onStepCorrected,
       onReviewModel: opts.onReviewModel, reviewEnabled: Boolean(opts.reviewEnabled),
+      connectedModels: Array.isArray(view?.connected_models) ? view.connected_models : opts.connectedModels,
       onOpenSource: opts.onOpenSource, onOpenPageImage: opts.onOpenPageImage,
     };
     if (whyPopoverApi) whyPopoverApi.update(whyProps);

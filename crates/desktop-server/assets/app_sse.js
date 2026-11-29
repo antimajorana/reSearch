@@ -238,7 +238,20 @@ export function connectSessionSse(ctx, id) {
   let interrupted = false;
   let recoveredRevision = -1;
   let latestPrompt = '';
+  const invRefreshDebounceMs = Number.isFinite(Number(ctx.investigationRefreshDebounceMs))
+    ? Number(ctx.investigationRefreshDebounceMs) : 1000;
+  let invRefreshTimer = null;
   const isAct = () => selection === ctx.getSelection() && ctx.getActiveSessionId() === id && ctx.getEventSource() === source;
+  const cancelInvRefresh = () => {
+    if (invRefreshTimer) { clearTimeout(invRefreshTimer); invRefreshTimer = null; }
+  };
+  const scheduleInvRefresh = () => {
+    cancelInvRefresh();
+    invRefreshTimer = setTimeout(() => {
+      invRefreshTimer = null;
+      if (isAct()) refreshInvestigation(id);
+    }, invRefreshDebounceMs);
+  };
   const updatePipeline = (kind, payload) => {
     if (ctx.isPipelineAllowed()) updatePipelineFromEvent(kind, payload);
   };
@@ -369,12 +382,18 @@ export function connectSessionSse(ctx, id) {
         latestPrompt = d.data?.prompt || '';
       }
       if (d?.kind === 'literature.fetched' || d?.kind === 'source.ingested') loadSessionSources(id);
-      if (d?.kind?.startsWith('investigation.') || d?.kind === 'source.ingested') refreshInvestigation(id);
+      if (d?.kind?.startsWith('investigation.') || d?.kind === 'source.ingested') {
+        cancelInvRefresh();
+        refreshInvestigation(id);
+      } else if (d?.kind === 'model.request') {
+        scheduleInvRefresh();
+      }
       updatePipeline('session_event', d);
       if (d && d.kind === 'vendor.builtin_tool') appendWarningLine(formatBuiltinToolWarning(d.data || {}));
     },
     turn_complete: async (d) => {
       if (!isAct() || recoveredRevision === ctx.getTurnRevision()) return;
+      cancelInvRefresh();
       ctx.bumpTurnRevision();
       ctx.clearSubmittedTurnIf(id);
       latestPrompt = '';
@@ -414,6 +433,7 @@ export function connectSessionSse(ctx, id) {
     },
     turn_error: (d) => {
       if (!isAct() || recoveredRevision === ctx.getTurnRevision()) return;
+      cancelInvRefresh();
       ctx.bumpTurnRevision();
       finalizeLiveThinking();
       finalizeLiveOnError();

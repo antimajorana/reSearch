@@ -1,28 +1,7 @@
 //! Verdict types and strict JSON response parser for stateless Research verifiers.
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VerificationVerdict {
-    Accepted,
-    Rejected,
-}
-
-impl VerificationVerdict {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            VerificationVerdict::Accepted => "accepted",
-            VerificationVerdict::Rejected => "rejected",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VerificationIssue {
-    pub severity: String,
-    pub message: String,
-}
+pub use research_tools::solve_verifier_core::{VerificationIssue, VerificationVerdict};
+use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RawModelVerdict {

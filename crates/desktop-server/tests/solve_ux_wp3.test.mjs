@@ -21,6 +21,8 @@ import {
   SOLVE_PROVIDERS_HINT,
   pickDistinctVerifierModel,
 } from '../assets/solve_state.js';
+import { createSolveWhyPopover } from '../assets/solve_why.js';
+import { renderSolveResultSheet } from '../assets/solve_result_sheet.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const crateRoot = path.resolve(here, '..');
@@ -113,6 +115,7 @@ function makeFakeDom() {
   doc = { activeElement: null, createElement: (t) => makeNode(t, null), createElementNS: (ns, t) => makeNode(t, ns) };
   globalThis.document = doc;
   return {
+    document: doc,
     makeEl: (t = 'div') => makeNode(t, null),
     get innerHtmlWrites() { return innerHtmlWrites; },
     restore() { globalThis.document = prevDoc; },
@@ -259,7 +262,7 @@ test('Item 3: default Verifier picks a distinct connected model (preferring diff
   }
 });
 
-test('Items 6 & 7: Solve Solver exposes all signed-in providers (including CLI routes) via 3-step picker while Verifier stays in-core', () => {
+test('Items 6 & 7 & #22: Solve Solver AND Verifier expose all signed-in providers (including Claude & Antigravity), preserve on reopen, and allow CLI selection in Review with another model', () => {
   const dom = makeFakeDom();
   try {
     const normalized = normalizeConnectedModels({
@@ -288,7 +291,7 @@ test('Items 6 & 7: Solve Solver exposes all signed-in providers (including CLI r
     assert.equal(normalized.length, 5, 'All connected models including CLI routes (1 claude-cli + 1 antigravity + 2 chatgpt + 1 anthropic) must be preserved for Solve');
 
     const host = dom.makeEl('div');
-    createSolveSetupView(host, {
+    const setupView = createSolveSetupView(host, {
       initial: { modelConnected: true, connectedModels: normalized },
     });
 
@@ -313,14 +316,12 @@ test('Items 6 & 7: Solve Solver exposes all signed-in providers (including CLI r
     const verProv = host.querySelector('[data-testid="solve-verifier-provider"]');
     assert.deepEqual(
       verProv.querySelectorAll('option').map((o) => o.value),
-      ['chatgpt', 'anthropic'],
-      'Verifier stays restricted to in-core providers (allowCli: false)',
+      ['claude-cli', 'antigravity', 'chatgpt', 'anthropic'],
+      'Verifier exposes all signed-in providers including Claude Code and Antigravity',
     );
-    const verSel = host.querySelector('[data-testid="solve-verifier-select"]');
-    for (const opt of [...solverSel.querySelectorAll('option'), ...verSel.querySelectorAll('option')]) {
-      assert.ok(!opt.textContent.includes('Sign in with ChatGPT'));
-      assert.ok(!opt.textContent.includes('Anthropic API'));
-    }
+    verProv.value = 'antigravity';
+    verProv.dispatch('change');
+    assert.deepEqual(setupView.getState().verifier, { provider: 'antigravity', model: 'gemini-3.8' });
 
     const hint = host.querySelector('[data-testid="solve-models-provider-hint"]');
     assert.ok(hint, 'Solve provider hint must be rendered');
@@ -328,6 +329,83 @@ test('Items 6 & 7: Solve Solver exposes all signed-in providers (including CLI r
     assert.ok(hint.textContent.includes('Claude Code'));
     assert.ok(hint.textContent.includes('Antigravity'));
     assert.ok(hint.textContent.includes('Verifier'));
+
+    // Reopening a saved Solve session keeps selected claude-cli Solver and antigravity Verifier.
+    setupView.applyView({
+      connected_models: normalized,
+      model_connected: true,
+      setup: {
+        statement: 'Check reopened CLI models',
+        task_kind: 'prove',
+        target: { description: 'Proof', form: 'proof' },
+        roles: {
+          solver: { provider: 'claude-cli', model: 'sonnet' },
+          verifier: { provider: 'antigravity', model: 'gemini-3.8' },
+        },
+        done: [],
+      },
+    });
+    assert.deepEqual(setupView.getState().solver, { provider: 'claude-cli', model: 'sonnet' });
+    assert.deepEqual(setupView.getState().verifier, { provider: 'antigravity', model: 'gemini-3.8' });
+
+    // "Review with another model" inline selector offers claude-cli & antigravity.
+    const whyHost = dom.makeEl('div');
+    const reviews = [];
+    createSolveWhyPopover(whyHost, {
+      document: dom.document,
+      step: { entry_id: 'e-1', entry_type: 'result', summary: 'x = 1', badge: { label: 'Unchecked' } },
+      view: { setup: { roles: { solver: { provider: 'claude-cli', model: 'sonnet' }, verifier: { provider: 'antigravity', model: 'gemini-3.8' } } }, checks: [], receipts: [] },
+      connectedModels: normalized,
+      reviewEnabled: true,
+      onReviewModel: (step, opts) => reviews.push({ step: step.entry_id, opts }),
+    });
+    whyHost.querySelector('[data-why-action="review_model"]').dispatch('click');
+    const reviewSel = whyHost.querySelector('[data-testid="solve-review-verifier-select"]');
+    assert.ok(reviewSel, 'Review with another model must open verifier selector when connectedModels are present');
+    const revVals = reviewSel.querySelectorAll('option').map((o) => o.value);
+    assert.ok(revVals.some((v) => v.includes('claude-cli')));
+    assert.ok(revVals.some((v) => v.includes('antigravity')));
+    reviewSel.value = JSON.stringify({ provider: 'antigravity', model: 'gemini-3.8' });
+    whyHost.querySelector('[data-testid="solve-review-model-form"]').dispatch('submit');
+    assert.deepEqual(reviews, [{ step: 'e-1', opts: { verifier: { provider: 'antigravity', model: 'gemini-3.8' } } }]);
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('renderSolveResultSheet uses live result_sheet status, criteria, and rests_on over stale solve.done snapshot', () => {
+  const dom = makeFakeDom();
+  try {
+    const sheet = renderSolveResultSheet(
+      dom.document,
+      {
+        setup: {
+          done: [{ id: 'final_result_tier', kind: 'final_tier_at_least', params: { tier: 'model_agreed' } }],
+        },
+        done: {
+          final_entry_id: 'e-1',
+          status: 'finished_open_items',
+          criteria: [{ id: 'final_result_tier', met: false, evidence: { actual: 'unchecked' } }],
+          rests_on: { given: [], cited: [], assumed_by_model: [], weakest: [{ entry_id: 'e-1', tier: 'unchecked' }] },
+          summary_markdown: 'Derived.',
+        },
+        result_sheet: {
+          done: true,
+          status: 'finished',
+          status_line: 'Done',
+          criteria: [{ id: 'final_result_tier', met: true, evidence: { actual: 'model_agreed', required: 'model_agreed' } }],
+          rests_on: { given: [], cited: [], assumed_by_model: [], weakest: [] },
+        },
+        steps: [{ entry_id: 'e-1', entry_type: 'final_answer', summary: 'x = 1', badge: { own: 'model_agreed', effective: 'model_agreed', label: 'Model agreed' } }],
+      },
+      new Map(),
+    );
+    assert.equal(sheet.getAttribute('data-done-status'), 'finished');
+    assert.equal(sheet.querySelector('[data-testid="solve-done-heading"]').textContent, 'Done');
+    const crit = sheet.querySelector('[data-criterion-id="final_result_tier"]');
+    assert.equal(crit.getAttribute('data-met'), 'true');
+    assert.equal(sheet.querySelector('[data-testid="solve-result-rests"]'), null);
     assert.equal(dom.innerHtmlWrites, 0);
   } finally {
     dom.restore();

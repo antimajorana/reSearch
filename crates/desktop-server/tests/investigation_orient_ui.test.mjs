@@ -274,7 +274,8 @@ test('V7 investigation_v3_shell wires orient_auto_start, Orient button, pin togg
   shellHost.querySelector('[data-action="note"]').click();
   assert.equal(shellHost.querySelector('.inv-v10-notes-input')._focused, true);
   shellHost.querySelector('[data-action="ask"]').click();
-  assert.ok(composerInput.value.includes('n-thm1'));
+  assert.equal(composerInput.value, 'Regarding Theorem 1: Main: ');
+  assert.equal(composerInput.value.includes('n-thm1'), false);
   assert.equal(composerInput._focused, true);
 
   currentMv = { ...currentMv, orient_auto_start: false };
@@ -284,6 +285,41 @@ test('V7 investigation_v3_shell wires orient_auto_start, Orient button, pin togg
   assert.equal(taskCalls.length, callsBefore);
   assert.equal(shellHost.querySelector('[data-action="orient"]').disabled, true);
   assert.equal(dom.innerHtmlWrites, 0);
+});
+
+test('#12: Ask action prefills composer with display label only and no internal node id', async () => {
+  const dom = makeFakeDom();
+  globalThis.document = dom.document;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  const shellHost = dom.makeEl('div');
+  shellHost.id = 'investigation-v3-shell';
+  const composerInput = dom.makeEl('textarea');
+  composerInput.id = 'composer-input';
+
+  const { createInvestigationV3Controller } = await loadShellController();
+  const mv = {
+    etag: 'h2',
+    skeleton_seq: 2,
+    source_id: 'src1',
+    orient_auto_start: false,
+    tasks: [],
+    nodes: [{ id: 'n-eq1', kind: 'equation', label: 'Eq. (1)', fp: 'fp-eq', role: 'step', spans: [] }],
+    edges: [],
+    bib: [],
+    symbols: [],
+  };
+  const ctrl = createInvestigationV3Controller({
+    api: {
+      getInvestigationMapview: async () => mv,
+      getInvestigationNodeText: async () => ({ text: 'x = 1' }),
+    },
+  });
+  await ctrl.syncSession('s-eq', { mode: 'investigation', investigation: { source_id: 'src1', skeleton_seq: 2 }, sources: [{ source_id: 'src1', format: 'tex' }], events: [{ seq: 2 }] }, {
+    isModelConnected: () => false,
+  });
+  shellHost.querySelector('[data-action="ask"]').click();
+  assert.equal(composerInput.value, 'Regarding Eq. (1): ');
+  assert.equal(composerInput.value.includes('n-'), false);
 });
 
 test('V7 badges render ocr page_basis, node.gist (model), and changed_since_last badge', () => {

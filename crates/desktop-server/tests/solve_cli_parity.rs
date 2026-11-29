@@ -10,7 +10,6 @@ mod common;
 use common::{raw_http, test_cfg};
 use desktop_server::cli_turn_solve::{
     resolve_api_verifier_transport_for_cli, D16_CLI_REVIEW_UNAVAILABLE_NOTICE,
-    D16_CLI_VERIFIER_REJECTED_NOTICE,
 };
 use desktop_server::start_desktop_server;
 use desktop_server::state::DesktopState;
@@ -165,7 +164,9 @@ fn d16_cli_review_notices_helper_role_guard_and_api_verifier_resolution() {
     assert!(!notice.to_ascii_lowercase().contains("verified"), "{notice}");
     assert!(!notice.to_ascii_lowercase().contains("proved"), "{notice}");
 
-    // 2. Assigning a CLI provider to the verifier role is rejected per agent_models.rs helper-role rule.
+    // 2. Assigning a CLI provider (`antigravity`) to the verifier role when Antigravity CLI is not
+    //    connected is NEVER rejected by the old D16 helper-role ban, and surfaces an honest
+    //    disconnected notice instead.
     let cli_verifier_body = serde_json::to_vec(&json!({
         "statement": "Compute derivative of x^3",
         "solver": { "provider": "claude-cli", "model": "sonnet" },
@@ -176,9 +177,16 @@ fn d16_cli_review_notices_helper_role_guard_and_api_verifier_resolution() {
         raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/prefill"), &hdrs, &cli_verifier_body);
     assert_eq!(st, 200);
     let resp2: Value = serde_json::from_slice(&raw).unwrap();
-    assert_eq!(resp2["cli_review"]["cli_helper_rejected"], true);
+    assert_eq!(resp2["cli_review"]["cli_helper_rejected"], false);
     assert_eq!(resp2["cli_review"]["api_verifier_configured"], false);
-    assert_eq!(resp2["cli_review"]["notice"], D16_CLI_VERIFIER_REJECTED_NOTICE);
+    assert_eq!(resp2["cli_review"]["automatic_review_available"], false);
+    assert!(
+        resp2["cli_review"]["notice"]
+            .as_str()
+            .is_some_and(|n| n.contains("not connected")),
+        "expected honest disconnected notice, got: {}",
+        resp2["cli_review"]
+    );
     srv.shutdown();
 
     // 3. Configured in-core API verifier resolves a real API Transport (CP2 seam for S14).
@@ -445,5 +453,142 @@ fn post_done_invalidation_and_api_override_and_blank_verifier_stay_honest() {
     assert_eq!(view_stale["result_sheet"]["status_line"], "Not done: 1 step stale");
     assert!(!view_stale["result_sheet"].to_string().to_ascii_lowercase().contains("verified"));
 
+    srv.shutdown();
+}
+
+#[test]
+fn post_cli_verifier_acceptance_upgrades_live_result_sheet_done_and_run_state() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data, None, None, None)).unwrap();
+    let (port, tok) = (srv.addr.port(), srv.info.token.clone());
+    let hdrs = [("X-ReSearch-Token", tok.as_str())];
+
+    let sid = "s-post-cli-upgrade";
+    create_solve_session(port, &tok, sid);
+    let ledger = Ledger::open(&data).unwrap();
+    let msha = research_tools::solve_model::compute_math_sha256(&[], &Default::default(), &[], "real x");
+    ledger
+        .append_with_hash(
+            sid,
+            event_kinds::SOLVE_SETUP,
+            1,
+            &json!({
+                "revision": 1,
+                "statement": "Prove parity",
+                "task_kind": "prove",
+                "target": { "description": "proof", "form": "proof" },
+                "done": [
+                    { "id": "final_result_tier", "kind": "final_tier_at_least", "params": { "tier": "model_agreed" } },
+                    { "id": "no_open_flags", "kind": "no_open_flags", "params": {} }
+                ],
+                "conventions": "real x",
+                "symbols": [],
+                "dimensions": {},
+                "assumptions": [],
+                "sources": [],
+                "roles": {
+                    "solver": { "provider": "claude-cli", "model": "claude-sonnet-4-6" },
+                    "verifier": { "provider": "claude-cli", "model": "claude-haiku-4-5" }
+                },
+                "budgets": {
+                    "max_model_calls": 60, "max_wall_minutes": 30,
+                    "max_model_calls_per_leg": 48, "max_review_loops": 6, "max_gate_bounces": 3
+                },
+                "review": "all",
+                "tool_profile": "solve/1",
+                "math_sha256": msha
+            }),
+        )
+        .unwrap();
+    let esha = research_tools::solve_model::compute_entry_sha256(None, "Conclude", "Detailed proof.");
+    ledger
+        .append_with_hash(
+            sid,
+            event_kinds::PROOF_ENTRY,
+            1,
+            &json!({
+                "entry_id": "e-1",
+                "entry_type": "final_answer",
+                "summary": "Conclude",
+                "details": "Detailed proof.",
+                "depends_on": [],
+                "entry_sha256": esha,
+                "origin": "solver"
+            }),
+        )
+        .unwrap();
+    // Simulate CLI Solver calling solve_finish before post-CLI Verifier has run.
+    ledger
+        .append_with_hash(
+            sid,
+            event_kinds::SOLVE_DONE,
+            1,
+            &json!({
+                "final_entry_id": "e-1",
+                "own_tier": "unchecked",
+                "effective_tier": "unchecked",
+                "criteria": [{ "id": "final_result_tier", "met": false, "evidence": { "actual": "unchecked" } }],
+                "rests_on": { "given": [], "cited": [], "assumed_by_model": [], "weakest": [{ "entry_id": "e-1", "tier": "unchecked" }] },
+                "status": "finished_open_items",
+                "model_calls": { "solver": 1, "verifier": 0, "workers": 0 }
+            }),
+        )
+        .unwrap();
+
+    let (_, _, raw_pre) = raw_http(port, "GET", &format!("/api/sessions/{sid}/solve/view"), &hdrs, b"");
+    let pre: Value = serde_json::from_slice(&raw_pre).unwrap();
+    assert_eq!(pre["result_sheet"]["status"], "finished_open_items");
+    assert_eq!(pre["result_sheet"]["status_line"], "Done with open items");
+    assert_eq!(pre["run_state"]["state"], "done_open_items");
+
+    // Same-model review without waiver leaves open flag -> stays finished_open_items.
+    ledger
+        .append_with_hash(
+            sid,
+            event_kinds::PROOF_VERIFICATION,
+            1,
+            &json!({
+                "target_entry_id": "e-1",
+                "entry_sha256": esha,
+                "verdict": "accepted",
+                "summary": "Same model review",
+                "independence": "same_model",
+                "checks_cited": [],
+                "caller": "verifier:solve"
+            }),
+        )
+        .unwrap();
+    let (_, _, raw_same) = raw_http(port, "GET", &format!("/api/sessions/{sid}/solve/view"), &hdrs, b"");
+    let same: Value = serde_json::from_slice(&raw_same).unwrap();
+    assert_eq!(same["result_sheet"]["status"], "finished_open_items");
+
+    // Different-model Verifier acceptance satisfies every done criterion -> live Done parity.
+    ledger
+        .append_with_hash(
+            sid,
+            event_kinds::PROOF_VERIFICATION,
+            1,
+            &json!({
+                "target_entry_id": "e-1",
+                "entry_sha256": esha,
+                "verdict": "accepted",
+                "summary": "Independent review",
+                "independence": "different_model",
+                "checks_cited": [],
+                "caller": "verifier:solve"
+            }),
+        )
+        .unwrap();
+    let (_, _, raw_post) = raw_http(port, "GET", &format!("/api/sessions/{sid}/solve/view"), &hdrs, b"");
+    let post: Value = serde_json::from_slice(&raw_post).unwrap();
+    assert_eq!(post["result_sheet"]["status"], "finished", "{post}");
+    assert_eq!(post["result_sheet"]["status_line"], "Done", "{post}");
+    assert_eq!(post["result_sheet"]["own_tier"], "model_agreed", "{post}");
+    assert_eq!(post["result_sheet"]["effective_tier"], "model_agreed", "{post}");
+    assert_eq!(post["done"]["status"], "finished", "{post}");
+    assert_eq!(post["done"]["criteria"][0]["met"], true, "{post}");
+    assert_eq!(post["done"]["criteria"][1]["met"], true, "{post}");
+    assert_eq!(post["run_state"]["state"], "done", "{post}");
     srv.shutdown();
 }

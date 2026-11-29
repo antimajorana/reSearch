@@ -243,12 +243,22 @@ export function mountInvestigationNodeHandoff(slotEl, mv, node, opts = {}) {
     }
   }
 
+  const builtList = Array.isArray(opts.builtTargets) ? opts.builtTargets
+    : (Array.isArray(mv?.handoff_targets_built) ? mv.handoff_targets_built : null);
+  const builtSet = builtList ? new Set(builtList.map((t) => String(t).toLowerCase())) : null;
   for (const spec of HANDOFF_ACTION_BUTTONS) {
+    const targetMode = spec.action === 'derive_solve' ? 'solve' : 'explore';
+    const isBuilt = !builtSet || builtSet.has(targetMode);
     const btn = el('button', 'pill-btn sm inv-v16-action-btn', spec.label);
     btn.type = 'button';
-    btn.title = spec.title;
+    btn.title = isBuilt ? spec.title : `${targetMode} mode is not built yet.`;
     btn.setAttribute('data-handoff-action', spec.action);
-    btn.addEventListener('click', () => { void trigger(spec.action); });
+    if (!isBuilt) {
+      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
+    } else {
+      btn.addEventListener('click', () => { void trigger(spec.action); });
+    }
     buttons.set(spec.action, btn);
     actionsRow.appendChild(btn);
   }
@@ -257,7 +267,8 @@ export function mountInvestigationNodeHandoff(slotEl, mv, node, opts = {}) {
   wrap.append(actionsRow, chipsRow, statusEl);
   slotEl.replaceChildren(wrap);
 
-  if (opts.badgeRoot) {
+  const exploreBuilt = !builtSet || builtSet.has('explore');
+  if (opts.badgeRoot && exploreBuilt) {
     wirePriorWorkHalfBadge(opts.badgeRoot, () => trigger('prior_work_explore'), currentStatuses);
   }
 
