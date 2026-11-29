@@ -539,7 +539,8 @@ export function createModeStagesController(deps = {}) {
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
-    const seq0 = syncSeq, prevId = desiredSessionId;
+    const nav = typeof globalThis !== 'undefined' ? globalThis.__reSearchNav : null;
+    const nav0 = nav?.claim?.(), seq0 = ++syncSeq, prevId = desiredSessionId;
     try {
       const payload = { mode: 'solve', ...(createOpts && typeof createOpts === 'object' ? createOpts : {}) };
       const res = (!customFetch && typeof apiMod.createSession === 'function')
@@ -547,7 +548,7 @@ export function createModeStagesController(deps = {}) {
         : await fetchJson('POST', '/api/sessions', payload);
       const id = res?.id || res?.session?.id || res?.session_id;
       if (id) modeBySession.set(id, 'solve');
-      if (!id || (syncSeq !== seq0 && desiredSessionId !== prevId)) return id ? res : null;
+      if (!id || (nav0 != null ? nav.current() !== nav0 : (syncSeq !== seq0 && desiredSessionId !== prevId))) return id ? res : null;
       const title = String(res?.title || res?.session?.title || 'Solve');
       const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
       if (projEl) projEl.hidden = true;
@@ -555,7 +556,7 @@ export function createModeStagesController(deps = {}) {
       const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
       const seq1 = syncSeq;
       const handled = rail ? await rail.upsertSession?.({ id, title, mode: 'solve', archived: false }, { select: true }) : false;
-      if (handled ? desiredSessionId !== id : syncSeq !== seq1) return res;
+      if (handled ? (desiredSessionId !== id || (nav0 != null && nav.current() !== nav0 + 1)) : syncSeq !== seq1) return res;
       if (inFlightMount?.sessionId === id && inFlightMount.seq === syncSeq) await inFlightMount.promise;
       else if (!handled || mountedSessionId !== id || mountedMode !== 'solve') await mountSolveStage(id, ++syncSeq);
       return res;
@@ -567,6 +568,7 @@ export function createModeStagesController(deps = {}) {
   async function openExploreCreated(res) {
     const id = res?.id || res?.session?.id || res?.session_id;
     if (!id) return null;
+    if (typeof globalThis !== 'undefined') globalThis.__reSearchNav?.claim?.();
     modeBySession.set(id, 'explore');
     const title = String(res?.title || res?.session?.title || 'Explore');
     const titleEl = getEl('active-session-title');
