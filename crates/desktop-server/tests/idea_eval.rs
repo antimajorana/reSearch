@@ -16,9 +16,9 @@ use idea_eval_support::measures::{count_in, evaluate, share, GateVerdict, Outcom
 use idea_eval_support::pdf_eval::{evaluate_pdf_fixture, PdfEvalMetrics, PdfSentenceExpectation};
 use idea_eval_support::recall::{run_search_recall_regime, RecallOutcome, RecallRegime};
 use idea_eval_support::sheet::{
-    current_build, render_markdown, today_utc, validate_sheet, Sheet,
+    render_markdown, today_utc, validate_sheet, Build, Sheet,
 };
-use idea_eval_support::{load_set_i_cases, repo_root, set_i_dir, start_set_i_mock};
+use idea_eval_support::{load_set_i_cases, set_i_dir, start_set_i_mock};
 use research_tools::paper_key::PaperKey;
 use research_tools::pdf_pages::PageBasis;
 use std::collections::{BTreeMap, BTreeSet};
@@ -247,7 +247,10 @@ fn set_i_f8_sheet_evaluation_and_markdown_render() {
 
     let mut sheet = Sheet::blank(Tier::Fixed);
     sheet.date = today_utc();
-    sheet.build = current_build(&repo_root(), env!("CARGO_PKG_VERSION"));
+    sheet.build = Build {
+        git_commit: Some("0123abc".into()),
+        crate_version: Some(env!("CARGO_PKG_VERSION").into()),
+    };
     sheet.models = vec!["scripted-explore-eval-model".into()];
     sheet.model_calls = Some(run.exchanges.total_model_calls);
     sheet.wall_time_s = Some(run.wall_time_s);
