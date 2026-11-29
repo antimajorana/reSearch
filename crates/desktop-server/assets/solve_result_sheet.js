@@ -2,6 +2,7 @@
 // Extracted from `solve_steps.js` (keeping every source file <= 600 lines).
 // Zero `innerHTML` writes; every untrusted string uses `textContent` only.
 
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { SOLVE_TIER_LABELS, createSolveBadgeGroup, normalizeSolveTier } from './solve_badges.js';
 import { renderClaimFormula } from './solve_exprs.js';
 import { BORDER_SOLID, createBadge, formatModelText } from './ui_badge.js';
@@ -16,6 +17,12 @@ function el(doc, tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+function renderRich(node, text, katex, block = false) {
+  const kx = katex ?? globalThis.window?.katex;
+  if (typeof kx?.renderToString === 'function') (block ? renderRichBlock : renderRichInline)(node, text, { katex: kx });
+  else node.textContent = String(text ?? '');
 }
 
 function formatSafeWeakestTier(rawTier) {
@@ -201,7 +208,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   } else if (finalStep && String(finalStep.summary || '').trim()) {
     const ansBox = el(doc, 'div', 'solve-result-answer');
     ansBox.setAttribute('data-testid', 'solve-result-answer');
-    ansBox.append(el(doc, 'p', 'solve-result-answer-summary', String(finalStep.summary).trim()));
+    const ansSum = el(doc, 'p', 'solve-result-answer-summary');
+    renderRich(ansSum, String(finalStep.summary).trim(), opts.katex);
+    ansBox.append(ansSum);
     sheet.append(ansBox);
   }
 
@@ -214,9 +223,11 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       const li = el(doc, 'li', 'solve-result-criterion');
       li.setAttribute('data-criterion-id', String(crit?.id || ''));
       li.setAttribute('data-met', String(Boolean(crit?.met)));
+      const critName = el(doc, 'span', 'solve-criterion-name');
+      renderRich(critName, describeCriterion(crit, setupCriteria), opts.katex);
       li.append(
         createBadge({ text: crit?.met ? 'Met' : 'Open', icon: crit?.met ? 'check' : 'warn', tone: crit?.met ? 'ok' : 'warn', border: BORDER_SOLID }),
-        el(doc, 'span', 'solve-criterion-name', describeCriterion(crit, setupCriteria)),
+        critName,
       );
       list.append(li);
     }
@@ -318,8 +329,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   if (summaryText) {
     const sumWrap = el(doc, 'div', 'solve-result-summary-wrap');
     sumWrap.append(el(doc, 'strong', 'solve-subhead', 'Summary (written by model)'));
-    const sumEl = el(doc, 'p', 'solve-result-summary', formatModelText(summaryText, { isVerdict: false }));
+    const sumEl = el(doc, 'div', 'solve-result-summary rich-prose');
     sumEl.setAttribute('data-testid', 'solve-result-summary');
+    renderRich(sumEl, formatModelText(summaryText, { isVerdict: false }), opts.katex, true);
     sumWrap.append(sumEl);
     sheet.append(sumWrap);
   }
@@ -331,7 +343,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     openSec.append(el(doc, 'strong', 'solve-subhead', 'Open items (written by model)'));
     const ul = el(doc, 'ul', 'solve-result-open-items-list');
     for (const item of openItems) {
-      ul.append(el(doc, 'li', 'solve-result-open-item', String(item).trim()));
+      const li = el(doc, 'li', 'solve-result-open-item');
+      renderRich(li, String(item).trim(), opts.katex);
+      ul.append(li);
     }
     openSec.append(ul);
     sheet.append(openSec);

@@ -91,11 +91,16 @@ test('LaTeX refresh preserves edits and makes truncated files read-only', async 
     patchLatex: async (id, patch) => { saved.push([id, patch]); },
   };
   try {
+    const apiStub = assetStub(
+      'export const getWorkspace = (...args) => globalThis.canvasTestApi.getWorkspace(...args); export const patchLatex = (...args) => globalThis.canvasTestApi.patchLatex(...args);',
+    );
+    const richRenderUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
+    const draftSrc = fs.readFileSync(path.join(assetsDir, 'canvas_latex_draft.js'), 'utf8')
+      .replaceAll("'/assets/api.js'", apiStub);
     const latex = await importAsset('canvas_latex.js', {
-      "'/assets/api.js'": assetStub(
-        'export const getWorkspace = (...args) => globalThis.canvasTestApi.getWorkspace(...args); export const patchLatex = (...args) => globalThis.canvasTestApi.patchLatex(...args);',
-      ),
-      "'/assets/math.js'": mathAssetUrl,
+      "'/assets/api.js'": apiStub,
+      "'/assets/rich_render.js'": richRenderUrl,
+      "'/assets/canvas_latex_draft.js'": assetStub(draftSrc),
     });
     const editor = doc.getElementById('latex-editor');
     const save = doc.getElementById('latex-save-btn');
@@ -277,11 +282,13 @@ test('Stage 14/15 UI contracts: interactive rigor, session conventions, CLI stee
   assert.ok(assetsRs.includes('"/assets/hitl.js"'));
 
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const srcLinksCode = fs.readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl);
   const srcLinksDataUrl = JSON.stringify(`data:text/javascript;base64,${Buffer.from(srcLinksCode, 'utf8').toString('base64')}`);
   const traceMod = await importAsset('trace_cards.js', {
     "'/assets/math.js'": mathUrl,
+    "'/assets/rich_render.js'": richUrl,
     "'/assets/source_links.js'": srcLinksDataUrl,
   });
 

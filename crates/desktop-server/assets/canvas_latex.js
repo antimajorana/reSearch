@@ -1,6 +1,8 @@
-// Tab 1: LaTeX Manuscript Canvas — file selector, live KaTeX preview, patch save, tex_audit, and 1-click export.
+// Tab 1: LaTeX Manuscript Canvas — file selector, live KaTeX/Markdown preview via rich_render.js,
+// patch save, tex_audit, and 1-click export. Draft recovery lives in canvas_latex_draft.js.
 import * as api from '/assets/api.js';
-import { escapeHtml, renderLatexDocumentPreview } from '/assets/math.js';
+import { renderLatexPreview } from '/assets/rich_render.js';
+import { createLatexDraftStore } from '/assets/canvas_latex_draft.js';
 
 let fileSelectEl = null;
 let editorEl = null;
@@ -15,11 +17,6 @@ let currentSessionId = null;
 let currentWorkspace = null;
 let displayedFile = null;
 let fileHash;
-const drafts = new Map();
-const recovered = new Map();
-const revisions = new Map();
-const recoveryTargets = new Map();
-const writes = new Map();
 let detachedDraft = false;
 let recoveryLoad = null;
 let workspaceRequest = 0;
@@ -29,6 +26,33 @@ let editorBaseline = '';
 let previewTimer = null;
 let notifyFn = () => {};
 let onPendingSave;
+
+const draftStore = createLatexDraftStore({
+  getSessionId: () => currentSessionId,
+  getWorkspace: () => currentWorkspace,
+  getDisplayedFile: () => displayedFile,
+  isDetachedDraft: () => detachedDraft,
+  getFileRequest: () => fileRequest,
+  bumpFileRequest: () => { fileRequest += 1; },
+  getFileMeta: () => ({ originalContent, editorBaseline, fileHash }),
+  getEditorEl: () => editorEl,
+  getFileSelectEl: () => fileSelectEl,
+  getSaveBtn: () => saveBtn,
+  getFileNoteEl: () => fileNoteEl,
+  notify: (msg) => notifyFn(msg),
+  showFile,
+  openDraft,
+  refreshWorkspaceFiles,
+  setRestoredState(documentKey, draft, detached) {
+    displayedFile = documentKey;
+    ({ originalContent, editorBaseline, fileHash } = draft);
+    detachedDraft = detached;
+  },
+});
+
+function renderPreviewNow(text) {
+  renderLatexPreview(previewEl, text, { path: fileSelectEl?.value || '' });
+}
 
 export function initLatexCanvas(opts = {}) {
   notifyFn = opts.onNotify || (() => {});
@@ -42,6 +66,7 @@ export function initLatexCanvas(opts = {}) {
   auditBtn = document.getElementById('tex-audit-btn');
   auditResultsEl = document.getElementById('tex-audit-results');
   fileNoteEl = document.getElementById('latex-file-note');
+
   const start = document.getElementById('latex-start-manuscript');
   start?.addEventListener('click', async () => {
     start.disabled = true;
@@ -51,25 +76,23 @@ export function initLatexCanvas(opts = {}) {
       start.disabled = false;
     }
   });
-  document.getElementById('latex-restore-draft')?.addEventListener('click', restoreSelectedDraft);
-  document.getElementById('latex-bind-draft')?.addEventListener('submit', bindDetachedDraft);
-  document.getElementById('latex-discard-draft')?.addEventListener('click', discardSelectedDraft);
+  document.getElementById('latex-restore-draft')?.addEventListener('click', draftStore.restoreSelectedDraft);
+  document.getElementById('latex-bind-draft')?.addEventListener('submit', draftStore.bindDetachedDraft);
+  document.getElementById('latex-discard-draft')?.addEventListener('click', draftStore.discardSelectedDraft);
 
   if (editorEl) {
     editorEl.addEventListener('input', () => {
-      rememberDraft(true);
+      draftStore.rememberDraft(true);
       updateLineCount();
       clearTimeout(previewTimer);
-      previewTimer = setTimeout(() => {
-        renderLatexDocumentPreview(previewEl, editorEl.value);
-      }, 120);
+      previewTimer = setTimeout(() => renderPreviewNow(editorEl.value), 120);
     });
   }
 
   if (fileSelectEl) {
     fileSelectEl.addEventListener('change', () => {
       if (!currentSessionId) return;
-      rememberDraft();
+      draftStore.rememberDraft();
       if (fileSelectEl.value) {
         loadLatexFile(currentSessionId, fileSelectEl.value);
       } else {
@@ -87,8 +110,8 @@ export function initLatexCanvas(opts = {}) {
     try {
       const data = await api.getWorkspace(currentSessionId, path);
       if (request !== fileRequest) return;
-      drafts.delete(displayedFile);
-      queueRecovery(displayedFile, null);
+      draftStore.deleteDraft(displayedFile);
+      draftStore.queueRecovery(displayedFile, null);
       if (!fileSelectEl.value) {
         const option = document.createElement('option');
         option.value = option.textContent = path;
@@ -108,10 +131,7 @@ export function initLatexCanvas(opts = {}) {
     ['export-zip-btn', 'zip'],
   ];
   for (const [btnId, fmt] of exportButtons) {
-    const btn = document.getElementById(btnId);
-    if (btn) {
-      btn.addEventListener('click', () => triggerExport(fmt));
-    }
+    document.getElementById(btnId)?.addEventListener('click', () => triggerExport(fmt));
   }
 
   showFile('', false);
@@ -124,258 +144,27 @@ function updateLineCount() {
   lineCountEl.textContent = `${lines} line${lines === 1 ? '' : 's'}`;
 }
 
-function rememberDraft(persist = false) {
-  if (!displayedFile || !editorEl || editorEl.disabled || editorEl.readOnly) return;
-  if (editorEl.value === editorBaseline) drafts.delete(displayedFile);
-  else drafts.set(displayedFile, { text: editorEl.value, originalContent, editorBaseline, fileHash });
-  if (persist) queueRecovery(displayedFile, drafts.get(displayedFile) ?? null);
-}
-
-function recoveryStatus(key, message) {
-  const status = document.getElementById('latex-recovery-status');
-  if (key === displayedFile && status && status.textContent !== message) status.textContent = message;
-}
-
-// At most one write per document is in flight. Keystrokes during that write
-// replace the pending snapshot. A late completion cannot erase a newer edit.
-function queueRecovery(key, draft) {
-  if (!key || !api.putManuscriptDraft) return Promise.resolve(true);
-  const snapshot = draft ? { text: draft.text, originalContent: draft.originalContent, fileHash: draft.fileHash ?? null } : null;
-  let queue = writes.get(key);
-  if (queue) { queue.next = snapshot; return queue.promise; }
-  if (!snapshot && !revisions.has(recoveryTargets.get(key) || key)) return Promise.resolve(true);
-  queue = { next: snapshot };
-  writes.set(key, queue);
-  const [session, workspace, path] = JSON.parse(key);
-  queue.promise = (async () => {
-    let failures = 0;
-    try {
-      while (queue.next !== undefined) {
-        const next = queue.next;
-        queue.next = undefined;
-        recoveryStatus(key, 'Saving recovery copy…');
-        const address = recoveryTargets.get(key) || key;
-        const copy = JSON.parse(address)[3] || null;
-        let result;
-        try {
-          result = await api.putManuscriptDraft(session, { workspace, path, copy,
-            revision: revisions.get(address) ?? null, draft: next, keep_both: Boolean(next) });
-        } catch (err) {
-          if ((err.status && err.status < 500) || failures >= 3) throw err;
-          if (queue.next === undefined) queue.next = next;
-          recoveryStatus(key, 'Retrying recovery copy…');
-          await new Promise(resolve => setTimeout(resolve, 250 * 2 ** failures++));
-          continue;
-        }
-        failures = 0;
-        const stored = result.copy ? JSON.stringify([session, workspace, path, result.copy]) : key;
-        if (result.revision) {
-          recoveryTargets.set(key, stored);
-          revisions.set(stored, result.revision);
-          if (result.copy !== copy && result.copy) notifyFn('Another window edited this manuscript. Both recovery copies were kept.');
-        } else {
-          revisions.delete(stored);
-          recoveryTargets.delete(key);
-        }
-      }
-      recoveryStatus(key, revisions.has(recoveryTargets.get(key) || key) ? 'Recovery copy saved' : '');
-      return true;
-    } catch (err) {
-      recoveryStatus(key, 'Recovery copy unavailable');
-      notifyFn(`Could not save the recovery copy. ${err.message}`);
-      return false;
-    } finally {
-      writes.delete(key);
-    }
-  })();
-  return queue.promise;
-}
-
-function renderRecoveryOptions() {
-  const select = document.getElementById('latex-recovery-list');
-  const panel = document.getElementById('latex-recovery');
-  if (!select || !panel) return;
-  const previous = select.value;
-  select.replaceChildren();
-  for (const key of recovered.keys()) {
-    const [session, workspace, path, copy] = JSON.parse(key);
-    if (session !== currentSessionId) continue;
-    const option = document.createElement('option');
-    option.value = key;
-    option.textContent = `${path || 'Scratch manuscript'}${workspace && workspace !== currentWorkspace ? ' — ' + workspace : ''}`;
-    if (copy) option.textContent += ` (alternate copy, ${new Date(recovered.get(key).updated).toLocaleTimeString()})`;
-    select.appendChild(option);
-  }
-  panel.hidden = select.options.length === 0;
-  if ([...select.options].some(o => o.value === displayedFile)) select.value = displayedFile;
-  else if ([...select.options].some(o => o.value === previous)) select.value = previous;
-}
-
-function receiveRecovery(sessionId, data) {
-  for (const [key] of recovered) {
-    if (JSON.parse(key)[0] === sessionId) recovered.delete(key);
-  }
-  for (const rec of data.drafts || []) {
-    const documentKey = JSON.stringify([sessionId, rec.workspace, rec.path]);
-    const key = rec.copy ? JSON.stringify([sessionId, rec.workspace, rec.path, rec.copy]) : documentKey;
-    if ((writes.has(documentKey) || drafts.has(documentKey)) && (recoveryTargets.get(documentKey) || documentKey) === key) continue;
-    revisions.set(key, rec.revision);
-    recovered.set(key, { ...rec.draft, updated: rec.updated_ms, editorBaseline: rec.draft.originalContent.replace(/\r\n?/g, '\n') });
-  }
-  renderRecoveryOptions();
-}
-
-async function restoreSelectedDraft() {
-  const key = document.getElementById('latex-recovery-list')?.value;
-  const draft = recovered.get(key);
-  if (!draft) return;
-  rememberDraft();
-  const [session, workspace, path] = JSON.parse(key);
-  const documentKey = JSON.stringify([session, workspace, path]);
-  if (writes.has(documentKey)) await writes.get(documentKey).promise;
-  if (currentSessionId !== session || !recovered.has(key)) return;
-  if (drafts.has(documentKey)) {
-    const previous = recoveryTargets.get(documentKey) || documentKey;
-    recovered.set(previous, { ...drafts.get(documentKey), updated: Date.now() });
-  }
-  const detached = workspace !== currentWorkspace;
-  recovered.delete(key);
-  drafts.set(documentKey, draft);
-  recoveryTargets.set(documentKey, key);
-  fileRequest++;
-  if (!detached) {
-    if (![...fileSelectEl.options].some(o => o.value === path)) {
-      const opt = document.createElement('option');
-      opt.value = path;
-      opt.textContent = path || 'Scratch manuscript';
-      fileSelectEl.appendChild(opt);
-    }
-    fileSelectEl.value = path;
-  }
-  showFile(draft.text, true);
-  displayedFile = documentKey;
-  ({ originalContent, editorBaseline, fileHash } = draft);
-  detachedDraft = detached;
-  if (detached) {
-    fileSelectEl.selectedIndex = -1;
-    saveBtn.disabled = true;
-    showBindingOptions(path);
-  } else if (saveBtn) {
-    saveBtn.disabled = !currentWorkspace;
-  }
-  recoveryStatus(documentKey, 'Recovery copy restored');
-  renderRecoveryOptions();
-  editorEl.focus();
-}
-
-function showBindingOptions(path) {
-  const form = document.getElementById('latex-bind-draft');
-  const input = document.getElementById('latex-bind-path');
-  form.hidden = !currentWorkspace;
-  input.value = path || 'draft.tex';
-  fileNoteEl.hidden = false;
-  fileNoteEl.textContent = currentWorkspace
-    ? 'Choose a destination for this recovered manuscript. Save applies it to disk.'
-    : 'Attach a folder under Research options → Workspace to choose a destination for this recovered manuscript.';
-}
-
-async function bindDetachedDraft(event) {
-  event.preventDefault();
-  if (!detachedDraft || !currentWorkspace || !displayedFile) return;
-  const input = document.getElementById('latex-bind-path');
-  const path = input.value.trim().replaceAll('\\', '/');
-  if (!/\.(tex|bib|md|txt)$/i.test(path) || /^[A-Za-z]:/.test(path) ||
-      path.split('/').some(part => !part || part === '.' || part === '..')) {
-    fileNoteEl.textContent = 'Enter a relative .tex, .bib, .md or .txt path inside the attached folder.';
-    return;
-  }
-  const former = displayedFile;
-  const session = currentSessionId;
-  const workspace = currentWorkspace;
-  const request = fileRequest;
-  const target = JSON.stringify([session, workspace, path]);
-  const active = () => request === fileRequest && workspace === currentWorkspace && former === displayedFile;
-  const busyButton = event.currentTarget.querySelector('button');
-  if (busyButton.disabled) return;
-  busyButton.disabled = true;
-  editorEl.readOnly = true;
-  try {
-    if (writes.has(former) && !await writes.get(former).promise) return;
-    if (target !== former && (drafts.has(target) ||
-        [...recovered.keys()].some(k => JSON.stringify(JSON.parse(k).slice(0, 3)) === target))) {
-      throw new Error('Another recovery copy uses that name. Choose a different destination.');
-    }
-    const listing = await api.getWorkspace(session);
-    if (!active()) return;
-    if (listing.workspace_root !== workspace) throw new Error('The attached workspace changed. Choose the destination again.');
-    const listed = (listing.files || []).some(item => (typeof item === 'string' ? item : item.path) === path);
-    let base = '', hash = null;
-    if (listed) {
-      const file = await api.getWorkspace(session, path);
-      if (!active()) return;
-      if (file.truncated || !fileHash || file.file_sha256 !== fileHash) {
-        throw new Error('That file differs from the saved baseline. Choose a new filename to keep both versions.');
-      }
-      base = file.content;
-      hash = file.file_sha256;
-    }
-    const draft = { text: editorEl.value, originalContent: base, editorBaseline: base.replace(/\r\n?/g, '\n'), fileHash: hash };
-    if (!await queueRecovery(target, draft)) return;
-    drafts.set(target, draft);
-    if (!active()) return;
-    if (target !== former) drafts.delete(former);
-    fileRequest++;
-    if (![...fileSelectEl.options].some(o => o.value === path)) fileSelectEl.add(new Option(path, path));
-    fileSelectEl.value = path;
-    openDraft(path, base, false, hash);
-    recoveryStatus(target, 'Recovery copy saved');
-    editorEl.focus();
-    if (target !== former) await queueRecovery(former, null);
-  } catch (err) {
-    if (active()) fileNoteEl.textContent = err.message;
-  } finally {
-    busyButton.disabled = false;
-    if (active()) editorEl.readOnly = false;
-  }
-}
-
-async function discardSelectedDraft() {
-  const key = document.getElementById('latex-recovery-list')?.value;
-  if (!recovered.has(key) || !window.confirm('Discard this recovery copy?')) return;
-  const [session, workspace, path, copy] = JSON.parse(key);
-  try {
-    await api.putManuscriptDraft(session, { workspace, path, copy, revision: revisions.get(key), draft: null });
-  } catch (err) {
-    notifyFn(`Could not discard the recovery copy. ${err.message}`);
-    return;
-  }
-  revisions.delete(key);
-  recovered.delete(key);
-  renderRecoveryOptions();
-  if (displayedFile === JSON.stringify([session, workspace, path])) await refreshWorkspaceFiles(currentSessionId);
-}
-
 function openDraft(path, text, truncated, hash) {
   const key = JSON.stringify([currentSessionId, currentWorkspace, path]);
-  const draft = drafts.get(key);
+  const draft = draftStore.getDraft(key);
   showFile(draft ? draft.text : text, true, truncated && !draft);
   displayedFile = key;
   fileHash = hash;
   if (draft) {
     ({ originalContent, editorBaseline, fileHash } = draft);
   }
-  if (!draft && [...recovered.keys()].some(address => JSON.stringify(JSON.parse(address).slice(0, 3)) === key)) {
+  if (!draft && draftStore.hasRecoveredFor(key)) {
     editorEl.readOnly = true;
     if (saveBtn) saveBtn.disabled = true;
-    recoveryStatus(key, 'Choose Restore or Discard');
+    draftStore.recoveryStatus(key, 'Choose Restore or Discard');
   }
-  renderRecoveryOptions();
+  draftStore.renderRecoveryOptions();
 }
 
 function showFile(text, ready, truncated = false) {
   const binding = document.getElementById('latex-bind-draft');
   if (binding) binding.hidden = true;
-  recoveryStatus(displayedFile, '');
+  draftStore.recoveryStatus(displayedFile, '');
   detachedDraft = false;
   displayedFile = null;
   if (reloadBtn) reloadBtn.hidden = true;
@@ -399,7 +188,7 @@ function showFile(text, ready, truncated = false) {
   }
   if (auditResultsEl) auditResultsEl.hidden = true;
   updateLineCount();
-  renderLatexDocumentPreview(previewEl, text);
+  renderPreviewNow(text);
 }
 
 export async function refreshWorkspaceFiles(sessionId) {
@@ -407,14 +196,14 @@ export async function refreshWorkspaceFiles(sessionId) {
   const start = document.getElementById('latex-start-manuscript');
   if (start) start.hidden = Boolean(sessionId);
   if (sessionId !== currentSessionId) {
-    rememberDraft();
+    draftStore.rememberDraft();
     currentSessionId = sessionId;
     recoveryLoad = sessionId && api.getManuscriptDrafts ? api.getManuscriptDrafts(sessionId) : null;
     currentWorkspace = null;
     fileRequest += 1;
     if (fileSelectEl) fileSelectEl.replaceChildren();
     showFile('', false);
-    renderRecoveryOptions();
+    draftStore.renderRecoveryOptions();
   }
   if (!sessionId || !fileSelectEl) return;
   try {
@@ -422,7 +211,7 @@ export async function refreshWorkspaceFiles(sessionId) {
       try {
         const data = await recoveryLoad;
         if (request !== workspaceRequest) return;
-        receiveRecovery(sessionId, data);
+        draftStore.receiveRecovery(sessionId, data);
       } catch (err) {
         if (request !== workspaceRequest) return;
         notifyFn(`Could not load recovery copies. ${err.message}`);
@@ -434,8 +223,7 @@ export async function refreshWorkspaceFiles(sessionId) {
     const workspace = data?.workspace_root ?? null;
     const sameWorkspace = workspace === currentWorkspace;
     if (detachedDraft && sameWorkspace) return;
-    if (!sameWorkspace) rememberDraft();
-    const scratchKey = JSON.stringify([sessionId, null, '']);
+    if (!sameWorkspace) draftStore.rememberDraft();
     currentWorkspace = workspace;
     const entries = Array.isArray(data && data.files)
       ? data.files
@@ -449,24 +237,17 @@ export async function refreshWorkspaceFiles(sessionId) {
     const prev = sameWorkspace ? fileSelectEl.value : '';
     const preserveDraft = sameWorkspace && editorEl && !editorEl.disabled && editorEl.value !== editorBaseline;
     if (detachedDraft) {
-      fileSelectEl.replaceChildren(...texFiles.map(p => new Option(p, p)));
+      fileSelectEl.replaceChildren(...texFiles.map((p) => new Option(p, p)));
       fileSelectEl.selectedIndex = -1;
-      showBindingOptions(JSON.parse(displayedFile)[2]);
-      renderRecoveryOptions();
+      draftStore.showBindingOptions(JSON.parse(displayedFile)[2]);
+      draftStore.renderRecoveryOptions();
       return;
     }
-    const attachedKey = JSON.stringify([sessionId, workspace, '']);
-    const newDraft = workspace && !sameWorkspace && !texFiles.includes('draft.tex')
-      && !recovered.has(attachedKey) && !drafts.has(attachedKey) && drafts.get(scratchKey);
-    if (newDraft) {
-      drafts.set(attachedKey, newDraft);
-      drafts.delete(scratchKey);
-      queueRecovery(attachedKey, newDraft).then(saved => { if (saved) queueRecovery(scratchKey, null); });
-    }
-    const chosen = newDraft ? '' : preserveDraft || texFiles.includes(prev) ? prev : texFiles[0] || '';
+    const migratedScratch = draftStore.migrateScratchDraft(sessionId, workspace, sameWorkspace, texFiles);
+    const chosen = migratedScratch ? '' : preserveDraft || texFiles.includes(prev) ? prev : texFiles[0] || '';
     const options = [...texFiles];
     if (!options.includes(chosen)) options.unshift(chosen);
-    fileSelectEl.innerHTML = '';
+    fileSelectEl.replaceChildren();
     for (const p of options) {
       const opt = document.createElement('option');
       opt.value = p;
@@ -496,7 +277,7 @@ async function loadLatexFile(sessionId, relPath) {
     openDraft(relPath, content, data?.truncated === true, data?.file_sha256);
   } catch (err) {
     const key = JSON.stringify([sessionId, currentWorkspace, relPath]);
-    if (request === fileRequest && drafts.has(key)) {
+    if (request === fileRequest && draftStore.hasDraft(key)) {
       openDraft(relPath, '', false, null);
       return;
     }
@@ -515,7 +296,8 @@ async function handleSavePatch() {
   const path = fileSelectEl && fileSelectEl.value ? fileSelectEl.value : 'draft.tex';
   const nextText = editorEl ? editorEl.value : '';
   const replacement = originalContent.includes('\r\n') && !originalContent.replaceAll('\r\n', '').includes('\n')
-    ? nextText.replaceAll('\n', '\r\n') : nextText;
+    ? nextText.replaceAll('\n', '\r\n')
+    : nextText;
   const payload = originalContent
     ? { path, search: originalContent, replace: replacement, content: replacement }
     : { path, content: replacement };
@@ -539,17 +321,15 @@ async function handleSavePatch() {
     if (checking) approvalTimer = setTimeout(refreshApproval, 500);
     const result = await api.patchLatex(sessionId, payload);
     const savedHash = result?.output?.sha256_after;
-    const pending = drafts.get(key);
-    if (pending?.text === nextText) drafts.delete(key);
-    else if (pending) Object.assign(pending, { originalContent: replacement, editorBaseline: nextText, fileHash: savedHash });
+    draftStore.syncAfterSave(key, nextText, replacement, savedHash);
     if (request === fileRequest) {
       originalContent = replacement;
       editorBaseline = nextText;
       fileHash = savedHash;
-      rememberDraft();
+      draftStore.rememberDraft();
       notifyFn(`Saved patch to ${path}`);
     }
-    queueRecovery(key, drafts.get(key) ?? null);
+    draftStore.queueRecovery(key, draftStore.getDraft(key) ?? null);
   } catch (err) {
     if (request === fileRequest) {
       if (reloadBtn && /changed on disk/.test(err.message)) reloadBtn.hidden = false;
@@ -588,36 +368,56 @@ function renderAuditReport(report) {
   auditResultsEl.hidden = false;
   const issues = Array.isArray(report.issues) ? report.issues : [];
   const ok = Boolean(report.ok);
-  const headerBadge = ok
-    ? '<span class="badge ok">TeX Audit Clean</span>'
-    : `<span class="badge err">${Number(report.blocker_count) || 0} blockers, ${Number(report.error_count) || 0} errors</span>`;
-  const summary = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-      ${headerBadge}
-      <span style="color:var(--ink-muted);font-size:11.5px;">${Number(report.files_scanned) || 0} files · ${Number(report.labels_indexed) || 0} labels · ${Number(report.bib_keys_indexed) || 0} bib keys</span>
-    </div>
-  `;
+
+  const nodes = [];
+  const summary = document.createElement('div');
+  summary.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;';
+  const badge = document.createElement('span');
+  badge.className = ok ? 'badge ok' : 'badge err';
+  badge.textContent = ok
+    ? 'TeX Audit Clean'
+    : `${Number(report.blocker_count) || 0} blockers, ${Number(report.error_count) || 0} errors`;
+  const counts = document.createElement('span');
+  counts.style.cssText = 'color:var(--ink-muted);font-size:11.5px;';
+  counts.textContent = `${Number(report.files_scanned) || 0} files · ${Number(report.labels_indexed) || 0} labels · ${Number(report.bib_keys_indexed) || 0} bib keys`;
+  summary.appendChild(badge);
+  summary.appendChild(counts);
+  nodes.push(summary);
+
   if (issues.length === 0) {
-    auditResultsEl.innerHTML = `${summary}<div style="color:var(--ink-secondary)">No missing labels, missing citations, unverified quotes, or retracted references detected.</div>`;
-    return;
-  }
-  const itemsHtml = issues
-    .map((iss) => {
+    const clean = document.createElement('div');
+    clean.style.color = 'var(--ink-secondary)';
+    clean.textContent = 'No missing labels, missing citations, unverified quotes, or retracted references detected.';
+    nodes.push(clean);
+  } else {
+    for (const iss of issues) {
       const sev = String(iss.severity || 'warning').toLowerCase();
       const tone = sev === 'blocker' || sev === 'error' ? 'err' : 'warn';
       const loc = iss.line ? `${iss.file}:${iss.line}` : iss.file || '';
-      return `
-        <div style="padding:5px 0;border-top:1px solid var(--border-subtle);">
-          <span class="badge ${tone}">${escapeHtml(sev)}</span>
-          <strong>${escapeHtml(iss.kind || '')}</strong>
-          <code style="font-size:11px;">${escapeHtml(iss.target || '')}</code>
-          <span style="color:var(--ink-muted);font-size:11px;">${escapeHtml(loc)}</span>
-          <div>${escapeHtml(iss.message || '')}</div>
-        </div>
-      `;
-    })
-    .join('');
-  auditResultsEl.innerHTML = summary + itemsHtml;
+      const row = document.createElement('div');
+      row.style.cssText = 'padding:5px 0;border-top:1px solid var(--border-subtle);';
+      const sevEl = document.createElement('span');
+      sevEl.className = `badge ${tone}`;
+      sevEl.textContent = sev;
+      const kindEl = document.createElement('strong');
+      kindEl.textContent = ` ${iss.kind || ''} `;
+      const targetEl = document.createElement('code');
+      targetEl.style.fontSize = '11px';
+      targetEl.textContent = iss.target || '';
+      const locEl = document.createElement('span');
+      locEl.style.cssText = 'color:var(--ink-muted);font-size:11px;';
+      locEl.textContent = loc ? ` ${loc}` : '';
+      const msgEl = document.createElement('div');
+      msgEl.textContent = iss.message || '';
+      row.appendChild(sevEl);
+      row.appendChild(kindEl);
+      row.appendChild(targetEl);
+      row.appendChild(locEl);
+      row.appendChild(msgEl);
+      nodes.push(row);
+    }
+  }
+  auditResultsEl.replaceChildren(...nodes);
 }
 
 function triggerExport(format) {
@@ -625,6 +425,5 @@ function triggerExport(format) {
     notifyFn('Select or create a session before exporting.');
     return;
   }
-  const url = api.exportUrl(currentSessionId, format);
-  window.location.assign(url);
+  window.location.assign(api.exportUrl(currentSessionId, format));
 }

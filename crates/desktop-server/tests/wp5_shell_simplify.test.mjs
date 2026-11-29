@@ -110,9 +110,11 @@ function makeFakeDom() {
 
 async function importSessionRail() {
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const src = fs
     .readFileSync(path.join(assetsDir, 'session_rail.js'), 'utf8')
-    .replace("'/assets/math.js'", mathUrl);
+    .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/rich_render.js'", richUrl);
   return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
 }
 

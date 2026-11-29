@@ -5,6 +5,7 @@
 
 import { createGraphView } from './graph_view.js';
 import { createQuoteChip } from './quote_chip.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { createRunBar } from './run_bar.js';
 import {
   OWN_CHECK_EQUATIONS_VERIFIED_LINE,
@@ -64,6 +65,12 @@ function el(doc, tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+function renderRich(node, text, katex, block = false) {
+  const kx = katex ?? globalThis.window?.katex;
+  if (typeof kx?.renderToString === 'function') (block ? renderRichBlock : renderRichInline)(node, text, { katex: kx });
+  else node.textContent = String(text ?? '');
 }
 
 function buildStepQuoteChip(step, onOpen) {
@@ -142,7 +149,7 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
   card.append(head);
 
   const summaryText = String(step.summary || '').trim();
-  if (summaryText) card.append(el(doc, 'p', 'solve-step-summary', summaryText));
+  if (summaryText) { const sEl = el(doc, 'p', 'solve-step-summary'); renderRich(sEl, summaryText, opts.katex); card.append(sEl); }
 
   // Rule R5: render claims STRICTLY from solve.expr.latex via math_katex.js; ignore step.latex.
   const claims = Array.isArray(step.claims) ? step.claims : [];
@@ -185,7 +192,7 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
     const det = el(doc, 'details', 'solve-step-caret');
     det.append(el(doc, 'summary', 'solve-step-caret-summary',
       `Details · ${stepChecks.length} check${stepChecks.length === 1 ? '' : 's'} · ${receiptRefs.length} receipt${receiptRefs.length === 1 ? '' : 's'}`));
-    if (step.details) det.append(el(doc, 'p', 'solve-step-details', String(step.details)));
+    if (step.details) { const dEl = el(doc, 'div', 'solve-step-details rich-prose'); renderRich(dEl, String(step.details), opts.katex, true); det.append(dEl); }
     for (const rr of receiptRefs) {
       const cid = String(rr.call_id || '');
       const rec = receiptsById.get(cid);
@@ -453,7 +460,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       const gvHost = el(doc, 'div', 'solve-graph-host');
       panel.append(controls, gvHost);
       graphViewApi = createGraphView(gvHost, adaptSolveGraphView(view, { closureOfFinal: closureOnly, finalEntryId: finalId }), {
-        selectedId: selectedStepId, ariaLabel: 'Solve dependency graph',
+        selectedId: selectedStepId, ariaLabel: 'Solve dependency graph', katex: opts.katex,
         onSelectNode: (node) => { if (node?.id) selectStep(String(node.id)); },
       });
       return;

@@ -112,7 +112,7 @@ function scanInlineText(text, mathTokens, parseOpts) {
   });
 }
 
-function renderInlineMarkdown(text, mathTokens, parseOpts, alreadyExtracted = false) {
+export function renderInlineMarkdown(text, mathTokens, parseOpts, alreadyExtracted = false) {
   const marked = alreadyExtracted ? String(text ?? '') : scanInlineText(String(text ?? ''), mathTokens, parseOpts);
   const codeTokens = [];
   const linkTokens = [];
@@ -541,5 +541,6 @@ export function markdownToRenderedHtml(raw, opts = {}) {
     katex: opts.katex,
     state: opts.state,
     inlineOnly: Boolean(opts.inlineOnly),
+    fallbackOnError: Boolean(opts.fallbackOnError),
   });
 }
