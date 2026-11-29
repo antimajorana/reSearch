@@ -416,26 +416,34 @@ export function layoutGraphView(graphView, options = {}) {
     };
   }
 
+  const wrapRows = (items, maxCols) => {
+    const out = [];
+    for (let i = 0; i < items.length; i += maxCols) out.push(items.slice(i, i + maxCols));
+    return out;
+  };
+  const subRowWidth = (row) => row.reduce((acc, n) => acc + sizes.get(n.id).w, Math.max(0, row.length - 1) * m.hGap);
+  const subGap = Math.max(16, Math.round(m.vGap * 0.4));
+
   if (hasLanes) {
     const laneIndexByNode = new Map();
     for (const lane of lanes) {
       for (const id of lane.nodeIds) laneIndexByNode.set(id, lane.index);
     }
-    const cellNodes = layers.map(() => lanes.map(() => []));
+    const maxCellCols = lanes.length >= 8 ? 1 : lanes.length >= 5 ? 2 : 3;
+    const cellRows = layers.map(() => lanes.map(() => []));
     layers.forEach((layer, li) => {
-      for (const node of layer) {
-        const laneIdx = laneIndexByNode.get(node.id) ?? 0;
-        cellNodes[li][laneIdx].push(node);
-      }
+      const cells = lanes.map(() => []);
+      for (const node of layer) cells[laneIndexByNode.get(node.id) ?? 0].push(node);
+      cellRows[li] = cells.map((cell) => wrapRows(cell, maxCellCols));
     });
 
     const laneWidths = lanes.map((_, laneIdx) => {
       let widest = m.nodeWidth + m.lanePadding * 2;
       for (let li = 0; li < layers.length; li++) {
-        const cell = cellNodes[li][laneIdx];
-        if (!cell.length) continue;
-        const w = cell.reduce((acc, n) => acc + sizes.get(n.id).w, (cell.length - 1) * m.hGap) + m.lanePadding * 2;
-        if (w > widest) widest = w;
+        for (const row of cellRows[li][laneIdx]) {
+          const w = subRowWidth(row) + m.lanePadding * 2;
+          if (w > widest) widest = w;
+        }
       }
       return widest;
     });
@@ -450,31 +458,29 @@ export function layoutGraphView(graphView, options = {}) {
 
     let curY = m.padding + m.laneHeaderHeight + m.lanePadding;
     for (let li = 0; li < layers.length; li++) {
-      let rowH = m.nodeHeight;
+      let layerH = m.nodeHeight;
       for (let laneIdx = 0; laneIdx < lanes.length; laneIdx++) {
-        const cell = cellNodes[li][laneIdx];
-        if (!cell.length) continue;
-        const cellW = cell.reduce((acc, n) => acc + sizes.get(n.id).w, (cell.length - 1) * m.hGap);
-        let x = laneX[laneIdx] + (laneWidths[laneIdx] - cellW) / 2;
-        for (const node of cell) {
-          const sz = sizes.get(node.id);
-          const placed = {
-            ...node,
-            layer: li,
-            laneIndex: laneIdx,
-            laneKey: lanes[laneIdx].key,
-            x,
-            y: curY,
-            w: sz.w,
-            h: sz.h,
-          };
-          positionedNodes.push(placed);
-          nodeById.set(node.id, placed);
-          if (sz.h > rowH) rowH = sz.h;
-          x += sz.w + m.hGap;
+        const rows = cellRows[li][laneIdx];
+        if (!rows.length) continue;
+        let subY = curY;
+        for (const row of rows) {
+          const rowW = subRowWidth(row);
+          let x = laneX[laneIdx] + (laneWidths[laneIdx] - rowW) / 2;
+          let subH = 0;
+          for (const node of row) {
+            const sz = sizes.get(node.id);
+            const placed = { ...node, layer: li, laneIndex: laneIdx, laneKey: lanes[laneIdx].key, x, y: subY, w: sz.w, h: sz.h };
+            positionedNodes.push(placed);
+            nodeById.set(node.id, placed);
+            if (sz.h > subH) subH = sz.h;
+            x += sz.w + m.hGap;
+          }
+          subY += subH + subGap;
         }
+        const cellH = subY - subGap - curY;
+        if (cellH > layerH) layerH = cellH;
       }
-      curY += rowH + m.vGap;
+      curY += layerH + m.vGap;
     }
     totalHeight = curY - m.vGap + m.lanePadding + m.padding;
 
@@ -488,33 +494,28 @@ export function layoutGraphView(graphView, options = {}) {
       });
     }
   } else {
-    const rowWidths = layers.map((layer) =>
-      layer.reduce((acc, n) => acc + sizes.get(n.id).w, Math.max(0, layer.length - 1) * m.hGap),
-    );
-    const maxRowW = Math.max(...rowWidths, m.nodeWidth);
+    const layerRows = layers.map((layer) => wrapRows(layer, 5));
+    const maxRowW = Math.max(...layerRows.flatMap((rows) => rows.map(subRowWidth)), m.nodeWidth);
     totalWidth = maxRowW + m.padding * 2;
     let curY = m.padding;
-    layers.forEach((layer, li) => {
-      let x = m.padding + (maxRowW - rowWidths[li]) / 2;
-      let rowH = m.nodeHeight;
-      for (const node of layer) {
-        const sz = sizes.get(node.id);
-        const placed = {
-          ...node,
-          layer: li,
-          laneIndex: 0,
-          laneKey: null,
-          x,
-          y: curY,
-          w: sz.w,
-          h: sz.h,
-        };
-        positionedNodes.push(placed);
-        nodeById.set(node.id, placed);
-        if (sz.h > rowH) rowH = sz.h;
-        x += sz.w + m.hGap;
+    layerRows.forEach((rows, li) => {
+      let layerH = m.nodeHeight;
+      let subY = curY;
+      for (const row of rows) {
+        let x = m.padding + (maxRowW - subRowWidth(row)) / 2;
+        let subH = 0;
+        for (const node of row) {
+          const sz = sizes.get(node.id);
+          const placed = { ...node, layer: li, laneIndex: 0, laneKey: null, x, y: subY, w: sz.w, h: sz.h };
+          positionedNodes.push(placed);
+          nodeById.set(node.id, placed);
+          if (sz.h > subH) subH = sz.h;
+          x += sz.w + m.hGap;
+        }
+        subY += subH + subGap;
       }
-      curY += rowH + m.vGap;
+      if (rows.length) layerH = Math.max(layerH, subY - subGap - curY);
+      curY += layerH + m.vGap;
     });
     totalHeight = curY - m.vGap + m.padding;
   }

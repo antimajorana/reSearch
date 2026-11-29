@@ -179,12 +179,8 @@
 
 .inv-wm-focus-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
   gap: 10px;
-}
-
-.inv-wm-focus-grid[data-cols="4"] {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .inv-wm-filter-heading {
@@ -266,7 +262,13 @@
   overflow: hidden;
 }
 
-@media (max-width: 900px) {
-  .inv-wm-focus-grid,
-  .inv-wm-focus-grid[data-cols="4"] { grid-template-columns: 1fr; }
+.inv-wm-root[data-mode="whole"] .gv-viewport {
+  height: min(72vh, 760px);
+}
+
+.inv-wm-rel-col,
+.inv-wm-rel-btn {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
 }

@@ -356,6 +356,7 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
   background: transparent;
   font-size: 15px;
   line-height: 1.5;
+  min-height: calc(1.5em + 12px);
   max-height: 180px;
   padding: 4px 2px 8px;
   color: var(--ink-primary);

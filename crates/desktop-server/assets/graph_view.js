@@ -164,6 +164,7 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
   let currentLayout = null;
   let stageGroup = null;
   let suppressNextClick = false;
+  let pendingFit = false;
   const cleanups = [];
 
   const root = document.createElement('section');
@@ -239,6 +240,18 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
   root.append(toolbar, foldBanner, viewport, legendEl);
   if (host) host.replaceChildren(root);
 
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      if (viewport.isConnected === false || !viewport.clientWidth || !viewport.clientHeight) return;
+      if (!viewState.userAdjusted || pendingFit) {
+        pendingFit = false;
+        fitToView();
+      }
+    });
+    ro.observe(viewport);
+    cleanups.push(() => ro.disconnect());
+  }
+
   const viewportSize = () => ({
     vw: Math.max(240, Number(viewport.clientWidth) || 640),
     vh: Math.max(200, Number(viewport.clientHeight) || 400),
@@ -277,6 +290,11 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
 
   function fitToView() {
     if (!currentLayout) return;
+    if (viewport.isConnected === false || !viewport.clientWidth || !viewport.clientHeight) {
+      pendingFit = true;
+      return;
+    }
+    pendingFit = false;
     const { vw, vh } = viewportSize();
     const cw = Math.max(1, currentLayout.width);
     const ch = Math.max(1, currentLayout.height);
@@ -429,8 +447,8 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
     }
 
     svg.replaceChildren();
-    svg.setAttribute('viewBox', `0 0 ${currentLayout.width} ${currentLayout.height}`);
     if (!currentLayout.nodes.length) {
+      svg.setAttribute('viewBox', `0 0 ${currentLayout.width} ${currentLayout.height}`);
       const empty = svgEl('text', {
         x: Math.round(currentLayout.width / 2), y: Math.round(currentLayout.height / 2),
         'text-anchor': 'middle', fill: 'var(--ink-muted, #606569)', 'font-size': 13,
@@ -440,6 +458,7 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
       renderLegend(currentLayout.legend);
       return;
     }
+    svg.removeAttribute?.('viewBox');
 
     stageGroup = svgEl('g', { class: 'gv-stage' });
     svg.append(buildDefs(), stageGroup);

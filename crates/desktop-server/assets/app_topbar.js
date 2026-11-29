@@ -137,12 +137,12 @@ export function wireCanvasTabs(opts = {}) {
 }
 
 export function syncCanvasForMode(mode, opts = {}) {
-  const isSolve = normalizeSessionMode(mode) === 'solve';
+  const hideDag = ['solve', 'investigate'].includes(normalizeSessionMode(mode));
   const dagTab = document.getElementById('tab-dag');
   const dagPanel = document.getElementById('panel-dag');
   if (dagTab) {
-    dagTab.hidden = isSolve;
-    if (isSolve) dagTab.setAttribute('aria-hidden', 'true');
+    dagTab.hidden = hideDag;
+    if (hideDag) dagTab.setAttribute('aria-hidden', 'true');
     else dagTab.removeAttribute('aria-hidden');
   }
   const dagWasActive = Boolean(
@@ -150,7 +150,7 @@ export function syncCanvasForMode(mode, opts = {}) {
     || dagTab?.getAttribute('aria-selected') === 'true'
     || dagPanel?.classList?.contains('is-active'),
   );
-  if (isSolve && dagWasActive) {
+  if (hideDag && dagWasActive) {
     activateCanvasTab('tab-latex', { ...opts, openDrawer: false });
   }
 }

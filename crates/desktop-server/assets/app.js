@@ -59,6 +59,9 @@ let submittedTurn = null;
 let sessionListRequest = 0;
 let sessionTitleRevision = 0;
 let navigationRevision = 0;
+if (typeof globalThis !== 'undefined') {
+  globalThis.__reSearchNav = { claim: () => ++navigationRevision, current: () => navigationRevision };
+}
 let canvasManuallySet = false;
 
 const canvasTabOpts = () => ({ onDagShown: onDagTabShown, shell: el.shell, setDrawerOpen });
@@ -180,7 +183,9 @@ async function boot() {
 
   if (navigation === navigationRevision) {
     const firstActive = state.sessions.find((s) => !s.archived);
-    if (!canvasManuallySet) setDrawerOpen('canvas', Boolean(firstActive) && window.innerWidth > 1120);
+    if (!canvasManuallySet) {
+      setDrawerOpen('canvas', Boolean(firstActive) && window.innerWidth > 1120 && normalizeSessionMode(firstActive.mode) !== 'investigate');
+    }
     if (firstActive) await selectSession(firstActive.id);
     else resetToBlankState();
   }
@@ -209,6 +214,7 @@ function closeSse() {
 function applyModeChrome(mode) {
   state.activeSessionMode = normalizeSessionMode(mode);
   syncModeChrome(state.activeSessionMode, canvasTabOpts());
+  if (!canvasManuallySet && state.activeSessionMode === 'investigate') setDrawerOpen('canvas', false);
 }
 
 function wireShellControls() {
