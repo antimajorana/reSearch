@@ -52,8 +52,8 @@
         <input id="session-search" class="text-input" type="search" placeholder="Filter sessions (Ctrl+K)..." aria-label="Filter sessions">
       </div>
       <div class="rail-folders">
-        <select id="session-folder-filter" class="compact-select" aria-label="Filter sessions by folder"><option value="*">All folders</option></select>
-        <button id="manage-session-folders" type="button" class="pill-btn sm">Folders…</button>
+        <select id="session-folder-filter" class="compact-select" aria-label="Filter sessions by folder" hidden><option value="*">All folders</option></select>
+        <button id="manage-session-folders" type="button" class="icon-btn rail-folders-btn" title="Manage session folders" aria-label="Folders…">+</button>
       </div>
       <div class="rail-filter-bar">
         <div class="segmented-group wide-seg" role="group" aria-label="Chat filter">
@@ -85,17 +85,14 @@
         </div>
         <div class="topbar-right">
           <button id="session-grants-pill" type="button" class="badge ok" title="Click to revoke session-wide tool approvals for this chat" hidden></button>
-          <button id="topbar-stop-btn" type="button" class="stop-pill-btn sm" title="Stop active turn (Esc)" aria-label="Stop active turn" hidden>
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/></svg>
-            <span>Stop</span>
-          </button>
           <span id="stream-status-pill" class="badge" role="status">Ready</span>
-          <button id="topbar-archive-btn" type="button" class="icon-btn" title="Archive this chat" aria-label="Archive this chat" hidden>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><line x1="10" y1="13" x2="14" y2="13"/></svg>
-          </button>
-          <button id="topbar-delete-btn" type="button" class="icon-btn danger-hover" title="Delete this chat" aria-label="Delete this chat" hidden>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          </button>
+          <details id="topbar-session-menu" class="topbar-session-menu" hidden>
+            <summary id="topbar-session-menu-btn" class="icon-btn" title="Session actions" aria-label="Session actions" aria-haspopup="menu">⋯</summary>
+            <div class="topbar-session-menu-pop" role="menu" aria-label="Session actions">
+              <button id="topbar-archive-btn" type="button" class="topbar-menu-item" role="menuitem" title="Archive this chat" aria-label="Archive this chat" hidden>Archive chat</button>
+              <button id="topbar-delete-btn" type="button" class="topbar-menu-item danger-hover" role="menuitem" title="Delete this chat" aria-label="Delete this chat" hidden>Delete chat</button>
+            </div>
+          </details>
           <button id="projects-open-btn" type="button" class="pill-btn sm" aria-expanded="false" aria-controls="project-overview">Projects</button>
           <button id="canvas-toggle" type="button" class="pill-btn sm" title="Toggle Research Canvas (Ctrl+\)" aria-expanded="false" aria-controls="canvas-drawer">Canvas</button>
         </div>
@@ -230,7 +227,6 @@
       </div>
 
       <!-- INCLUDE:index_investigation.html -->
-      <div id="home-explore-card" hidden></div>
       <div id="explore-session-stage" hidden></div>
       <div id="solve-session-stage" hidden></div>
       <section id="message-stream" aria-live="polite" aria-label="Research conversation stream"></section>
@@ -283,18 +279,18 @@
                 <span>Attach</span>
               </label>
               <details id="research-options">
-                <summary class="chip-toggle">Research options</summary>
+                <summary class="chip-toggle research-options-trigger" aria-label="Research options">Options</summary>
                 <div class="research-options-panel">
                   <p id="cli-review-note" hidden>This CLI runs its own research loop. Choose an API model or ChatGPT in a new session for independent answer review.</p>
-                  <fieldset id="review-mode-options"><legend>Review mode</legend>
+                  <fieldset id="review-mode-options"><legend>Rigor</legend>
                     <div id="mode-preset-group" class="segmented-group" role="group" aria-label="Verification rigor mode">
-                      <button type="button" class="seg-btn" data-rigor-preset="direct" aria-pressed="false" title="Direct mode: single-pass Orchestrator + tools without post-turn Verifier gate">Direct</button>
-                      <button type="button" class="seg-btn is-active" data-rigor-preset="verified" aria-pressed="true" title="Verified mode: Orchestrator + Calculation Guard + Independent Stateless Verifier (up to 3 rounds)">✓ Verified</button>
-                      <button type="button" class="seg-btn" data-rigor-preset="deep" aria-pressed="false" title="Deep Research mode: Orchestrator + Independent Verifier + Research Strategist repair">✦ Deep</button>
-                      <button type="button" class="seg-btn" data-rigor-preset="interactive" aria-pressed="false" title="Interactive Plan-First mode: Orchestrator proposes a plan and pauses for your approval before heavy work">Interactive</button>
+                      <button type="button" class="seg-btn" data-rigor-preset="direct" aria-pressed="false" title="Single-pass assistant and tools without post-turn review">Direct</button>
+                      <button type="button" class="seg-btn is-active" data-rigor-preset="verified" aria-pressed="true" title="Assistant with calculation guard and independent review">✓ Verified</button>
+                      <button type="button" class="seg-btn" data-rigor-preset="deep" aria-pressed="false" title="Independent review plus strategist repair rounds">✦ Deep</button>
+                      <button type="button" class="seg-btn" data-rigor-preset="interactive" aria-pressed="false" title="Propose a plan and pause for your approval first">Interactive</button>
                     </div>
                   </fieldset>
-                  <fieldset><legend>Session settings</legend>
+                  <fieldset><legend>Workspace &amp; session</legend>
                     <div class="option-controls">
                       <button id="workspace-attach-btn" type="button" class="chip-toggle" title="Attach or switch local paper directory">Workspace</button>
                       <button id="conventions-btn" type="button" class="chip-toggle" aria-pressed="false" aria-controls="conventions-popover" title="Pin metric signature, units, or notation conventions">Conventions</button>
@@ -310,7 +306,6 @@
               <select id="composer-model" class="compact-select model-picker" aria-label="Model for the next message" title="Model for the next message">
                 <option value="">Loading models...</option>
               </select>
-              <button id="composer-connect" type="button" class="pill-btn sm" title="Connect a model provider" hidden>Connect model</button>
               <button id="composer-stop" type="button" class="stop-pill-btn" title="Stop active turn (Esc)" aria-label="Stop active turn" hidden>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <rect x="4" y="4" width="16" height="16" rx="2.5"/>

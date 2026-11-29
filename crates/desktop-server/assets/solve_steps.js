@@ -34,44 +34,30 @@ export const SOLVE_BUILTIN_TABS = Object.freeze([
 
 const sharedExtensionTabs = new Map();
 
-/**
- * Register a Solve canvas tab (`{ id, label, mount }`) for extensions such as S18a Artifacts
- * or S17b Transcribe. Also supports the 2-argument form `registerSolveTab(registry, tab)`.
- */
 export function registerSolveTab(tabOrRegistry, maybeTab) {
   if (maybeTab !== undefined) {
-    const registry = tabOrRegistry;
-    const tab = maybeTab;
-    if (!registry || !tab || !tab.id) return tab;
-    if (typeof registry === 'function') { registry(tab); return tab; }
-    if (typeof registry.registerTab === 'function') { registry.registerTab(tab); return tab; }
-    if (typeof Map !== 'undefined' && registry instanceof Map) { registry.set(tab.id, tab); return tab; }
-    if (Array.isArray(registry)) {
-      const idx = registry.findIndex((item) => item && item.id === tab.id);
-      if (idx >= 0) registry[idx] = tab; else registry.push(tab);
+    const reg = tabOrRegistry, tab = maybeTab;
+    if (!reg || !tab || !tab.id) return tab;
+    if (typeof reg === 'function') { reg(tab); return tab; }
+    if (typeof reg.registerTab === 'function') { reg.registerTab(tab); return tab; }
+    if (typeof Map !== 'undefined' && reg instanceof Map) { reg.set(tab.id, tab); return tab; }
+    if (Array.isArray(reg)) {
+      const idx = reg.findIndex((item) => item && item.id === tab.id);
+      if (idx >= 0) reg[idx] = tab; else reg.push(tab);
       return tab;
     }
-    registry[tab.id] = tab;
+    reg[tab.id] = tab;
     return tab;
   }
   const tab = tabOrRegistry;
   if (!tab || !tab.id) return null;
-  const entry = {
-    id: String(tab.id),
-    label: String(tab.label || tab.id),
-    mount: typeof tab.mount === 'function' ? tab.mount : null,
-  };
+  const entry = { id: String(tab.id), label: String(tab.label || tab.id), mount: typeof tab.mount === 'function' ? tab.mount : null };
   sharedExtensionTabs.set(entry.id, entry);
   return entry;
 }
 
-export function unregisterSolveTab(id) {
-  return sharedExtensionTabs.delete(String(id || ''));
-}
-
-export function getRegisteredSolveTabs() {
-  return Array.from(sharedExtensionTabs.values());
-}
+export const unregisterSolveTab = (id) => sharedExtensionTabs.delete(String(id || ''));
+export const getRegisteredSolveTabs = () => Array.from(sharedExtensionTabs.values());
 
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
@@ -114,18 +100,13 @@ function mapRunStateToBarProps(runState, view = {}) {
             ? `Unacknowledged assumption outside final closure: ${item.entry_id}`
             : `Unacknowledged assumption: ${item.entry_id}`;
         }
-        return String(item?.message || item?.id || item?.entry_id || 'Open item');
+        return String(item?.message || item?.entry_id || 'Open item');
       })
     : [];
   return {
-    state: rawState === 'ready' ? 'paused' : rawState,
-    reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
-    detail: rs.detail || '',
-    elapsedMs: rs.elapsed_ms,
-    elapsedSec: rs.elapsed_sec,
-    modelCallsUsed: rs.model_calls_used,
-    modelCallsMax: rs.model_calls_max,
-    openItems,
+    state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
+    detail: rs.detail || '', elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
+    modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max, openItems,
   };
 }
 
@@ -257,21 +238,16 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
 
   const root = el(doc, 'section', 'solve-workspace');
   root.setAttribute('data-testid', 'solve-workspace');
-  const runBarHost = el(doc, 'div', 'solve-run-bar-host');
-  const writeupHost = el(doc, 'div', 'solve-writeup-host');
-  const grid = el(doc, 'div', 'solve-workspace-grid');
-  const mainCol = el(doc, 'div', 'solve-derivation-col');
-  const sideCol = el(doc, 'aside', 'solve-canvas-col');
-  const whyHost = el(doc, 'div', 'solve-why-host');
+  const runBarHost = el(doc, 'div', 'solve-run-bar-host'), writeupHost = el(doc, 'div', 'solve-writeup-host');
+  const grid = el(doc, 'div', 'solve-workspace-grid'), mainCol = el(doc, 'div', 'solve-derivation-col');
+  const sideCol = el(doc, 'aside', 'solve-canvas-col'), whyHost = el(doc, 'div', 'solve-why-host');
   whyHost.hidden = true;
   grid.append(mainCol, sideCol);
-  root.append(runBarHost, writeupHost, grid, whyHost);
-  writeupCtrl = mountWriteupButton(writeupHost, { document: doc, sessionId: opts.sessionId || '', token: opts.token, getToken: opts.getToken, fetchFn: opts.fetch });
+  root.append(runBarHost, grid, whyHost);
   host.replaceChildren(root);
 
   function allTabs() {
-    const merged = [...SOLVE_BUILTIN_TABS];
-    const seen = new Set(merged.map((t) => t.id));
+    const merged = [...SOLVE_BUILTIN_TABS], seen = new Set(merged.map((t) => t.id));
     for (const src of [sharedExtensionTabs.values(), localTabs.values()]) {
       for (const t of src) if (t?.id && !seen.has(t.id)) { seen.add(t.id); merged.push(t); }
     }
@@ -282,16 +258,13 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     if (graphViewApi) { graphViewApi.destroy(); graphViewApi = null; }
     if (exprsViewApi) { exprsViewApi.destroy(); exprsViewApi = null; }
     if (typeof activeExtDestroy === 'function') { activeExtDestroy(); activeExtDestroy = null; }
-    activeExtApi = null;
-    renderedTabId = null;
-    closureCheckbox = null;
+    activeExtApi = null; renderedTabId = null; closureCheckbox = null;
   }
 
   function closeWhy() {
     whyEntryId = null;
     if (whyPopoverApi) { whyPopoverApi.destroy(); whyPopoverApi = null; }
-    whyHost.hidden = true;
-    whyHost.replaceChildren();
+    whyHost.hidden = true; whyHost.replaceChildren();
   }
 
   function openWhy(stepOrId) {
@@ -324,6 +297,26 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     const cbs = { onStop: opts.onStop, onContinue: opts.onContinue, onRetry: opts.onRetry };
     if (!runBarApi) runBarApi = createRunBar(runBarHost, props, cbs);
     else runBarApi.update(props, cbs);
+  }
+
+  function syncWriteupExport(container) {
+    const hasContent = Boolean((view.done && typeof view.done === 'object') || (Array.isArray(view.steps) && view.steps.length > 0));
+    if (!hasContent) {
+      if (writeupCtrl) { writeupCtrl.destroy(); writeupCtrl = null; }
+      writeupHost.remove?.();
+      return;
+    }
+    if (!writeupCtrl) {
+      writeupCtrl = mountWriteupButton(writeupHost, {
+        document: doc, sessionId: opts.sessionId || '', token: opts.token, getToken: opts.getToken,
+        fetchFn: opts.fetch, urlApi: opts.urlApi, scheduleRevoke: opts.scheduleRevoke,
+      });
+    } else writeupCtrl.update({ sessionId: opts.sessionId || '' });
+    writeupHost.remove?.();
+    const box = el(doc, 'div', 'solve-result-export');
+    box.setAttribute('data-testid', 'solve-result-export');
+    box.append(el(doc, 'span', 'solve-result-export-label', 'Export write-up'), writeupHost);
+    container.append(box);
   }
 
   function renderMain() {
@@ -403,6 +396,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       }
     }
     mainCol.append(list);
+    syncWriteupExport(resultSheet || mainCol);
   }
 
   function renderSideTabs(forceRebuild = false) {
@@ -500,7 +494,6 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
 
   function renderAll() {
     renderRunBarSection();
-    writeupCtrl?.update({ sessionId: opts.sessionId || '' });
     renderMain();
     renderSideTabs(false);
     if (whyEntryId) {

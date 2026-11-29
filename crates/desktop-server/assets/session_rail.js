@@ -76,9 +76,24 @@ if (typeof globalThis !== 'undefined') {
   };
 }
 
+export function syncFolderFilterVisibility(
+  selectEl = typeof document !== 'undefined' ? document.getElementById('session-folder-filter') : null,
+) {
+  if (!selectEl) return false;
+  const options = Array.from(selectEl.options || selectEl.children || []);
+  const hasFolders = options.some((opt) => {
+    const val = String(opt?.value ?? opt?.getAttribute?.('value') ?? '');
+    return val !== '' && val !== '*';
+  });
+  selectEl.hidden = !hasFolders;
+  selectEl.parentElement?.classList?.toggle('has-folders', hasFolders);
+  return hasFolders;
+}
+
 export function renderSessionRailList(containerEl, opts = {}) {
   if (!containerEl) return;
   lastRailCtx = { containerEl, opts };
+  syncFolderFilterVisibility();
   const sessions = Array.isArray(opts.sessions) ? opts.sessions : [];
   const activeSessionId = opts.activeSessionId || null;
   globalThis.__reSearchModeStages?.syncFromRail?.(activeSessionId, sessions);
@@ -212,7 +227,7 @@ export function renderSessionRailList(containerEl, opts = {}) {
 
 export function renderSessionGrantsPill(pillEl, grants) {
   if (!pillEl) return;
-  const arr = Array.isArray(grants) ? grants : [];
+  const arr = Array.isArray(grants) ? grants.filter((g) => Boolean(String(g || '').trim())) : [];
   if (arr.length === 0) {
     pillEl.hidden = true;
     pillEl.textContent = '';
