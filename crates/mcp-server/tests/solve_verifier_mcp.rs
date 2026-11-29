@@ -287,7 +287,13 @@ fn core_binary_verifier_role_isolates_tools_sandbox_checks_and_persists_verdict(
         std::fs::create_dir_all(d).unwrap();
     }
     let py = std::env::var("RE_SEARCH_PYTHON").ok().filter(|s| !s.is_empty());
-    let script = std::env::var("RE_SEARCH_WORKER_SCRIPT").ok().filter(|s| !s.is_empty());
+    let script = std::env::var("RE_SEARCH_WORKER_SCRIPT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("python/worker.py");
+            repo.is_file().then(|| repo.to_string_lossy().into_owned())
+        });
     let mut env_pairs: Vec<(String, String)> = vec![
         ("CORE_APPROVAL_ADDR".into(), relay.addr.clone()),
         ("CORE_SESSION_TOKEN".into(), token.into()),
