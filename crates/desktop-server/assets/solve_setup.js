@@ -3,6 +3,7 @@
 
 import { createApprovalCard } from './approval_card.js';
 import { keepFocus } from './dom_focus.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import {
   checkboxRow,
   el,
@@ -46,7 +47,12 @@ export function createSolveSetupView(host, options = {}) {
   const onAllowGrant = typeof options.onAllowGrant === 'function' ? options.onAllowGrant : null;
   const onDenyGrant = typeof options.onDenyGrant === 'function' ? options.onDenyGrant : null;
   const onRecheck = typeof options.onRecheck === 'function' ? options.onRecheck : null;
-  const katexImpl = options.katex ?? globalThis.window?.katex ?? null;
+  const getKatex = () => options.katex ?? globalThis.window?.katex ?? null;
+  const renderStepRich = (node, text, block = false) => {
+    const kx = getKatex();
+    if (typeof kx?.renderToString === 'function') (block ? renderRichBlock : renderRichInline)(node, text, { katex: kx });
+    else node.textContent = String(text ?? '');
+  };
 
   let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
@@ -178,7 +184,9 @@ export function createSolveSetupView(host, options = {}) {
         card.setAttribute('data-entry-id', String(step.entry_id || ''));
         const head = el('div', 'solve-given-head');
         head.append(el('span', 'solve-step-id', String(step.entry_id || '')));
-        head.append(el('strong', 'solve-step-summary', String(step.summary || '')));
+        const sumEl = el('strong', 'solve-step-summary');
+        renderStepRich(sumEl, String(step.summary || ''), false);
+        head.append(sumEl);
         const badgeLabel = step.badge?.label || 'Given';
         head.append(createBadge({
           text: badgeLabel,
@@ -190,7 +198,9 @@ export function createSolveSetupView(host, options = {}) {
         }
         card.append(head);
         if (step.details) {
-          card.append(el('p', 'solve-step-details', String(step.details)));
+          const detEl = el('div', 'solve-step-details rich-prose');
+          renderStepRich(detEl, String(step.details), true);
+          card.append(detEl);
         }
         givenWrap.append(card);
       }
@@ -240,17 +250,17 @@ export function createSolveSetupView(host, options = {}) {
     stmtIn.placeholder = 'State the calculation, proof, or derivation to check…';
     stmtIn.setAttribute('maxlength', '16000');
     stmtIn.setAttribute('data-testid', 'solve-statement-input');
-    const preview = el('div', 'solve-katex-preview');
+    const preview = el('div', 'solve-katex-preview rich-prose');
     preview.setAttribute('data-testid', 'solve-katex-preview');
-    renderSafeMathPreview(preview, state.statement, katexImpl);
+    renderSafeMathPreview(preview, state.statement, getKatex());
     stmtIn.addEventListener('input', (ev) => {
       state.statement = ev.target.value;
-      renderSafeMathPreview(preview, state.statement, katexImpl);
+      renderSafeMathPreview(preview, state.statement, getKatex());
       schedulePrefill(ev);
     });
     stmtIn.addEventListener('compositionend', (ev) => {
       state.statement = ev.target.value;
-      renderSafeMathPreview(preview, state.statement, katexImpl);
+      renderSafeMathPreview(preview, state.statement, getKatex());
       schedulePrefill();
     });
     stmtField.append(stmtIn, preview);

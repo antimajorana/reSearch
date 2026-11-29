@@ -12,6 +12,7 @@ const assetsDir = path.join(crateRoot, 'assets');
 const katex = createRequire(import.meta.url)(path.join(crateRoot, 'vendor', 'katex', 'katex.min.js'));
 
 const mathUrl = pathToFileURL(path.join(assetsDir, 'math.js')).href;
+const richRenderUrl = pathToFileURL(path.join(assetsDir, 'rich_render.js')).href;
 const citesUrl = pathToFileURL(path.join(assetsDir, 'paper_cites.js')).href;
 const stateUrl = pathToFileURL(path.join(assetsDir, 'investigation_state.js')).href;
 const scopeUrl = pathToFileURL(path.join(assetsDir, 'investigation_scope.js')).href;
@@ -106,6 +107,7 @@ test('F8 [major] investigation_answer.js:64-73,102-127: macro defined in earlier
 
   const ansSrc = (await fs.readFile(path.join(assetsDir, 'investigation_answer.js'), 'utf8'))
     .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
     .replace("'/assets/paper_cites.js'", JSON.stringify(citesUrl));
   const { createAnswerCard } = await import(dataUrl(ansSrc));
 
@@ -218,6 +220,7 @@ test('F10 [major] investigation_map.js:42-89: renderAnchorExcerptInto must widen
   const graphUrl = pathToFileURL(path.join(assetsDir, 'investigation_graph.js')).href;
   const mapSrc = (await fs.readFile(path.join(assetsDir, 'investigation_map.js'), 'utf8'))
     .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
     .replace("'/assets/investigation_graph.js'", JSON.stringify(graphUrl));
   const { renderAnchorExcerptInto } = await import(dataUrl(mapSrc));
 

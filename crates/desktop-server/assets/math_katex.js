@@ -287,11 +287,14 @@ export function renderFormulaHtml(tok, ctx = {}) {
   const katexImpl = ctx.katex ?? globalThis.window?.katex;
   const state = ctx.state ?? defaultState;
   const display = Boolean(tok.display) && !ctx.inlineOnly;
+  const fallbackOnError = Boolean(ctx.fallbackOnError);
   const source = String(tok.raw ?? tok.tex ?? '');
   const glue = !display && tok.glue ? String(tok.glue) : '';
 
   if (!katexImpl || typeof katexImpl.renderToString !== 'function') {
-    const pending = `<span class="math-pending" data-display="${display ? '1' : '0'}">${escapeHtml(source)}</span>`;
+    const cls = fallbackOnError ? 'math-source-fallback math-pending' : 'math-pending';
+    const tag = fallbackOnError ? 'code' : 'span';
+    const pending = `<${tag} class="${cls}" data-display="${display ? '1' : '0'}">${escapeHtml(source)}</${tag}>`;
     return glue ? `<span class="math-glue">${pending}${escapeHtml(glue)}</span>` : pending;
   }
 
@@ -307,21 +310,34 @@ export function renderFormulaHtml(tok, ctx = {}) {
 
   const key = `${display ? '1' : '0'}\u0000${prepared}\u0000${state.fp}`;
   let rendered = state.cache.get(key);
+  if (rendered !== undefined && fallbackOnError && rendered.includes('katex-error')) {
+    rendered = undefined;
+  }
 
   if (rendered === undefined) {
     try {
-      rendered = katexImpl.renderToString(prepared, katexOptions(display, state));
-      const changed = syncMathMacros(state);
-      if (changed.length === 0) {
-        setCached(state.cache, key, rendered);
-      } else if (!changed.some((k) => usedBeforeDefinition(prepared, k))) {
-        const postPrepared = rewriteNewcommands(prepared, katexImpl, state);
-        const postKey = `${display ? '1' : '0'}\u0000${postPrepared}\u0000${state.fp}`;
-        setCached(state.cache, postKey, rendered);
+      const kOpts = fallbackOnError
+        ? { ...katexOptions(display, state), throwOnError: true }
+        : katexOptions(display, state);
+      const out = katexImpl.renderToString(prepared, kOpts);
+      if (fallbackOnError && String(out).includes('katex-error')) {
+        rendered = `<code class="math-source-fallback">${escapeHtml(source)}</code>`;
+      } else {
+        rendered = out;
+        const changed = syncMathMacros(state);
+        if (changed.length === 0) {
+          setCached(state.cache, key, rendered);
+        } else if (!changed.some((k) => usedBeforeDefinition(prepared, k))) {
+          const postPrepared = rewriteNewcommands(prepared, katexImpl, state);
+          const postKey = `${display ? '1' : '0'}\u0000${postPrepared}\u0000${state.fp}`;
+          setCached(state.cache, postKey, rendered);
+        }
       }
     } catch {
       cleanupInternalMacros(state);
-      rendered = `<code class="math-error">${escapeHtml(source)}</code>`;
+      rendered = fallbackOnError
+        ? `<code class="math-source-fallback">${escapeHtml(source)}</code>`
+        : `<code class="math-error">${escapeHtml(source)}</code>`;
     }
   }
 

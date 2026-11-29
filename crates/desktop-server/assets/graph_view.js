@@ -1,6 +1,7 @@
 // Shared interactive graph view over GraphView JSON across Investigate, Explore and Solve (overview 2.6).
 // Draws top-to-bottom (src prerequisite -> dst dependent), pans, zooms, selects, filters, and folds >150 nodes.
 import { DEFAULT_FOLD_THRESHOLD, filterGraphView, layoutGraphView } from './graph_layout.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { BORDER_DASHED, BORDER_SOLID, createBadge, describeEvidenceGrade } from './ui_badge.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -78,13 +79,33 @@ function nodeToneColors(grade, stale, selected) {
   return { fill: 'var(--bg-subtle, #f1f4f9)', stroke: 'var(--ink-muted, #606569)' };
 }
 
-function buildNodeCard(node) {
+function renderGraphText(target, text, katexImpl, block = false) {
+  const src = String(text ?? '');
+  const kx = katexImpl ?? globalThis.window?.katex;
+  if (typeof kx?.renderToString === 'function') {
+    (block ? renderRichBlock : renderRichInline)(target, src, { katex: kx });
+  } else {
+    target.textContent = src;
+  }
+}
+
+function buildNodeCard(node, katexImpl) {
   const body = document.createElement('div');
   body.className = 'gv-node-body';
   const labelEl = document.createElement('div');
   labelEl.className = 'gv-node-label';
-  labelEl.textContent = String(node.label ?? node.id ?? '');
+  renderGraphText(labelEl, node.label ?? node.id ?? '', katexImpl, false);
   body.appendChild(labelEl);
+
+  const detailText = typeof node.detail === 'string' && node.detail.trim()
+    ? node.detail
+    : (typeof node.summary === 'string' && node.summary.trim() ? node.summary : '');
+  if (detailText) {
+    const detailEl = document.createElement('div');
+    detailEl.className = 'gv-node-detail rich-prose';
+    renderGraphText(detailEl, detailText, katexImpl, true);
+    body.appendChild(detailEl);
+  }
 
   const badgesWrap = document.createElement('div');
   badgesWrap.className = 'gv-node-badges';
@@ -104,7 +125,7 @@ function buildNodeCard(node) {
     for (const flag of node.flags) {
       const chip = document.createElement('span');
       chip.className = 'gv-node-flag';
-      chip.textContent = String(flag);
+      renderGraphText(chip, flag, katexImpl, false);
       flagsWrap.appendChild(chip);
     }
     body.appendChild(flagsWrap);
@@ -498,7 +519,7 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
       if (dashed) rectAttrs['stroke-dasharray'] = EDGE_DASH_ARRAY;
       g.appendChild(svgEl('rect', rectAttrs));
       const fo = svgEl('foreignObject', { x: 8, y: 6, width: node.w - 16, height: node.h - 12 });
-      fo.appendChild(buildNodeCard(node));
+      fo.appendChild(buildNodeCard(node, options.katex));
       g.appendChild(fo);
       bindActivate(g, () => {
         if (suppressNextClick) return;

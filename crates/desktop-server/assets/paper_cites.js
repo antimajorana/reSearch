@@ -3,14 +3,16 @@
 const CITE_GROUP_RE = /\[L(\d+)(?:[–-](\d+))?(?:,\s*L(\d+)(?:[–-](\d+))?)*\]/g;
 const CITE_PART_RE = /L(\d+)(?:[–-](\d+))?/g;
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'BUTTON', 'A', 'SCRIPT', 'STYLE']);
+const SKIP_CLASSES = new Set(['katex', 'katex-display', 'math-source-fallback', 'math-pending']);
 const CITE_TITLE = 'Opens these lines with context. The model chose this citation; the app has not checked that it supports the sentence.';
 
 function shouldSkip(node) {
   if (!node || node.nodeType === 3) return false;
   if (SKIP_TAGS.has(String(node.tagName || '').toUpperCase())) return true;
-  if (node.classList?.contains?.('katex') || node.classList?.contains?.('katex-display')) return true;
-  const classes = String(node.className || '').split(/\s+/);
-  return classes.includes('katex') || classes.includes('katex-display');
+  for (const cls of SKIP_CLASSES) {
+    if (node.classList?.contains?.(cls)) return true;
+  }
+  return String(node.className || '').split(/\s+/).some((cls) => SKIP_CLASSES.has(cls));
 }
 
 function buildAllowedSet(cites) {

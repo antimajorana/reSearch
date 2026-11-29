@@ -54,11 +54,13 @@ function collectText(el) {
 
 test('reader_card_escapes_gist_label_focus', async () => {
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const srcLinksCode = fs.readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl);
   const srcLinksUrl = JSON.stringify(`data:text/javascript;base64,${Buffer.from(srcLinksCode, 'utf8').toString('base64')}`);
   const traceCode = fs.readFileSync(path.join(assetsDir, 'trace_cards.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/rich_render.js'", richUrl)
     .replace("'/assets/source_links.js'", srcLinksUrl);
   const traceMod = await import(`data:text/javascript;base64,${Buffer.from(traceCode, 'utf8').toString('base64')}`);
 
@@ -113,7 +115,9 @@ test('reader_card_escapes_gist_label_focus', async () => {
 
 test('located_by_reader_label', async () => {
   const graphUrl = pathToFileURL(path.join(assetsDir, 'investigation_graph.js')).href;
+  const richRenderUrl = pathToFileURL(path.join(assetsDir, 'rich_render.js')).href;
   const mapSource = fs.readFileSync(path.join(assetsDir, 'investigation_map.js'), 'utf8')
+    .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
     .replace("import { renderMathTextInto } from '/assets/math.js';", 'const renderMathTextInto = (el, t) => { el.textContent = String(t); };')
     .replace('/assets/investigation_graph.js', graphUrl);
   const { createPaperMap } = await import(`data:text/javascript;base64,${Buffer.from(mapSource, 'utf8').toString('base64')}`);

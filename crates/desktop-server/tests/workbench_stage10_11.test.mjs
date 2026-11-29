@@ -54,8 +54,9 @@ test('Stage 11 Workbench UI: pipeline stepper, rigor presets, conventions popove
   assert.match(assetsRs, /"\/assets\/workbench\.js"/);
   assert.match(assetsRs, /"\/assets\/session_rail\.js"/);
 
-  // Import trace_cards.js by mapping /assets/math.js and /assets/source_links.js cleanly.
+  // Import trace_cards.js by mapping /assets/math.js, /assets/rich_render.js, and /assets/source_links.js cleanly.
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const srcLinksCode = fs
     .readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl);
@@ -63,6 +64,7 @@ test('Stage 11 Workbench UI: pipeline stepper, rigor presets, conventions popove
   const traceSrc = fs
     .readFileSync(path.join(assetsDir, 'trace_cards.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/rich_render.js'", richUrl)
     .replace("'/assets/source_links.js'", srcLinksDataUrl);
   const dataUrl = `data:text/javascript;base64,${Buffer.from(traceSrc, 'utf8').toString('base64')}`;
   const traceMod = await import(dataUrl);

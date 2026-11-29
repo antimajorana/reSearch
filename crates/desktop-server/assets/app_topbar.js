@@ -1,5 +1,6 @@
 // Top-bar session menu, mode-aware chrome deduplication, Canvas tab switching,
 // theme/health helpers, and postMessage bridge (extracted from app.js).
+import { renderRichInline } from './rich_render.js';
 
 const CANVAS_TABS = [
   ['tab-latex', 'panel-latex'],
@@ -176,8 +177,20 @@ export function closeTopbarSessionMenu(menuEl) {
   if (menuEl) menuEl.open = false;
 }
 
+export function renderTopbarSessionTitle(titleEl, rawTitle, opts = {}) {
+  if (!titleEl) return '';
+  const text = String(rawTitle ?? '').trim() || 'New research';
+  return renderRichInline(titleEl, text, opts);
+}
+
 export function syncTopbarSessionMenu(els, sess) {
-  const { menuEl, archiveBtn, deleteBtn } = els || {};
+  const { menuEl, archiveBtn, deleteBtn, titleEl, renderOpts } = els || {};
+  const headerEl = titleEl || (typeof document !== 'undefined'
+    ? (document.getElementById('active-session-title') || document.getElementById('session-title'))
+    : null);
+  if (headerEl) {
+    renderTopbarSessionTitle(headerEl, sess ? (sess.title || sess.id) : 'New research', renderOpts);
+  }
   if (!sess) {
     if (menuEl) {
       menuEl.hidden = true;

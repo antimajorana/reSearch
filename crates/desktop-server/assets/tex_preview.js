@@ -327,5 +327,9 @@ export function latexDocumentToHtml(texSource) {
 }
 
 export function latexDocumentToRenderedHtml(texSource, opts = {}) {
-  return buildTexDocumentHtml(texSource, { katex: opts.katex, state: opts.state });
+  return buildTexDocumentHtml(texSource, {
+    katex: opts.katex,
+    state: opts.state,
+    fallbackOnError: Boolean(opts.fallbackOnError),
+  });
 }

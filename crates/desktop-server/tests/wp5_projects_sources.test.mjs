@@ -278,9 +278,11 @@ test('WP5-C Sources: hides unconfigured Physlib, shows configured Physlib, and m
     .replace("'/assets/api.js'", apiUrl)
     .replace("'/assets/math.js'", mathUrl)
     .replace("'/assets/source_links.js'", linksUrl);
+  const richRenderUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const sourcesCode = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8')
     .replace("'/assets/api.js'", apiUrl)
     .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/rich_render.js'", richRenderUrl)
     .replace("'/assets/model_picker.js'", JSON.stringify(moduleUrl('export const getModelChoice = () => null;')))
     .replace("'/assets/source_links.js'", linksUrl)
     .replace("'/assets/canvas_sources_search.js'", JSON.stringify(moduleUrl(searchCode)));
