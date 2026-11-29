@@ -1,9 +1,16 @@
 // Structured scientific activity cards for tool calls (SymPy, Proof Ledger, Literature, Workspace)
 // and Independent Verifier verdict banners.
-import { displayMathSource, escapeHtml, highlightPython, mathTextToHtml, renderRichInto } from '/assets/math.js';
+import { escapeHtml, highlightPython } from '/assets/math.js';
+import { displayMathSource, renderRichBlock, renderRichInline, richBlockToHtml, richInlineToHtml } from '/assets/rich_render.js';
 import { linksForPaper, renderSourceLinkChips } from '/assets/source_links.js';
 
 let seqCounter = 0;
+
+function renderProseHtml(text, katex, preferBlock = false) {
+  const src = String(text ?? '');
+  const isBlock = preferBlock || /\n|```|\$\$|\\\[|\\begin\{/.test(src);
+  return isBlock ? richBlockToHtml(src, { katex }) : richInlineToHtml(src, { katex });
+}
 
 function tryParseJson(val) {
   if (val && typeof val === 'object') return val;
@@ -24,7 +31,7 @@ function statusTone(status, okFlag) {
   return 'ok';
 }
 
-function formatSympyCard(argsObj, outObj, rawOut) {
+function formatSympyCard(argsObj, outObj, rawOut, katex) {
   const code = (argsObj && typeof argsObj.code === 'string')
     ? argsObj.code
     : (argsObj && typeof argsObj.expr === 'string' ? argsObj.expr : '');
@@ -37,10 +44,10 @@ function formatSympyCard(argsObj, outObj, rawOut) {
     const stderr = outObj.stderr ? String(outObj.stderr).trim() : '';
     const errMsg = outObj.error ? String(outObj.error).trim() : '';
     if (val) {
-      resHtml += `<div class="sc-result-row"><span class="sc-k">Result</span><span class="sc-v">${mathTextToHtml(val)}</span></div>`;
+      resHtml += `<div class="sc-result-row"><span class="sc-k">Result</span><span class="sc-v">${richInlineToHtml(val, { katex })}</span></div>`;
     }
     if (stdout && stdout !== val) {
-      resHtml += `<pre class="trace-io">${mathTextToHtml(stdout)}</pre>`;
+      resHtml += `<pre class="trace-io">${escapeHtml(stdout)}</pre>`;
     }
     if (errMsg || stderr) {
       resHtml += `<pre class="trace-io sc-err-io">${escapeHtml((errMsg || stderr).slice(0, 600))}</pre>`;
@@ -56,7 +63,7 @@ function formatSympyCard(argsObj, outObj, rawOut) {
   };
 }
 
-function formatExpressionSanityCard(args, result) {
+function formatExpressionSanityCard(args, result, katex) {
   const value = result || args || {};
   const samples = Number.isInteger(result?.samples_checked) ? result.samples_checked : 0;
   const sampleLabel = samples ? ` · ${samples} sampled point${samples === 1 ? '' : 's'}` : '';
@@ -67,10 +74,10 @@ function formatExpressionSanityCard(args, result) {
   const tone = result?.ok === false ? 'err' : 'warn';
   const operands = [['Left side', value.lhs], ['Right side', value.rhs]]
     .filter(([, text]) => text)
-    .map(([label, text]) => `<div class="sc-meta-line"><strong>${label}</strong> ${mathTextToHtml(text)}</div>`)
+    .map(([label, text]) => `<div class="sc-meta-line"><strong>${label}</strong> ${richInlineToHtml(text, { katex })}</div>`)
     .join('');
   const issues = Array.isArray(result?.issues)
-    ? result.issues.map((issue) => `<div class="sc-meta-line">${mathTextToHtml(issue)}</div>`).join('') : '';
+    ? result.issues.map((issue) => `<div class="sc-meta-line">${richInlineToHtml(issue, { katex })}</div>`).join('') : '';
   return {
     title: 'Expression Sanity Check',
     status: status ? `${status}${sampleLabel}` : '',
@@ -79,7 +86,7 @@ function formatExpressionSanityCard(args, result) {
   };
 }
 
-function formatLedgerCard(toolName, argsObj, outObj) {
+function formatLedgerCard(toolName, argsObj, outObj, katex) {
   const isSupersede = toolName === 'ledger_supersede';
   const entryType = isSupersede
     ? 'correction'
@@ -95,7 +102,7 @@ function formatLedgerCard(toolName, argsObj, outObj) {
     ? `<div class="sc-meta-line">Depends on: ${deps.map((d) => `<code>${escapeHtml(String(d))}</code>`).join(' ')}</div>`
     : '';
   const summaryHtml = summary
-    ? `<div class="sc-summary-line">${mathTextToHtml(summary)}</div>`
+    ? `<div class="sc-summary-line rich-prose">${renderProseHtml(summary, katex)}</div>`
     : '';
   const rawLatex = String((argsObj && argsObj.latex) || '').trim();
   return {
@@ -107,7 +114,7 @@ function formatLedgerCard(toolName, argsObj, outObj) {
   };
 }
 
-function formatLiteratureCard(toolName, argsObj, outObj, rawOut) {
+function formatLiteratureCard(toolName, argsObj, outObj, rawOut, katex) {
   const src = String((argsObj && argsObj.source) || (toolName === 'arxiv_search' ? 'arXiv' : 'Literature'));
   const q = String((argsObj && (argsObj.query || argsObj.arxiv_id || argsObj.id || argsObj.origin)) || '');
   const items = Array.isArray(outObj)
@@ -124,8 +131,8 @@ function formatLiteratureCard(toolName, argsObj, outObj, rawOut) {
       const links = linksForPaper({ ...it, source: src });
       const primary = links[0];
       const titleHtml = primary
-        ? `<a class="paper-title-link" href="${escapeHtml(primary.url)}" target="_blank" rel="noopener noreferrer">${mathTextToHtml(title)} ↗</a>`
-        : mathTextToHtml(title);
+        ? `<a class="paper-title-link" href="${escapeHtml(primary.url)}" target="_blank" rel="noopener noreferrer">${richInlineToHtml(title, { katex })} ↗</a>`
+        : richInlineToHtml(title, { katex });
       const extraChips = links.length > 1 ? `<div class="sc-hit-links">${renderSourceLinkChips(links.slice(0, 3))}</div>` : '';
       return `<li>${id ? `<code>${escapeHtml(String(id))}</code> ` : ''}${titleHtml}${extraChips}</li>`;
     }).join('');
@@ -177,7 +184,7 @@ const DELEGATION_TITLES = {
   lean_check: 'Lean 4 Checker',
 };
 
-function formatDelegationCard(toolName, argsObj, outObj, rawOut) {
+function formatDelegationCard(toolName, argsObj, outObj, rawOut, katex) {
   const title = toolName === 'delegate_subagent'
     ? `Subagent · ${(outObj && outObj.worker_name) || (argsObj && argsObj.subagent_id) || 'Custom'}`
     : (DELEGATION_TITLES[toolName] || toolName);
@@ -247,7 +254,7 @@ function formatDelegationCard(toolName, argsObj, outObj, rawOut) {
 
   const taskText = String((argsObj && (argsObj.task || argsObj.problem || argsObj.focus || argsObj.statement || argsObj.path)) || '').trim();
   const taskHtml = taskText
-    ? `<div class="sc-meta-line">${mathTextToHtml(taskText)}</div>`
+    ? `<div class="sc-meta-line">${richInlineToHtml(taskText, { katex })}</div>`
     : '';
 
   const proofEntries = outObj && Array.isArray(outObj.proof_entries) ? outObj.proof_entries : [];
@@ -267,7 +274,7 @@ function formatDelegationCard(toolName, argsObj, outObj, rawOut) {
       const stat = bo.status !== undefined ? String(bo.status) : (typeof bo.ok === 'boolean' ? (bo.ok ? 'ok' : 'error') : '');
       const bModel = bo.model ? ` · ${String(bo.model)}` : '';
       const bSum = String(bo.summary || bo.result || bo.error || '').trim();
-      return `<li><strong>${mathTextToHtml(label)}</strong>${stat || bModel ? ` <code>${escapeHtml(`${stat}${bModel}`.trim())}</code>` : ''}${bSum ? ` · ${mathTextToHtml(bSum)}` : ''}</li>`;
+      return `<li><strong>${richInlineToHtml(label, { katex })}</strong>${stat || bModel ? ` <code>${escapeHtml(`${stat}${bModel}`.trim())}</code>` : ''}${bSum ? ` · ${richInlineToHtml(bSum, { katex })}` : ''}</li>`;
     }).join('');
     bodyDetail += `<ul class="sc-hit-list">${items}</ul>`;
   }
@@ -288,15 +295,15 @@ function formatDelegationCard(toolName, argsObj, outObj, rawOut) {
       const id = eo.e ? `<code>${escapeHtml(String(eo.e))}</code> ` : '';
       const loc = eo.l ? `<code>L${escapeHtml(String(eo.l))}</code> ` : '';
       const role = eo.r ? `<span class="badge">${escapeHtml(String(eo.r))}</span> ` : '';
-      const lab = eo.lab ? `<strong>${mathTextToHtml(String(eo.lab))}</strong> · ` : '';
-      const gist = eo.g ? mathTextToHtml(String(eo.g)) : (eo.q ? mathTextToHtml(String(eo.q)) : '');
+      const lab = eo.lab ? `<strong>${richInlineToHtml(String(eo.lab), { katex })}</strong> · ` : '';
+      const gist = eo.g ? richInlineToHtml(String(eo.g), { katex }) : (eo.q ? richInlineToHtml(String(eo.q), { katex }) : '');
       return `<li>${id}${loc}${role}${lab}${gist}</li>`;
     }).join('');
     bodyDetail += `<ul class="sc-hit-list">${eItems}</ul>`;
   }
   if (outObj && outObj.summary) {
     const sum = String(outObj.summary).trim();
-    bodyDetail += `<div class="sc-summary-line">${mathTextToHtml(sum)}</div>`;
+    bodyDetail += `<div class="sc-summary-line rich-prose">${renderProseHtml(sum, katex, true)}</div>`;
   }
   if (toolName === 'lean_check' && outObj && Array.isArray(outObj.diagnostics) && outObj.diagnostics.length > 0) {
     const diags = outObj.diagnostics.slice(0, 4).map((d) => {
@@ -334,20 +341,20 @@ export function buildStructuredTraceCard(tr, opts = {}) {
 
   let spec = null;
   if (toolName === 'sympy_eval') {
-    spec = formatSympyCard(argsObj, outObj, rawOutStr);
+    spec = formatSympyCard(argsObj, outObj, rawOutStr, opts.katex);
   } else if (toolName === 'check_expression_sanity' && (outObj || status === 'running')) {
-    spec = formatExpressionSanityCard(argsObj, outObj);
+    spec = formatExpressionSanityCard(argsObj, outObj, opts.katex);
   } else if (toolName === 'ledger_append' || toolName === 'ledger_supersede') {
-    spec = formatLedgerCard(toolName, argsObj, outObj);
+    spec = formatLedgerCard(toolName, argsObj, outObj, opts.katex);
   } else if (toolName === 'arxiv_search' || toolName === 'literature_search' || toolName === 'ingest_source') {
-    spec = formatLiteratureCard(toolName, argsObj, outObj, rawOutStr);
+    spec = formatLiteratureCard(toolName, argsObj, outObj, rawOutStr, opts.katex);
   } else if (
     toolName === 'delegate_compute' || toolName === 'delegate_literature' ||
     toolName === 'delegate_lean' || toolName === 'delegate_explore' ||
     toolName === 'delegate_read_paper' ||
     toolName === 'delegate_subagent' || toolName === 'lean_check'
   ) {
-    spec = formatDelegationCard(toolName, argsObj, outObj, rawOutStr);
+    spec = formatDelegationCard(toolName, argsObj, outObj, rawOutStr, opts.katex);
   } else if (/^(fs_|latex_|tex_audit)/.test(toolName)) {
     spec = formatWorkspaceCard(toolName, argsObj, outObj, rawOutStr);
   }
@@ -359,13 +366,20 @@ export function buildStructuredTraceCard(tr, opts = {}) {
   box.dataset.argsStr = rawArgsStr;
 
   if (!spec) {
+    const proseVal = outObj && typeof outObj === 'object'
+      ? (typeof outObj.summary === 'string' ? outObj.summary : (typeof outObj.markdown === 'string' ? outObj.markdown : ''))
+      : '';
+    const proseHtml = proseVal.trim()
+      ? `<div class="sc-summary-line rich-prose">${renderProseHtml(proseVal, opts.katex, true)}</div>`
+      : '';
     box.innerHTML = `
       <div class="trace-head">
         <strong>${escapeHtml(toolName)}</strong>
         <span class="badge ${tone}">${escapeHtml(status)}</span>
       </div>
       ${rawArgsStr && rawArgsStr !== '{}' && rawArgsStr !== 'null' ? `<pre class="trace-io">${escapeHtml(rawArgsStr.slice(0, 600))}</pre>` : ''}
-      ${rawOutStr ? `<pre class="trace-io">${escapeHtml(rawOutStr.slice(0, 900))}</pre>` : ''}
+      ${proseHtml}
+      ${rawOutStr && !proseHtml ? `<pre class="trace-io">${escapeHtml(rawOutStr.slice(0, 900))}</pre>` : ''}
     `;
     return box;
   }
@@ -388,7 +402,7 @@ export function buildStructuredTraceCard(tr, opts = {}) {
   if (spec.latexPreview) {
     const texTarget = box.querySelector('.sc-latex');
     if (texTarget) {
-      renderRichInto(texTarget, displayMathSource(spec.latexPreview));
+      renderRichBlock(texTarget, displayMathSource(spec.latexPreview), { katex: opts.katex });
     }
   }
 
@@ -431,8 +445,9 @@ export function buildRecoveryPrompt(action, ctx = {}) {
   );
 }
 
-export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecoveryAction) {
+export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecoveryAction, opts = {}) {
   if (!msgPayload) return null;
+  const katex = opts.katex;
   const status = msgPayload.verified_status;
   const isVerified = status === 'verified';
   const isDraft = status === 'unverified';
@@ -463,14 +478,14 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
       issues.map((iss) => {
         const sev = escapeHtml(String(iss.severity || 'issue'));
         const loc = iss.entry_id ? `<code>${escapeHtml(String(iss.entry_id))}</code> ` : '';
-        const desc = escapeHtml(String(iss.description || iss.message || JSON.stringify(iss)));
+        const desc = richInlineToHtml(String(iss.description || iss.message || JSON.stringify(iss)), { katex });
         return `<li><span class="badge warn">${sev}</span> ${loc}<span class="verdict-issue-desc">${desc}</span></li>`;
       }).join('')
     }</ul></details>`
     : '';
   const recoveryHtml = isDraft
     ? `<div class="verdict-recovery">
-        ${recovery ? `<div class="verdict-recovery-body rich-prose">${escapeHtml(recovery)}</div>` : ''}
+        ${recovery ? `<div class="verdict-recovery-body rich-prose">${richBlockToHtml(recovery, { katex })}</div>` : ''}
         <div class="verdict-actions">
           <button type="button" class="pill-btn sm primary verdict-recover-btn" data-recovery="alternative">Try Another Approach</button>
           <button type="button" class="pill-btn sm verdict-recover-btn" data-recovery="fix">Fix Flagged Issues</button>
@@ -487,22 +502,22 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
       </div>
       ${stepJumpHtml}
     </div>
-    <div class="verdict-summary rich-prose">${escapeHtml(summary)}</div>
+    <div class="verdict-summary rich-prose">${richBlockToHtml(summary, { katex })}</div>
     ${issuesHtml}
     ${recoveryHtml}
   `;
 
   const sumEl = card.querySelector('.verdict-summary');
-  if (sumEl) renderRichInto(sumEl, summary);
+  if (sumEl) renderRichBlock(sumEl, summary, { katex });
   if (recovery) {
     const recEl = card.querySelector('.verdict-recovery-body');
-    if (recEl) renderRichInto(recEl, recovery);
+    if (recEl) renderRichBlock(recEl, recovery, { katex });
   }
   if (isDraft && typeof card.querySelectorAll === 'function') {
     const issueEls = card.querySelectorAll('.verdict-issue-desc');
     issueEls.forEach((el, idx) => {
       const iss = issues[idx];
-      if (iss) renderRichInto(el, String(iss.description || iss.message || ''));
+      if (iss) renderRichInline(el, String(iss.description || iss.message || ''), { katex });
     });
     if (typeof onRecoveryAction === 'function') {
       for (const actBtn of card.querySelectorAll('.verdict-recover-btn')) {
@@ -520,22 +535,23 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
   return card;
 }
 
-export function buildHonestyNoticeCard(honesty) {
+export function buildHonestyNoticeCard(honesty, opts = {}) {
   if (!honesty || !Array.isArray(honesty.findings) || honesty.findings.length === 0) return null;
+  const katex = opts.katex;
   const card = document.createElement('div');
   card.className = 'trace-item structured-trace verdict-card is-unverified honesty-notice';
   const count = honesty.findings.length;
   const summaryHtml = honesty.summary
-    ? `<div class="sc-summary-line">${mathTextToHtml(honesty.summary)}</div>`
+    ? `<div class="sc-summary-line">${richInlineToHtml(honesty.summary, { katex })}</div>`
     : '';
   const itemsHtml = honesty.findings.map((f) => {
     const fo = f && typeof f === 'object' ? f : { reason: String(f || '') };
     const sev = String(fo.severity || 'warn');
     const sevTone = /^(error|blocker|critical|high)$/i.test(sev) ? 'err' : 'warn';
     const claim = fo.claim ? `<code>${escapeHtml(String(fo.claim))}</code> ` : '';
-    const reason = fo.reason ? mathTextToHtml(fo.reason) : '';
+    const reason = fo.reason ? richInlineToHtml(fo.reason, { katex }) : '';
     const suggestion = fo.suggestion
-      ? `<div class="sc-meta-line">Suggestion ${mathTextToHtml(fo.suggestion)}</div>`
+      ? `<div class="sc-meta-line">Suggestion ${richInlineToHtml(fo.suggestion, { katex })}</div>`
       : '';
     return `<li><span class="badge ${sevTone}">${escapeHtml(sev)}</span> ${claim}${reason}${suggestion}</li>`;
   }).join('');

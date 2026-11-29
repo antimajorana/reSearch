@@ -131,12 +131,11 @@ fn x6_sharpen_repairs_bad_quote_writes_brief_and_applies_answers_and_cli_guard()
     let (status, _, raw_create) = raw_http(port, "POST", "/api/sessions", &auth, &create_body);
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw_create));
 
-    // 2. X18 CLI routes enforce Antigravity acknowledgement (403) and refuse missing/blocked Claude CLI (400).
+    // 2. X18 CLI routes refuse missing/blocked Antigravity and Claude CLIs (400).
     let agy_req = serde_json::to_vec(&json!({ "provider": "antigravity" })).unwrap();
     let (agy_st, _, agy_body) =
         raw_http(port, "POST", "/api/sessions/s-x6-flow/idea/sharpen", &auth, &agy_req);
-    assert_eq!(agy_st, 403, "{}", String::from_utf8_lossy(&agy_body));
-    assert!(String::from_utf8_lossy(&agy_body).contains("acknowledgement"));
+    assert_eq!(agy_st, 400, "{}", String::from_utf8_lossy(&agy_body));
     let claude_req = serde_json::to_vec(&json!({ "provider": "claude-cli" })).unwrap();
     let (cl_st, _, cl_body) =
         raw_http(port, "POST", "/api/sessions/s-x6-flow/idea/sharpen", &auth, &claude_req);

@@ -42,6 +42,7 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .pill-btn.primary:hover { background: var(--accent-hover); }
 .pill-btn.wide { width: 100%; justify-content: flex-start; height: 40px; background: var(--bg-elevated); box-shadow: var(--shadow-sm); }
 .pill-btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.pill-btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
 
 .session-item {
   display: flex;
@@ -210,6 +211,23 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .katex .katex-error { color: var(--status-err) !important; }
 .math-error { color: var(--status-err); font-family: var(--font-mono); font-size: 0.88em; }
 .math-pending { font-family: var(--font-mono); font-size: 0.88em; color: var(--ink-muted); }
+.math-source-fallback {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.math-display > .math-source-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+}
 .rich-prose a {
   color: var(--accent);
   text-decoration: none;
@@ -351,28 +369,27 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .composer-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .composer-left, .composer-right, .option-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .composer-right { margin-inline-start: auto; justify-content: flex-end; max-width: 100%; }
-#composer-model.is-empty { display: none; }
 #research-options summary { list-style: none; }
 #research-options summary::-webkit-details-marker { display: none; }
-#research-options summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: translateY(-1px) rotate(45deg); }
-#research-options[open] summary { color: var(--accent); }
+#research-options summary::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: translateY(-1px) rotate(45deg); }
+#research-options[open] summary { color: var(--accent); border-color: var(--accent); }
 .research-options-panel {
   position: absolute;
   bottom: calc(100% + 8px);
   inset-inline-start: 0;
   z-index: 2;
-  width: min(360px, 100%);
+  width: min(340px, 100%);
   max-height: 40dvh;
   overflow: auto;
-  padding: 16px;
+  padding: 12px 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
   background: var(--bg-elevated);
 }
 .research-options-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.research-options-panel fieldset + fieldset { margin-top: 14px; }
-.research-options-panel legend { padding: 0; margin-bottom: 5px; font-size: 13px; font-weight: 600; }
+.research-options-panel fieldset + fieldset { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.research-options-panel legend { padding: 0; margin-bottom: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .research-options-panel .segmented-group { max-width: 100%; flex-wrap: wrap; }
 .upload-label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -508,8 +525,6 @@ textarea.text-input { height: auto; padding: 8px 10px; }
 .connect-label { font-size: 14px; font-weight: 600; color: var(--ink-primary); }
 .connect-status { font-size: 12.5px; color: var(--ink-secondary); overflow-wrap: anywhere; }
 .connect-howto { font-size: 12.5px; color: var(--ink-muted); }
-.connect-warning { font-size: 12.5px; color: var(--status-warn); background: var(--status-warn-bg); border: 1px solid var(--status-warn-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.connect-warning p { margin: 0; overflow-wrap: anywhere; }
 .connect-key-form { display: flex; gap: 6px; align-items: center; }
 .connect-key-form .text-input { height: 30px; }
 .connect-actions { display: flex; gap: 6px; justify-content: flex-end; }

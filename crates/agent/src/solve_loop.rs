@@ -4,7 +4,7 @@
 //! transport failure emits `solve.paused` v1 and returns [`SessionOutcome::Paused`].
 
 #[path = "solve_loop_tools.rs"]
-mod loop_tools;
+pub(crate) mod loop_tools;
 
 use crate::dispatch::collect_text;
 use crate::interaction::{ask_user_tool_spec, inject_pending_steers, HumanChannel};
@@ -162,6 +162,17 @@ pub fn run_solve_loop(
         prompt_extra.push(p.prompt_section.as_str());
     }
     let system_prompt = build_solve_system_prompt(&setup, &prompt_extra);
+    let first_user_text = if cfg.prompt.trim().is_empty() {
+        let stmt = setup.statement.trim();
+        if stmt.is_empty() {
+            "Solve the problem stated in the instructions.".to_string()
+        } else {
+            format!("Solve the problem stated in the instructions.\n\n## Problem\n{stmt}")
+        }
+    } else {
+        cfg.prompt.clone()
+    };
+    let first_user_text_sha256 = ledger::sha256_hex(first_user_text.as_bytes());
     let mut audit = Audit {
         ledger,
         session,
@@ -179,9 +190,11 @@ pub fn run_solve_loop(
             "model_requested": cfg.model_requested,
             "model": cfg.model,
             "prompt": cfg.prompt,
+            "first_user_text_sha256": first_user_text_sha256,
             "system_prompt": system_prompt,
             "max_turns": setup.budgets.max_model_calls_per_leg,
             "max_tokens": cfg.max_tokens,
+            "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
             "policy_version": router.policy().version.as_str(),
             "containment": cfg.containment,
             "contained": cfg.contained,
@@ -211,7 +224,7 @@ pub fn run_solve_loop(
     };
     let initial_messages = vec![Message {
         role: Role::User,
-        content: vec![ContentBlock::Text { text: cfg.prompt.clone() }],
+        content: vec![ContentBlock::Text { text: first_user_text }],
     }];
     let ctx = LegContext {
         leg: 1,
@@ -347,6 +360,7 @@ fn run_solve_legs(
         tool_specs.extend(hooks.extra_tool_specs());
     }
 
+    let info = transport.info();
     let mut total_turns = ctx.total_turns_before;
     let started = Instant::now();
     loop {
@@ -422,6 +436,7 @@ fn run_solve_legs(
                 "run_id": ctx.run_id,
                 "message_count": req.messages.len(),
                 "max_tokens": cfg.max_tokens,
+                "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
                 "raw_blob": req_blob,
             }),
         )?;

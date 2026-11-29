@@ -42,3 +42,34 @@ fn http_errors_carry_code_param_and_hint_but_no_secret_or_raw_text() {
     let e = mk(TransportErrorKind::HttpStatus, 502, "HTTP 502: raw-html-leak", b"<html>raw-html-leak</html>");
     assert_eq!(e.message, "HTTP 502");
 }
+#[test]
+fn serialize_rejects_empty_or_blank_user_turn_without_emitting_empty_input() {
+    for txt in ["", "   \n\t "] {
+        let req = ModelRequest { model: "gpt-6.2-sol".into(), system: Some("sys".into()), messages: vec![Message { role: Role::User, content: vec![ContentBlock::Text { text: txt.into() }] }], tools: Vec::new(), max_tokens: 1024, reasoning_effort: None };
+        let err = serialize_responses_request(&req).expect_err("empty user turn must fail locally");
+        assert!(err.kind == TransportErrorKind::Config && err.message.contains("no input messages"), "{err}");
+    }
+}
+
+#[test]
+fn serialize_encodes_image_with_non_blank_text_and_drops_blank_text_part() {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&[0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+    let img = crate::vision::build_image_block("image/png", &png).unwrap();
+    let req = ModelRequest {
+        model: "gpt-6.2-sol".into(),
+        system: None,
+        messages: vec![Message {
+            role: Role::User,
+            content: vec![ContentBlock::Text { text: "   \n\t ".into() }, img],
+        }],
+        tools: Vec::new(),
+        max_tokens: 512,
+        reasoning_effort: None,
+    };
+    let bytes = serialize_responses_request(&req).unwrap();
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
+    let parts = v["input"][0]["content"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0]["type"], "input_image");
+}

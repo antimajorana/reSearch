@@ -16,9 +16,11 @@ const assetsDir = path.join(crateRoot, 'assets');
 
 async function importSessionRail() {
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const src = fs
     .readFileSync(path.join(assetsDir, 'session_rail.js'), 'utf8')
-    .replace("'/assets/math.js'", mathUrl);
+    .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/rich_render.js'", richUrl);
   return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
 }
 
@@ -178,9 +180,9 @@ function makeStageDom() {
     createTextNode: (txt) => { const n = makeEl('#text', null); n.textContent = String(txt ?? ''); n.ownerDocument = doc; return n; },
     getElementById: (id) => byId.get(id) || null,
     querySelector: (sel) => head.querySelector(sel) || shell.querySelector(sel) || null,
-    addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, []); docListeners.get(type).push(fn); },
-    removeEventListener(type, fn) { const l = docListeners.get(type); if (l) docListeners.set(type, l.filter((x) => x !== fn)); },
-    dispatchEvent(ev) { for (const fn of [...(docListeners.get(ev?.type) || [])]) fn(ev); },
+    addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    removeEventListener: (t, fn) => { if (docListeners.has(t)) docListeners.set(t, docListeners.get(t).filter((f) => f !== fn)); },
+    dispatchEvent: (ev) => { for (const fn of docListeners.get(ev?.type) || []) fn(ev); },
   };
   for (const n of [head, shell, homeExplore, exploreStage, solveStage, activeTitle]) n.ownerDocument = doc;
   globalThis.document = doc;
@@ -497,22 +499,52 @@ test('project_library.js mounts library_send_back.js (Export BibTeX + Send to Ka
   }
 });
 
-test('mode_stages.js populates Solver 3-step picker with all signed-in providers and refreshes on research:models-updated', async () => {
+test('mode_stages.js populates Solver dropdown with connected models, refreshes on models-updated, and auto-starts first leg unless ask_before_running', async () => {
   const dom = makeStageDom();
   try {
+    const calls = [];
     const stages = createModeStagesController({
       isModelConnected: () => true,
+      listConnectedModels: () => ({
+        providers: [
+          { id: 'claude-cli', label: 'Claude Code', route: 'claude-cli', models: [{ id: 'sonnet', label: 'Sonnet' }] },
+          {
+            id: 'chatgpt',
+            label: 'ChatGPT',
+            route: 'api',
+            models: [
+              { id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' },
+              { id: 'gpt-5.4', label: 'gpt-5.4' },
+            ],
+          },
+        ],
+      }),
       solveOpts: { debounceMs: 0 },
-      listConnectedModels: async () => [
-        { id: 'claude-cli', label: 'Claude Code', short_label: 'Claude', route: 'claude-cli', models: [{ id: 'sonnet', label: 'Sonnet' }] },
-        { id: 'chatgpt', label: 'ChatGPT', route: 'api', models: [{ id: 'gpt-6.2-sol', label: 'gpt-6.2-sol' }, { id: 'gpt-5.4', label: 'gpt-5.4' }] },
-      ],
-      fetchJson: async (_method, url) => {
-        if (url === '/api/sessions/s-run-auto/solve/view') return { setup: null, steps: [], model_connected: true };
-        if (url === '/api/sessions/s-run-auto/solve/prefill') return { prefill: {}, model_connected: true };
-        throw new Error(`Unexpected URL: ${url}`);
+      fetchJson: async (method, url, body) => {
+        calls.push({ method, url, body });
+        if (method === 'GET' && url.endsWith('/solve/view')) {
+          return { setup: null, steps: [], handles: [], checks: [], receipts: [], model_connected: true };
+        }
+        if (method === 'POST' && url.endsWith('/solve/prefill')) {
+          return { prefill: { task_kind: 'calculate' }, model_connected: true };
+        }
+        if (method === 'POST' && url.endsWith('/solve/setup')) {
+          return {
+            setup: { ...body, revision: 1 },
+            view: { setup: { ...body, revision: 1 }, steps: [], model_connected: true },
+          };
+        }
+        if (method === 'POST' && url.endsWith('/solve/continue')) {
+          return {
+            ok: true,
+            accepted: true,
+            view: { setup: { statement: 'Compute x^2', revision: 1 }, steps: [], run_state: { state: 'running', running: false }, model_connected: true },
+          };
+        }
+        throw new Error(`Unexpected URL: ${method} ${url}`);
       },
     });
+
     await stages.syncFromRail('s-run-auto', [{ id: 's-run-auto', mode: 'solve' }]);
     const solverProvider = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
     assert.ok(solverProvider && dom.solveStage.querySelector('[data-testid="solve-solver-effort"]'));
@@ -521,12 +553,14 @@ test('mode_stages.js populates Solver 3-step picker with all signed-in providers
     solverProvider.dispatch('change');
     const solverSelect = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
     assert.deepEqual(solverSelect.querySelectorAll('option').map((o) => o.value), ['', 'chatgpt::gpt-6.2-sol', 'chatgpt::gpt-5.4']);
+    assert.deepEqual(solverSelect.querySelectorAll('option').slice(1).map((o) => o.textContent), ['gpt-6.2-sol', 'gpt-5.4']);
+    assert.equal(solverSelect.children[0].textContent, 'Not selected');
 
+    // Refresh model list event updates connected providers without losing typed statement.
     const stmt = dom.solveStage.querySelector('[data-testid="solve-statement-input"]');
     stmt.value = 'Compute $\\int_0^1 x^2\\,dx$.';
     stmt.dispatch('input');
-    await new Promise((r) => setTimeout(r, 5));
-    globalThis.document.dispatchEvent?.({
+    globalThis.document.dispatchEvent({
       type: 'research:models-updated',
       detail: { providers: [{ id: 'openai', label: 'OpenAI', route: 'api', models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }] }] },
     });
@@ -537,6 +571,27 @@ test('mode_stages.js populates Solver 3-step picker with all signed-in providers
     const refreshedSel = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
     assert.deepEqual(refreshedSel.querySelectorAll('option').map((o) => o.value), ['', 'openai::gpt-4.1']);
     assert.equal(dom.solveStage.querySelector('[data-testid="solve-statement-input"]').value, 'Compute $\\int_0^1 x^2\\,dx$.');
+
+    // Run with ask_before_running unchecked -> posts setup AND chains solve/continue; Save revision does not re-start.
+    await stages.getSolveView().submitSetup();
+    assert.ok(calls.some((c) => c.url === '/api/sessions/s-run-auto/solve/continue'));
+    calls.length = 0;
+    dom.solveStage.querySelector('[data-action="edit-setup"]').dispatch('click');
+    await stages.getSolveView().submitSetup();
+    assert.equal(calls.some((c) => c.url.endsWith('/solve/continue')), false, 'Save revision must not auto-continue');
+
+    // Fresh session with ask_before_running checked -> saves setup ONLY, no solve/continue.
+    calls.length = 0;
+    await stages.syncFromRail('s-run-ask', [{ id: 's-run-ask', mode: 'solve' }]);
+    const stmt2 = dom.solveStage.querySelector('[data-testid="solve-statement-input"]');
+    stmt2.value = 'Prove $x^2 \\ge 0$';
+    stmt2.dispatch('input');
+    const askBox = dom.solveStage.querySelector('[data-testid="solve-ask-before-running"]');
+    askBox.checked = true;
+    askBox.dispatch('change');
+    await stages.getSolveView().submitSetup();
+    assert.ok(calls.some((c) => c.url === '/api/sessions/s-run-ask/solve/setup'));
+    assert.equal(calls.some((c) => c.url.endsWith('/solve/continue')), false);
   } finally {
     dom.restore();
   }

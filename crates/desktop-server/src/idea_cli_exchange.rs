@@ -24,8 +24,7 @@ use agent::{
 };
 use cli_route::antigravity::{
     check_env_auth as agy_check_env_auth, user_event as agy_user_event, Antigravity,
-    ALLOW_ENV_AUTH_VAR as AGY_ALLOW_ENV_AUTH_VAR, CONFINEMENT as AGY_CONFINEMENT,
-    ROUTE as AGY_ROUTE,
+    ALLOW_ENV_AUTH_VAR as AGY_ALLOW_ENV_AUTH_VAR, ROUTE as AGY_ROUTE,
 };
 use cli_route::claude::{ClaudeCode, ROUTE as CLAUDE_ROUTE};
 use cli_route::env_auth::{
@@ -54,8 +53,6 @@ const MAX_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
 struct PreparedEnvelope {
     route: String,
     provenance: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    confinement: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     env_auth_vars_allowed: Vec<String>,
     model: String,
@@ -159,7 +156,6 @@ pub fn build_cli_exchange_transport(
             (exe, claude_opted_in(&auth_env), vars, state.claude_version.get().cloned())
         }
         CliRouteKind::Antigravity => {
-            crate::antigravity::require_acknowledged(state).map_err(|e| (403, e))?;
             let vars = agy_check_env_auth(&auth_env).map_err(|e| (400, e))?;
             let exe = Antigravity::new()
                 .locate(state.cfg.agy_exe.as_deref(), &env_lookup)
@@ -292,8 +288,6 @@ impl Transport for CliExchangeTransport {
         let envelope = PreparedEnvelope {
             route: self.route_label().to_string(),
             provenance: cli_route::PROVENANCE.to_string(),
-            confinement: (self.kind == CliRouteKind::Antigravity)
-                .then(|| AGY_CONFINEMENT.to_string()),
             env_auth_vars_allowed: self.env_auth_vars_allowed.clone(),
             model: req.model.clone(),
             reasoning_effort: req.reasoning_effort.clone(),
@@ -561,11 +555,9 @@ fn build_raw_audit(
         CliRouteKind::Claude => CLAUDE_ROUTE,
         CliRouteKind::Antigravity => AGY_ROUTE,
     };
-    let confinement = (kind == CliRouteKind::Antigravity).then_some(AGY_CONFINEMENT);
     let mut obj = json!({
         "route": route,
         "provenance": cli_route::PROVENANCE,
-        "confinement": confinement,
         "cli_version": cli_version,
         "init_verified": stream.init_ok,
         "model": stream.observed_model,

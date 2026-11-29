@@ -2,11 +2,16 @@
 // `00-overview.md` 5.1, 8.3 #9). Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
 import { createApprovalCard } from './approval_card.js';
+import { keepFocus } from './dom_focus.js';
 import { getPickerSettings } from './model_catalog_client.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import {
   checkboxRow,
   el,
+  formatOptionsHint,
+  hasPendingApprovalAttention,
   renderChecklistSection,
+  renderConventionsSection,
   renderDimensionsSection,
   renderModelsSection,
   renderSafeMathPreview,
@@ -23,11 +28,12 @@ import {
   buildLocalGivenPreviewSteps,
   buildSetupSubmission,
   createInitialSolveState,
-  defaultCriteriaForKind,
-  defaultTargetForKind,
   isSameModelSelection,
+  pickDistinctVerifierModel,
+  prefillTaskKindOverride,
   setupCardSig,
   summarizeCollapsedSetup,
+  switchTaskKind,
 } from './solve_state.js';
 import { createBadge } from './ui_badge.js';
 
@@ -42,16 +48,24 @@ export function createSolveSetupView(host, options = {}) {
   const onAllowGrant = typeof options.onAllowGrant === 'function' ? options.onAllowGrant : null;
   const onDenyGrant = typeof options.onDenyGrant === 'function' ? options.onDenyGrant : null;
   const onRecheck = typeof options.onRecheck === 'function' ? options.onRecheck : null;
-  const katexImpl = options.katex ?? globalThis.window?.katex ?? null;
+  const getKatex = () => options.katex ?? globalThis.window?.katex ?? null;
+  const renderStepRich = (node, text, block = false) => {
+    const kx = getKatex();
+    if (typeof kx?.renderToString === 'function') (block ? renderRichBlock : renderRichInline)(node, text, { katex: kx });
+    else node.textContent = String(text ?? '');
+  };
 
-  let approvalCardApi = null;
-  let prefillTimer = null;
-  let prefillSeq = 0;
+  let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
+  let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
   let lastPickerSig = '';
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
   function updateSameModelFlags() {
+    if (!state.verifierTouched && isSameModelSelection(state.solver, state.verifier, state.connectedModels)) {
+      const distinct = pickDistinctVerifierModel(state.solver, state.connectedModels);
+      if (distinct) state.verifier = distinct;
+    }
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
   }
@@ -63,16 +77,13 @@ export function createSolveSetupView(host, options = {}) {
       const resp = await onPrefill({
         statement: state.statement,
         conventions: state.conventions,
-        task_kind: null,
+        task_kind: prefillTaskKindOverride(state),
         solver: state.solver,
         verifier: state.verifier,
         allow_numeric_target: state.allowNumericTarget,
       });
       if (seq !== prefillSeq) return;
-      if (resp) {
-        state = applyPrefillToState(state, resp);
-        render();
-      }
+      if (resp) { state = applyPrefillToState(state, resp); render(); }
     } catch (err) {
       if (seq !== prefillSeq) return;
       state.error = String(err?.message || err || 'Prefill failed');
@@ -80,13 +91,16 @@ export function createSolveSetupView(host, options = {}) {
     }
   }
 
-  function schedulePrefill() {
-    if (!onPrefill) return;
+  function schedulePrefill(ev) {
+    if (!onPrefill || ev?.isComposing) return;
     if (prefillTimer) clearTimeout(prefillTimer);
     prefillTimer = setTimeout(() => { triggerPrefill(); }, options.debounceMs ?? 250);
   }
 
   async function submitSetup() {
+    if (submitting) return null;
+    if (prefillTimer) { clearTimeout(prefillTimer); prefillTimer = null; }
+    prefillSeq += 1;
     const payload = buildSetupSubmission(state);
     if (!payload.statement) {
       state.error = 'Enter a problem statement before running.';
@@ -103,6 +117,8 @@ export function createSolveSetupView(host, options = {}) {
       render();
       return payload;
     }
+    submitting = true;
+    if (activeRunBtn) activeRunBtn.disabled = true;
     try {
       const res = await onSubmitSetup(payload);
       const view = res?.view || {
@@ -111,12 +127,13 @@ export function createSolveSetupView(host, options = {}) {
       };
       state.phase = 'collapsed';
       state = applySolveViewToState(state, view);
-      render();
       return res;
     } catch (err) {
       state.error = String(err?.message || err || 'Setup submission failed');
-      render();
       return null;
+    } finally {
+      submitting = false;
+      render();
     }
   }
 
@@ -131,6 +148,8 @@ export function createSolveSetupView(host, options = {}) {
     editBtn.setAttribute('data-action', 'edit-setup');
     editBtn.addEventListener('click', () => {
       state.phase = 'revising';
+      optionsManualOpen = null;
+      lastAutoExpand = false;
       render();
     });
     btns.append(editBtn);
@@ -142,7 +161,7 @@ export function createSolveSetupView(host, options = {}) {
       if (onRecheck) {
         await onRecheck(state.setup);
       } else {
-        state.recheckNotice = 'Re-running checks works without a model once checks exist (S9).';
+        state.recheckNotice = 'Re-running checks works without a model once checks exist.';
         render();
       }
     });
@@ -167,7 +186,9 @@ export function createSolveSetupView(host, options = {}) {
         card.setAttribute('data-entry-id', String(step.entry_id || ''));
         const head = el('div', 'solve-given-head');
         head.append(el('span', 'solve-step-id', String(step.entry_id || '')));
-        head.append(el('strong', 'solve-step-summary', String(step.summary || '')));
+        const sumEl = el('strong', 'solve-step-summary');
+        renderStepRich(sumEl, String(step.summary || ''), false);
+        head.append(sumEl);
         const badgeLabel = step.badge?.label || 'Given';
         head.append(createBadge({
           text: badgeLabel,
@@ -179,7 +200,9 @@ export function createSolveSetupView(host, options = {}) {
         }
         card.append(head);
         if (step.details) {
-          card.append(el('p', 'solve-step-details', String(step.details)));
+          const detEl = el('div', 'solve-step-details rich-prose');
+          renderStepRich(detEl, String(step.details), true);
+          card.append(detEl);
         }
         givenWrap.append(card);
       }
@@ -208,12 +231,7 @@ export function createSolveSetupView(host, options = {}) {
       btn.setAttribute('data-kind', kind.id);
       btn.setAttribute('aria-pressed', state.taskKind === kind.id ? 'true' : 'false');
       btn.addEventListener('click', () => {
-        if (state.taskKind === kind.id) return;
-        state.taskKind = kind.id;
-        state.target = defaultTargetForKind(kind.id);
-        state.proveNotice = kind.id === 'prove' ? PROVE_PROSE_NOTICE : null;
-        state.done = defaultCriteriaForKind(kind.id, state.allowNumericTarget);
-        render();
+        if (switchTaskKind(state, kind.id)) render();
       });
       kindBar.append(btn);
     }
@@ -234,37 +252,68 @@ export function createSolveSetupView(host, options = {}) {
     stmtIn.placeholder = 'State the calculation, proof, or derivation to check…';
     stmtIn.setAttribute('maxlength', '16000');
     stmtIn.setAttribute('data-testid', 'solve-statement-input');
-    const preview = el('div', 'solve-katex-preview');
+    const preview = el('div', 'solve-katex-preview rich-prose');
     preview.setAttribute('data-testid', 'solve-katex-preview');
-    renderSafeMathPreview(preview, state.statement, katexImpl);
+    renderSafeMathPreview(preview, state.statement, getKatex());
     stmtIn.addEventListener('input', (ev) => {
       state.statement = ev.target.value;
-      renderSafeMathPreview(preview, state.statement, katexImpl);
+      renderSafeMathPreview(preview, state.statement, getKatex());
+      schedulePrefill(ev);
+    });
+    stmtIn.addEventListener('compositionend', (ev) => {
+      state.statement = ev.target.value;
+      renderSafeMathPreview(preview, state.statement, getKatex());
       schedulePrefill();
     });
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
 
-    renderSymbolsSection(card, state, render);
-
-    // Conventions textarea (max 2,000 chars).
-    const convField = el('div', 'solve-field');
-    convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
-    const convIn = el('textarea', 'text-input solve-conventions-input');
-    convIn.rows = 2;
-    convIn.value = state.conventions;
-    convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';
-    convIn.setAttribute('maxlength', '2000');
-    convIn.setAttribute('data-testid', 'solve-conventions-input');
-    convIn.addEventListener('input', (ev) => { state.conventions = ev.target.value; });
-    convField.append(convIn);
-    card.append(convField);
-
-    renderDimensionsSection(card, state, render);
-    renderChecklistSection(card, state, render);
-
-    // Solver / Verifier 3-step model selectors + D2 same-model warning.
     renderModelsSection(card, state, updateSameModelFlags, render);
+
+    // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
+    const autoExpand = state.phase === 'revising'
+      || Boolean(state.error)
+      || hasPendingApprovalAttention(state);
+    if (autoExpand && !lastAutoExpand && optionsManualOpen === false) {
+      optionsManualOpen = null;
+    }
+    lastAutoExpand = autoExpand;
+    const isOptionsOpen = optionsManualOpen !== null ? optionsManualOpen : autoExpand;
+    lastRenderedOptionsOpen = isOptionsOpen;
+
+    const optionsDetails = el('details', 'solve-options-disclosure');
+    optionsDetails.setAttribute('data-testid', 'solve-setup-options');
+    optionsDetails.open = isOptionsOpen;
+    if (isOptionsOpen) optionsDetails.setAttribute('open', '');
+    else if (typeof optionsDetails.removeAttribute === 'function') optionsDetails.removeAttribute('open');
+    optionsDetails.addEventListener('toggle', () => {
+      if (optionsDetails !== activeOptionsDetails) return;
+      const nextOpen = Boolean(optionsDetails.open);
+      if (nextOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = nextOpen;
+        lastRenderedOptionsOpen = nextOpen;
+      }
+    });
+    activeOptionsDetails = optionsDetails;
+
+    const summary = el('summary', 'solve-options-summary');
+    summary.setAttribute('data-testid', 'solve-setup-options-summary');
+    summary.append(el('span', 'solve-options-title', 'Options'));
+    const hintMeta = formatOptionsHint(state);
+    const hintEl = el(
+      'span',
+      hintMeta.attention ? 'solve-options-hint solve-options-hint--attention' : 'solve-options-hint',
+      hintMeta.text,
+    );
+    hintEl.setAttribute('data-testid', 'solve-setup-options-hint');
+    summary.append(hintEl);
+    optionsDetails.append(summary);
+
+    const optionsBody = el('div', 'solve-options-body');
+    renderConventionsSection(optionsBody, state);
+    renderSymbolsSection(optionsBody, state, render);
+    renderDimensionsSection(optionsBody, state, render);
+    renderChecklistSection(optionsBody, state, render);
 
     // Shared approval card (S5a, D5).
     const approvalHost = el('div', 'solve-approval-host');
@@ -273,13 +322,17 @@ export function createSolveSetupView(host, options = {}) {
       title: 'Approvals for this Solve run',
       grants: state.approvalGrants?.grants || [],
       preTurnSupported: state.approvalGrants?.pre_turn_approver_supported !== false,
+      autoApproveTools: Boolean(state.autoApproveTools),
+      activeSessionGrants: state.approvalGrants?.active_session_grants || [],
       onAllowGrant,
       onDenyGrant,
       onChange: (nextGrants) => {
         state.approvalGrants = { ...(state.approvalGrants || {}), grants: nextGrants };
       },
     });
-    card.append(approvalHost);
+    optionsBody.append(approvalHost);
+    optionsDetails.append(optionsBody);
+    card.append(optionsDetails);
 
     // D20 opt-in switch + Run button.
     const footer = el('div', 'solve-setup-footer');
@@ -292,16 +345,15 @@ export function createSolveSetupView(host, options = {}) {
       const cancelBtn = el('button', 'pill-btn', 'Cancel');
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-action', 'cancel-revision');
-      cancelBtn.addEventListener('click', () => {
-        state.phase = 'collapsed';
-        render();
-      });
+      cancelBtn.addEventListener('click', () => { state.phase = 'collapsed'; render(); });
       actions.append(cancelBtn);
     }
     const runBtn = el('button', 'pill-btn primary solve-run-btn', state.phase === 'revising' ? 'Save revision' : 'Run');
     runBtn.type = 'button';
+    runBtn.disabled = submitting;
     runBtn.setAttribute('data-testid', 'solve-run-btn');
     runBtn.addEventListener('click', () => { submitSetup(); });
+    activeRunBtn = runBtn;
     actions.append(runBtn);
     footer.append(actions);
     card.append(footer);
@@ -317,17 +369,29 @@ export function createSolveSetupView(host, options = {}) {
 
   function render() {
     lastPickerSig = JSON.stringify(getPickerSettings());
-    root.replaceChildren();
-    if (!state.modelConnected) {
-      const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
-      banner.setAttribute('data-testid', 'solve-no-model-banner');
-      root.append(banner);
+    if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
+      const liveOpen = Boolean(activeOptionsDetails.open);
+      if (liveOpen !== lastRenderedOptionsOpen) {
+        optionsManualOpen = liveOpen;
+        lastRenderedOptionsOpen = liveOpen;
+      }
     }
-    if (state.phase === 'collapsed' && state.setup) {
-      renderCollapsed();
-    } else {
-      renderSetupCard();
-    }
+    keepFocus(root, () => {
+      activeRunBtn = null;
+      activeOptionsDetails = null;
+      root.replaceChildren();
+      if (!state.modelConnected) {
+        const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
+        banner.setAttribute('data-testid', 'solve-no-model-banner');
+        root.append(banner);
+      }
+      if (state.phase === 'collapsed' && state.setup) {
+        lastAutoExpand = false;
+        renderCollapsed();
+      } else {
+        renderSetupCard();
+      }
+    });
   }
 
   host.replaceChildren(root);

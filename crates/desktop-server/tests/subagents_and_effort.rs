@@ -3,11 +3,13 @@
 
 mod common;
 
-use common::{raw_http, test_cfg};
+use common::{
+    raw_http, read_http_request, test_cfg, validate_provider_http_request, write_bad_request,
+    write_http_response,
+};
 use desktop_server::start_desktop_server;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -29,35 +31,19 @@ impl CapturingHttp {
         let handle = thread::spawn(move || {
             for (status, reply_body) in replies {
                 let (mut stream, _) = listener.accept().unwrap();
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut reader = BufReader::new(&mut stream);
-                let mut content_len = 0usize;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
-                        break;
-                    }
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
+                let Ok(req) = read_http_request(&mut stream) else {
+                    continue;
+                };
+                if let Ok(v) = serde_json::from_slice::<Value>(&req.body) {
+                    b_clone.lock().unwrap().push(v);
                 }
-                if content_len > 0 {
-                    let mut buf = vec![0u8; content_len];
-                    if reader.read_exact(&mut buf).is_ok() {
-                        if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
-                            b_clone.lock().unwrap().push(v);
-                        }
-                    }
+                if let Err(err_body) =
+                    validate_provider_http_request(&req.method, &req.target, &req.body)
+                {
+                    write_bad_request(&mut stream, &err_body);
+                    continue;
                 }
-                let hdr = format!(
-                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply_body.len()
-                );
-                let _ = stream.write_all(hdr.as_bytes());
-                let _ = stream.write_all(&reply_body);
-                let _ = stream.flush();
+                write_http_response(&mut stream, &format!("{status} OK"), "application/json", &reply_body);
             }
         });
         Self { base_url: format!("http://{addr}"), bodies, handle: Some(handle) }

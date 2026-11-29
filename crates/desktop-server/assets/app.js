@@ -1,5 +1,5 @@
-// Main entry controller: wires left rail (Active/Archived + Delete), session lifecycle,
-// composer actions, Projects handoff, and delegates SSE/auxiliary panel setup to app_sse.js.
+// Main entry controller: wires left rail, session lifecycle, live SSE stream,
+// composer actions, Projects handoff, and resizable Canvas tabs.
 import * as api from '/assets/api.js';
 import { showInvestigationSession } from '/assets/investigation.js';
 import { fileNewSession, initFolders, openFolderDialog, sessionFolderName, sessionsInFolder } from '/assets/session_folders.js';
@@ -10,18 +10,18 @@ import {
   removeOptimisticUserMessage, renderSessionStream, resetLiveTurnState, setStreamStatus,
 } from '/assets/stream.js';
 import {
-  discardComposerDraft, initComposer, setComposerBusy, setComposerLoading, setComposerPrompt,
-  setComposerRoute, setComposerSession, setComposerVisible, submitComposerPrompt,
+  discardComposerDraft, initComposer, setComposerBusy, setComposerLoading,
+  setComposerPrompt, setComposerRoute, setComposerSession, setComposerVisible, submitComposerPrompt,
 } from '/assets/composer.js';
 import { applySession, getModelChoice, loadModels, noModelReason, rememberForSession } from '/assets/model_picker.js';
 import { openConnect } from '/assets/connect.js';
 import { applySessionEffort, closeEffortWindow, rememberEffortForSession } from '/assets/effort_picker.js';
 import { loadSubagents } from '/assets/subagents.js';
 import { refreshWorkspaceFiles } from '/assets/canvas_latex.js';
-import { refreshDag, selectNodeById } from '/assets/canvas_dag.js';
-import { askInExplain, openSessionSource, refreshSourcesAndSidetalk, setProjectLibraryTarget } from '/assets/canvas_sources.js';
-import { setFormalLibraryWorkspace } from '/assets/formal_library.js';
-import { closeProjects, initProjects, openProjects } from '/assets/projects.js';
+import { onDagTabShown, refreshDag, selectNodeById } from '/assets/canvas_dag.js';
+import { askInExplain, loadSessionSources, openSessionSource, refreshSourcesAndSidetalk, setProjectLibraryTarget } from '/assets/canvas_sources.js';
+import { initFormalLibrary, setFormalLibraryWorkspace } from '/assets/formal_library.js';
+import { closeProjects, initProjects, openProjects, refreshProjectSessions } from '/assets/projects.js';
 import { buildRecoveryPrompt } from '/assets/trace_cards.js';
 import { renderCheckpointCard } from '/assets/hitl.js';
 import {
@@ -30,13 +30,19 @@ import {
 } from '/assets/workbench.js';
 import { initSessionRail, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
 import {
-  activateCanvasTab, applyTheme, checkHealth, checkpointOpts, connectSessionSse, initAuxPanels,
-  presentTurnError, restoreTheme, wireCanvasTabs, wirePostMessageBridge,
+  activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isPipelineAllowedForMode,
+  normalizeSessionMode, renderMissingLaunchTokenError, restoreTheme, syncModeChrome,
+  syncTopbarSessionMenu, wireCanvasTabs, wirePostMessageBridge, wireSecondaryShellControls,
+} from '/assets/app_topbar.js';
+import {
+  checkpointOpts, connectSessionSse, handleArchiveSessionAction, handleRevokeGrantsAction,
+  handleSteerTurnAction, handleStopTurnAction, initAuxPanels,
 } from '/assets/app_sse.js';
 
 const state = {
   sessions: [],
   activeSessionId: null,
+  activeSessionMode: 'research',
   activeProjectId: null,
   activeWorkspaceRoot: '',
   sessionQuery: '',
@@ -55,34 +61,26 @@ let sessionTitleRevision = 0;
 let navigationRevision = 0;
 let canvasManuallySet = false;
 
-const sseCtx = () => ({
-  state,
-  el,
-  closeSse,
-  getSessionSelection: () => sessionSelection,
-  getTurnRevision: () => turnRevision,
-  bumpTurnRevision: () => { turnRevision += 1; },
-  getTitleRevision: () => sessionTitleRevision,
-  bumpTitleRevision: () => { sessionTitleRevision += 1; },
-  getNavigationRevision: () => navigationRevision,
-  bumpNavigationRevision: () => { navigationRevision += 1; },
+const canvasTabOpts = () => ({ onDagShown: onDagTabShown, shell: el.shell, setDrawerOpen });
+const inspectStepInCanvas = (stepId) => {
+  activateCanvasTab('tab-dag', canvasTabOpts());
+  selectNodeById(stepId);
+};
+const runtimeCtx = () => ({
+  el, state, closeSse, applyModeChrome, refreshSessionList, renderSessionList, resetToBlankState,
+  ensureActiveSession, createAndSelectSession, selectSession, handleSendPrompt, projectsVisible, inspectStepInCanvas,
+  getSelection: () => sessionSelection, getActiveSessionId: () => state.activeSessionId,
+  getEventSource: () => state.eventSource, setEventSource: (s) => { state.eventSource = s; },
+  getTurnRevision: () => turnRevision, bumpTurnRevision: () => { turnRevision += 1; },
+  getTitleRevision: () => sessionTitleRevision, bumpTitleRevision: () => { sessionTitleRevision += 1; },
+  getNavigationRevision: () => navigationRevision, getSessions: () => state.sessions,
+  isPipelineAllowed: () => isPipelineAllowedForMode(state.activeSessionMode),
+  activateTab: (tabId) => activateCanvasTab(tabId, canvasTabOpts()),
   clearSubmittedTurnIf: (id) => { if (submittedTurn?.sessionId === id) submittedTurn = null; },
   consumeSubmittedPrompt: (id) => {
-    const p = submittedTurn?.sessionId === id ? submittedTurn.prompt : '';
+    const prompt = submittedTurn?.sessionId === id ? submittedTurn.prompt : '';
     if (submittedTurn?.sessionId === id) submittedTurn = null;
-    return p;
-  },
-  refreshSessionList,
-  renderSessionList,
-  selectSession,
-  createAndSelectSession,
-  ensureActiveSession,
-  handleSendPrompt,
-  projectsVisible,
-  onProjectsVisibilityChange: (visible) => {
-    navigationRevision += 1;
-    setComposerVisible(!visible);
-    if (visible && window.innerWidth <= 780) setDrawerOpen('rail', false);
+    return prompt;
   },
 });
 
@@ -92,18 +90,17 @@ async function boot() {
   cacheElements();
   restoreTheme(el.themeToggle, state);
   wireShellControls();
-  wireCanvasTabs(el.shell);
-  wirePostMessageBridge(el.shell, el.themeToggle, state);
+  wireCanvasTabs(canvasTabOpts());
+  wirePostMessageBridge({
+    onSelectTab: (tab) => activateCanvasTab(tab, canvasTabOpts()),
+    onSetPrompt: (prompt) => setComposerPrompt(prompt, false),
+    onSetTheme: (theme) => applyTheme(theme, el.themeToggle, state),
+  });
   window.addEventListener('pagehide', closeSse);
   window.addEventListener('beforeunload', closeSse);
 
   initSessionRail({ onFilterMode: (mode) => { state.railFilterMode = mode; renderSessionList(); } });
-
-  const inspectStepInCanvas = (stepId) => {
-    activateCanvasTab('tab-dag', el.shell);
-    selectNodeById(stepId);
-  };
-  initAuxPanels(sseCtx());
+  initAuxPanels(runtimeCtx());
 
   initStream({
     onPromptPick: (prompt) => setComposerPrompt(prompt, true),
@@ -115,7 +112,7 @@ async function boot() {
     }),
     onRecoveryAction: (action, ctx) => {
       const prompt = buildRecoveryPrompt(action, ctx);
-      if (action === 'explain') { activateCanvasTab('tab-sidetalk', el.shell); askInExplain(prompt); }
+      if (action === 'explain') { activateCanvasTab('tab-sidetalk', canvasTabOpts()); askInExplain(prompt); }
       else submitComposerPrompt(prompt);
     },
     onOpenConnect: openConnect,
@@ -130,7 +127,7 @@ async function boot() {
     onSteerTurn: handleSteerTurn,
     onStopTurn: handleStopTurn,
     onAttachWorkspace: handleAttachWorkspace,
-    onSourcesUpdated: (sid) => refreshSourcesAndSidetalk(sid),
+    onSourcesUpdated: (sid) => loadSessionSources(sid),
     onNotify: showToast,
     getModelChoice,
     noModelReason,
@@ -139,15 +136,12 @@ async function boot() {
 
   const launchToken = await api.initAuth();
   if (!launchToken) {
-    document.body.innerHTML =
-      '<div style="max-width:34rem;margin:18vh auto;padding:0 1.5rem;font:16px/1.5 system-ui,sans-serif">' +
-      '<h1 style="font-size:1.4rem">This tab has no launch token</h1>' +
-      '<p>re:Search only talks to the tab it opened. Close this tab and start re:Search again ' +
-      '(<code>re-search desktop</code> or the Start menu shortcut), or switch back to the window it opened.</p></div>';
+    renderMissingLaunchTokenError();
     return;
   }
 
   initWorkbench({ onNotify: showToast, onConnectionsUpdated: () => refreshEmptyHeroIfVisible(), getActiveSessionId: () => state.activeSessionId });
+  initFormalLibrary({ onNotify: showToast });
   initProjects({
     getActiveProjectId: () => state.activeProjectId,
     getSessions: () => state.sessions,
@@ -173,7 +167,7 @@ async function boot() {
       const opening = selectSession(id, { focus: true });
       const navigation = navigationRevision;
       if (await opening && sourceId && navigation === navigationRevision) {
-        activateCanvasTab('tab-sources', el.shell);
+        activateCanvasTab('tab-sources', canvasTabOpts());
         document.getElementById('tab-sources')?.focus();
         await openSessionSource(id, sourceId);
       }
@@ -181,7 +175,7 @@ async function boot() {
   });
   const navigation = navigationRevision;
   initFolders(renderSessionList, showToast);
-  const background = Promise.all([checkHealth(el.healthBadge), loadModels(false), loadSubagents()]);
+  const background = Promise.all([checkHealth(api, el.healthBadge), loadModels(false), loadSubagents()]);
   await refreshSessionList();
 
   if (navigation === navigationRevision) {
@@ -200,6 +194,7 @@ function cacheElements() {
     newBtn: 'new-research-btn', sessionSearch: 'session-search', sessionList: 'session-list',
     sessionTitle: 'active-session-title', wsPill: 'active-workspace-pill',
     wsBtn: 'workspace-attach-btn', grantsPill: 'session-grants-pill',
+    topbarSessionMenu: 'topbar-session-menu', topbarSessionMenuBtn: 'topbar-session-menu-btn',
     topbarArchiveBtn: 'topbar-archive-btn', topbarDeleteBtn: 'topbar-delete-btn',
     healthBadge: 'health-badge', themeToggle: 'theme-toggle',
   };
@@ -211,62 +206,37 @@ function closeSse() {
   if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
 }
 
+function applyModeChrome(mode) {
+  state.activeSessionMode = normalizeSessionMode(mode);
+  syncModeChrome(state.activeSessionMode, canvasTabOpts());
+}
+
 function wireShellControls() {
-  el.railToggle?.addEventListener('click', () => {
-    const open = el.shell.getAttribute('data-rail-open') === 'false';
-    setDrawerOpen('rail', open);
-    if (open && window.innerWidth <= 780) el.newBtn?.focus();
-  });
-  el.railClose?.addEventListener('click', () => {
-    setDrawerOpen('rail', false);
-    el.railToggle?.focus();
-  });
   el.canvasToggle?.addEventListener('click', () => {
     canvasManuallySet = true;
     const open = el.shell.getAttribute('data-canvas-open') === 'false';
     setDrawerOpen('canvas', open);
-    if (open && window.innerWidth <= 1120) {
-      document.querySelector('.canvas-tabs [aria-selected="true"]')?.focus();
-    }
+    if (open && window.innerWidth <= 1120) document.querySelector('.canvas-tabs [aria-selected="true"]')?.focus();
   });
-  el.canvasClose?.addEventListener('click', () => {
-    canvasManuallySet = true;
-    setDrawerOpen('canvas', false);
-    el.canvasToggle?.focus();
-  });
-  el.themeToggle?.addEventListener('click', () => applyTheme(state.theme === 'dark' ? 'light' : 'dark', el.themeToggle, state));
   el.newBtn?.addEventListener('click', async () => {
     if (el.newBtn.disabled) return;
     el.newBtn.disabled = true;
     state.railFilterMode = 'active';
-    try {
-      await createAndSelectSession();
-    } finally {
-      el.newBtn.disabled = false;
-    }
+    try { await createAndSelectSession(); } finally { el.newBtn.disabled = false; }
   });
-  el.sessionSearch?.addEventListener('input', () => { state.sessionQuery = el.sessionSearch.value.trim().toLowerCase(); renderSessionList(); });
-  if (el.wsPill) { el.wsPill.style.cursor = 'pointer'; el.wsPill.addEventListener('click', () => el.wsBtn?.click()); }
-  el.topbarArchiveBtn?.addEventListener('click', () => {
-    const cur = state.sessions.find((s) => s.id === state.activeSessionId);
-    if (cur) handleArchiveSession(cur, !cur.archived);
-  });
-  el.topbarDeleteBtn?.addEventListener('click', () => {
-    const cur = state.sessions.find((s) => s.id === state.activeSessionId) ||
-      (state.activeSessionId ? { id: state.activeSessionId, title: el.sessionTitle?.textContent } : null);
-    if (cur) handleDeleteSession(cur);
-  });
-  el.grantsPill?.addEventListener('click', async () => {
-    const id = state.activeSessionId;
-    const selection = sessionSelection;
-    if (!id) return;
-    try {
-      await api.revokeSessionGrants(id);
-      if (selection === sessionSelection) renderSessionGrantsPill(el.grantsPill, []);
-      showToast('Session tool approvals reset — next tool call will ask again.');
-    } catch (err) {
-      showToast(`Could not reset approvals: ${err.message}`);
-    }
+  wireSecondaryShellControls({
+    el, state, setDrawerOpen: (drawer, open) => { if (drawer === 'canvas') canvasManuallySet = true; setDrawerOpen(drawer, open); },
+    onSearch: renderSessionList,
+    onArchive: () => {
+      const cur = state.sessions.find((s) => s.id === state.activeSessionId);
+      if (cur) handleArchiveSession(cur, !cur.archived);
+    },
+    onDelete: () => {
+      const cur = state.sessions.find((s) => s.id === state.activeSessionId) ||
+        (state.activeSessionId ? { id: state.activeSessionId, title: el.sessionTitle?.textContent } : null);
+      if (cur) handleDeleteSession(cur);
+    },
+    onRevokeGrants: () => handleRevokeGrantsAction(runtimeCtx()),
   });
 }
 
@@ -285,6 +255,7 @@ async function refreshSessionList() {
     if (request !== sessionListRequest) return;
   }
   renderSessionList();
+  refreshProjectSessions();
 }
 
 function syncProjectMembership(projectId) {
@@ -318,6 +289,7 @@ function resetToBlankState() {
   setComposerLoading(false);
   closeSse();
   state.activeSessionId = null;
+  applyModeChrome('research');
   showInvestigationSession(null, null);
   setComposerSession(null);
   syncProjectMembership(null);
@@ -326,8 +298,7 @@ function resetToBlankState() {
   refreshDag(null);
   refreshSourcesAndSidetalk(null);
   if (el.sessionTitle) el.sessionTitle.textContent = 'New research';
-  if (el.topbarArchiveBtn) el.topbarArchiveBtn.hidden = true;
-  if (el.topbarDeleteBtn) el.topbarDeleteBtn.hidden = true;
+  syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, null);
   renderSessionGrantsPill(el.grantsPill, []);
   syncWorkspaceIndicators('');
   finishLivePipeline();
@@ -345,21 +316,8 @@ function resetToBlankState() {
   renderSessionStream(null, { messages: [] });
 }
 
-async function handleArchiveSession(sess, nextArchived) {
-  try {
-    await api.archiveSession(sess.id, nextArchived);
-    await refreshSessionList();
-    showToast(nextArchived ? `Archived "${sess.title || sess.id}"` : `Restored "${sess.title || sess.id}"`);
-    if (nextArchived && state.activeSessionId === sess.id && state.railFilterMode === 'active') {
-      const next = state.sessions.find((s) => !s.archived);
-      if (next && !projectsVisible()) await selectSession(next.id);
-      else resetToBlankState();
-    } else if (state.activeSessionId === sess.id) {
-      if (!projectsVisible()) await selectSession(sess.id);
-    }
-  } catch (err) {
-    showToast(`Archive failed: ${err.message}`);
-  }
+function handleArchiveSession(sess, nextArchived) {
+  return handleArchiveSessionAction(runtimeCtx(), sess, nextArchived);
 }
 
 async function handleDeleteSession(sess) {
@@ -408,6 +366,7 @@ function projectsVisible() {
 
 function closeSessionPopovers() {
   closeEffortWindow(false);
+  closeTopbarSessionMenu(el.topbarSessionMenu);
   const conventions = document.getElementById('conventions-popover');
   if (conventions) conventions.hidden = true;
 }
@@ -427,6 +386,7 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     closeSessionPopovers();
     resetLiveTurnState();
     const selected = state.sessions.find((s) => s.id === id);
+    applyModeChrome(selected?.mode);
     renderMathTextInto(el.sessionTitle, selected?.title || id);
     syncProjectMembership(selected?.project_id);
     renderSessionStream(id, { messages: [] });
@@ -447,32 +407,33 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
   const canvas = Promise.all([refreshWorkspaceFiles(id), refreshDag(id), refreshSourcesAndSidetalk(id)]);
   renderSessionList();
   const titleRevision = sessionTitleRevision;
-  connectSessionSse(sseCtx(), id);
+  connectSessionSse(runtimeCtx(), id);
 
   try {
     const sess = await api.getSession(id);
     if (selection !== sessionSelection) return;
+    applyModeChrome(sess.mode);
     showInvestigationSession(id, sess);
     setComposerLoading(false);
     syncProjectMembership(sess.project_id);
     if (titleRevision === sessionTitleRevision) renderMathTextInto(el.sessionTitle, sess.title || id);
-    if (el.topbarArchiveBtn) {
-      el.topbarArchiveBtn.hidden = false;
-      el.topbarArchiveBtn.title = sess.archived ? 'Restore chat to Active' : 'Archive this chat';
-      el.topbarArchiveBtn.setAttribute('aria-label', el.topbarArchiveBtn.title);
-    }
-    if (el.topbarDeleteBtn) el.topbarDeleteBtn.hidden = false;
+    syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, sess);
     syncWorkspaceIndicators(sess.workspace_root || '');
     renderSessionGrantsPill(el.grantsPill, sess.session_grants || []);
     renderSessionStream(id, sess);
     const pendingCps = Array.isArray(sess.pending_checkpoints) ? sess.pending_checkpoints : [];
     const messageStreamEl = document.getElementById('message-stream');
-    pendingCps.forEach((cp) => renderCheckpointCard(messageStreamEl, id, cp, checkpointOpts(sseCtx(), id)));
+    pendingCps.forEach((cp) => renderCheckpointCard(messageStreamEl, id, cp, checkpointOpts(runtimeCtx(), id)));
     applySession(id, sess);
     setComposerRoute(sess.route || null);
     applySessionEffort(id, sess);
     refreshConventionsState(typeof sess?.meta?.pinned_conventions === 'string' ? sess.meta.pinned_conventions : null);
-    applySessionTelemetry(sess.stats, Array.isArray(sess.messages) && sess.messages.length > 0);
+    if (isPipelineAllowedForMode(sess.mode)) {
+      applySessionTelemetry(sess.stats, Array.isArray(sess.messages) && sess.messages.length > 0);
+    } else {
+      finishLivePipeline();
+      applySessionTelemetry(null, false);
+    }
     const isRunning = Boolean(sess.running);
     const hasApprovals = Boolean(sess.pending_approvals && sess.pending_approvals.length > 0);
     const hasPending = hasApprovals || pendingCps.length > 0;
@@ -517,7 +478,7 @@ async function handleSendPrompt(sessionId, prompt, opts) {
   setComposerRoute(opts.provider || null);
   setComposerBusy(true);
   setStreamStatus('Thinking...', 'accent');
-  startLivePipeline(opts);
+  if (isPipelineAllowedForMode(state.activeSessionMode)) startLivePipeline(opts);
   try {
     await api.sendMessage(sessionId, { prompt, ...opts });
     if (isActive()) confirmOptimisticUserMessage();
@@ -536,27 +497,12 @@ async function handleSendPrompt(sessionId, prompt, opts) {
   }
 }
 
-async function handleSteerTurn(sessionId, text) {
-  if (state.activeSessionId !== sessionId) throw new Error('The selected chat changed.');
-  await api.postSteer(sessionId, text);
+function handleSteerTurn(sessionId, text) {
+  return handleSteerTurnAction(runtimeCtx(), sessionId, text);
 }
 
-async function handleStopTurn() {
-  const id = state.activeSessionId;
-  if (!id) return false;
-  const selection = sessionSelection;
-  const revision = turnRevision;
-  try {
-    setStreamStatus('Stopping...', 'warn');
-    await api.stopTurn(id);
-    return true;
-  } catch (err) {
-    if (selection === sessionSelection && revision === turnRevision) {
-      setStreamStatus('Running...', 'accent');
-      showToast(`Could not stop the turn. ${err.message}`);
-    }
-    return false;
-  }
+function handleStopTurn() {
+  return handleStopTurnAction(runtimeCtx());
 }
 
 async function handleAttachWorkspace(workspaceRoot) {

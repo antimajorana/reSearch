@@ -245,11 +245,6 @@ fn explore_conversation_turn_runs_e2e_on_claude_cli_and_antigravity() {
         ("Content-Type", "application/json"),
     ];
 
-    // Acknowledge Antigravity on this pre-merge branch.
-    let (st_ack, _, raw_ack) =
-        raw_http(port, "POST", "/api/connections/antigravity/acknowledge", &auth, b"{}");
-    assert_eq!(st_ack, 200, "{}", String::from_utf8_lossy(&raw_ack));
-
     let ledger = Ledger::open(&data).unwrap();
 
     // 1. Explore conversation turn on `claude-cli`.

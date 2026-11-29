@@ -1,7 +1,7 @@
 //! Persisted UI settings (`ui_settings.json`), provider settings JSON view,
 //! and model picker visibility preferences.
 
-use crate::state::{write_private_file, AntigravityAck, DesktopState};
+use crate::state::{write_private_file, DesktopState};
 use agent::{ProviderKeyStore, ProviderKind, RoleAssignment};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -24,11 +24,6 @@ pub struct UiSettings {
     pub default_model: Option<String>,
     pub pinned_conventions: Option<String>,
     pub role_presets: Option<Value>,
-    /// The person's acknowledgement of the Antigravity route's warning (terms risk, built-in
-    /// tools outside re:Search's control), given by clicking in the Connect panel. Without
-    /// it (or for an older notice version) the route refuses to start.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub antigravity_ack: Option<AntigravityAck>,
     #[serde(default = "default_auto_approve_tools")]
     pub auto_approve_tools: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -50,7 +45,6 @@ impl Default for UiSettings {
             default_model: None,
             pinned_conventions: None,
             role_presets: None,
-            antigravity_ack: None,
             auto_approve_tools: default_auto_approve_tools(),
             agent_models: BTreeMap::new(),
             paper_readers_enabled: None,

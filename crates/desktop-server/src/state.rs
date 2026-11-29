@@ -62,8 +62,8 @@ impl SessionMeta {
 pub const CLAUDE_CLI_ROUTE: &str = "claude-cli";
 
 /// Route value stored in [`SessionMeta::route`] (and accepted as `provider`) for the
-/// Antigravity route (the Antigravity CLI driven by re:Search; vendor-sandboxed, not
-/// confined to re:Search tools). Also the route label in its ledger start events.
+/// Antigravity route (the Antigravity CLI driven by re:Search). Also the route label in
+/// its ledger start events.
 pub const ANTIGRAVITY_ROUTE: &str = "antigravity";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,13 +74,6 @@ pub struct ForkInfo {
 }
 
 pub use crate::ui_settings::{default_auto_approve_tools, update_provider_roles_from_ui, UiSettings};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AntigravityAck {
-    pub acknowledged_ms: i64,
-    /// [`crate::antigravity::NOTICE_VERSION`] of the warning that was shown.
-    pub notice_version: u32,
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingApprovalView {
@@ -208,7 +201,7 @@ impl DesktopState {
         };
         for (sid, h) in &targets {
             h.stop();
-            self.deny_pending(sid, None, "supervisor: route acknowledgement withdrawn");
+            self.deny_pending(sid, None, "supervisor: route turns stopped");
         }
         targets.len()
     }

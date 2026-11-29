@@ -256,11 +256,20 @@ test('Sources passage search shows exact provenance and discards replies from a 
       return new Promise((resolve) => literature.set(query, resolve));
     },
   };
-  const code = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8')
-    .replace("'/assets/api.js'", JSON.stringify(moduleUrl('export const { searchPaperPassages, searchLiterature, getSession, readSourceFile } = globalThis.paperPassageMock;')))
+  const apiStubUrl = JSON.stringify(moduleUrl('export const { searchPaperPassages, searchLiterature, getSession, readSourceFile } = globalThis.paperPassageMock;'));
+  const linksUrl = JSON.stringify(moduleUrl(linksCode));
+  const searchCode = fs.readFileSync(path.join(assetsDir, 'canvas_sources_search.js'), 'utf8')
+    .replace("'/assets/api.js'", apiStubUrl)
     .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/source_links.js'", linksUrl);
+  const richRenderUrl = pathToFileURL(path.join(assetsDir, 'rich_render.js')).href;
+  const code = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8')
+    .replace("'/assets/api.js'", apiStubUrl)
+    .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
     .replace("'/assets/model_picker.js'", JSON.stringify(moduleUrl('export function getModelChoice() { return null; }')))
-    .replace("'/assets/source_links.js'", JSON.stringify(moduleUrl(linksCode)));
+    .replace("'/assets/source_links.js'", linksUrl)
+    .replace("'/assets/canvas_sources_search.js'", JSON.stringify(moduleUrl(searchCode)));
   const { initSourcesAndSidetalk, refreshSourcesAndSidetalk } = await import(moduleUrl(code));
   initSourcesAndSidetalk();
   await refreshSourcesAndSidetalk('first');
@@ -319,5 +328,6 @@ test('Sources passage search shows exact provenance and discards replies from a 
   literature.get('Old literature')({ results: [{ title: 'Old result' }] });
   await first;
   const [paper] = elements['literature-results'].children;
-  assert.match(paper.innerHTML, /New result/);
+  const collectText = (n) => typeof n === 'string' ? n : [n?.textContent || '', ...(n?.children || []).map(collectText)].join(' ');
+  assert.match(collectText(paper), /New result/);
 });
