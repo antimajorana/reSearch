@@ -109,6 +109,62 @@ pub(crate) fn run_desktop_solve_turn(
     }
 }
 
+fn is_cli_connected(state: &DesktopState, kind: crate::cli_turn::CliRouteKind) -> bool {
+    match kind {
+        crate::cli_turn::CliRouteKind::Claude => crate::connections::claude_status(state).connected,
+        crate::cli_turn::CliRouteKind::Antigravity => {
+            crate::antigravity::agy_status(state).connected && crate::antigravity::acknowledged(state)
+        }
+    }
+}
+
+fn resolve_solve_cli_route(
+    state: &DesktopState,
+    req: &Value,
+    setup: Option<&research_tools::solve_model::SolveSetup>,
+    meta: Option<&crate::state::SessionMeta>,
+) -> Option<(crate::cli_turn::CliRouteKind, Option<String>)> {
+    use crate::cli_turn::CliRouteKind;
+
+    let clean = |s: Option<&str>| s.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+
+    if let Some(p) = clean(req.get("provider").and_then(Value::as_str)) {
+        return CliRouteKind::from_provider(&p.to_ascii_lowercase())
+            .map(|kind| (kind, clean(req.get("model").and_then(Value::as_str))));
+    }
+    if let Some(solver) = setup.map(|s| &s.roles.solver) {
+        if let Some(p) = clean(Some(solver.provider.as_str())) {
+            return CliRouteKind::from_provider(&p.to_ascii_lowercase())
+                .map(|kind| (kind, clean(Some(solver.model.as_str()))));
+        }
+    }
+    if let Some(m) = meta {
+        if let Some(r) = clean(m.route.as_deref()) {
+            if let Some(kind) = CliRouteKind::from_provider(&r.to_ascii_lowercase()) {
+                return Some((kind, clean(m.default_model.as_deref())));
+            }
+        }
+        if let Some(p) = clean(m.default_provider.as_deref()) {
+            return CliRouteKind::from_provider(&p.to_ascii_lowercase())
+                .map(|kind| (kind, clean(m.default_model.as_deref())));
+        }
+    }
+    let (kind, model) = crate::agent_models::orchestrator_cli_override(state)?;
+    if !is_cli_connected(state, kind) {
+        return None;
+    }
+    Some((kind, clean(Some(model.as_str()))))
+}
+
+fn build_continue_prompt(correct_entry_id: &Option<String>, note: &str) -> String {
+    match (correct_entry_id, note.is_empty()) {
+        (Some(cid), false) => format!("Correction for step `{cid}`: {note}"),
+        (Some(cid), true) => format!("Correct step `{cid}` and re-check closure."),
+        (None, false) => note.to_string(),
+        (None, true) => String::new(),
+    }
+}
+
 /// `POST /api/sessions/{id}/solve/continue`: resume a paused or open-items Solve session in background.
 pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiResult {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
@@ -146,15 +202,50 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     }
 
     let meta = state.load_meta(session_id);
-    let ui = state.load_ui_settings();
-    if let Some(p) = req_obj.get("provider").and_then(Value::as_str).map(str::trim) {
-        if matches!(p, "claude-cli" | "antigravity") {
-            return Err(bad("Solve continuation requires an in-core API or ChatGPT provider"));
+    if let Some((kind, cli_model)) =
+        resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref())
+    {
+        if is_turn_running(state, session_id) {
+            return Err((409, format!("a turn is already running for `{session_id}`")));
         }
+        let prompt = build_continue_prompt(&correct_entry_id, note);
+        if !prompt.is_empty() {
+            let mut note_payload = json!({ "text": prompt, "source": "solve_continue" });
+            if let Some(cid) = &correct_entry_id {
+                note_payload["correct_entry_id"] = json!(cid);
+            }
+            let _ = ledger.append_with_hash(session_id, event_kinds::NOTE, 1, &note_payload);
+        }
+        let eff = req_obj
+            .get("reasoning_effort")
+            .cloned()
+            .filter(|v| !v.is_null())
+            .or_else(|| {
+                meta.as_ref()
+                    .and_then(|m| m.reasoning_effort.as_deref())
+                    .map(|s| json!(s))
+            })
+            .unwrap_or(Value::Null);
+        let cli_req = json!({
+            "provider": kind.provider_id(),
+            "model": cli_model,
+            "reasoning_effort": eff,
+        });
+        drop(ledger);
+        let turn_prompt = if prompt.is_empty() {
+            "Continue Solve derivation.".to_string()
+        } else {
+            prompt
+        };
+        crate::turn_runner::spawn_turn_thread(
+            Arc::clone(state),
+            session_id.to_string(),
+            cli_req,
+            turn_prompt,
+        )?;
+        return Ok((202, json!({ "ok": true, "accepted": true, "session": session_id })));
     }
-    if meta.as_ref().and_then(|m| m.route.as_deref()).is_some_and(|r| matches!(r, "claude-cli" | "antigravity")) {
-        return Err(bad("Solve continuation requires an in-core API or ChatGPT provider"));
-    }
+    let ui = state.load_ui_settings();
     let _ = crate::agent_models::resolve_orchestrator_model(None, &req, meta.as_ref(), &ui)
         .map_err(bad)?;
 
@@ -166,12 +257,7 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         }
     }
 
-    let prompt = match (&correct_entry_id, note.is_empty()) {
-        (Some(cid), false) => format!("Correction for step `{cid}`: {note}"),
-        (Some(cid), true) => format!("Correct step `{cid}` and re-check closure."),
-        (None, false) => note.to_string(),
-        (None, true) => String::new(),
-    };
+    let prompt = build_continue_prompt(&correct_entry_id, note);
     if !prompt.is_empty() {
         let mut note_payload = json!({ "text": prompt, "source": "solve_continue" });
         if let Some(cid) = &correct_entry_id {

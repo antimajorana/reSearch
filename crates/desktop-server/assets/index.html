@@ -307,9 +307,15 @@
             </div>
             <div class="composer-right">
               <span id="composer-route-note" class="route-note" hidden></span>
-              <select id="composer-model" class="compact-select model-picker" aria-label="Model for the next message" title="Model for the next message">
-                <option value="">Loading models...</option>
-              </select>
+              <div id="composer-picker-3step" class="model-picker-3step">
+                <select id="composer-provider" class="compact-select model-picker-step model-picker-provider" aria-label="Provider for the next message" title="Provider for the next message"></select>
+                <select id="composer-model" class="compact-select model-picker model-picker-step model-picker-model" aria-label="Model for the next message" title="Model for the next message">
+                  <option value="">Loading models...</option>
+                </select>
+                <select id="composer-effort" class="compact-select model-picker-step model-picker-effort" aria-label="Reasoning effort for the next message" title="Reasoning effort for the next message" disabled>
+                  <option value="">Default</option>
+                </select>
+              </div>
               <button id="composer-connect" type="button" class="pill-btn sm" title="Connect a model provider" hidden>Connect model</button>
               <button id="composer-stop" type="button" class="stop-pill-btn" title="Stop active turn (Esc)" aria-label="Stop active turn" hidden>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -428,6 +434,7 @@
       <p id="settings-status" role="status"></p>
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
         <button id="settings-tab-providers" type="button" class="settings-tab-btn is-active" data-settings-tab="providers" role="tab" aria-selected="true" aria-controls="settings-panel-providers">Providers</button>
+        <button id="settings-tab-models" type="button" class="settings-tab-btn" data-settings-tab="models" role="tab" aria-selected="false" aria-controls="settings-panel-models" tabindex="-1">Models</button>
         <button id="settings-tab-subagents" type="button" class="settings-tab-btn" data-settings-tab="subagents" role="tab" aria-selected="false" aria-controls="settings-panel-subagents" tabindex="-1">Agents &amp; Models</button>
         <button id="settings-tab-guide" type="button" class="settings-tab-btn" data-settings-tab="guide" role="tab" aria-selected="false" aria-controls="settings-panel-guide" tabindex="-1">User Guide</button>
         <button id="settings-tab-advanced" type="button" class="settings-tab-btn" data-settings-tab="advanced" role="tab" aria-selected="false" aria-controls="settings-panel-advanced" tabindex="-1">Advanced</button>
@@ -439,6 +446,10 @@
           <button id="refresh-models-btn" type="button" class="pill-btn sm" title="Fetch latest model lists from connected providers">Refresh models</button>
         </div>
         <div id="connect-list" class="connect-list" aria-live="polite"></div>
+      </div>
+
+      <div id="settings-panel-models" class="settings-tab-panel" data-settings-panel="models" role="tabpanel" aria-labelledby="settings-tab-models" tabindex="0">
+        <div id="settings-models-content"></div>
       </div>
 
       <div id="settings-panel-subagents" class="settings-tab-panel" data-settings-panel="subagents" role="tabpanel" aria-labelledby="settings-tab-subagents">
@@ -553,6 +564,7 @@
   <script type="module" src="/assets/new_menu.js"></script>
   <script type="module" src="/assets/investigation_v3_shell.js"></script>
   <script type="module" src="/assets/mode_stages.js"></script>
+  <script type="module" src="/assets/model_settings.js"></script>
   <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

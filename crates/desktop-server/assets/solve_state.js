@@ -15,6 +15,10 @@ export const PROVE_PROSE_NOTICE =
 
 // `solve.md` section 2 & D2.
 export const SAME_MODEL_WARNING = 'Same model: reviews will be labelled as weaker';
+export const SAME_MODEL_DETAIL =
+  'The same model will review its own work — prose reviews are labelled "Model agreed (same model)", not independent review. Pick or connect a second model for independent verification.';
+export const SOLVE_PROVIDERS_HINT =
+  'Solver can use any signed-in provider (including Claude Code and Antigravity). Automatic Verifier review uses an API, ChatGPT, or Ollama model when connected.';
 
 // `00-overview.md` 5.1: works with zero model connected.
 export const NO_MODEL_BANNER =
@@ -44,14 +48,64 @@ export const SYMBOL_ASSUMPTION_PRESETS = Object.freeze([
   'nonzero',
 ]);
 
-export function isSameModelSelection(solver, verifier) {
-  const sp = String(solver?.provider || '').trim().toLowerCase();
-  const sm = String(solver?.model || '').trim().toLowerCase();
-  if (!sp || !sm) return false;
+const CLI_ROLE_PROVIDERS = new Set(['claude-cli', 'antigravity']);
+
+function canonicalProviderFamily(raw) {
+  const norm = String(raw || '').trim().toLowerCase();
+  if (['anthropic', 'anthropic-messages', 'claude-cli', 'claude'].includes(norm)) return 'anthropic';
+  if (['openai', 'openai-chat', 'chatgpt', 'chatgpt-responses'].includes(norm)) return 'openai';
+  if (['gemini', 'gemini-generate-content', 'google', 'antigravity'].includes(norm)) return 'gemini';
+  if (['ollama', 'ollama-chat'].includes(norm)) return 'ollama';
+  return norm;
+}
+
+function isValidRole(role) { return Boolean(String(role?.provider || '').trim()); }
+function isInCoreRole(role) {
+  const p = String(role?.provider || '').trim().toLowerCase();
+  return Boolean(p && !CLI_ROLE_PROVIDERS.has(p));
+}
+
+export function isSameModelSelection(solver, verifier, connectedModels = null) {
+  let sp = String(solver?.provider || '').trim().toLowerCase();
+  let sm = String(solver?.model || '').trim().toLowerCase();
   const vp = String(verifier?.provider || '').trim().toLowerCase();
   const vm = String(verifier?.model || '').trim().toLowerCase();
+  if ((!sp || !sm) && Array.isArray(connectedModels) && connectedModels.length === 1) {
+    sp = String(connectedModels[0]?.provider || '').trim().toLowerCase();
+    sm = String(connectedModels[0]?.model || '').trim().toLowerCase();
+  }
+  if (!sp || !sm) return false;
   if (!vp || !vm) return true;
-  return sp === vp && sm === vm;
+  return canonicalProviderFamily(sp) === canonicalProviderFamily(vp) && sm === vm;
+}
+
+export function pickDistinctVerifierModel(solver, connectedModels) {
+  const list = (Array.isArray(connectedModels) ? connectedModels : [])
+    .filter((m) => isInCoreRole(m) && String(m?.model || '').trim());
+  const sp = String(solver?.provider || '').trim();
+  const sm = String(solver?.model || '').trim();
+  if (list.length === 0 || ((!sp || !sm) && list.length <= 1)) return null;
+  const eff = sp && sm ? { provider: sp, model: sm } : { provider: String(list[0].provider), model: String(list[0].model) };
+  const fam = canonicalProviderFamily(eff.provider);
+  const mod = eff.model.toLowerCase();
+  const diffProv = list.find((m) => canonicalProviderFamily(m.provider) !== fam);
+  if (diffProv) return { provider: String(diffProv.provider), model: String(diffProv.model) };
+  const diffMod = list.find((m) => !(canonicalProviderFamily(m.provider) === fam && String(m.model).trim().toLowerCase() === mod));
+  return diffMod ? { provider: String(diffMod.provider), model: String(diffMod.model) } : null;
+}
+
+export function setupCardSig(state) {
+  if (!state) return '';
+  return JSON.stringify([
+    state.phase, Boolean(state.setup), Boolean(state.modelConnected), state.toolbox?.line || '',
+    state.taskKind || 'calculate', state.proveNotice || null, state.statement || '',
+    state.symbols || [], state.conventions || '', state.dimensions || [],
+    Boolean(state.allowNumericTarget), Boolean(state.everyStepVerified), state.done || [],
+    state.connectedModels || [], state.solver || null, state.verifier || null,
+    state.solverEffort || '', state.verifierEffort || '',
+    Boolean(state.sameModel), state.sameModelWarning || null, Boolean(state.acceptSameModel),
+    Boolean(state.askBeforeRunning), state.error || '',
+  ]);
 }
 
 export function defaultTargetForKind(taskKind) {
@@ -125,12 +179,18 @@ export function formatCriterionLabel(criterion) {
 }
 
 export function createInitialSolveState(initial = {}) {
+  const hasSetup = Boolean(initial.setup);
   const taskKind = initial.taskKind || 'calculate';
   const solver = initial.solver || { provider: '', model: '' };
-  const verifier = initial.verifier || { provider: '', model: '' };
-  const sameModel = isSameModelSelection(solver, verifier);
+  const connectedModels = Array.isArray(initial.connectedModels) ? initial.connectedModels : [];
+  let verifier = initial.verifier || { provider: '', model: '' };
+  if (!hasSetup && !initial.verifierTouched && (!verifier.provider || !verifier.model)) {
+    const distinct = pickDistinctVerifierModel(solver, connectedModels);
+    if (distinct) verifier = distinct;
+  }
+  const sameModel = isSameModelSelection(solver, verifier, connectedModels);
   return {
-    phase: initial.setup ? 'collapsed' : 'setup',
+    phase: hasSetup ? 'collapsed' : 'setup',
     statement: String(initial.statement || ''),
     taskKind,
     target: initial.target ? { ...initial.target } : defaultTargetForKind(taskKind),
@@ -152,6 +212,10 @@ export function createInitialSolveState(initial = {}) {
     everyStepVerified: Boolean(initial.everyStepVerified),
     solver: { provider: String(solver.provider || ''), model: String(solver.model || '') },
     verifier: { provider: String(verifier.provider || ''), model: String(verifier.model || '') },
+    solverEffort: String(initial.solverEffort || ''),
+    verifierEffort: String(initial.verifierEffort || ''),
+    solverTouched: Boolean(initial.solverTouched || (hasSetup && (solver.provider || solver.model))),
+    verifierTouched: Boolean(initial.verifierTouched || (hasSetup && (verifier.provider || verifier.model))),
     sameModel,
     sameModelWarning: sameModel ? SAME_MODEL_WARNING : null,
     proveNotice: taskKind === 'prove' ? PROVE_PROSE_NOTICE : null,
@@ -161,7 +225,7 @@ export function createInitialSolveState(initial = {}) {
     toolbox: initial.toolbox || { available: false, line: 'Toolbox: checking…' },
     approvalGrants: initial.approvalGrants || { pre_turn_approver_supported: false, grants: [] },
     modelConnected: initial.modelConnected !== undefined ? Boolean(initial.modelConnected) : false,
-    connectedModels: Array.isArray(initial.connectedModels) ? initial.connectedModels : [],
+    connectedModels,
     setup: initial.setup || null,
     steps: Array.isArray(initial.steps) ? initial.steps : [],
     graph: initial.graph || { nodes: [], edges: [], legend: [] },
@@ -224,19 +288,27 @@ export function applyPrefillToState(state, resp) {
     proveNotice: taskKind === 'prove' ? (p.prove_notice || PROVE_PROSE_NOTICE) : null,
     toolbox: resp.toolbox || state.toolbox,
     approvalGrants: resp.approval_grants || state.approvalGrants,
-    modelConnected: typeof resp.model_connected === 'boolean' ? resp.model_connected : state.modelConnected,
+    modelConnected: (typeof resp.model_connected === 'boolean' ? resp.model_connected : state.modelConnected)
+      || (Array.isArray(state.connectedModels) && state.connectedModels.length > 0),
     error: '',
   };
-  if (resp.roles?.solver) next.solver = { ...resp.roles.solver };
-  if (resp.roles?.verifier) next.verifier = { ...resp.roles.verifier };
-  next.sameModel = isSameModelSelection(next.solver, next.verifier);
+  if (!state.solverTouched && isValidRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
+  if (!state.verifierTouched) {
+    if (isInCoreRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
+    else if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, next.connectedModels)) {
+      const distinct = pickDistinctVerifierModel(next.solver, next.connectedModels);
+      if (distinct) next.verifier = distinct;
+    }
+  }
+  next.sameModel = isSameModelSelection(next.solver, next.verifier, next.connectedModels);
   next.sameModelWarning = next.sameModel ? (p.same_model_warning || SAME_MODEL_WARNING) : null;
   return next;
 }
 
 export function applySolveViewToState(state, view) {
   if (!view || typeof view !== 'object') return state;
-  const setup = view.setup || null;
+  const setup = view.setup !== undefined ? (view.setup || null) : state.setup;
+  const connectedModels = Array.isArray(view.connected_models) ? view.connected_models : state.connectedModels;
   const next = {
     ...state,
     setup,
@@ -251,9 +323,21 @@ export function applySolveViewToState(state, view) {
     runState: view.run_state || state.runState,
     toolbox: view.toolbox || state.toolbox,
     approvalGrants: view.approval_grants || state.approvalGrants,
-    modelConnected: typeof view.model_connected === 'boolean' ? view.model_connected : state.modelConnected,
+    modelConnected: (typeof view.model_connected === 'boolean' ? view.model_connected : state.modelConnected)
+      || (Array.isArray(connectedModels) && connectedModels.length > 0),
+    connectedModels,
   };
-  if (setup && state.phase !== 'revising') {
+  if (!setup && !next.verifierTouched && Array.isArray(view.connected_models)) {
+    if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, connectedModels)) {
+      const distinct = pickDistinctVerifierModel(next.solver, connectedModels);
+      if (distinct) next.verifier = distinct;
+    }
+  }
+  if (!setup) {
+    next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);
+    next.sameModelWarning = next.sameModel ? SAME_MODEL_WARNING : null;
+  }
+  if (view.setup !== undefined && setup && state.phase !== 'revising') {
     next.phase = 'collapsed';
     next.statement = String(setup.statement || '');
     next.taskKind = setup.task_kind || 'calculate';
@@ -274,14 +358,17 @@ export function applySolveViewToState(state, view) {
         provider: String(setup.roles.solver.provider || ''),
         model: String(setup.roles.solver.model || ''),
       };
+      if (next.solver.provider || next.solver.model) next.solverTouched = true;
     }
     if (setup.roles?.verifier) {
       next.verifier = {
         provider: String(setup.roles.verifier.provider || ''),
         model: String(setup.roles.verifier.model || ''),
       };
+      if (next.verifier.provider || next.verifier.model) next.verifierTouched = true;
     }
-    next.sameModel = isSameModelSelection(next.solver, next.verifier);
+    next.solverEffort = typeof setup.reasoning_effort === 'string' ? setup.reasoning_effort : '';
+    next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);
     next.sameModelWarning = next.sameModel ? SAME_MODEL_WARNING : null;
     next.budgets = setup.budgets ? { ...DEFAULT_SOLVE_BUDGETS, ...setup.budgets } : next.budgets;
     next.review = setup.review || next.review;
@@ -375,6 +462,7 @@ export function buildSetupSubmission(state) {
     review: state.review || 'prose_only',
     tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
+    reasoning_effort: state.solverEffort || null,
   };
 }
 

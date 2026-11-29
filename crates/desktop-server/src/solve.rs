@@ -86,6 +86,13 @@ pub fn session_solve_view(
         None,
         None,
     );
+    if let Some(setup_obj) = view.get_mut("setup").and_then(Value::as_object_mut) {
+        let effort = state.load_meta(session_id).and_then(|m| m.reasoning_effort);
+        setup_obj.insert(
+            "reasoning_effort".into(),
+            effort.map(Value::String).unwrap_or(Value::Null),
+        );
+    }
     if let Some(obj) = view.as_object_mut() {
         obj.insert("cli_review".into(), cli_review);
     }
@@ -204,6 +211,22 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     let given_entry_ids = sync_setup_given_steps(&ledger, session_id, &folded, &setup)?;
     let updated_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     drop(_guard);
+
+    if let Ok(raw_val) = serde_json::from_slice::<Value>(body) {
+        if let Some(effort_val) = raw_val.get("reasoning_effort") {
+            let next = if effort_val.is_null() {
+                None
+            } else {
+                agent::normalize_reasoning_effort(effort_val.as_str())
+            };
+            if let Some(mut meta) = state.load_meta(session_id) {
+                if meta.reasoning_effort != next {
+                    meta.reasoning_effort = next;
+                    let _ = state.save_meta(&meta);
+                }
+            }
+        }
+    }
 
     state.sse.emit(session_id, "solve_updated", json!({ "session": session_id, "revision": setup.revision }));
 
@@ -344,6 +367,12 @@ fn has_connected_model(state: &DesktopState) -> bool {
     }
     let store = ProviderKeyStore::load_from_data_dir(&state.cfg.data_dir).unwrap_or_default();
     if API_PROVIDERS.iter().any(|p| credential(state, *p, &store).ok().is_some_and(|c| c.key.is_some())) {
+        return true;
+    }
+    if crate::connections::claude_status(state).connected {
+        return true;
+    }
+    if crate::antigravity::agy_status(state).connected {
         return true;
     }
     let ui = state.load_ui_settings();

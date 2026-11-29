@@ -420,6 +420,41 @@ fn idea_recorder_refused_outside_stage_and_resumes_after_crash() {
 }
 
 #[test]
+fn explore_session_creation_normalizes_reasoning_effort() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let auth = [("X-ReSearch-Token", srv.info.token.as_str())];
+
+    let body_high = serde_json::to_vec(&json!({
+        "mode": "explore",
+        "text": SAMPLE_IDEA,
+        "offline": true,
+        "provider": "claude-cli",
+        "model": "claude-sonnet-4-6",
+        "reasoning_effort": "HIGH",
+    })).unwrap();
+    let (st, _, raw) = raw_http(port, "POST", "/api/sessions", &auth, &body_high);
+    assert_eq!(st, 200, "body: {}", String::from_utf8_lossy(&raw));
+    let created: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(created["reasoning_effort"], "high");
+
+    let body_def = serde_json::to_vec(&json!({
+        "mode": "explore",
+        "text": SAMPLE_IDEA,
+        "offline": true,
+        "provider": "openai",
+        "model": "gpt-4.1",
+        "reasoning_effort": "default",
+    })).unwrap();
+    let (st2, _, raw2) = raw_http(port, "POST", "/api/sessions", &auth, &body_def);
+    assert_eq!(st2, 200, "body: {}", String::from_utf8_lossy(&raw2));
+    let created2: Value = serde_json::from_slice(&raw2).unwrap();
+    assert!(created2["reasoning_effort"].is_null(), "got {:?}", created2["reasoning_effort"]);
+}
+
+#[test]
 fn idea_requests_all_pass_the_gate_and_auth() {
     let tmp = TempDir::new().unwrap();
     let data_dir = tmp.path().join("data");
