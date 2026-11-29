@@ -93,6 +93,8 @@ export async function openOriginalPdf({ sessionId, sourceId, path, startLine, la
   input.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); void show(input.valueAsNumber); } };
   zoom.onchange = () => show(active);
   current = dialog;
+  const menu = document?.getElementById?.('topbar-session-menu');
+  if (menu) menu.open = false;
   document.body.appendChild(dialog);
   dialog.showModal();
   resize.observe(sheet);

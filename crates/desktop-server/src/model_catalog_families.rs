@@ -337,6 +337,7 @@ struct CatalogGroup {
     raw_label: String,
     created_s: Option<i64>,
     is_default: bool,
+    default_effort: Option<&'static str>,
     collapsed_effort: bool,
     effort_map: HashMap<&'static str, String>,
     orig_index: usize,
@@ -359,6 +360,9 @@ pub fn build_provider_catalog(
                 let g = &mut groups[pos];
                 g.effort_map.entry(effort).or_insert_with(|| id.clone());
                 g.is_default |= *is_default;
+                if *is_default && g.default_effort.is_none() {
+                    g.default_effort = Some(effort);
+                }
                 if let Some(ts) = created_s {
                     g.created_s = Some(g.created_s.map_or(*ts, |prev| prev.max(*ts)));
                 }
@@ -371,6 +375,7 @@ pub fn build_provider_catalog(
                     raw_label: label.clone(),
                     created_s: *created_s,
                     is_default: *is_default,
+                    default_effort: (*is_default).then_some(effort),
                     collapsed_effort: true,
                     effort_map,
                     orig_index: idx,
@@ -382,6 +387,7 @@ pub fn build_provider_catalog(
                 raw_label: label.clone(),
                 created_s: *created_s,
                 is_default: *is_default,
+                default_effort: None,
                 collapsed_effort: false,
                 effort_map: HashMap::new(),
                 orig_index: idx,
@@ -445,17 +451,18 @@ pub fn build_provider_catalog(
                         eff_vec.push(effort_entry(slot, slot_label));
                     }
                 }
-                let def_eff = if g.effort_map.contains_key("medium") {
-                    "medium"
-                } else if g.effort_map.contains_key("high") {
-                    "high"
-                } else {
-                    EFFORT_SLOTS
-                        .iter()
-                        .find(|(slot, _)| g.effort_map.contains_key(slot))
-                        .map(|(slot, _)| *slot)
-                        .unwrap_or("")
-                };
+                let def_eff = g
+                    .default_effort
+                    .filter(|slot| g.effort_map.contains_key(slot))
+                    .or_else(|| g.effort_map.contains_key("medium").then_some("medium"))
+                    .or_else(|| g.effort_map.contains_key("high").then_some("high"))
+                    .or_else(|| {
+                        EFFORT_SLOTS
+                            .iter()
+                            .find(|(slot, _)| g.effort_map.contains_key(slot))
+                            .map(|(slot, _)| *slot)
+                    })
+                    .unwrap_or("");
                 let wire = g
                     .effort_map
                     .get(def_eff)

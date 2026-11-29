@@ -129,11 +129,14 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       const hit = groups.find((x) => x.group.id === selected.provider);
       if (hit) {
         const matched = matchCatalogEntry(hit.group, selected.model)
-          || (hit.visible.find((e) => e.id === selected.model || e.base_id === selected.model)
-            ? { entry: hit.visible.find((e) => e.id === selected.model || e.base_id === selected.model), effort: selected.effort }
-            : null);
+          || (() => {
+            const e = hit.visible.find((x) => x.id === selected.model || x.base_id === selected.model);
+            return e ? { entry: e, effort: e.default_effort } : null;
+          })();
         if (matched) {
-          const eff = selected.effort !== null ? selected.effort : matched.effort;
+          const allowsDefault = (matched.entry.efforts || []).some((e) => e.id === '');
+          const keepEffort = selected.effort !== null && selected.effort !== undefined && (selected.effort !== '' || allowsDefault || !matched.effort);
+          const eff = keepEffort ? selected.effort : matched.effort;
           const resolved = resolveWireSelection(hit.group, matched.entry, eff);
           return { group: hit.group, entry: matched.entry, resolved };
         }

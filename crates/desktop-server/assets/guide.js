@@ -6,7 +6,7 @@ const GUIDE_SECTIONS = [
     items: [
       '<strong>Providers &amp; Effort:</strong> Open <em>Settings -&gt; Providers</em> to add an API key, sign in with ChatGPT, or use Claude Code, Antigravity CLI, or Ollama. Choose a model beside Send. Adjust its reasoning effort under <em>Research options</em>.',
       '<strong>Paper Workspace:</strong> Choose <em>Research options → Workspace</em> to attach your manuscript folder. Use <em>Attach</em> to ingest individual papers.',
-      'Open <em>Projects</em> to keep a question, notation, papers, and findings across sessions. Its <em>Validation</em> and <em>Experiments</em> tabs record criteria and compare approaches.',
+      'Open <em>Projects</em> to keep a question, notation, papers, and findings across sessions. Its <em>Findings</em> tab includes validation criteria, and <em>Experiments</em> compares approaches.',
       '<strong>Review mode under Research options.</strong> <code>Direct</code> (single-pass), <code>Verified</code> (Orchestrator, calculation guard, and Independent Verifier), <code>Deep</code> (adds Research Strategist diagnosis &amp; recovery), or <code>Interactive</code> (plan approval &amp; branch selection).',
     ],
   },

@@ -249,29 +249,46 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
 
   const menuEl = makeEl('details', 'topbar-session-menu');
   const triggerEl = makeEl('summary', 'topbar-session-menu-btn');
+  const renameBtn = makeEl('button', 'topbar-rename-btn');
+  const titleRenameBtn = makeEl('button', 'topbar-title-rename-btn');
   const archiveBtn = makeEl('button', 'topbar-archive-btn');
   const deleteBtn = makeEl('button', 'topbar-delete-btn');
-  menuEl.append(triggerEl, archiveBtn, deleteBtn);
+  const outsideBtn = makeEl('button', 'outside-btn');
+  menuEl.append(triggerEl, renameBtn, archiveBtn, deleteBtn);
 
+  let renamed = 0;
   let archived = 0;
   let deleted = 0;
   initTopbarSessionMenu({
     menuEl,
     triggerEl,
+    renameBtn,
+    titleRenameBtn,
     archiveBtn,
     deleteBtn,
+    onRename: () => { renamed += 1; },
     onArchive: () => { archived += 1; },
     onDelete: () => { deleted += 1; },
   });
 
-  // Blank state hides menu
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, null);
+  // Blank state hides menu and disables title rename button
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, null);
   assert.equal(menuEl.hidden, true);
+  assert.equal(titleRenameBtn.hidden, true);
 
-  // Active session shows menu with Archive/Delete items
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: false });
+  // Active session shows menu with Rename/Archive/Delete items
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: false });
   assert.equal(menuEl.hidden, false);
+  assert.equal(titleRenameBtn.hidden, false);
   assert.equal(archiveBtn.textContent, 'Archive chat');
+
+  // #19: toggle syncs aria-expanded on trigger
+  menuEl.open = true;
+  menuEl.dispatch('toggle');
+  assert.equal(triggerEl.getAttribute('aria-expanded'), 'true');
+  menuEl.open = false;
+  menuEl.dispatch('toggle');
+  assert.equal(triggerEl.getAttribute('aria-expanded'), 'false');
 
   // Escape closes open menu and returns focus to trigger
   menuEl.open = true;
@@ -282,7 +299,23 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   assert.equal(menuEl.open, false);
   assert.equal(doc.activeElement, triggerEl);
 
-  // Clicking Archive/Delete closes menu and invokes handlers
+  // #16: inside pointerdown keeps open; outside focusin and synthetic click without pointerdown close menu
+  menuEl.open = true;
+  doc.dispatchDoc('pointerdown', { target: archiveBtn });
+  assert.equal(menuEl.open, true);
+  doc.dispatchDoc('focusin', { target: outsideBtn });
+  assert.equal(menuEl.open, false);
+
+  menuEl.open = true;
+  doc.dispatchDoc('click', { target: outsideBtn });
+  assert.equal(menuEl.open, false);
+
+  // Clicking Rename/Archive/Delete closes menu and invokes handlers
+  menuEl.open = true;
+  renameBtn.dispatch('click');
+  assert.equal(menuEl.open, false);
+  assert.equal(renamed, 1);
+
   menuEl.open = true;
   archiveBtn.dispatch('click');
   assert.equal(menuEl.open, false);
@@ -294,7 +327,7 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   assert.equal(deleted, 1);
 
   // Archived session shows Restore label
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: true });
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: true });
   assert.equal(archiveBtn.textContent, 'Restore chat');
 });
 

@@ -11,6 +11,16 @@ export function renderSessionTitleSafe(el, title) {
   else el.textContent = text;
 }
 
+export function syncSessionTitleInUi(titleEl, sessionId, title) {
+  const clean = String(title ?? '').trim();
+  if (!clean) return;
+  if (titleEl) renderSessionTitleSafe(titleEl, clean);
+  const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
+  if (rail && typeof rail.upsertSession === 'function' && sessionId) {
+    void rail.upsertSession({ id: sessionId, title: clean }, { select: false });
+  }
+}
+
 export function solveInitialFromHandoff(handoffs) {
   const p = handoffs?.prefill;
   if (!p || p.target_mode !== 'solve') return null;

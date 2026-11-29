@@ -239,11 +239,17 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
 
     state.sse.emit(session_id, "solve_updated", json!({ "session": session_id, "revision": setup.revision }));
 
+    let title = crate::routes_session::session_title(
+        state.load_meta(session_id).as_ref(),
+        &updated_events,
+        session_id,
+    );
     let view = session_solve_view(state, session_id, &updated_events, is_turn_running(state, session_id));
     Ok((
         200,
         json!({
             "ok": true,
+            "title": title,
             "setup": setup,
             "ask_before_running": input.ask_before_running,
             "given_entry_ids": given_entry_ids,

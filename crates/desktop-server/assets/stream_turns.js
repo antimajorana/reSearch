@@ -100,6 +100,8 @@ export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigatio
   const exampleBtn = makeEl('button', 'pill-btn example-launch', 'Try a worked example offline');
   exampleBtn.type = 'button';
   exampleBtn.addEventListener('click', () => {
+    const menu = document?.getElementById?.('topbar-session-menu');
+    if (menu) menu.open = false;
     const dialog = document.getElementById('worked-example');
     dialog.showModal();
     renderMathInContainer(dialog);

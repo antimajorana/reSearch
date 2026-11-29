@@ -40,14 +40,16 @@
   align-items: center;
   border-radius: var(--radius-md);
 }
-.session-row > .session-item {
+.session-row .session-item-meta {
+  min-height: 24px;
+}
+.session-row:is(.is-active, :hover, :focus-within) .session-item-meta {
   padding-right: 84px;
 }
 .session-row-actions {
   position: absolute;
   right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 5px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -137,9 +139,11 @@
 
 .session-badges {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mini-pill {

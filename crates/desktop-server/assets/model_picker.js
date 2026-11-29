@@ -1,6 +1,6 @@
 // The composer's unified 3-step model picker (Provider -> Model -> Effort), backed by
-// GET /api/models and model_catalog_client.js. Falls back cleanly to single-select mode
-// when only #composer-model exists (minimal DOM unit tests).
+// GET /api/models and model_catalog_client.js. Falls back to single-select mode when
+// only #composer-model exists (minimal DOM unit tests), hiding route-locked optgroups.
 // Zero hardcoded model IDs; zero innerHTML writes.
 import * as api from '/assets/api.js';
 import {
@@ -89,13 +89,17 @@ function findModel(c) {
     if (g.id !== c.provider || !allowed(g)) continue;
     const matched = matchCatalogEntry(g, c.model);
     if (matched) {
-      const resolved = resolveWireSelection(g, matched.entry, c.effort !== undefined ? c.effort : matched.effort);
+      const allowsDefault = (matched.entry.efforts || []).some((e) => e.id === '');
+      const keepEffort = c.effort !== undefined && c.effort !== null && (c.effort !== '' || allowsDefault || !matched.effort);
+      const resolved = resolveWireSelection(g, matched.entry, keepEffort ? c.effort : matched.effort);
       return { group: g, entry: matched.entry, resolved };
     }
     const vis = getVisibleCatalogForProvider(g, settings, c.model);
     const entry = vis.find((e) => e.id === c.model || e.base_id === c.model);
     if (entry) {
-      const resolved = resolveWireSelection(g, entry, c.effort !== undefined ? c.effort : entry.default_effort);
+      const allowsDefault = (entry.efforts || []).some((e) => e.id === '');
+      const keepEffort = c.effort !== undefined && c.effort !== null && (c.effort !== '' || allowsDefault || !entry.default_effort);
+      const resolved = resolveWireSelection(g, entry, keepEffort ? c.effort : entry.default_effort);
       return { group: g, entry, resolved };
     }
     for (const m of g.models || []) {
@@ -314,7 +318,7 @@ export function applySession(id, sess) {
     remembered.effort = metaEffort;
   }
   const used = Array.isArray(sess && sess.messages) && sess.messages.length > 0;
-  const fromMeta = used && meta.default_provider && meta.default_model
+  const fromMeta = (used || Boolean(meta.route)) && meta.default_provider && meta.default_model
     ? {
         provider: String(meta.default_provider),
         model: String(meta.default_model),
@@ -424,13 +428,12 @@ function render() {
   selectEl.classList.toggle('is-empty', !hasModels);
   groups.forEach((g, gi) => {
     const models = g.models || [];
-    if (models.length === 0) return;
+    const usable = allowed(g);
+    if (!usable || models.length === 0) return;
     const og = document.createElement('optgroup');
     const name = String(g.label || g.id);
-    const usable = allowed(g);
-    og.label = !usable ? `${name} (not available in this session)` : g.stale ? `${name} (saved list)` : name;
+    og.label = g.stale ? `${name} (saved list)` : name;
     og.setAttribute?.('label', og.label);
-    og.disabled = !usable;
     models.forEach((m, mi) => {
       const isNew = newModelKeys.has(`${g.id}::${m.id}`);
       const shortName = formatShortModelLabel(m.label || m.id, m.id, name, g.id);

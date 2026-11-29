@@ -281,10 +281,26 @@ test('session_rail.js renders mode rail tags for all modes, falls back legacy se
     assert.match(htmlByRow[3], /data-mode-tag="research"[^>]*>Research \(earlier\)<\/span>/);
     assert.ok(!htmlByRow[3].includes('<img '), 'untrusted session title must be escaped');
 
+    // #13: .session-badges lives inside .session-item-meta, never inside .session-title-row.
+    for (const rowHtml of htmlByRow) {
+      const titleRow = rowHtml.match(/<div class="session-title-row">([\s\S]*?)<\/div>/)?.[1] || '';
+      const metaIdx = rowHtml.indexOf('class="session-item-meta"');
+      assert.ok(metaIdx >= 0, 'expected .session-item-meta container');
+      const metaRow = rowHtml.slice(metaIdx);
+      assert.ok(!titleRow.includes('session-badges'), '.session-badges must not be inside .session-title-row');
+      assert.ok(metaRow.includes('session-badges'), '.session-badges must be inside .session-item-meta');
+    }
+
     // Mode tag labels participate in search filtering.
     rail.renderSessionRailList(listEl, { sessions, query: 'solve' });
     assert.equal(listEl.children.length, 1);
     assert.match(listEl.children[0].children[0].innerHTML, /Integral calc/);
+
+    // #15: empty-state distinguishes folder-filtered empty from brand-new active rail.
+    rail.renderSessionRailList(listEl, { sessions: [], folderFiltered: true });
+    assert.equal(listEl.children[0].textContent, 'No chats in this folder.');
+    rail.renderSessionRailList(listEl, { sessions: [], folderFiltered: false });
+    assert.equal(listEl.children[0].textContent, 'No active chats yet.');
   } finally {
     dom.restore();
   }

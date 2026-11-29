@@ -304,6 +304,10 @@ export function archiveSession(id, archived = true) {
   return rawJson('POST', `/api/sessions/${encodeURIComponent(id)}/archive`, { archived });
 }
 
+export function renameSession(id, title) {
+  return rawJson('POST', `/api/sessions/${encodeURIComponent(id)}/title`, { title });
+}
+
 export function deleteSession(id) {
   return rawJson('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
 }

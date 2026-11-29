@@ -76,11 +76,58 @@ pub(crate) fn model_session_title(events: &[ledger::Event]) -> Option<&str> {
         .find(|title| !title.trim().is_empty())
 }
 
+pub(crate) fn solve_setup_title(events: &[ledger::Event]) -> Option<String> {
+    let stmt = events
+        .iter()
+        .rev()
+        .filter(|event| event.kind == research_tools::solve_model::event_kinds::SOLVE_SETUP)
+        .filter_map(|event| event.payload["statement"].as_str())
+        .map(str::trim)
+        .find(|s| !s.is_empty())?;
+    let clipped = clip_title(stmt, 52);
+    // Avoid leaving an unclosed `$` inline-math delimiter when clipping mid-formula.
+    if stmt.chars().count() > 52 {
+        let trimmed = clipped.strip_suffix("...").unwrap_or(&clipped);
+        let mut in_math = false;
+        let mut last_open = None;
+        let mut escaped = false;
+        for (idx, ch) in trimmed.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '$' {
+                if !in_math {
+                    in_math = true;
+                    last_open = Some(idx);
+                } else {
+                    in_math = false;
+                    last_open = None;
+                }
+            }
+        }
+        if in_math {
+            if let Some(open_idx) = last_open {
+                let prefix = trimmed[..open_idx].trim_end();
+                if !prefix.is_empty() {
+                    return Some(format!("{prefix}..."));
+                }
+            }
+        }
+    }
+    Some(clipped)
+}
+
 pub(crate) fn session_title(meta: Option<&SessionMeta>, events: &[ledger::Event], id: &str) -> String {
     if meta.is_some_and(SessionMeta::allows_model_title) {
         if let Some(title) = crate::investigation_title::reading_title(events)
             .or_else(|| model_session_title(events).map(str::to_string))
             .or_else(|| crate::investigation_title::paper_title(events))
+            .or_else(|| solve_setup_title(events))
         {
             return title;
         }

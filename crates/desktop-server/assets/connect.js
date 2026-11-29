@@ -123,6 +123,8 @@ export function wireTabKeys(tabs) {
 
 export async function openConnect(tab = 'providers') {
   if (!dialogEl) return;
+  const menu = document?.getElementById?.('topbar-session-menu');
+  if (menu) menu.open = false;
   if (!dialogEl.open) {
     lastFocus = document.activeElement;
     if (statusEl) statusEl.textContent = '';

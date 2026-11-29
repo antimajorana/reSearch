@@ -292,3 +292,73 @@ fn workspace_write_session_grant_reuses_across_turns_and_can_be_revoked() {
     assert!(ledger.verify_session(&sid).is_ok());
     srv.shutdown();
 }
+
+#[test]
+fn rename_session_endpoint_validates_persists_and_blocks_model_title_overrides() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let hdr = [("X-ReSearch-Token", srv.info.token.as_str())];
+
+    let (st_c, _, created_raw) = raw_http(port, "POST", "/api/sessions", &hdr, b"{}");
+    assert_eq!(st_c, 200);
+    let sid = serde_json::from_slice::<Value>(&created_raw).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Validation errors: empty/whitespace and >120 chars return 400; unknown session returns 404.
+    assert_eq!(
+        raw_http(port, "POST", &format!("/api/sessions/{sid}/title"), &hdr, br#"{"title":"   "}"#).0,
+        400
+    );
+    let too_long = serde_json::to_vec(&json!({ "title": "x".repeat(121) })).unwrap();
+    assert_eq!(
+        raw_http(port, "POST", &format!("/api/sessions/{sid}/title"), &hdr, &too_long).0,
+        400
+    );
+    assert_eq!(
+        raw_http(port, "POST", "/api/sessions/does-not-exist/title", &hdr, br#"{"title":"Valid"}"#).0,
+        404
+    );
+
+    // Valid rename trims whitespace and returns id + title.
+    let (st_ok, _, ok_raw) = raw_http(
+        port,
+        "POST",
+        &format!("/api/sessions/{sid}/title"),
+        &hdr,
+        br#"{"title":"  Hall conductivity calculation  "}"#,
+    );
+    assert_eq!(st_ok, 200);
+    let ok_json: Value = serde_json::from_slice(&ok_raw).unwrap();
+    assert_eq!(ok_json, json!({ "ok": true, "id": sid, "title": "Hall conductivity calculation" }));
+
+    // Append later model session.title and solve.setup events directly to ledger: manual title wins.
+    let ledger = Ledger::open(&data_dir).unwrap();
+    ledger
+        .append(&sid, "session.title", 1, &json!({ "title": "Model Override Title" }))
+        .unwrap();
+    ledger
+        .append(
+            &sid,
+            research_tools::solve_model::event_kinds::SOLVE_SETUP,
+            2,
+            &json!({ "statement": "Later Solve Statement" }),
+        )
+        .unwrap();
+
+    let (st_list, _, list_raw) = raw_http(port, "GET", "/api/sessions", &hdr, b"");
+    assert_eq!(st_list, 200);
+    let list_json: Value = serde_json::from_slice(&list_raw).unwrap();
+    let row = list_json["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == sid)
+        .unwrap();
+    assert_eq!(row["title"], "Hall conductivity calculation");
+
+    srv.shutdown();
+}

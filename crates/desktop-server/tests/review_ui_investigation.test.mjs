@@ -237,9 +237,11 @@ test('review_ui_c05_subagents_paper_readers_checkbox', async (t) => {
     export async function getModels() { return { providers: [] }; }
     export async function updateProviderSettings(body) { globalThis.__reviewSubPuts.push(body); return body; }
   `);
+  const catalogUrl = pathToFileURL(path.join(assetsDir, 'model_catalog_client.js')).href;
   const subSrc = (await fs.readFile(path.join(assetsDir, 'subagents.js'), 'utf8'))
     .replace("'/assets/api.js'", JSON.stringify(apiUrl))
-    .replace("'/assets/math.js'", JSON.stringify(mathUrl));
+    .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/model_catalog_client.js'", JSON.stringify(catalogUrl));
   const subMod = await import(dataUrl(subSrc));
 
   const registry = new Map();

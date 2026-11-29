@@ -195,17 +195,19 @@ pub(crate) fn wants_cli_route(
 }
 
 /// A model alias, full model name or slug: never something the CLI could read as a flag.
-pub(crate) fn pick_model(
+pub(crate) fn pick_model_for_turn(
+    state: Option<&DesktopState>,
     req: &Value,
     meta: Option<&SessionMeta>,
     ui: &crate::state::UiSettings,
     kind: CliRouteKind,
+    effort: Option<&str>,
 ) -> Result<String, String> {
     let default = match kind {
         CliRouteKind::Claude => DEFAULT_CLI_MODEL,
         CliRouteKind::Antigravity => crate::antigravity::DEFAULT_AGY_MODEL,
     };
-    let model = req
+    let mut model = req
         .get("model")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -219,6 +221,9 @@ pub(crate) fn pick_model(
                 .map(|s| s.model.clone())
         })
         .unwrap_or_else(|| default.to_string());
+    if kind == CliRouteKind::Antigravity {
+        model = crate::antigravity::resolve_model_for_effort(state, &model, effort);
+    }
     let ok = match kind {
         CliRouteKind::Claude => {
             !model.starts_with('-')

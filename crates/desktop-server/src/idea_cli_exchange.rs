@@ -16,7 +16,7 @@ pub use parse::{
     extract_json_object,
 };
 
-use crate::cli_turn_setup::{pick_model, CliRouteKind};
+use crate::cli_turn_setup::{pick_model_for_turn, CliRouteKind};
 use crate::state::DesktopState;
 use agent::{
     ContentBlock, ModelRequest, ModelResponse, PreparedRequest, StopReason, StreamObserver,
@@ -168,7 +168,11 @@ pub fn build_cli_exchange_transport(
     let meta = state.load_meta(session_id);
     let ui = state.load_ui_settings();
     let empty_req = json!({});
-    let model = pick_model(req.unwrap_or(&empty_req), meta.as_ref(), &ui, kind)
+    let eff = req
+        .and_then(|r| r.get("reasoning_effort"))
+        .and_then(Value::as_str)
+        .or_else(|| meta.as_ref().and_then(|m| m.reasoning_effort.as_deref()));
+    let model = pick_model_for_turn(Some(state), req.unwrap_or(&empty_req), meta.as_ref(), &ui, kind, eff)
         .map_err(|e| (400, e))?;
 
     let sdir = state.session_dir(session_id).map_err(|e| (400, e))?;
