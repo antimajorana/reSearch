@@ -245,7 +245,13 @@ fn live_lists_from_all_four_providers_with_failures_isolated() {
     let err = a["error"].as_str().unwrap();
     assert!(err.contains("500"), "{err}");
     assert!(!err.contains(ANTHROPIC_KEY), "{err}");
-    assert_eq!(ids(a), ["claude-haiku-4-5"]);
+    assert_eq!(ids(a), ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"]);
+    assert_eq!(defaults(a), ["claude-haiku-4-5"]);
+    assert_eq!(a["short_label"], "Anthropic");
+    assert_eq!(o["short_label"], "OpenAI");
+    assert_eq!(g["short_label"], "Gemini");
+    assert_eq!(models["picker_settings"]["show_older"], false);
+    assert!(a["catalog"].as_array().unwrap().iter().all(|c| c["is_latest"] == true));
     let areq = anthropic.requests();
     assert_eq!(areq[0].header("x-api-key"), Some(ANTHROPIC_KEY));
     assert_eq!(areq[0].header("anthropic-version"), Some("2023-06-01"));

@@ -100,6 +100,7 @@ export function switchSettingsTab(tab = 'providers') {
   }
   if (typeof callbacks.onTabOpened === 'function') callbacks.onTabOpened(tab);
   globalThis.__reSearchUsageTracker?.onSettingsTab?.(tab);
+  globalThis.__reSearchModelSettings?.onSettingsTab?.(tab);
 }
 
 export function wireTabKeys(tabs) {

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+function rewritePickerImports(source, apiBinding) {
+  const catalogUrl = pathToFileURL(new URL('../assets/model_catalog_client.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).href;
+  const threeStepUrl = pathToFileURL(new URL('../assets/model_picker_3step.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).href;
+  return source
+    .replace("import * as api from '/assets/api.js';", apiBinding)
+    .replaceAll("'/assets/model_catalog_client.js'", `'${catalogUrl}'`)
+    .replaceAll("'/assets/model_picker_3step.js'", `'${threeStepUrl}'`);
+}
 
 test('a delayed startup discovery cannot erase a model loaded by a newer refresh', async (t) => {
   const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
@@ -9,7 +19,7 @@ test('a delayed startup discovery cannot erase a model loaded by a newer refresh
   globalThis.window = { localStorage: { getItem() { return null; }, setItem() {} } };
   globalThis.modelDiscoveryFixture = () => new Promise(resolve => pending.push(resolve));
   t.after(() => { globalThis.window = oldWindow; delete globalThis.modelDiscoveryFixture; });
-  const code = source.replace("import * as api from '/assets/api.js';", 'const api = {getModels: globalThis.modelDiscoveryFixture};');
+  const code = rewritePickerImports(source, 'const api = {getModels: globalThis.modelDiscoveryFixture};');
   const { loadModels, getModelChoice } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
   const startup = loadModels(false);
   const refreshed = loadModels(true);
@@ -77,7 +87,7 @@ test('model_picker renders Antigravity (Google) label and clean session note', a
     globalThis.setInterval = oldSetInterval;
     delete globalThis.modelPickerLabelFixture;
   });
-  const code = source.replace("import * as api from '/assets/api.js';", 'const api = { getModels: globalThis.modelPickerLabelFixture };');
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerLabelFixture };');
   const picker = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
   picker.initModelPicker();
   await picker.loadModels(true);
@@ -135,7 +145,7 @@ test('main model picker groups connected models under provider <optgroup> headin
     delete globalThis.modelPickerFixture;
   });
 
-  const code = source.replace("import * as api from '/assets/api.js';", 'const api = { getModels: globalThis.modelPickerFixture };');
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerFixture };');
   const { initModelPicker, loadModels, formatShortModelLabel } = await import(
     'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
   );
@@ -162,4 +172,86 @@ test('main model picker groups connected models under provider <optgroup> headin
     optgroups[1].children.map((o) => ({ text: o.textContent, value: o.value })),
     [{ text: 'gemini-2.5-pro', value: '1:0' }],
   );
+});
+
+test('applySession before loadModels preserves session model & effort and never leaks across sessions', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const store = new Map();
+  store.set('re-search-model-choice', JSON.stringify({ provider: 'openai', model: 'gpt-4.1', effort: '' }));
+
+  const providerEl = makePickerEl('select');
+  const modelEl = makePickerEl('select');
+  const effortEl = makePickerEl('select');
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    getElementById(id) {
+      if (id === 'composer-provider') return providerEl;
+      if (id === 'composer-model') return modelEl;
+      if (id === 'composer-effort') return effortEl;
+      return null;
+    },
+    createElement: makePickerEl,
+    addEventListener() {},
+  };
+  globalThis.setInterval = () => 0;
+
+  let resolveModels;
+  globalThis.modelPickerRaceFixture = () => new Promise((r) => { resolveModels = r; });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerRaceFixture;
+  });
+
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerRaceFixture };');
+  const mp = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  const syncedEfforts = [];
+  mp.initModelPicker({ onEffortSync: (eff) => syncedEfforts.push(eff) });
+
+  const loadPromise = mp.loadModels(false);
+  mp.applySession('s-race', {
+    id: 's-race',
+    route: 'claude-code-cli',
+    messages: [{ role: 'user', text: 'hi' }],
+    meta: { route: 'claude-cli', default_provider: 'claude-cli', default_model: 'claude-opus-5-5', reasoning_effort: 'max' },
+  });
+  resolveModels({
+    providers: [
+      { id: 'openai', label: 'OpenAI API', connected: true, catalog: [{ id: 'gpt-4.1', base_id: 'gpt-4.1', label: 'GPT 4.1', is_latest: true, is_default: true, efforts: ['default'], default_effort: 'default' }] },
+      { id: 'claude-cli', label: 'Claude Code CLI', short_label: 'Claude', connected: true, catalog: [{ id: 'claude-opus-5-5', base_id: 'claude-opus-5-5', label: 'Opus 5.5', is_latest: true, is_default: true, efforts: ['default', 'low', 'medium', 'high', 'xhigh', 'max'], default_effort: 'medium' }] },
+      { id: 'chatgpt', label: 'ChatGPT', connected: true, catalog: [{ id: 'gpt-6.2-astra', base_id: 'gpt-6.2-astra', label: 'Astra 6.2', is_latest: true, is_default: true, efforts: ['default', 'low', 'medium', 'high', 'xhigh'], default_effort: 'medium' }] },
+    ],
+  });
+  await loadPromise;
+
+  assert.deepEqual(mp.getModelChoice(), { provider: 'claude-cli', model: 'claude-opus-5-5' });
+  assert.equal(effortEl.value, 'max');
+  assert.equal(syncedEfforts.at(-1), 'max');
+
+  // Switching to a session without reasoning_effort uses its model default_effort ('medium'), not stale 'max'.
+  mp.applySession('s-legacy', {
+    id: 's-legacy',
+    route: null,
+    messages: [{ role: 'user', text: 'prev' }],
+    meta: { default_provider: 'chatgpt', default_model: 'gpt-6.2-astra' },
+  });
+  assert.deepEqual(mp.getModelChoice(), { provider: 'chatgpt', model: 'gpt-6.2-astra' });
+  assert.equal(effortEl.value, 'medium');
+
+  // Changing composer effort updates GLOBAL_KEY and persists into new unused sessions.
+  mp.setComposerEffort('xhigh');
+  assert.equal(JSON.parse(store.get('re-search-model-choice')).effort, 'xhigh');
+  mp.applySession('s-fresh', { id: 's-fresh', messages: [], meta: {} });
+  assert.equal(effortEl.value, 'xhigh');
 });

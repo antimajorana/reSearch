@@ -8,29 +8,24 @@ export const TASK_KINDS = Object.freeze([
   Object.freeze({ id: 'prove', label: 'Prove' }),
   Object.freeze({ id: 'check_derivation', label: 'Check a derivation' }),
 ]);
-
 // Owner decision `00-overview.md` 8.3 question 9 & `solve.md` D21.
 export const PROVE_PROSE_NOTICE =
   'a proof in prose is reviewed by a model; only calculations are computed';
-
 // `solve.md` section 2 & D2.
 export const SAME_MODEL_WARNING = 'Same model: reviews will be labelled as weaker';
 export const SAME_MODEL_DETAIL =
   'The same model will review its own work — prose reviews are labelled "Model agreed (same model)", not independent review. Pick or connect a second model for independent verification.';
 export const SOLVE_PROVIDERS_HINT =
-  'Only API-key providers, Sign in with ChatGPT, and local Ollama are listed here — Solve requires direct model calls, so CLI routes (Claude Code, Antigravity) are excluded.';
-
+  'Solver can use any signed-in provider (including Claude Code and Antigravity). Automatic Verifier review uses an API, ChatGPT, or Ollama model when connected.';
 // `00-overview.md` 5.1: works with zero model connected.
 export const NO_MODEL_BANNER =
   'No model connected. Setup, prefill, and re-running checks of earlier sessions work without a model.';
-
 // Owner clarification 2026-11-26 (`00-overview.md` 2.10, S2 `solve_badge.rs`).
 export const TIER_VERIFIED_WORD = 'Verified';
 export const TIER_NUMERIC_WORD = 'Numerically checked';
 export const TIER_MODEL_AGREED_WORD = 'Model agreed';
 export const TIER_GIVEN_WORD = 'Given';
 export const ASK_BEFORE_RUNNING_LABEL = 'Ask before running';
-
 export const DEFAULT_SOLVE_BUDGETS = Object.freeze({
   max_model_calls: 60, max_wall_minutes: 30, max_model_calls_per_leg: 48, max_review_loops: 6, max_gate_bounces: 3,
 });
@@ -49,6 +44,7 @@ function canonicalProviderFamily(raw) {
   return norm;
 }
 
+function isValidRole(role) { return Boolean(String(role?.provider || '').trim()); }
 function isInCoreRole(role) {
   const p = String(role?.provider || '').trim().toLowerCase();
   return Boolean(p && !CLI_ROLE_PROVIDERS.has(p));
@@ -71,9 +67,9 @@ export function isSameModelSelection(solver, verifier, connectedModels = null) {
 export function pickDistinctVerifierModel(solver, connectedModels) {
   const list = (Array.isArray(connectedModels) ? connectedModels : [])
     .filter((m) => isInCoreRole(m) && String(m?.model || '').trim());
-  if (list.length <= 1) return null;
   const sp = String(solver?.provider || '').trim();
   const sm = String(solver?.model || '').trim();
+  if (list.length === 0 || ((!sp || !sm) && list.length <= 1)) return null;
   const eff = sp && sm ? { provider: sp, model: sm } : { provider: String(list[0].provider), model: String(list[0].model) };
   const fam = canonicalProviderFamily(eff.provider);
   const mod = eff.model.toLowerCase();
@@ -229,7 +225,7 @@ export function setupCardSig(state) {
     state.taskKind || 'calculate', state.proveNotice || null, state.statement || '',
     state.symbols || [], state.conventions || '', state.dimensions || [],
     Boolean(state.allowNumericTarget), Boolean(state.everyStepVerified), state.done || [],
-    state.connectedModels || [], state.solver || null, state.verifier || null,
+    state.connectedModels || [], state.solver || null, state.verifier || null, state.solverEffort || '', state.verifierEffort || '',
     Boolean(state.sameModel), state.sameModelWarning || null, Boolean(state.acceptSameModel),
     state.approvalGrants?.pre_turn_approver_supported !== false, state.approvalGrants?.grants || [],
     Boolean(state.autoApproveTools), Boolean(state.askBeforeRunning), state.error || '',
@@ -283,6 +279,8 @@ export function createInitialSolveState(initial = {}) {
     everyStepVerified: Boolean(initial.everyStepVerified),
     solver: { provider: String(solver.provider || ''), model: String(solver.model || '') },
     verifier: { provider: String(verifier.provider || ''), model: String(verifier.model || '') },
+    solverEffort: String(initial.solverEffort || ''),
+    verifierEffort: String(initial.verifierEffort || ''),
     solverTouched: Boolean(initial.solverTouched || (hasSetup && (solver.provider || solver.model))),
     verifierTouched: Boolean(initial.verifierTouched || (hasSetup && (verifier.provider || verifier.model))),
     sameModel,
@@ -430,7 +428,7 @@ export function applyPrefillToState(state, resp) {
       || (Array.isArray(state.connectedModels) && state.connectedModels.length > 0),
     error: '',
   };
-  if (!state.solverTouched && isInCoreRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
+  if (!state.solverTouched && isValidRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
   if (!state.verifierTouched) {
     if (isInCoreRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
     else if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, next.connectedModels)) {
@@ -495,6 +493,7 @@ export function applySolveViewToState(state, view) {
       next.verifier = { provider: String(setup.roles.verifier.provider || ''), model: String(setup.roles.verifier.model || '') };
       if (next.verifier.provider || next.verifier.model) next.verifierTouched = true;
     }
+    next.solverEffort = typeof setup.reasoning_effort === 'string' ? setup.reasoning_effort : '';
     next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);
     next.sameModelWarning = next.sameModel ? SAME_MODEL_WARNING : null;
     next.budgets = setup.budgets ? { ...DEFAULT_SOLVE_BUDGETS, ...setup.budgets } : next.budgets;
@@ -568,6 +567,7 @@ export function buildSetupSubmission(state) {
     budgets: { ...DEFAULT_SOLVE_BUDGETS, ...(state.budgets || {}) },
     review: state.review || 'prose_only', tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
+    reasoning_effort: state.solverEffort || null,
   };
 }
 

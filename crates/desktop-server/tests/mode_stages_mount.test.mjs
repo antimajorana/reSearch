@@ -546,19 +546,17 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
     });
 
     await stages.syncFromRail('s-run-auto', [{ id: 's-run-auto', mode: 'solve' }]);
+    const solverProvider = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
+    assert.ok(solverProvider && dom.solveStage.querySelector('[data-testid="solve-solver-effort"]'));
+    assert.deepEqual(solverProvider.querySelectorAll('option').map((o) => o.value), ['claude-cli', 'chatgpt']);
+    solverProvider.value = 'chatgpt';
+    solverProvider.dispatch('change');
     const solverSelect = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
-    assert.ok(solverSelect);
-    const solverGroups = solverSelect.querySelectorAll('optgroup');
-    assert.equal(solverGroups.length, 1);
-    assert.equal(solverGroups[0].getAttribute('label'), 'ChatGPT');
-    assert.deepEqual(
-      solverSelect.querySelectorAll('option').map((o) => o.value),
-      ['', 'chatgpt::gpt-6.2-sol', 'chatgpt::gpt-5.4'],
-    );
-    assert.deepEqual(solverGroups[0].children.map((o) => o.textContent), ['gpt-6.2-sol', 'gpt-5.4']);
+    assert.deepEqual(solverSelect.querySelectorAll('option').map((o) => o.value), ['', 'chatgpt::gpt-6.2-sol', 'chatgpt::gpt-5.4']);
+    assert.deepEqual(solverSelect.querySelectorAll('option').slice(1).map((o) => o.textContent), ['gpt-6.2-sol', 'gpt-5.4']);
     assert.equal(solverSelect.children[0].textContent, 'Not selected');
 
-    // Refresh model list event adds a third model without losing typed statement.
+    // Refresh model list event updates connected providers without losing typed statement.
     const stmt = dom.solveStage.querySelector('[data-testid="solve-statement-input"]');
     stmt.value = 'Compute $\\int_0^1 x^2\\,dx$.';
     stmt.dispatch('input');
@@ -566,6 +564,10 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
       type: 'research:models-updated',
       detail: { providers: [{ id: 'openai', label: 'OpenAI', route: 'api', models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }] }] },
     });
+    const refreshedProv = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
+    assert.ok(refreshedProv.querySelectorAll('option').some((o) => o.value === 'openai'));
+    refreshedProv.value = 'openai';
+    refreshedProv.dispatch('change');
     const refreshedSel = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
     assert.deepEqual(refreshedSel.querySelectorAll('option').map((o) => o.value), ['', 'openai::gpt-4.1']);
 
