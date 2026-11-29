@@ -92,6 +92,12 @@ pub fn parse_requested_mode(raw: &str) -> Result<Mode, String> {
 /// Desktop-server gate for Solve session creation and turns (`solve/1` enabled in S12e).
 const DESKTOP_MODE_SOLVE_ENABLED: bool = true;
 
+/// Desktop-server gate for Explore Conversation turns on frozen profile `explore/1` (enabled in X15).
+pub(crate) const DESKTOP_MODE_EXPLORE_ENABLED: bool = true;
+
+/// Desktop-server CLI-route gate for Explore Conversation turns (`explore/1`, enabled in X18).
+pub(crate) const DESKTOP_MODE_EXPLORE_CLI_ENABLED: bool = true;
+
 /// Resolve the built [`ToolProfile`] for a mode, returning a plain user-facing error when
 /// that mode's desktop session flow or tool profile has not been built yet (never faking
 /// or falling back to Research).
@@ -99,6 +105,12 @@ pub fn profile_for_mode(mode: Mode) -> Result<ToolProfile, String> {
     if mode == Mode::Solve && !DESKTOP_MODE_SOLVE_ENABLED {
         return Err(format!(
             "{} mode is not built yet (session setup and loop pending S4/S12).",
+            mode_label(mode)
+        ));
+    }
+    if mode == Mode::Explore && !DESKTOP_MODE_EXPLORE_ENABLED {
+        return Err(format!(
+            "{} mode is not built yet (conversation turns pending X15).",
             mode_label(mode)
         ));
     }
@@ -120,6 +132,12 @@ pub fn profile_for_session(events: &[Event]) -> Result<ToolProfile, String> {
     if mode == Mode::Solve && !DESKTOP_MODE_SOLVE_ENABLED {
         return Err(format!(
             "{} mode is not built yet (session setup and loop pending S4/S12).",
+            mode_label(mode)
+        ));
+    }
+    if mode == Mode::Explore && !DESKTOP_MODE_EXPLORE_ENABLED {
+        return Err(format!(
+            "{} mode is not built yet (conversation turns pending X15).",
             mode_label(mode)
         ));
     }
@@ -202,7 +220,7 @@ mod tests {
         assert_eq!(profile_for_mode(Mode::Investigate).unwrap().name, PROFILE_INVESTIGATION_V2);
         assert!(is_mode_built(Mode::Research));
         assert!(is_mode_built(Mode::Investigate));
-        assert!(!is_mode_built(Mode::Explore));
+        assert!(is_mode_built(Mode::Explore));
         assert!(is_mode_built(Mode::Solve));
 
         // Older investigation/1 sessions (marker-inferred or explicit) upgrade to investigation/2.
@@ -230,8 +248,16 @@ mod tests {
             PROFILE_RESEARCH_V1
         );
 
-        let explore_err = profile_for_mode(Mode::Explore).unwrap_err();
-        assert!(explore_err.contains("Explore mode is not built yet"), "{explore_err}");
+        assert_eq!(
+            profile_for_mode(Mode::Explore).unwrap().name,
+            research_tools::tool_profile::PROFILE_EXPLORE_V1
+        );
+        assert_eq!(
+            profile_for_session(&[ev(1, MARKER_IDEA_STARTED, json!({}))])
+                .unwrap()
+                .name,
+            research_tools::tool_profile::PROFILE_EXPLORE_V1
+        );
         assert_eq!(
             profile_for_mode(Mode::Solve).unwrap().name,
             research_tools::tool_profile::PROFILE_SOLVE_V1

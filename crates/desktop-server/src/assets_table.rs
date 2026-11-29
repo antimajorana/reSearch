@@ -125,6 +125,10 @@ pub(crate) fn lookup_extended_asset(clean: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/model_settings.js"),
         }),
+        "/assets/idea_sharpen_ui.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_sharpen_ui.js"),
+        }),
         _ => None,
     }
 }

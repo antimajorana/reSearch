@@ -33,6 +33,8 @@ function unicodeCharCount(str) {
   return [...String(str || '')].length;
 }
 
+const activeSetupPickers = new WeakMap();
+
 /**
  * Render the Explore setup card inside `containerEl`.
  */
@@ -144,10 +146,11 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
 
   controlsRow.append(presetGroup, offlineLabel);
 
+  activeSetupPickers.get(containerEl)?.destroy?.();
   const modelGroup = el('div', 'idea-field-group');
   modelGroup.append(el('label', 'idea-field-label', 'Model (optional)'));
   const modelHost = el('div', 'idea-model-bar');
-  createThreeStepModelPicker(modelHost, {
+  const modelPicker = createThreeStepModelPicker(modelHost, {
     testIdPrefix: 'explore-model',
     allowEmpty: true,
     allowCli: true,
@@ -157,6 +160,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
       selectedModel = { provider: sel.provider || '', model: sel.model || '', effort: sel.effort || '' };
     },
   });
+  activeSetupPickers.set(containerEl, modelPicker);
   modelGroup.append(modelHost);
 
   const previewBox = el('div', 'idea-preview-box');
@@ -472,11 +476,23 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
     void submitExplore(ev);
   });
 
+  function destroy() {
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    modelPicker?.destroy?.();
+    if (activeSetupPickers.get(containerEl) === modelPicker) {
+      activeSetupPickers.delete(containerEl);
+    }
+  }
+
   updateSubmitState();
   return {
     element: card,
     runPreviewNow,
     submitExplore,
+    destroy,
     getState: () => ({
       text: textarea.value,
       preset: selectedPreset,

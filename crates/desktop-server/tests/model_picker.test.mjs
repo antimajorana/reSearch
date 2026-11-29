@@ -255,3 +255,52 @@ test('applySession before loadModels preserves session model & effort and never 
   mp.applySession('s-fresh', { id: 's-fresh', messages: [], meta: {} });
   assert.equal(effortEl.value, 'xhigh');
 });
+
+test('loadModels notifies already-mounted auto-subscribed 3-step pickers (Explore startup race)', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const catalogUrl = pathToFileURL(new URL('../assets/model_catalog_client.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).href;
+  const threeStepUrl = pathToFileURL(new URL('../assets/model_picker_3step.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).href;
+  const catalogClient = await import(catalogUrl);
+  const { createThreeStepModelPicker } = await import(threeStepUrl);
+
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const store = new Map();
+  globalThis.window = { localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) } };
+  globalThis.document = {
+    hidden: false,
+    createElement: makePickerEl,
+    createTextNode: (txt) => ({ textContent: String(txt ?? '') }),
+    getElementById: () => null,
+    addEventListener() {},
+  };
+  globalThis.setInterval = () => ({ unref() {} });
+  let resolveModels;
+  globalThis.modelPickerNotifyFixture = () => new Promise((r) => { resolveModels = r; });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerNotifyFixture;
+    catalogClient.setCatalogSnapshot({ providers: [] });
+  });
+
+  catalogClient.setCatalogSnapshot({ providers: [] });
+  const exploreHost = makePickerEl('div');
+  const explorePicker = createThreeStepModelPicker(exploreHost, { testIdPrefix: 'explore-model', allowEmpty: true, allowCli: true });
+  assert.equal(explorePicker.providerSelect.children.length, 1);
+
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerNotifyFixture };');
+  const mp = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  mp.initModelPicker({});
+  const loadPromise = mp.loadModels(false);
+  resolveModels({
+    providers: [{ id: 'claude-cli', label: 'Claude Code', short_label: 'Claude', route: 'claude-cli', connected: true, catalog: [{ id: 'claude-sonnet-5-5', base_id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', is_latest: true, is_default: true, efforts: ['default', 'high'], default_effort: 'high' }] }],
+  });
+  await loadPromise;
+
+  assert.equal(explorePicker.providerSelect.children.some((o) => o.value === 'claude-cli'), true);
+  assert.equal(explorePicker.providerSelect.disabled, false);
+  explorePicker.destroy();
+});

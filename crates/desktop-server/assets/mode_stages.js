@@ -199,6 +199,7 @@ export function createModeStagesController(deps = {}) {
     mountedSessionId = nextSessionId;
     mountedMode = nextMode;
     activeSolveView = null;
+    activeExploreCtrl?.destroy?.();
     activeExploreCtrl = null;
     destroySolveWidgets();
     setShellStageAttr(null);
@@ -212,6 +213,7 @@ export function createModeStagesController(deps = {}) {
       const solveHost = getEl('solve-session-stage');
       if (!solveHost) return null;
       destroySolveWidgets();
+      activeExploreCtrl?.destroy?.();
       clearStage(getEl('explore-session-stage'));
       const homeCard = getEl('home-explore-card');
       if (homeCard) homeCard.hidden = true;
@@ -474,6 +476,8 @@ export function createModeStagesController(deps = {}) {
     setShellStageAttr('explore');
     exploreHost.hidden = false;
 
+    activeExploreCtrl?.destroy?.();
+    activeExploreCtrl = null;
     const ctrl = createExploreSessionController(exploreHost, {
       hasModel: detectModelConnected(deps),
       ...(initialModelChoice ? { modelChoice: initialModelChoice } : {}),

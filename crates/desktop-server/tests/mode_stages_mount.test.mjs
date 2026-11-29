@@ -570,6 +570,7 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
     refreshedProv.dispatch('change');
     const refreshedSel = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
     assert.deepEqual(refreshedSel.querySelectorAll('option').map((o) => o.value), ['', 'openai::gpt-4.1']);
+    assert.equal(dom.solveStage.querySelector('[data-testid="solve-statement-input"]').value, 'Compute $\\int_0^1 x^2\\,dx$.');
 
     // Run with ask_before_running unchecked -> posts setup AND chains solve/continue; Save revision does not re-start.
     await stages.getSolveView().submitSetup();

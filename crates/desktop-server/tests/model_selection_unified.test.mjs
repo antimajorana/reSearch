@@ -528,3 +528,56 @@ test('3-step picker preserves explicit Default effort and Solve setup roundtrips
     dom.restore();
   }
 });
+
+test('Explore setup & session unsubscribe stale pickers on re-render/destroy and keep model on cap continue', async () => {
+  const dom = makeDom();
+  try {
+    setCatalogSnapshot({ providers: [] });
+    const setupHost = dom.makeEl('div');
+    const setup1 = renderIdeaSetupCard(setupHost, {});
+    const staleSetupProv = setup1.element.querySelector('[data-testid="explore-model-provider"]');
+    const setup2 = renderIdeaSetupCard(setupHost, {});
+    const liveSetupProv = setup2.element.querySelector('[data-testid="explore-model-provider"]');
+
+    setCatalogSnapshot(buildServerCatalogFixture());
+    assert.equal(staleSetupProv.options.length, 1);
+    assert.equal(liveSetupProv.options.some((o) => o.value === 'chatgpt'), true);
+    setup2.destroy();
+    const afterDestroyCount = liveSetupProv.options.length;
+    setCatalogSnapshot({ providers: [] });
+    assert.equal(liveSetupProv.options.length, afterDestroyCount);
+
+    const ops = [];
+    const sessHost = dom.makeEl('div');
+    setCatalogSnapshot(buildServerCatalogFixture());
+    const ctrl = createExploreSessionController(sessHost, {
+      modelChoice: { provider: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'max' },
+      postIdeaOp: async (_sid, op, body) => { ops.push({ op, body }); return { idea: null }; },
+    });
+    const baseView = {
+      statement: { rev: 1, text: 'Test scaling' },
+      run_bar: { state: 'paused' },
+      budget: { state: 'stopped_at_cap', queries: { used: 6, max: 6 }, papers: { used: 0, max: 6 }, model_calls: { used: 6, max: 6 } },
+      stages: [{ id: 'search', stored_state: 'stopped_at_cap', run_state_label: 'Paused' }],
+    };
+    ctrl.setSessionView('s-cap', baseView, true);
+    const staleSessProv = sessHost.querySelector('[data-testid="explore-session-model-provider"]');
+    ctrl.setSessionView('s-cap', { ...baseView, statement: { rev: 2, text: 'Test scaling 2' } }, true);
+    setCatalogSnapshot({ providers: [] });
+    assert.equal(staleSessProv.options.some((o) => o.value === 'claude-cli'), true);
+    const liveSessProv = sessHost.querySelector('[data-testid="explore-session-model-provider"]');
+    assert.equal(liveSessProv.options.length, 1);
+
+    sessHost.querySelector('[data-run-action="continue"]')?.dispatch('click');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(ops.at(-1).op, 'continue');
+    assert.deepEqual(ops.at(-1).body, {
+      extra_queries: 6, extra_papers: 2, extra_model_calls: 6,
+      provider: 'claude-cli', model: 'claude-sonnet-5-5', reasoning_effort: 'max',
+    });
+    ctrl.destroy();
+  } finally {
+    setCatalogSnapshot({ providers: [] });
+    dom.restore();
+  }
+});

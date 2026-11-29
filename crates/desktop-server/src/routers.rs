@@ -91,6 +91,10 @@ pub(crate) fn build_desktop_router_for_profile(
         let bundle = crate::solve_runtime::build_solve_router(state, env, session)?;
         return Ok((bundle.router, bundle.containment, bundle.contained));
     }
+    if profile_name == research_tools::tool_profile::PROFILE_EXPLORE_V1 {
+        let router = build_idea_router(state, env, session)?;
+        return Ok((router, "explore host".to_string(), false));
+    }
     let profile = lookup_profile(profile_name).map_err(|e| e.to_string())?;
     let worker = build_desktop_worker(&state, session)?;
     let epoch_handle = worker.as_ref().map(Worker::epoch_handle);
@@ -154,3 +158,103 @@ pub(crate) fn build_lean_router(
     let approver = Arc::new(UiApprover::new(state, "lean4".into(), false));
     Ok(Router::new(registry, research_policy(), ledger, session, approver))
 }
+
+/// Resolve the effective F11/X19 [`research_tools::lit_providers::ProviderConfig`] for Explore
+/// literature requests: saved OpenAlex sidecar + `OPENALEX_API_KEY` env fallback via X19
+/// [`crate::lit_settings::resolve_provider_config`], plus hermetic `SEMANTIC_SCHOLAR_API_KEY`.
+pub(crate) fn resolve_explore_provider_config(
+    state: &DesktopState,
+) -> research_tools::lit_providers::ProviderConfig {
+    let mut cfg = crate::lit_settings::resolve_provider_config(state);
+    cfg.semantic_scholar_api_key = state
+        .env_var("SEMANTIC_SCHOLAR_API_KEY")
+        .and_then(|v| v.into_string().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    cfg
+}
+
+/// Build the Explore router strictly from frozen profile `explore/1` (`explore.md` 5.2,
+/// Rule P5 & Rule P7). Verifies zero `ExecuteCode` or `WriteWorkspace` tools are registered
+/// and binds `UiApprover::with_session_network_grant(true)` for batched network approval.
+pub fn build_idea_router(
+    state: Arc<DesktopState>,
+    env: Arc<ResearchEnv>,
+    session: &str,
+) -> Result<Router, String> {
+    let profile = lookup_profile(research_tools::tool_profile::PROFILE_EXPLORE_V1)
+        .map_err(|e| e.to_string())?;
+    for def in &profile.defs {
+        if matches!(
+            def.effect,
+            policy::EffectClass::ExecuteCode | policy::EffectClass::WriteWorkspace
+        ) {
+            return Err(format!(
+                "Rule P7 violation: explore/1 must not register `{}` ({:?})",
+                def.id, def.effect
+            ));
+        }
+    }
+    let provider_cfg = resolve_explore_provider_config(&state);
+    let mut registry = Registry::new();
+    let noop_epoch: Arc<dyn WorkerEpoch> = Arc::new(WorkerEpochAdapter {
+        epoch: None,
+        contained: false,
+    });
+    let noop_sympy: Arc<dyn ToolHandler> =
+        Arc::new(|_: &CallCtx<'_>, _: &Value| Err("sympy_eval is not registered on explore/1".into()));
+    let policy = register_profile(
+        &profile,
+        &mut registry,
+        Arc::clone(&env),
+        ProfileHostTools::new(noop_epoch, noop_sympy),
+    )?;
+    // Bind hydrated sidecar + hermetic env ProviderConfig into `idea_search` with identical ToolDef.
+    registry.register(
+        research_tools::idea_tools::idea_search_def(),
+        research_tools::idea_tools::idea_search_handler_with_gate_and_config(
+            Arc::clone(&env),
+            None,
+            Some(provider_cfg),
+        ),
+    );
+    // Bind live SSE progress sink into `idea_fetch_papers` with identical ToolDef (X9).
+    let sse_for_fetch = Arc::clone(&state.sse);
+    let sid_for_fetch = session.to_string();
+    let progress_sink: research_tools::idea_fetch::FetchProgressSink =
+        Arc::new(move |key, row_state, label, page_info| {
+            let mut payload = serde_json::json!({
+                "key": key,
+                "row_state": row_state,
+                "label": label,
+            });
+            if let Some((page, total_pages)) = page_info {
+                payload["page"] = serde_json::json!(page);
+                payload["total_pages"] = serde_json::json!(total_pages);
+            }
+            sse_for_fetch.emit(
+                &sid_for_fetch,
+                "session_event",
+                serde_json::json!({
+                    "session": sid_for_fetch,
+                    "kind": crate::idea_read::SSE_IDEA_READ_PROGRESS,
+                    "payload": payload,
+                }),
+            );
+        });
+    registry.register(
+        research_tools::idea_tools::idea_fetch_papers_def(),
+        research_tools::idea_fetch::idea_fetch_papers_handler_with_gate_and_progress(
+            env,
+            None,
+            Some(progress_sink),
+            None,
+        ),
+    );
+    let ledger = state.open_ledger()?;
+    let approver = Arc::new(
+        UiApprover::new(state, "explore host".into(), false).with_session_network_grant(true),
+    );
+    Ok(Router::new(registry, policy, ledger, session, approver).with_tool_profile(profile.name))
+}
+

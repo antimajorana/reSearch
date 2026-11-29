@@ -195,6 +195,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/writeup_btn.js"),
         }),
+        "/assets/formula_transcription.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/formula_transcription.js"),
+        }),
         "/assets/solve.css" => Some(StaticAsset {
             content_type: "text/css; charset=utf-8",
             bytes: include_bytes!("../assets/solve.css"),
@@ -214,6 +218,10 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/idea_search.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/idea_search.js"),
+        }),
+        "/assets/idea_net_ui.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_net_ui.js"),
         }),
         "/assets/idea.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -347,6 +355,14 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/canvas_sources.js"),
         }),
+        "/assets/library.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/library.js"),
+        }),
+        "/assets/library_sources.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/library_sources.js"),
+        }),
         "/assets/library_send_back.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/library_send_back.js"),
@@ -390,6 +406,34 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
         "/assets/worker_activity.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/worker_activity.js"),
+        }),
+        "/assets/ocr_settings.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/ocr_settings.js"),
+        }),
+        "/assets/page_image_viewer.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/page_image_viewer.js"),
+        }),
+        "/assets/idea_read_ui.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_read_ui.js"),
+        }),
+        "/assets/idea_map.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_map.js"),
+        }),
+        "/assets/idea_verdict_ui.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_verdict_ui.js"),
+        }),
+        "/assets/idea_directions.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_directions.js"),
+        }),
+        "/assets/idea_chat_ui.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/idea_chat_ui.js"),
         }),
         "/assets/usage_tracker.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -454,6 +498,8 @@ mod tests {
             "settings-tab-usage",
             "settings-panel-usage",
             "session-usage-line",
+            "home-explore-card",
+            "explore-session-stage",
         ] {
             assert!(
                 html.contains(&format!("id=\"{id}\"")),

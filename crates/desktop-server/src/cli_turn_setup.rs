@@ -263,6 +263,12 @@ pub(crate) fn path_str(p: &Path) -> String {
 /// Detect the session's mode and active frozen [`ToolProfile`] from its ledger events.
 pub fn resolve_cli_turn_profile(events: &[ledger::Event]) -> Result<(Mode, ToolProfile), String> {
     let mode = session_mode_from_events(events);
+    if mode == Mode::Explore && !crate::session_mode::DESKTOP_MODE_EXPLORE_CLI_ENABLED {
+        return Err(
+            "Explore CLI turns are not built yet (awaiting X18; CLI profile not built yet)"
+                .to_string(),
+        );
+    }
     let profile = active_profile_for_session_events(events)?;
     Ok((mode, profile))
 }
@@ -314,18 +320,20 @@ pub fn core_env_for_profile(
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    if mode != Mode::Solve {
+    if matches!(mode, Mode::Research | Mode::Investigate) {
         env.insert("CORE_ENABLE_RESEARCH_TOOLS".into(), "1".into());
-    } else {
+    } else if mode == Mode::Solve {
         env.insert(CORE_CHECK_TIMEOUT_ENV.into(), DEFAULT_SOLVE_CHECK_TIMEOUT_S.to_string());
         if let Some((check_scratch, check_pycache)) = check_dirs {
             env.insert(CORE_CHECK_SCRATCH_ENV.into(), path_str(check_scratch));
             env.insert(CORE_CHECK_PYCACHE_ENV.into(), path_str(check_pycache));
         }
     }
-    if let (Some(py), Some(script)) = (&cfg.python, &cfg.worker_script) {
-        env.insert("CORE_PYTHON".into(), path_str(py));
-        env.insert("CORE_WORKER_SCRIPT".into(), path_str(script));
+    if mode != Mode::Explore {
+        if let (Some(py), Some(script)) = (&cfg.python, &cfg.worker_script) {
+            env.insert("CORE_PYTHON".into(), path_str(py));
+            env.insert("CORE_WORKER_SCRIPT".into(), path_str(script));
+        }
     }
     if let Some(ws) = workspace {
         env.insert("CORE_WORKSPACE".into(), path_str(&strip_verbatim_prefix(ws)));
@@ -337,6 +345,7 @@ pub fn core_env_for_profile(
         ("RE_SEARCH_INSPIRE_BASE", &ep.inspire_api_base, &def.inspire_api_base),
         ("RE_SEARCH_CROSSREF_BASE", &ep.crossref_api_base, &def.crossref_api_base),
         ("RE_SEARCH_S2_BASE", &ep.semantic_scholar_api_base, &def.semantic_scholar_api_base),
+        ("RE_SEARCH_OPENALEX_BASE", &ep.openalex_api_base, &def.openalex_api_base),
     ] {
         if val != default {
             env.insert(name.into(), val.clone());
@@ -386,6 +395,9 @@ pub fn build_cli_prompt(
             turns_included: 0,
             turns_dropped: 0,
         };
+    }
+    if mode == Mode::Explore {
+        return crate::cli_turn_explore::build_explore_cli_prompt(existing, ledger, eff_msg, conventions, None, None);
     }
 
     let mut msg = eff_msg.to_string();

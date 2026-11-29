@@ -255,7 +255,7 @@ fn solve_core_env_propagates_profile_check_dirs_and_matches_antigravity_tool_ids
 }
 
 #[test]
-fn resolve_cli_turn_profile_maps_modes_and_rejects_unbuilt_explore() {
+fn resolve_cli_turn_profile_maps_all_four_modes() {
     let tmp = tempfile::TempDir::new().unwrap();
     let ledger = ledger::Ledger::open(tmp.path()).unwrap();
 
@@ -270,9 +270,11 @@ fn resolve_cli_turn_profile_maps_modes_and_rejects_unbuilt_explore() {
     assert_eq!(profile_r.name, research_tools::tool_profile::PROFILE_RESEARCH_V1);
 
     ledger.append_with_hash("s-exp", "idea.started", 1, &json!({})).unwrap();
-    let err = crate::cli_turn_setup::resolve_cli_turn_profile(&ledger.read_session("s-exp").unwrap())
-        .unwrap_err();
-    assert!(err.contains("profile not built yet"), "{err}");
+    let (mode_e, profile_e) =
+        crate::cli_turn_setup::resolve_cli_turn_profile(&ledger.read_session("s-exp").unwrap())
+            .unwrap();
+    assert_eq!(mode_e, research_tools::paper_key::Mode::Explore);
+    assert_eq!(profile_e.name, research_tools::tool_profile::PROFILE_EXPLORE_V1);
 
     // Legacy `investigation/1` sessions upgrade to `investigation/2` just like `turn_runner.rs`.
     ledger.append_with_hash("s-inv1", "investigation.started", 1, &json!({})).unwrap();

@@ -2,11 +2,20 @@
 // Renders verbatim Idea card, 7-stage rail mapped through F9 run states, shared F6 run_bar.js
 // cost line, no-model notice, empty/failure states, candidate list, and "Where I looked" skeleton.
 // Zero innerHTML writes. Rule S8: zero "verified", "new", "novel", or "proved" strings in DOM.
-import { getExploreSession, postIdeaOp } from './api_idea.js';
-import { renderCandidateCards, renderCandidateList, renderWhereILooked } from './idea_search.js';
+import { decideIdeaApproval, getExploreSession, postIdeaOp } from './api_idea.js';
+import { executeExploreHandoff, fetchExploreHandoffsSafe, openChildSessionDefault, renderIdeaDirectionsSection } from './idea_directions.js';
+import { openExplorePageImage, openExploreSource, renderIdeaMapSection } from './idea_map.js';
+import {
+  renderCandidateCards,
+  renderCandidateList,
+  renderSearchPlanApproval,
+  renderWhereILooked,
+} from './idea_search.js';
+import { renderSharpenedIdeaCard } from './idea_sharpen_ui.js';
 import {
   NO_MODEL_NOTICE,
   createInitialIdeaState,
+  highlightSubclaimQuotes,
   ideaReducer,
   selectEmptyState,
   selectFilteredCandidates,
@@ -16,6 +25,10 @@ import {
 import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { createRunBar } from './run_bar.js';
 import { createBadge } from './ui_badge.js';
+
+export { renderSharpenedIdeaCard };
+
+const activeExplorePickers = new WeakMap();
 
 const STOPWORDS = new Set([
   'that', 'this', 'with', 'from', 'have', 'were', 'been', 'will', 'their', 'about', 'into',
@@ -98,9 +111,11 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   });
   shell.append(runBarHost);
 
+  activeExplorePickers.get(hostEl)?.destroy?.();
+  activeExplorePickers.delete(hostEl);
   const modelBarHost = el('div', 'idea-model-bar');
   modelBarHost.setAttribute('data-idea-section', 'model-picker');
-  createThreeStepModelPicker(modelBarHost, {
+  const picker = createThreeStepModelPicker(modelBarHost, {
     testIdPrefix: 'explore-session-model',
     allowEmpty: true,
     allowCli: true,
@@ -109,6 +124,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     value: callbacks.modelChoice || { provider: '', model: '', effort: '' },
     onChange: (sel) => { if (typeof callbacks.onModelChange === 'function') callbacks.onModelChange(sel); },
   });
+  activeExplorePickers.set(hostEl, picker);
   shell.append(modelBarHost);
 
   // 3. No-model banner (`explore.md` 3).
@@ -172,8 +188,9 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     shell.append(banner);
   }
 
-  // 5. Verbatim Idea card (`explore.md` 3 & 4.1).
+  // 5. Verbatim Idea card with highlighted subclaim `idea_quote` spans (`explore.md` 3 & 4.1).
   const stmt = view.statement;
+  const sharpened = view.sharpened_idea || view.brief || null;
   const ideaCard = el('section', 'idea-verbatim-card');
   ideaCard.setAttribute('data-idea-section', 'idea-card');
   const ideaHead = el('div', 'idea-card-head');
@@ -182,52 +199,105 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     createBadge({ text: 'you', icon: 'user', tone: 'neutral' }),
   );
   ideaCard.append(ideaHead);
-  ideaCard.append(el('p', 'idea-verbatim-text', stmt?.text || 'No idea statement recorded.'));
+  const ideaTextEl = el('p', 'idea-verbatim-text');
+  const rawIdeaText = stmt?.text || 'No idea statement recorded.';
+  const quoteSegments = highlightSubclaimQuotes(rawIdeaText, sharpened?.subclaims);
+  for (const seg of quoteSegments) {
+    if (seg.subclaimId) {
+      const mark = document.createElement('mark');
+      mark.className = 'idea-quote-mark';
+      mark.setAttribute('data-subclaim-id', seg.subclaimId);
+      mark.title = seg.subclaimId;
+      mark.textContent = seg.text;
+      ideaTextEl.appendChild(mark);
+    } else {
+      const span = document.createElement('span');
+      span.textContent = seg.text;
+      ideaTextEl.appendChild(span);
+    }
+  }
+  ideaCard.append(ideaTextEl);
   if (view.map_stale) {
     ideaCard.append(createBadge({ text: 'Map stale after revision', icon: 'warn', tone: 'warn' }));
   }
   shell.append(ideaCard);
 
-  // 6. Candidate list (`idea_search.js`).
+  // 5b. "Sharpened idea" card (NEVER the word "brief" on screen — `00-overview.md` 3.2 row 18).
+  if (sharpened) {
+    const sharpenedCard = renderSharpenedIdeaCard(sharpened, {
+      answers: view.question_answers,
+      onSave: callbacks.onSaveAnswer,
+      onPlan: callbacks.onPlan,
+    });
+    if (sharpenedCard) shell.append(sharpenedCard);
+  }
+
+  // 5c. Search plan approval card via shared read-only `approval_card.js` (package X7).
+  const liveApprovals = Array.isArray(state?.pendingApprovals) ? state.pendingApprovals : [];
+  const effectiveApproval = buildEffectivePlanApproval(view.plan_approval, liveApprovals);
+  if (effectiveApproval) {
+    const planCard = renderSearchPlanApproval(effectiveApproval, {
+      onAllowGrant: callbacks.onAllowGrant,
+      onDenyGrant: callbacks.onDenyGrant,
+    });
+    if (planCard) shell.append(planCard);
+  }
+
+  // 6. Candidate list (`idea_search.js`: flat before Triage, grouped with reading list after Triage).
   const candidates = selectFilteredCandidates(state);
   const terms = extractHighlightTerms(view);
+  const onSaveReadingList = callbacks.onSaveReadingList
+    || (callbacks.onSaveAnswer ? (reading_list) => callbacks.onSaveAnswer({ reading_list }) : null);
+  const onTogglePauseBeforeReading = callbacks.onTogglePauseBeforeReading
+    || (callbacks.onSaveAnswer ? (pause_before_reading) => callbacks.onSaveAnswer({ pause_before_reading }) : null);
   shell.append(
     renderCandidateList(candidates, {
-      highlightTerms: terms,
-      filters: state?.filters,
-      onFilterChange: callbacks.onFilterChange,
+      highlightTerms: terms, filters: state?.filters, onFilterChange: callbacks.onFilterChange,
+      triage: view.triage, papers: view.papers, maxPapers: view.budget?.max_papers,
+      pauseBeforeReading: Boolean(view.pause_before_reading),
+      onSaveReadingList, onTogglePauseBeforeReading, onAttachPdf: callbacks.onAttachPdf,
     }),
   );
 
-  // 7. "Where I looked" skeleton (`idea_search.js`).
-  shell.append(renderWhereILooked(view.where_i_looked));
+  // 7. Live "Where I looked" panel (`idea_search.js`).
+  shell.append(renderWhereILooked(view.where_i_looked, { onRetryService: callbacks.onRetryService }));
 
-  // 8. Map placeholder (F6 GraphView populated in X11/X12).
-  const mapNodes = Array.isArray(view.map?.nodes) ? view.map.nodes : [];
-  const mapBox = el('section', 'idea-where-panel');
-  mapBox.setAttribute('data-idea-section', 'map-placeholder');
-  mapBox.append(
-    el('h3', 'idea-card-title', 'Concept map'),
-    el(
-      'p',
-      'idea-card-meta',
-      mapNodes.length === 0
-        ? 'No concept map yet. Sharpening, reading, and mapping build the map once a model is connected.'
-        : `${mapNodes.length} map node(s) recorded.`,
-    ),
-  );
-  shell.append(mapBox);
+  // 8. Map & verdict UI via F6 GraphView, quote_chip.js, and ui_badge.js (package X12).
+  shell.append(renderIdeaMapSection(view, callbacks));
+
+  // 9. Directions cards & F7 hand-over buttons (package X13).
+  shell.append(renderIdeaDirectionsSection(view, callbacks));
 
   hostEl.replaceChildren(shell);
   return shell;
 }
 
-/**
- * Stateful Explore session controller coordinating REST ops, focus-safe filters, and SSE updates.
- */
+function buildEffectivePlanApproval(planApproval, pendingApprovals) {
+  const live = pendingApprovals.filter(
+    (p) => p && p.call_id && (p.tool_id === 'idea_search' || String(p.caller || '').startsWith('host:idea:')),
+  );
+  if (live.length === 0) return planApproval || null;
+  const base = planApproval && typeof planApproval === 'object' ? planApproval : { round: 1, queries: [], services: [] };
+  const grants = live.map((p) => ({
+    id: String(p.call_id),
+    kind: p.allow_session_approve ? 'session_capability' : 'worker_session',
+    label: `Allow ${p.tool_id || 'idea_search'} (${p.effect || 'network-read'})`,
+    caller: p.caller || null,
+    tool_id: p.tool_id || 'idea_search',
+    effect: p.effect || 'network-read',
+    call_id: String(p.call_id),
+    digest: String(p.digest || ''),
+    granted: false,
+    status: 'pending',
+  }));
+  return { ...base, grants };
+}
+
+/** Stateful Explore session controller coordinating REST ops, focus-safe filters, and SSE updates. */
 export function createExploreSessionController(hostEl, deps = {}) {
   const fetchSession = deps.getExploreSession || getExploreSession;
   const runOp = deps.postIdeaOp || postIdeaOp;
+  const sendApproval = deps.decideIdeaApproval || decideIdeaApproval;
   let state = createInitialIdeaState({ hasModel: Boolean(deps.hasModel) });
   let modelChoice = {
     provider: String(deps.modelChoice?.provider || ''),
@@ -235,6 +305,8 @@ export function createExploreSessionController(hostEl, deps = {}) {
     effort: String(deps.modelChoice?.effort || ''),
   };
   let loadSeq = 0;
+  let selectedMapNodeId = null;
+  let handoffsView = null;
 
   function patchCandidateCardsOnly() {
     const countEl = hostEl?.querySelector?.('[data-idea-candidate-count="true"]');
@@ -243,23 +315,34 @@ export function createExploreSessionController(hostEl, deps = {}) {
     if (!section || !oldCards) return false;
     const filtered = selectFilteredCandidates(state);
     if (countEl) countEl.textContent = `Candidates (${filtered.length})`;
-    const freshCards = renderCandidateCards(filtered, extractHighlightTerms(state.view));
+    const freshCards = renderCandidateCards(filtered, extractHighlightTerms(state.view), { triage: state.view?.triage, papers: state.view?.papers, maxPapers: state.view?.budget?.max_papers, onSaveReadingList: (reading_list) => void invokeOp('answer', { reading_list }), onAttachPdf: deps.onAttachPdf });
     const idx = Array.isArray(section.children) ? section.children.indexOf(oldCards) : -1;
-    if (typeof oldCards.replaceWith === 'function') {
-      oldCards.replaceWith(freshCards);
-      return true;
-    }
-    if (idx >= 0 && Array.isArray(section.children)) {
-      section.children.splice(idx, 1, freshCards);
-      return true;
-    }
+    if (typeof oldCards.replaceWith === 'function') { oldCards.replaceWith(freshCards); return true; }
+    if (idx >= 0 && Array.isArray(section.children)) { section.children.splice(idx, 1, freshCards); return true; }
     return false;
   }
 
   function dispatch(action, { candidatesOnly = false } = {}) {
+    if (action?.type === 'SET_IDEA_VIEW' && action.sessionId && action.sessionId !== state.sessionId) {
+      selectedMapNodeId = null;
+      handoffsView = null;
+    }
     state = ideaReducer(state, action);
     if (candidatesOnly && patchCandidateCardsOnly()) return;
     render();
+  }
+
+  function runHandoff(payload) {
+    const sid = state.sessionId;
+    if (!sid) return Promise.resolve(null);
+    return executeExploreHandoff({
+      sessionId: sid,
+      payload,
+      invokeOp,
+      getExploreHandoffsFn: deps.getExploreHandoffs,
+      onHandoffsUpdated: (next) => { if (state.sessionId === sid) { handoffsView = next; render(); } },
+      onOpenChildSession: deps.onOpenChildSession || openChildSessionDefault,
+    });
   }
 
   function render() {
@@ -278,6 +361,37 @@ export function createExploreSessionController(hostEl, deps = {}) {
       onStop: () => void invokeOp('stop'),
       onContinue: () => void handleContinueClick(),
       onRetry: () => void handleRetryClick(),
+      onSaveAnswer: (payload) => void invokeOp('answer', payload),
+      onPlan: () => void invokeOp('plan', {}),
+      onRetryService: (provider) => void invokeOp('search', { provider }),
+      onNote: (payload) => void invokeOp('note', payload),
+      onRemap: (payload) => void invokeOp('map', payload || {}),
+      initialSelectedNodeId: selectedMapNodeId,
+      onSelectNode: (node) => { selectedMapNodeId = node?.id || null; deps.onSelectNode?.(node); },
+      onOpenSource: deps.onOpenSource || ((target) => void openExploreSource(state.sessionId, target)),
+      onOpenPageImage: deps.onOpenPageImage || ((target) => void openExplorePageImage(hostEl, state.sessionId, target)),
+      handoffs: handoffsView,
+      onOpenChildSession: deps.onOpenChildSession || openChildSessionDefault,
+      onOpenInSolve: deps.onOpenInSolve || (({ direction_id }) => void runHandoff({ action: 'open_in_solve', direction_id })),
+      onInvestigatePaper: deps.onInvestigatePaper || (({ paper_key, node_id }) => void runHandoff({ action: 'investigate_paper', paper_key, node_id })),
+      onAllowGrant: async (grant) => {
+        if (grant?.call_id && state.sessionId) {
+          const res = await sendApproval(state.sessionId, grant.call_id, {
+            approved: true, digest: grant.digest || '',
+            approve_for_session: grant.kind === 'session_capability',
+          });
+          return { approved: Boolean(res?.ok !== false && res?.approved !== false) };
+        }
+        void invokeOp('search', {});
+        return { approved: false };
+      },
+      onDenyGrant: async (grant) => {
+        if (grant?.call_id && state.sessionId) {
+          await sendApproval(state.sessionId, grant.call_id, { approved: false, digest: grant.digest || '' });
+          return;
+        }
+        await invokeOp('stop', {});
+      },
     });
   }
 
@@ -292,15 +406,12 @@ export function createExploreSessionController(hostEl, deps = {}) {
 
   async function handleContinueClick() {
     const rb = selectRunBarModel(state);
-    const payload = rb.state === 'paused'
-      ? { extra_queries: 6, extra_papers: 2, extra_model_calls: 6 }
-      : modelPayload();
-    return invokeOp('continue', payload);
+    const atCap = rb.state === 'paused' && (state.view?.budget?.state === 'stopped_at_cap'
+      || (state.view?.stages || []).some((s) => s.stored_state === 'stopped_at_cap'));
+    return invokeOp('continue', atCap ? { extra_queries: 6, extra_papers: 2, extra_model_calls: 6, ...modelPayload() } : modelPayload());
   }
 
-  async function handleRetryClick() {
-    return invokeOp('continue', modelPayload());
-  }
+  async function handleRetryClick() { return invokeOp('continue', modelPayload()); }
 
   async function invokeOp(op, payload = {}) {
     const sid = state.sessionId;
@@ -312,22 +423,15 @@ export function createExploreSessionController(hostEl, deps = {}) {
     try {
       const res = await runOp(sid, op, payload);
       if (seq !== loadSeq || state.sessionId !== sid) return null;
-      if (res && res.idea) {
-        dispatch({ type: 'SET_IDEA_VIEW', sessionId: sid, view: res.idea });
-      }
+      if (res && res.idea) dispatch({ type: 'SET_IDEA_VIEW', sessionId: sid, view: res.idea });
       return res;
     } catch (err) {
       if (seq !== loadSeq || state.sessionId !== sid) return null;
-      if (err?.status === 501) {
-        dispatch({ type: 'SET_NOTICE', notice: err.message });
-      } else {
-        dispatch({ type: 'SET_ERROR', error: err?.message || `Operation ${op} failed` });
-      }
+      if (err?.status === 501) dispatch({ type: 'SET_NOTICE', notice: err.message });
+      else dispatch({ type: 'SET_ERROR', error: err?.message || `Operation ${op} failed` });
       return null;
     } finally {
-      if (seq === loadSeq && state.sessionId === sid) {
-        dispatch({ type: 'SET_BUSY', busy: false });
-      }
+      if (seq === loadSeq && state.sessionId === sid) dispatch({ type: 'SET_BUSY', busy: false });
     }
   }
 
@@ -347,6 +451,9 @@ export function createExploreSessionController(hostEl, deps = {}) {
         };
       }
       dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null });
+      void fetchExploreHandoffsSafe(sessionId, deps.getExploreHandoffs).then((next) => {
+        if (next && seq === loadSeq && state.sessionId === sessionId) { handoffsView = next; render(); }
+      });
       return data;
     } catch (err) {
       if (seq !== loadSeq) return null;
@@ -364,29 +471,22 @@ export function createExploreSessionController(hostEl, deps = {}) {
   }
 
   function handleSseEvent(kindOrEnvelope, maybePayload) {
-    const kind =
-      kindOrEnvelope && typeof kindOrEnvelope === 'object'
-        ? kindOrEnvelope.kind
-        : kindOrEnvelope;
-    const payload =
-      kindOrEnvelope && typeof kindOrEnvelope === 'object'
-        ? (kindOrEnvelope.payload ?? kindOrEnvelope.data ?? {})
-        : (maybePayload || {});
+    const kind = kindOrEnvelope && typeof kindOrEnvelope === 'object' ? kindOrEnvelope.kind : kindOrEnvelope;
+    const payload = kindOrEnvelope && typeof kindOrEnvelope === 'object'
+      ? (kindOrEnvelope.payload ?? kindOrEnvelope.data ?? {})
+      : (maybePayload || {});
     if (!kind) return;
     dispatch({ type: 'APPLY_SSE_EVENT', kind, payload });
   }
 
-  function resetFilters() {
-    dispatch({ type: 'RESET_FILTERS' });
+  function resetFilters() { dispatch({ type: 'RESET_FILTERS' }); }
+
+  function destroy() {
+    loadSeq += 1;
+    activeExplorePickers.get(hostEl)?.destroy?.();
+    activeExplorePickers.delete(hostEl);
   }
 
-  return {
-    loadSession,
-    setSessionView,
-    handleSseEvent,
-    invokeOp,
-    resetFilters,
-    getModelChoice: () => ({ ...modelChoice }),
-    getState: () => state,
-  };
+  return { loadSession, setSessionView, handleSseEvent, invokeOp, resetFilters, destroy, getModelChoice: () => ({ ...modelChoice }), getState: () => state };
 }
+

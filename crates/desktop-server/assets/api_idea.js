@@ -76,3 +76,24 @@ export function postIdeaOp(sessionId, op, payload = {}) {
     payload,
   );
 }
+
+/** Dispatch an approval decision through the shared desktop approval route. */
+export function decideIdeaApproval(sessionId, callId, payload) {
+  return ideaJson(
+    'POST',
+    `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(callId)}`,
+    payload,
+  );
+}
+
+/** Attach a user-supplied PDF/TeX file (or uploaded source_id) to an Explore paper key (X9). */
+export function attachIdeaPdf(sessionId, attachPayload) {
+  return postIdeaOp(sessionId, 'read', { attach_pdf: attachPayload });
+}
+
+/** Fetch read-only F7 incoming/outgoing hand-offs and child session statuses (`00-overview.md` 4.1 Rule 5). */
+export function getExploreHandoffs(sessionId) {
+  return ideaJson('GET', `/api/sessions/${encodeURIComponent(sessionId)}/handoffs`);
+}
+
+

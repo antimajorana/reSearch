@@ -125,9 +125,9 @@ test('index.html & assets.rs: WP5-A removals, session overflow menu, and split m
   const topbarJs = fs.readFileSync(path.join(assetsDir, 'app_topbar.js'), 'utf8');
   const sseJs = fs.readFileSync(path.join(assetsDir, 'app_sse.js'), 'utf8');
 
-  // Removed clutter elements
+  // Removed clutter elements; #home-explore-card stays hidden by default until enabled
   assert.doesNotMatch(indexHtml, /id="composer-connect"/, '#composer-connect must be removed');
-  assert.doesNotMatch(indexHtml, /id="home-explore-card"/, '#home-explore-card must be removed');
+  assert.match(indexHtml, /<div id="home-explore-card"\s+hidden\b/, '#home-explore-card must stay hidden by default');
   assert.doesNotMatch(indexHtml, /id="topbar-stop-btn"/, 'redundant #topbar-stop-btn must be removed');
 
   // Top-bar overflow menu groups Archive + Delete

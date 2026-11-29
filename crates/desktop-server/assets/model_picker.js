@@ -10,6 +10,7 @@ import {
   getVisibleCatalogForProvider,
   matchCatalogEntry,
   normalizeEffortId,
+  notifyCatalogSubscribers,
   resolveWireSelection,
   setCatalogSnapshot,
   subscribeCatalog,
@@ -51,6 +52,7 @@ let pollTimer = null;
 let routeLock = null;
 let pendingPreferred = null;
 let unsubCatalog = null;
+let suppressCatalogSync = false;
 
 function routeOf(g) {
   if (g && typeof g.route === 'string' && g.route) return g.route;
@@ -208,6 +210,7 @@ export function initModelPicker(opts = {}) {
 
   if (unsubCatalog) unsubCatalog();
   unsubCatalog = subscribeCatalog((snap) => {
+    if (suppressCatalogSync) return;
     groups = snap.providers;
     const pref = groups.length > 0 ? pendingPreferred : null;
     if (groups.length > 0) pendingPreferred = null;
@@ -247,10 +250,12 @@ export function loadModels(refresh = false) {
   const revision = ++loadRevision;
   loading = (async () => {
     const first = loadedAt === 0;
+    let updatedCatalog = false;
     try {
       const data = await api.getModels(refresh);
       if (revision !== loadRevision) return;
       const snap = setCatalogSnapshot(data, { notify: false });
+      updatedCatalog = true;
       groups = snap.providers;
       ttlMs = snap.ttlMs;
       loadedAt = snap.loadedAt;
@@ -269,6 +274,10 @@ export function loadModels(refresh = false) {
     if (groups.length > 0) pendingPreferred = null;
     pickChoice(pref);
     render();
+    if (updatedCatalog) {
+      suppressCatalogSync = true;
+      try { notifyCatalogSubscribers(); } finally { suppressCatalogSync = false; }
+    }
     try {
       if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         const snap = getCatalogSnapshot();

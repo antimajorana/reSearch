@@ -16,6 +16,35 @@ def check_mode_stages(browser, binary):
             page.route("**/api/models*", lambda r: r.fulfill(json={"providers": []}))
             page.add_init_script("window.localStorage.setItem('re-search-explore-enabled', '1');")
 
+        def handle_unified_models(route):
+            resp = route.fetch()
+            data = resp.json()
+            data["providers"] = [
+                {
+                    "id": "chatgpt", "label": "ChatGPT", "short_label": "ChatGPT", "route": "api",
+                    "catalog": [
+                        {"id": "gpt-6.2-astra", "base_id": "gpt-6.2-astra", "label": "Astra 6.2", "family": "astra", "version": "6.2", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}, {"id": "xhigh", "label": "Extra High"}]},
+                        {"id": "gpt-6.1-astra", "base_id": "gpt-6.1-astra", "label": "Astra 6.1", "family": "astra", "version": "6.1", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}]},
+                        {"id": "gpt-6.2-sol", "base_id": "gpt-6.2-sol", "label": "Sol 6.2", "family": "sol", "version": "6.2", "is_latest": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
+                    ],
+                },
+                {
+                    "id": "claude-cli", "label": "Claude Code", "short_label": "Claude Code", "route": "claude-cli",
+                    "catalog": [
+                        {"id": "claude-sonnet-5-5", "base_id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "family": "claude-sonnet", "version": "5.5", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}, {"id": "max", "label": "Max"}]},
+                        {"id": "claude-sonnet-4-6", "base_id": "claude-sonnet-4-6", "label": "Sonnet 4.6", "family": "claude-sonnet", "version": "4.6", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
+                    ],
+                },
+                {
+                    "id": "antigravity", "label": "Antigravity (Google)", "short_label": "Antigravity", "route": "antigravity",
+                    "models": [
+                        {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
+                        {"id": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (Extra High)"},
+                    ],
+                },
+            ]
+            route.fulfill(response=resp, json=data)
+
         with open_install(browser, binary, root, before_navigate=mock_no_models) as page:
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -26,8 +55,25 @@ def check_mode_stages(browser, binary):
             expect(page.locator("#new-explore-btn")).to_be_disabled()
             expect(page.locator("#new-explore-btn")).to_contain_text("not built yet")
 
-            # 2. Redundant #home-explore-card was removed in WP5 (Explore lives in the left rail).
-            expect(page.locator("#home-explore-card")).to_have_count(0)
+            # 2. Home Explore card (`new_menu.js` + `idea_setup.js`) renders when flag enabled
+            #    and submitting opens `#explore-session-stage` (`idea.js`) immediately!
+            home_explore = page.locator("#home-explore-card")
+            expect(home_explore).to_be_visible()
+            home_explore.locator("#idea-setup-text").fill(
+                "Explore spectral gap scaling in coupled harmonic chains"
+            )
+            home_explore.locator("#idea-setup-offline").check()
+            home_explore.locator("#idea-setup-submit").click()
+
+            explore_stage = page.locator("#explore-session-stage")
+            expect(explore_stage).to_be_visible()
+            expect(home_explore).to_be_hidden()
+            expect(explore_stage.locator('[data-idea-shell="true"]')).to_be_visible()
+            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Idea")
+            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Directions")
+            expect(explore_stage.locator('[data-idea-section="idea-card"]')).to_contain_text(
+                "Explore spectral gap scaling in coupled harmonic chains"
+            )
 
             # 3. Click left-rail Solve directly (no reload/API workaround) ->
             #    `mode_stages.js` mounts `solve_setup.js`, `solve_steps.js`, and `solve_transcribe.js` in `#solve-session-stage`!
@@ -35,6 +81,7 @@ def check_mode_stages(browser, binary):
 
             solve_stage = page.locator("#solve-session-stage")
             expect(solve_stage).to_be_visible()
+            expect(explore_stage).to_be_hidden()
             expect(page.locator("#tab-dag")).to_be_hidden()
             expect(solve_stage.locator('[data-testid="solve-setup-card"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-setup-options"]')).to_be_visible()
@@ -69,6 +116,13 @@ def check_mode_stages(browser, binary):
             expect(solve_stage.locator('[data-testid="solve-collapsed-bar"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Given")
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Euclidean signature")
+
+            # Switch back to the Explore session in the rail -> swaps cleanly to `#explore-session-stage`!
+            page.locator("#session-list .session-item").filter(
+                has=page.locator('[data-mode-tag="explore"]')
+            ).click()
+            expect(explore_stage).to_be_visible()
+            expect(solve_stage).to_be_hidden()
 
             # 4. Open Projects -> Sources tab -> add a paper -> verify `library_send_back.js` mounts!
             page.locator("#projects-open-btn").click()
@@ -147,35 +201,6 @@ def check_mode_stages(browser, binary):
 
             # 7. Unified 3-step picker across Chat & Solve (ChatGPT + Claude Code + Antigravity),
             #    effort-slug switching, and Settings -> Models persistence across reload.
-            def handle_unified_models(route):
-                resp = route.fetch()
-                data = resp.json()
-                data["providers"] = [
-                    {
-                        "id": "chatgpt", "label": "ChatGPT", "short_label": "ChatGPT", "route": "api",
-                        "catalog": [
-                            {"id": "gpt-6.2-astra", "base_id": "gpt-6.2-astra", "label": "Astra 6.2", "family": "astra", "version": "6.2", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}, {"id": "xhigh", "label": "Extra High"}]},
-                            {"id": "gpt-6.1-astra", "base_id": "gpt-6.1-astra", "label": "Astra 6.1", "family": "astra", "version": "6.1", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}]},
-                            {"id": "gpt-6.2-sol", "base_id": "gpt-6.2-sol", "label": "Sol 6.2", "family": "sol", "version": "6.2", "is_latest": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
-                        ],
-                    },
-                    {
-                        "id": "claude-cli", "label": "Claude Code", "short_label": "Claude Code", "route": "claude-cli",
-                        "catalog": [
-                            {"id": "claude-sonnet-5-5", "base_id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "family": "claude-sonnet", "version": "5.5", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}, {"id": "max", "label": "Max"}]},
-                            {"id": "claude-sonnet-4-6", "base_id": "claude-sonnet-4-6", "label": "Sonnet 4.6", "family": "claude-sonnet", "version": "4.6", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
-                        ],
-                    },
-                    {
-                        "id": "antigravity", "label": "Antigravity (Google)", "short_label": "Antigravity", "route": "antigravity",
-                        "models": [
-                            {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
-                            {"id": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (Extra High)"},
-                        ],
-                    },
-                ]
-                route.fulfill(response=resp, json=data)
-
             page.unroute("**/api/models*")
             page.route("**/api/models*", handle_unified_models)
             with page.expect_response("**/api/models*"):
@@ -220,6 +245,33 @@ def check_mode_stages(browser, binary):
             page.locator("#composer-provider").select_option("chatgpt")
             expect(page.locator("#composer-model")).to_contain_text("Astra 6.1")
             assert "Sol 6.2" not in page.locator("#composer-model").inner_text()
-
             assert not errors, errors
+
+        # 8. Fresh-boot Explore home card receives initial /api/models notification and carries selection into session.
+        fresh_root = Path(directory) / "fresh"
+        (fresh_root / "paper").mkdir(parents=True)
+
+        def mock_explore_unified(explore_page):
+            explore_page.route("**/api/models*", handle_unified_models)
+            explore_page.add_init_script("window.localStorage.setItem('re-search-explore-enabled', '1');")
+
+        with open_install(browser, binary, fresh_root, before_navigate=mock_explore_unified) as explore_page:
+            explore_errors = []
+            explore_page.on("pageerror", lambda error: explore_errors.append(str(error)))
+            home_card = explore_page.locator("#home-explore-card")
+            expect(home_card).to_be_visible()
+            expect(home_card.locator('[data-testid="explore-model-provider"] option')).to_have_count(3)
+            home_card.locator('[data-testid="explore-model-provider"]').select_option("claude-cli")
+            expect(home_card.locator('[data-testid="explore-model-select"]')).to_contain_text("Sonnet 5.5")
+            assert "Sonnet 4.6" not in home_card.locator('[data-testid="explore-model-select"]').inner_text()
+            home_card.locator('[data-testid="explore-model-effort"]').select_option("high")
+            home_card.locator("#idea-setup-text").fill("Explore Krylov scaling with selected CLI model")
+            home_card.locator("#idea-setup-offline").check()
+            home_card.locator("#idea-setup-submit").click()
+            fresh_explore_stage = explore_page.locator("#explore-session-stage")
+            expect(fresh_explore_stage).to_be_visible()
+            expect(fresh_explore_stage.locator('[data-testid="explore-session-model-provider"]')).to_have_value("claude-cli")
+            expect(fresh_explore_stage.locator('[data-testid="explore-session-model-select"]')).to_have_value("claude-cli::claude-sonnet-5-5")
+            expect(fresh_explore_stage.locator('[data-testid="explore-session-model-effort"]')).to_have_value("high")
+            assert not explore_errors, explore_errors
     print("Mode stages (Solve setup, Explore shell, Library send-back, and Unified 3-step models) browser check passed")

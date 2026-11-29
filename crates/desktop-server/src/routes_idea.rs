@@ -6,10 +6,9 @@
 
 use crate::idea::{
     append_explore_session_start, build_idea_statement, is_single_paper_identifier,
-    normalize_fields, preview_first_queries, resolve_stages, run_first_search,
-    search_library_matches, validate_first_queries, IdeaPreset, SubmittedFirstQuery,
-    EVENT_IDEA_BUDGET_RAISED, EVENT_IDEA_NOTE, EVENT_IDEA_STAGE, EVENT_IDEA_STATED,
-    MAX_NOTE_COMMENT_CHARS, MAX_PREVIEW_LIBRARY_MATCHES, NOTE_ACTIONS, NOTE_TARGET_KINDS,
+    normalize_fields, preview_first_queries, resolve_stages, search_library_matches,
+    validate_first_queries, IdeaPreset, SubmittedFirstQuery, EVENT_IDEA_BUDGET_RAISED,
+    EVENT_IDEA_STAGE, EVENT_IDEA_STATED, MAX_PREVIEW_LIBRARY_MATCHES,
 };
 use crate::idea_view;
 use crate::projects::save_new_session;
@@ -40,14 +39,14 @@ fn not_implemented(msg: impl Into<String>) -> (u16, String) {
 /// RAII guard registering an active Explore search in `active_turns` + `api_turns` so
 /// `GET /api/sessions/{id}` sees `running: true` (preventing false Rule S3 `"Interrupted"`)
 /// and `/idea/stop` can cooperatively cancel in-flight queries.
-struct ActiveExploreGuard {
+pub(crate) struct ActiveExploreGuard {
     state: Arc<DesktopState>,
     session_id: String,
-    cancel: CancelToken,
+    pub(crate) cancel: CancelToken,
 }
 
 impl ActiveExploreGuard {
-    fn acquire(state: &Arc<DesktopState>, session_id: &str) -> Result<Self, (u16, String)> {
+    pub(crate) fn acquire(state: &Arc<DesktopState>, session_id: &str) -> Result<Self, (u16, String)> {
         let cancel = CancelToken::new();
         {
             let mut active = state
@@ -211,24 +210,6 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
     }
 
     let ui = state.load_ui_settings();
-    let req_provider = opt_string(val.get("provider"), "provider")?
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let req_model = opt_string(val.get("model"), "model")?
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let req_effort = opt_string(val.get("reasoning_effort"), "reasoning_effort")?
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let (default_provider, default_model) = match (req_provider, req_model) {
-        (Some(p), Some(m)) => (Some(p), Some(m)),
-        (Some(p), None) => (Some(p), ui.default_model),
-        (None, Some(m)) => (ui.default_provider, Some(m)),
-        (None, None) => (ui.default_provider, ui.default_model),
-    };
     let explicit_title = opt_string(val.get("title"), "title")?
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -240,6 +221,29 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
         })
         .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string());
 
+    let req_provider = opt_string(val.get("provider"), "provider")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let req_model = opt_string(val.get("model"), "model")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let req_effort = agent::normalize_reasoning_effort(
+        opt_string(val.get("reasoning_effort"), "reasoning_effort")?
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    );
+    let route = req_provider
+        .as_deref()
+        .and_then(|p| crate::cli_turn::CliRouteKind::from_provider(&p.to_ascii_lowercase()))
+        .map(|k| k.provider_id().to_string());
+    let (default_provider, default_model) = match (req_provider, req_model) {
+        (Some(p), Some(m)) => (Some(p), Some(m)),
+        (Some(p), None) => (Some(p), ui.default_model),
+        (None, Some(m)) => (ui.default_provider, Some(m)),
+        (None, None) => (ui.default_provider, ui.default_model),
+    };
     let meta = SessionMeta {
         id: id.clone(),
         title: title.clone(),
@@ -255,7 +259,7 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
         reasoning_effort: req_effort,
         created_ms: now_ms(),
         fork_info: None,
-        route: None,
+        route,
         archived: false,
         deleted: false,
     };
@@ -272,7 +276,8 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
     let guard = ActiveExploreGuard::acquire(state, &id)?;
     let sse = Arc::clone(&state.sse);
     let sid_for_sse = id.clone();
-    let search_res = run_first_search(
+    let provider_cfg = crate::routers::resolve_explore_provider_config(state);
+    let search_res = crate::idea::search::run_first_search_with_config(
         &state.cfg.data_dir,
         &state.cfg.literature_endpoints,
         &ledger,
@@ -280,6 +285,7 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
         &stmt,
         &planned,
         offline,
+        &provider_cfg,
         Some(&guard.cancel),
         move |kind, payload| {
             sse.emit(
@@ -314,7 +320,7 @@ pub fn create_explore_session(state: &Arc<DesktopState>, val: &Value) -> ApiResu
 
 /// Single dispatcher for `POST /api/sessions/{id}/idea/{op}` (`explore.md` 5.4).
 pub fn handle_idea_op(
-    state: &DesktopState,
+    state: &Arc<DesktopState>,
     session_id: &str,
     op: &str,
     body: &[u8],
@@ -333,21 +339,18 @@ pub fn handle_idea_op(
 
     match op {
         "revise" => handle_revise(state, &ledger, session_id, body),
-        "note" => handle_note(state, &ledger, session_id, body),
+        "note" => crate::routes_idea_map::handle_note(state, &ledger, session_id, body),
         "stop" => handle_stop(state, &ledger, session_id),
         "continue" => handle_continue(state, &ledger, session_id, body),
-        "answer" => Err(not_implemented("Explore `answer` is not built yet (owned by package X6).")),
-        "plan" => Err(not_implemented("Explore `plan` is not built yet (owned by package X7).")),
-        "search" => Err(not_implemented(
-            "Explore follow-up `search` is not built yet (owned by package X7; model-composed queries require approval via Router::try_call).",
-        )),
-        "triage" => Err(not_implemented("Explore `triage` is not built yet (owned by package X8).")),
-        "read" => Err(not_implemented("Explore `read` is not built yet (owned by packages X9–X10).")),
-        "map" => Err(not_implemented("Explore `map` is not built yet (owned by package X11).")),
-        "directions" => Err(not_implemented("Explore `directions` is not built yet (owned by package X13).")),
-        "handoff" => Err(not_implemented(
-            "Explore `handoff` builder is not built yet (owned by package X13; use POST /api/sessions/{id}/handoff for F7 packets).",
-        )),
+        "sharpen" => crate::idea_exchanges::handle_sharpen_op(state, &ledger, session_id, body),
+        "answer" => crate::idea_answer::handle_answer_op(state, &ledger, session_id, body),
+        "plan" => crate::idea_plan_search::handle_plan_op(state, &ledger, session_id, body),
+        "search" => crate::idea_plan_search::handle_search_op(state, &ledger, session_id, body),
+        "triage" => crate::idea_exchanges_triage::handle_triage_op(state, &ledger, session_id, body),
+        "read" => crate::routes_idea_read::handle_read_op(state, &ledger, session_id, body),
+        "map" => crate::idea_map_exchange::handle_map_op(state, &ledger, session_id, body),
+        "directions" => crate::idea_directions_exchange::handle_directions_op(state, &ledger, session_id, body),
+        "handoff" => crate::idea_handoff::handle_idea_handoff_op(state, &ledger, session_id, body),
         "more" => Err(not_implemented(
             "Explore `more` (citation expansion / second round) is not built yet (owned by package X16).",
         )),
@@ -361,9 +364,6 @@ fn handle_revise(
     session_id: &str,
     body: &[u8],
 ) -> ApiResult {
-    if is_turn_running(state, session_id) {
-        return Err(conflict("cannot revise the idea while an Explore run is active"));
-    }
     let val = parse_json_body(body)?;
     let raw_text = val
         .get("text")
@@ -373,6 +373,9 @@ fn handle_revise(
     let raw_seeds = parse_string_list(val.get("seeds"), "seeds")?;
 
     let _lock = state.ledger_write_lock.lock().map_err(|_| internal("ledger lock poisoned"))?;
+    if is_turn_running(state, session_id) {
+        return Err(conflict("cannot revise the idea while an Explore run is active"));
+    }
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     let prev_rev = events
         .iter()
@@ -395,61 +398,6 @@ fn handle_revise(
     Ok((200, json!({ "ok": true, "idea": idea_view::view(&updated, false) })))
 }
 
-fn handle_note(
-    state: &DesktopState,
-    ledger: &ledger::Ledger,
-    session_id: &str,
-    body: &[u8],
-) -> ApiResult {
-    let val = parse_json_body(body)?;
-    let target_kind = val
-        .get("target_kind")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| NOTE_TARGET_KINDS.contains(s))
-        .ok_or_else(|| bad(format!("`target_kind` must be one of: {}", NOTE_TARGET_KINDS.join(", "))))?;
-    let target_id = val
-        .get("target_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.chars().count() <= 256)
-        .ok_or_else(|| bad("`target_id` must be a non-empty string (<= 256 chars)"))?;
-    let action = val
-        .get("action")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| NOTE_ACTIONS.contains(s))
-        .ok_or_else(|| bad(format!("`action` must be one of: {}", NOTE_ACTIONS.join(", "))))?;
-    let comment = match val.get("comment").filter(|v| !v.is_null()) {
-        None => String::new(),
-        Some(Value::String(s)) => {
-            if s.chars().count() > MAX_NOTE_COMMENT_CHARS {
-                return Err(bad(format!("`comment` exceeds {MAX_NOTE_COMMENT_CHARS} characters")));
-            }
-            s.trim().to_string()
-        }
-        Some(_) => return Err(bad("`comment` must be a string")),
-    };
-    if action == "comment" && comment.is_empty() {
-        return Err(bad("`comment` is required when `action` is `comment`"));
-    }
-
-    let payload = json!({
-        "target_kind": target_kind, "target_id": target_id, "action": action, "comment": comment,
-    });
-    ledger
-        .append(session_id, EVENT_IDEA_NOTE, EVENT_SCHEMA_VERSION, &payload)
-        .map_err(|e| internal(e.to_string()))?;
-    state.sse.emit(
-        session_id,
-        "session_event",
-        json!({ "session": session_id, "kind": EVENT_IDEA_NOTE, "payload": payload }),
-    );
-    let updated = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
-    let running = is_turn_running(state, session_id);
-    Ok((200, json!({ "ok": true, "idea": idea_view::view(&updated, running) })))
-}
-
 fn handle_stop(
     state: &DesktopState,
     ledger: &ledger::Ledger,
@@ -460,6 +408,7 @@ fn handle_stop(
             tok.cancel();
         }
     }
+    state.deny_pending(session_id, None, "supervisor: turn stopped by the user");
     let _lock = state.ledger_write_lock.lock().map_err(|_| internal("ledger lock poisoned"))?;
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     // Pass `running = true` so `Requested` stages are inspected raw rather than masked as Interrupted.
@@ -499,12 +448,12 @@ fn handle_stop(
 }
 
 fn handle_continue(
-    state: &DesktopState,
+    state: &Arc<DesktopState>,
     ledger: &ledger::Ledger,
     session_id: &str,
     body: &[u8],
 ) -> ApiResult {
-    let val = parse_json_body(body)?;
+    let val = if body.is_empty() { json!({}) } else { parse_json_body(body)? };
     let extra_queries = parse_opt_u64(val.get("extra_queries"), "extra_queries")?;
     let extra_papers = parse_opt_u64(val.get("extra_papers"), "extra_papers")?;
     let extra_calls = parse_opt_u64(val.get("extra_model_calls"), "extra_model_calls")?;
@@ -516,6 +465,7 @@ fn handle_continue(
         return Err(bad("requested budget increase exceeds per-click ceiling"));
     }
 
+    let mut budget_raised = false;
     if extra_queries > 0 || extra_papers > 0 || extra_calls > 0 {
         let payload = json!({
             "extra_queries": extra_queries,
@@ -523,28 +473,39 @@ fn handle_continue(
             "extra_model_calls": extra_calls,
             "author": "user",
         });
-        ledger
-            .append(session_id, EVENT_IDEA_BUDGET_RAISED, EVENT_SCHEMA_VERSION, &payload)
-            .map_err(|e| internal(e.to_string()))?;
+        {
+            let _lock = state.ledger_write_lock.lock().map_err(|_| internal("ledger lock poisoned"))?;
+            ledger
+                .append(session_id, EVENT_IDEA_BUDGET_RAISED, EVENT_SCHEMA_VERSION, &payload)
+                .map_err(|e| internal(e.to_string()))?;
+        }
         state.sse.emit(
             session_id,
             "session_event",
             json!({ "session": session_id, "kind": EVENT_IDEA_BUDGET_RAISED, "payload": payload }),
         );
-        let updated = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
-        return Ok((
-            200,
-            json!({
-                "ok": true,
-                "budget_raised": true,
-                "idea": idea_view::view(&updated, is_turn_running(state, session_id)),
-            }),
-        ));
+        budget_raised = true;
     }
 
-    Err(not_implemented(
-        "Explore `continue` for model exchanges is not built yet (owned by packages X6–X13); pass `extra_queries`/`extra_papers`/`extra_model_calls` to record a budget increase.",
-    ))
+    let resume_stage = val.get("resume").and_then(Value::as_bool).unwrap_or(true);
+    let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+    if !resume_stage {
+        return Ok((200, json!({ "ok": true, "budget_raised": budget_raised, "idea": idea_view::view(&events, is_turn_running(state, session_id)) })));
+    }
+    match crate::idea::next_stage(&events) {
+        Some(crate::idea::IdeaStage::Sharpen) => crate::idea_exchanges::handle_sharpen_op(state, ledger, session_id, body),
+        Some(crate::idea::IdeaStage::Search) => crate::idea_plan_search::handle_search_op(state, ledger, session_id, body),
+        Some(crate::idea::IdeaStage::Triage) => crate::idea_exchanges_triage::handle_triage_op(state, ledger, session_id, body),
+        Some(crate::idea::IdeaStage::Read) => crate::routes_idea_read::handle_read_op(state, ledger, session_id, body),
+        Some(crate::idea::IdeaStage::Map) => crate::idea_map_exchange::handle_map_op(state, ledger, session_id, body),
+        Some(crate::idea::IdeaStage::Directions) => crate::idea_directions_exchange::handle_directions_op(state, ledger, session_id, body),
+        None => Ok((200, json!({ "ok": true, "done": true, "budget_raised": budget_raised, "idea": idea_view::view(&events, is_turn_running(state, session_id)) }))),
+        _ if budget_raised => Ok((200, json!({ "ok": true, "budget_raised": true, "idea": idea_view::view(&events, is_turn_running(state, session_id)) }))),
+        other => Err(not_implemented(format!(
+            "Explore `continue` for stage `{}` is not built yet; pass `extra_queries`/`extra_papers`/`extra_model_calls` to record a budget increase.",
+            other.map_or("done", crate::idea::IdeaStage::as_str),
+        ))),
+    }
 }
 
 fn opt_string<'a>(val: Option<&'a Value>, field: &str) -> Result<Option<&'a str>, (u16, String)> {

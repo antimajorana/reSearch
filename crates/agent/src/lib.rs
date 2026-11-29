@@ -12,6 +12,7 @@ pub(crate) mod autonomous_prompts;
 pub mod delegate;
 pub mod delegate_blind;
 pub(crate) mod dispatch;
+pub mod exchange;
 pub mod explore;
 pub mod gemini;
 pub mod guardrails;
@@ -45,6 +46,7 @@ pub mod verifier_loop;
 pub(crate) mod verifier_parse;
 pub mod verifier_tools;
 pub mod verifiers;
+pub mod vision;
 pub(crate) mod wire;
 
 pub use anthropic::{

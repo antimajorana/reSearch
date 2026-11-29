@@ -356,6 +356,10 @@ function emitCatalogUpdate() {
   for (const fn of [...listeners]) { try { fn(snap); } catch { /* isolate */ } }
 }
 
+export function notifyCatalogSubscribers() {
+  emitCatalogUpdate();
+}
+
 export function setCatalogSnapshot(raw, opts = {}) {
   const providers = normalizeProviderGroups(raw);
   const pickerSettings = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.picker_settings

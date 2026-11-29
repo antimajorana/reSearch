@@ -244,13 +244,16 @@ fn writeup_route_enforces_header_auth_formats_inline_marks_g7_and_unbuilt_modes(
     let val: Value = serde_json::from_slice(&raw).unwrap();
     assert!(val["error"].as_str().unwrap().contains("Gate G7"));
 
-    // 6. Explore / Investigate return 501 Not Implemented with clear message.
-    for sid in ["s-wu-exp", "s-wu-inv"] {
-        let (st, _, raw) = raw_http(port, "GET", &format!("/api/sessions/{sid}/writeup?format=tex"), &auth, b"");
-        assert_eq!(st, 501, "expected 501 for {sid}");
-        let val: Value = serde_json::from_slice(&raw).unwrap();
-        assert!(val["error"].as_str().unwrap().contains("write-up adapter not built yet"));
-    }
+    // 6. Bare Explore (no idea.stated) and skeletonless Investigate both fail closed (400).
+    let (st, _, raw) = raw_http(port, "GET", "/api/sessions/s-wu-exp/writeup?format=tex", &auth, b"");
+    assert_eq!(st, 400, "expected 400 for bare Explore session s-wu-exp");
+    let val: Value = serde_json::from_slice(&raw).unwrap();
+    assert!(val["error"].as_str().unwrap().contains("idea.stated"));
+
+    let (st, _, raw) = raw_http(port, "GET", "/api/sessions/s-wu-inv/writeup?format=tex", &auth, b"");
+    assert_eq!(st, 400, "expected 400 for skeletonless Investigate session s-wu-inv");
+    let val: Value = serde_json::from_slice(&raw).unwrap();
+    assert!(val["error"].as_str().unwrap().contains("investigation.skeleton"));
 
     // 7. Unknown session -> 404; invalid format or inline_marks -> 400.
     assert_eq!(raw_http(port, "GET", "/api/sessions/no-such-session/writeup", &auth, b"").0, 404);

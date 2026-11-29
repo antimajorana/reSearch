@@ -1,6 +1,6 @@
 //! Integration tests for unified model catalog grouping, Settings -> Models persistence,
 //! offline bundled fallbacks, Solve `model_connected` across CLI routes, and
-//! `POST /api/sessions/{id}/solve/continue` dispatching `claude-cli`.
+//! `POST /api/sessions/{id}/solve/continue` dispatching `claude-cli` / `antigravity`.
 
 #[cfg(windows)]
 mod cli_support;
