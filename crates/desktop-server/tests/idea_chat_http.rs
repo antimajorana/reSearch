@@ -277,30 +277,6 @@ fn http_messages_dispatches_explore_turn_1_turn_2_without_investigation_hooks_an
     }
     mock.finish();
 
-    // CLI routes (`claude-cli`, `antigravity`, mixed case, and omitted-provider ui.default_provider)
-    // are refused synchronously with HTTP 400 until X18 (Carbon B2 regression).
-    let len_before_cli = ledger.read_session(sid).unwrap().len();
-    for cli_prov in ["claude-cli", "antigravity", "Claude-CLI"] {
-        let cli_body = serde_json::to_vec(&json!({ "prompt": "hi", "provider": cli_prov })).unwrap();
-        let (st, _, err_raw) =
-            raw_http(port, "POST", &format!("/api/sessions/{sid}/messages"), &auth, &cli_body);
-        assert_eq!(st, 400, "CLI provider {cli_prov} must be refused");
-        assert!(String::from_utf8_lossy(&err_raw).contains("X18"));
-    }
-    for (label, ui_json) in [
-        ("default_provider=claude-cli", json!({ "default_provider": "claude-cli" })),
-        ("orchestrator=antigravity", json!({ "agent_models": { "orchestrator": { "provider": "antigravity", "model": "gemini-3-pro" } } })),
-    ] {
-        fs::write(data_dir.join("ui_settings.json"), serde_json::to_vec(&ui_json).unwrap()).unwrap();
-        let omitted_body = serde_json::to_vec(&json!({ "prompt": "hi without explicit provider" })).unwrap();
-        let (st, _, err_raw) =
-            raw_http(port, "POST", &format!("/api/sessions/{sid}/messages"), &auth, &omitted_body);
-        assert_eq!(st, 400, "omitted provider with {label} must return 400: {}", String::from_utf8_lossy(&err_raw));
-        assert!(String::from_utf8_lossy(&err_raw).contains("X18"));
-    }
-    let _ = fs::remove_file(data_dir.join("ui_settings.json"));
-    assert_eq!(ledger.read_session(sid).unwrap().len(), len_before_cli);
-
     // Exhaust Quick budget (`max_model_calls = 5`; 3 already spent -> add 2 exchanges) -> HTTP 400.
     for i in 0..2 {
         ledger

@@ -101,7 +101,10 @@ fn spawn_turn_thread_inner(
             return Err(e);
         }
     };
-    if is_explore && on_cli_route.is_some() {
+    if is_explore
+        && on_cli_route.is_some()
+        && !crate::session_mode::DESKTOP_MODE_EXPLORE_CLI_ENABLED
+    {
         if let Ok(mut active) = state.active_turns.lock() {
             active.remove(&session_id);
         }
