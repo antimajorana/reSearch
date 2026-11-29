@@ -8,11 +8,32 @@ from playwright.sync_api import expect
 from recovery_example_browser import open_install
 
 
+def _mock_models(page):
+    page.route(
+        "**/api/models*",
+        lambda r: r.fulfill(
+            json={
+                "providers": [
+                    {
+                        "id": "openai",
+                        "label": "OpenAI",
+                        "route": "api",
+                        "models": [
+                            {"id": "gpt-6.2-sol", "label": "GPT-6.2 Sol", "default": True}
+                        ],
+                    }
+                ]
+            }
+        ),
+    )
+    page.route("**/solve/continue", lambda r: r.fulfill(status=202, json={"status": "running"}))
+
+
 def check_pkg3(browser, binary):
     with tempfile.TemporaryDirectory(prefix="re-search-pkg3-") as temp:
         root = Path(temp)
         (root / "paper").mkdir()
-        with open_install(browser, binary, root) as page:
+        with open_install(browser, binary, root, before_navigate=_mock_models) as page:
             errors = []
             page.on("pageerror", lambda err: errors.append(str(err)))
 
@@ -153,7 +174,7 @@ def check_pkg3(browser, binary):
             expect(c3.locator('[data-testid="solve-why-trivial-warning"]')).to_contain_text("Trivial (identical sides)")
 
             # 3. #25: Real `mode: "investigation"` session Conversation view `[L...]` links (read:true & read:false).
-            with page.expect_response("**/api/sessions"):
+            with page.expect_response(lambda r: r.url.endswith("/api/sessions") and r.request.method == "POST"):
                 page.locator("#new-investigation-btn").click()
             expect(page.locator("#investigation-setup")).to_be_visible()
             inv_sid = page.evaluate("""async () => {
