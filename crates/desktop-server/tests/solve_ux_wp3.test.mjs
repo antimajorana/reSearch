@@ -22,6 +22,7 @@ import {
   pickDistinctVerifierModel,
 } from '../assets/solve_state.js';
 import { createSolveWhyPopover } from '../assets/solve_why.js';
+import { renderSolveResultSheet } from '../assets/solve_result_sheet.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const crateRoot = path.resolve(here, '..');
@@ -114,6 +115,7 @@ function makeFakeDom() {
   doc = { activeElement: null, createElement: (t) => makeNode(t, null), createElementNS: (ns, t) => makeNode(t, ns) };
   globalThis.document = doc;
   return {
+    document: doc,
     makeEl: (t = 'div') => makeNode(t, null),
     get innerHtmlWrites() { return innerHtmlWrites; },
     restore() { globalThis.document = prevDoc; },
@@ -366,6 +368,44 @@ test('Items 6 & 7 & #22: Solve Solver AND Verifier expose all signed-in provider
     reviewSel.value = JSON.stringify({ provider: 'antigravity', model: 'gemini-3.8' });
     whyHost.querySelector('[data-testid="solve-review-model-form"]').dispatch('submit');
     assert.deepEqual(reviews, [{ step: 'e-1', opts: { verifier: { provider: 'antigravity', model: 'gemini-3.8' } } }]);
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('renderSolveResultSheet uses live result_sheet status, criteria, and rests_on over stale solve.done snapshot', () => {
+  const dom = makeFakeDom();
+  try {
+    const sheet = renderSolveResultSheet(
+      dom.document,
+      {
+        setup: {
+          done: [{ id: 'final_result_tier', kind: 'final_tier_at_least', params: { tier: 'model_agreed' } }],
+        },
+        done: {
+          final_entry_id: 'e-1',
+          status: 'finished_open_items',
+          criteria: [{ id: 'final_result_tier', met: false, evidence: { actual: 'unchecked' } }],
+          rests_on: { given: [], cited: [], assumed_by_model: [], weakest: [{ entry_id: 'e-1', tier: 'unchecked' }] },
+          summary_markdown: 'Derived.',
+        },
+        result_sheet: {
+          done: true,
+          status: 'finished',
+          status_line: 'Done',
+          criteria: [{ id: 'final_result_tier', met: true, evidence: { actual: 'model_agreed', required: 'model_agreed' } }],
+          rests_on: { given: [], cited: [], assumed_by_model: [], weakest: [] },
+        },
+        steps: [{ entry_id: 'e-1', entry_type: 'final_answer', summary: 'x = 1', badge: { own: 'model_agreed', effective: 'model_agreed', label: 'Model agreed' } }],
+      },
+      new Map(),
+    );
+    assert.equal(sheet.getAttribute('data-done-status'), 'finished');
+    assert.equal(sheet.querySelector('[data-testid="solve-done-heading"]').textContent, 'Done');
+    const crit = sheet.querySelector('[data-criterion-id="final_result_tier"]');
+    assert.equal(crit.getAttribute('data-met'), 'true');
+    assert.equal(sheet.querySelector('[data-testid="solve-result-rests"]'), null);
     assert.equal(dom.innerHtmlWrites, 0);
   } finally {
     dom.restore();

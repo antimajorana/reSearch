@@ -12,9 +12,14 @@ use agent::verifier_loop::{
 use agent::verifier_tools::IsolatedWorkerFactory;
 use agent::{CancelToken, ProviderKind, Transport};
 use cli_route::StopHandle;
+use research_tools::proof_closure::closure_for_target;
+use research_tools::solve_done::{
+    active_prior_finals_outside_closure, evaluate_done_criteria,
+    unacked_solver_assumptions_outside_closure,
+};
 use research_tools::solve_model::{ReviewPolicy, RoleModel, SolveDoneStatus, SolveSetup, StepOrigin};
 use research_tools::solve_state::SolveState;
-use research_tools::solve_status::Tier;
+use research_tools::solve_status::{rests_on_summary, Tier};
 use research_tools::ResearchEnv;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -40,20 +45,25 @@ pub const D16_CP2_PENDING_S14_NOTICE: &str =
     "In-core API verifier transport is configured for this subscription-CLI Solve session; \
      automatic verifier-loop execution activates when Solve S14 (`verifier_loop`) is wired.";
 
-/// Compute the ledger-driven Solve result sheet strictly from `SolveState` (`solve.md` 5.4,
-/// 12 risk 13; rules R15 & R22).
-///
-/// Never inspects CLI assistant prose (`model.text` or `cli.result`), so unchecked CLI output
-/// claiming `"Final answer is verified!"` without `solve_finish` still renders
-/// `"Not done: N steps unchecked"`. Post-`solve.done` invalidation (superseded final entry,
-/// failed checks, or stale steps after a D15 setup revision) also reverts the sheet to
-/// `"Not done"` and live tiers are always derived from `state.tier(...)` rather than cached
-/// `done.effective_tier`.
-pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
+#[derive(Debug, Clone)]
+pub(crate) struct LiveDoneProjection {
+    pub(crate) final_entry_id: String,
+    pub(crate) effective_status: SolveDoneStatus,
+    pub(crate) status_line: &'static str,
+    pub(crate) own_tier: Tier,
+    pub(crate) effective_tier: Tier,
+    pub(crate) badge_label: &'static str,
+    pub(crate) criteria: Value,
+    pub(crate) rests_on: Value,
+    pub(crate) unchecked_steps: usize,
+    pub(crate) failed_steps: usize,
+    pub(crate) stale_steps: usize,
+}
+
+fn step_tier_counts(state: &SolveState) -> (usize, usize, usize) {
     let mut unchecked_steps: usize = 0;
     let mut failed_steps: usize = 0;
     let mut stale_steps: usize = 0;
-
     for entry in state.active_entries() {
         let Some(tier) = state.tier(&entry.entry_id) else {
             unchecked_steps += 1;
@@ -67,41 +77,115 @@ pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
             unchecked_steps += 1;
         }
     }
+    (unchecked_steps, failed_steps, stale_steps)
+}
 
-    if let Some(done) = &state.done {
-        let final_active = state
-            .entry(&done.final_entry_id)
-            .is_some_and(|e| e.superseded_by.is_none());
-        let live_tier = final_active.then(|| state.tier(&done.final_entry_id)).flatten();
-        if let Some(tier) = live_tier {
-            if failed_steps == 0 && stale_steps == 0 {
-                let effective_status =
-                    if done.status == SolveDoneStatus::Finished && unchecked_steps > 0 {
-                        SolveDoneStatus::FinishedOpenItems
-                    } else {
-                        done.status
-                    };
-                let status_line = match effective_status {
-                    SolveDoneStatus::Finished => "Done",
-                    SolveDoneStatus::FinishedOpenItems => "Done with open items",
-                };
-                return json!({
-                    "done": true,
-                    "status": effective_status,
-                    "status_line": status_line,
-                    "unchecked_steps": unchecked_steps,
-                    "failed_steps": failed_steps,
-                    "stale_steps": stale_steps,
-                    "final_entry_id": done.final_entry_id,
-                    "own_tier": tier.own,
-                    "effective_tier": tier.effective,
-                    "badge_label": tier.effective.label(),
-                    "criteria": done.criteria,
-                    "rests_on": done.rests_on,
-                });
-            }
-        }
+/// Re-evaluate `solve.done` live against `SolveState` so post-CLI verification updates criteria,
+/// `rests_on`, and `FinishedOpenItems -> Finished` parity while preserving Gate G7/R15 honesty.
+pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection> {
+    let (unchecked_steps, failed_steps, stale_steps) = step_tier_counts(state);
+    let done = state.done.as_ref()?;
+    let final_active = state
+        .entry(&done.final_entry_id)
+        .is_some_and(|e| e.superseded_by.is_none());
+    let tier = final_active.then(|| state.tier(&done.final_entry_id)).flatten()?;
+    if failed_steps > 0 || stale_steps > 0 {
+        return None;
     }
+
+    let fallback_status = if done.status == SolveDoneStatus::Finished && unchecked_steps > 0 {
+        SolveDoneStatus::FinishedOpenItems
+    } else {
+        done.status
+    };
+    let (effective_status, criteria, rests_on) = if let Some(setup) = &state.setup {
+        if let Ok(closure) = closure_for_target(&state.entries, &done.final_entry_id) {
+            if let Ok(live_criteria) =
+                evaluate_done_criteria(setup, state, &done.final_entry_id, &closure)
+            {
+                let outside_assumed = unacked_solver_assumptions_outside_closure(state, &closure);
+                let prior_finals =
+                    active_prior_finals_outside_closure(state, &done.final_entry_id, &closure);
+                let all_met = live_criteria.iter().all(|c| c.met)
+                    && outside_assumed.is_empty()
+                    && prior_finals.is_empty()
+                    && unchecked_steps == 0;
+                let status = if all_met {
+                    SolveDoneStatus::Finished
+                } else {
+                    SolveDoneStatus::FinishedOpenItems
+                };
+                let crit_val =
+                    serde_json::to_value(&live_criteria).unwrap_or_else(|_| json!(done.criteria));
+                let rests_val = serde_json::to_value(rests_on_summary(state, &done.final_entry_id))
+                    .unwrap_or_else(|_| json!(done.rests_on));
+                (status, crit_val, rests_val)
+            } else {
+                (fallback_status, json!(done.criteria), json!(done.rests_on))
+            }
+        } else {
+            (fallback_status, json!(done.criteria), json!(done.rests_on))
+        }
+    } else {
+        (fallback_status, json!(done.criteria), json!(done.rests_on))
+    };
+
+    let status_line = match effective_status {
+        SolveDoneStatus::Finished => "Done",
+        SolveDoneStatus::FinishedOpenItems => "Done with open items",
+    };
+
+    Some(LiveDoneProjection {
+        final_entry_id: done.final_entry_id.clone(),
+        effective_status,
+        status_line,
+        own_tier: tier.own,
+        effective_tier: tier.effective,
+        badge_label: tier.effective.label(),
+        criteria,
+        rests_on,
+        unchecked_steps,
+        failed_steps,
+        stale_steps,
+    })
+}
+
+/// Compute the ledger-driven Solve result sheet strictly from `SolveState` (`solve.md` 5.4,
+/// 12 risk 13; rules R15 & R22).
+///
+/// Never inspects CLI assistant prose (`model.text` or `cli.result`), so unchecked CLI output
+/// claiming `"Final answer is verified!"` without `solve_finish` still renders
+/// `"Not done: N steps unchecked"`. Post-`solve.done` invalidation (superseded final entry,
+/// failed checks, or stale steps after a D15 setup revision) also reverts the sheet to
+/// `"Not done"` and live tiers are always derived from `state.tier(...)` rather than cached
+/// `done.effective_tier`.
+pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
+    let live = project_live_done(state);
+    build_ledger_result_sheet_with_live(state, live.as_ref())
+}
+
+pub(crate) fn build_ledger_result_sheet_with_live(
+    state: &SolveState,
+    live: Option<&LiveDoneProjection>,
+) -> Value {
+    if let Some(live) = live {
+        return json!({
+            "done": true,
+            "status": live.effective_status,
+            "status_line": live.status_line,
+            "unchecked_steps": live.unchecked_steps,
+            "failed_steps": live.failed_steps,
+            "stale_steps": live.stale_steps,
+            "final_entry_id": live.final_entry_id,
+            "own_tier": live.own_tier,
+            "effective_tier": live.effective_tier,
+            "badge_label": live.badge_label,
+            "criteria": live.criteria,
+            "rests_on": live.rests_on,
+        });
+    }
+
+    let (unchecked_steps, failed_steps, stale_steps) = step_tier_counts(state);
 
     let status_line = if failed_steps > 0 {
         let word = if failed_steps == 1 { "step" } else { "steps" };

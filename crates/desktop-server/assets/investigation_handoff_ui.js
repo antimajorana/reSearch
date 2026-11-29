@@ -267,7 +267,8 @@ export function mountInvestigationNodeHandoff(slotEl, mv, node, opts = {}) {
   wrap.append(actionsRow, chipsRow, statusEl);
   slotEl.replaceChildren(wrap);
 
-  if (opts.badgeRoot) {
+  const exploreBuilt = !builtSet || builtSet.has('explore');
+  if (opts.badgeRoot && exploreBuilt) {
     wirePriorWorkHalfBadge(opts.badgeRoot, () => trigger('prior_work_explore'), currentStatuses);
   }
 

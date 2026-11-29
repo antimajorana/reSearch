@@ -380,3 +380,66 @@ test('V16 shell controller forwards openSession and triggers V16 handoffs from B
   assert.equal(FORBIDDEN_HANDOFF_WORDS_RE.test(standaloneHost.querySelector('[data-half="right"]').textContent), false);
   assert.equal(extractNodeHandoffStatuses({ outgoing: [{ child_session: 'c1', target_mode: 'explore', from: { id: 'n-standalone' }, child_status: { state: 'opened', label: 'Opened in Explore: Not run yet' } }] }, 'n-standalone').length, 1);
 });
+
+test('#10 fail-closed guard: unbuilt explore target disables extend_explore, prior_work_explore, right half-badge, and node action bar button', async () => {
+  const dom = makeFakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = dom.document;
+  try {
+    const triggered = [];
+    const node = {
+      id: 'n-fc1',
+      kind: 'theorem',
+      label: 'Theorem FC',
+      fp: 'fp-fc1',
+      spans: [{ path: 'main.tex', start_line: 1, end_line: 4 }],
+      authors_claim: { label: 'new', cues: [], quotes: [] },
+    };
+    const mv = {
+      etag: 'fc',
+      nodes: [node],
+      edges: [],
+      tasks: [],
+      handoff_targets_built: ['solve'],
+    };
+    const cardHost = dom.makeEl('div');
+    renderInvestigationNodeCard(cardHost, mv, 'n-fc1', {
+      nodeText: 'Theorem FC statement.',
+      handoff: {
+        sessionId: 'inv-fc',
+        builtTargets: ['solve'],
+        buildPacket: async (_sid, payload) => {
+          triggered.push(payload);
+          return { packet: { from: { session: 'inv-fc', id: payload.tag }, target_mode: 'solve', title: 'Solve' } };
+        },
+        createHandoff: async () => ({ session_id: 'solve-fc', mode: 'solve', receipt: { child_session: 'solve-fc' } }),
+      },
+      onAction: (actionId) => triggered.push({ barAction: actionId }),
+    });
+
+    const barExtend = cardHost.querySelector('[data-action="extend_explore"]');
+    const barSolve = cardHost.querySelector('[data-action="derive_solve"]');
+    assert.equal(barExtend.disabled, true);
+    assert.equal(barExtend.getAttribute('aria-disabled'), 'true');
+    assert.equal(barSolve.disabled, false);
+    barExtend.click();
+
+    const slotSolve = cardHost.querySelector('[data-handoff-action="derive_solve"]');
+    const slotExtend = cardHost.querySelector('[data-handoff-action="extend_explore"]');
+    const slotPrior = cardHost.querySelector('[data-handoff-action="prior_work_explore"]');
+    const rightHalf = cardHost.querySelector('[data-half="right"]');
+    assert.equal(slotSolve.disabled, false);
+    assert.equal(slotExtend.disabled, true);
+    assert.equal(slotExtend.getAttribute('aria-disabled'), 'true');
+    assert.equal(slotPrior.disabled, true);
+    assert.equal(slotPrior.getAttribute('aria-disabled'), 'true');
+    assert.equal(rightHalf.getAttribute('aria-disabled'), 'true');
+    assert.equal(rightHalf.classList.contains('inv-v7-right-placeholder'), true);
+    assert.equal(rightHalf.classList.contains('inv-v16-right-active'), false);
+    rightHalf.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(triggered.length, 0, 'disabled Explore controls must never trigger actions or hand-offs');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
