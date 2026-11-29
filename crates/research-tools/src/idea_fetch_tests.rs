@@ -502,7 +502,7 @@ fn resolve_contained_abs_accepts_windows_short_name_prefix_without_escaping() {
         .args(["/C", &format!("for %I in (\"{}\") do @echo %~sI", file.display())])
         .output()
         .unwrap();
-    let short_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let short_str = String::from_utf8_lossy(&out.stdout).trim().trim_matches('"').to_string();
     let short_path = std::path::PathBuf::from(&short_str);
     let resolved = crate::paper_sources::resolve_contained_abs(&canon_root, &short_path)
         .expect("short-name alias of canonical root must resolve cleanly");
