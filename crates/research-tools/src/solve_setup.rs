@@ -5,12 +5,14 @@
 //! and by F7 hand-off packet consumers (`00-overview.md` 4.3).
 
 use crate::lessons_select::SuggestedSolveDefaults;
-use crate::paper_key::NodeRef;
 use crate::solve_model::{
     compute_math_sha256, event_kinds, validate_expr_name, DoneCriterion, DoneCriterionKind,
     GivenSource, ReviewPolicy, RoleModel, SetupAssumption, SolveBudgets, SolveRoles, SolveSetup,
     SolveTarget, SymbolSpec, TaskKind, MAX_CONVENTIONS_CHARS, MAX_STATEMENT_CHARS,
 };
+#[path = "solve_setup_input.rs"]
+mod solve_setup_input;
+pub use self::solve_setup_input::SolveSetupInput;
 pub use crate::solve_setup_prefill::{
     default_done_criteria, detect_show_vanishes_cue, guess_task_kind, is_same_model,
     prefill_solve_setup, scan_statement_symbols,
@@ -98,53 +100,6 @@ impl SetupDefaults {
         }
         Self { conventions, symbols, dimensions }
     }
-}
-
-/// Request payload accepted by `POST /api/sessions/{id}/solve/setup`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SolveSetupInput {
-    pub statement: String,
-    pub task_kind: TaskKind,
-    pub target: SolveTarget,
-    #[serde(default)]
-    pub done: Vec<DoneCriterion>,
-    #[serde(default)]
-    pub conventions: String,
-    #[serde(default)]
-    pub symbols: Vec<SymbolSpec>,
-    #[serde(default)]
-    pub dimensions: BTreeMap<String, BTreeMap<String, Value>>,
-    #[serde(default)]
-    pub assumptions: Vec<SetupAssumption>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub given_source: Option<GivenSource>,
-    #[serde(default)]
-    pub sources: Vec<String>,
-    #[serde(default = "empty_solve_roles")]
-    pub roles: SolveRoles,
-    #[serde(default)]
-    pub budgets: SolveBudgets,
-    #[serde(default)]
-    pub review: ReviewPolicy,
-    #[serde(default = "default_tool_profile")]
-    pub tool_profile: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<NodeRef>,
-    /// Opt-in switch (`solve.md` D20: false by default).
-    #[serde(default)]
-    pub ask_before_running: bool,
-}
-
-fn empty_solve_roles() -> SolveRoles {
-    SolveRoles {
-        solver: RoleModel { provider: String::new(), model: String::new() },
-        verifier: RoleModel { provider: String::new(), model: String::new() },
-        compute: None,
-    }
-}
-
-fn default_tool_profile() -> String {
-    event_kinds::SOLVE_TOOL_PROFILE_V1.to_string()
 }
 
 /// Request payload for deterministic prefill (`POST /api/sessions/{id}/solve/prefill`).

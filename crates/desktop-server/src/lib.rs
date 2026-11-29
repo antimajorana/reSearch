@@ -114,6 +114,7 @@ pub mod solve_cli_verifier;
 pub mod solve_dag_labels;
 pub(crate) mod solve_host_hooks;
 pub mod solve_intake;
+pub(crate) mod solve_live_sheet;
 pub mod solve_migrate;
 pub mod solve_routes_ext;
 pub(crate) mod solve_runtime;

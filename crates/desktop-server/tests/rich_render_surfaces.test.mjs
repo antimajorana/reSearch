@@ -180,11 +180,19 @@ const loadSessionRail = () => importRewritten('session_rail.js', { "'/assets/mat
 async function loadStream() {
   const apiStub = JSON.stringify(toDataUrl('export const respondApproval = async () => ({});'));
   const traceStub = JSON.stringify(toDataUrl('export const buildHonestyNoticeCard = () => null; export const buildStructuredTraceCard = () => document.createElement("div"); export const buildVerificationVerdictCard = () => null;'));
+  const stepCitesUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'step_cites.js')).href);
+  const paperCitesUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'paper_cites.js')).href);
   const turnsUrl = JSON.stringify(toDataUrl(
     fs.readFileSync(path.join(assetsDir, 'stream_turns.js'), 'utf8')
-      .replaceAll("'/assets/math.js'", mathUrl).replaceAll("'/assets/rich_render.js'", richUrl).replaceAll("'/assets/trace_cards.js'", traceStub),
+      .replaceAll("'/assets/math.js'", mathUrl).replaceAll("'/assets/rich_render.js'", richUrl)
+      .replaceAll("'/assets/step_cites.js'", stepCitesUrl).replaceAll("'/assets/paper_cites.js'", paperCitesUrl)
+      .replaceAll("'/assets/trace_cards.js'", traceStub),
   ));
-  return importRewritten('stream.js', { "'/assets/api.js'": apiStub, "'/assets/math.js'": mathUrl, "'/assets/rich_render.js'": richUrl, "'/assets/trace_cards.js'": traceStub, "'/assets/stream_turns.js'": turnsUrl });
+  return importRewritten('stream.js', {
+    "'/assets/api.js'": apiStub, "'/assets/math.js'": mathUrl, "'/assets/rich_render.js'": richUrl,
+    "'/assets/step_cites.js'": stepCitesUrl, "'/assets/paper_cites.js'": paperCitesUrl,
+    "'/assets/trace_cards.js'": traceStub, "'/assets/stream_turns.js'": turnsUrl,
+  });
 }
 
 const loadInvestigationAnswer = () => importRewritten('investigation_answer.js', {

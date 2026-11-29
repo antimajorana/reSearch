@@ -547,12 +547,19 @@ def check_question_first_investigation(browser, binary):
             expect(page.locator("#composer-input")).to_be_visible()
             expect(page.locator("#composer-input")).to_have_attribute("placeholder", "Ask a follow-up about this paper…")
 
-            cite = answer.locator(".line-cite")
+            cite = answer.locator(".line-cite:not(.line-cite--unconfirmed)")
             expect(cite).to_have_count(1)
             expect(cite).to_have_text("L1")
             cite.click()
             expect(page.locator("#source-reader-dialog")).to_be_visible()
             expect(page.locator("#source-reader-status")).to_contain_text("Line 1")
+            page.keyboard.press("Escape")
+            unconfirmed = answer.locator(".line-cite.line-cite--unconfirmed")
+            expect(unconfirmed).to_have_count(1)
+            expect(unconfirmed).to_have_text("L2")
+            expect(unconfirmed).to_have_attribute("title", "Opens these lines. The app could not confirm the model read them in this turn.")
+            unconfirmed.click()
+            expect(page.locator("#source-reader-status")).to_contain_text("Line 2")
             page.keyboard.press("Escape")
 
             with page.expect_response("**/" + sid + "/messages"):

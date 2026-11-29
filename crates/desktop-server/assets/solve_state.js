@@ -3,19 +3,21 @@
 // aligned with `00-overview.md` 2.10, 5.1, 8.1-8.3 and `solve.md` D1, D2, D4, D15, D20, D21.
 
 import {
-  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, NO_MODEL_BANNER, PROVE_PROSE_NOTICE,
-  SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_PROVIDERS_HINT, SYMBOL_ASSUMPTION_PRESETS,
-  TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD, TIER_VERIFIED_WORD,
-  defaultCriteriaForKind, defaultTargetForKind, formatCriterionLabel, formatTierName,
-  isSameModelSelection, isValidRole, pickDistinctVerifierModel, resolveAutoApproveFlag,
+  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, DEFAULT_SOLVE_REVIEW_BY_KIND, NO_MODEL_BANNER,
+  PROVE_PROSE_NOTICE, SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_BUDGETS_BY_KIND, SOLVE_PROVIDERS_HINT,
+  SYMBOL_ASSUMPTION_PRESETS, TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD,
+  TIER_VERIFIED_WORD, defaultBudgetsForKind, defaultCriteriaForKind, defaultReviewForKind,
+  defaultTargetForKind, formatCriterionLabel, formatTierName, isSameModelSelection, isValidRole,
+  pickDistinctVerifierModel, resolveAutoApproveFlag,
 } from './solve_state_roles.js';
 
 export {
-  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, NO_MODEL_BANNER, PROVE_PROSE_NOTICE,
-  SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_PROVIDERS_HINT, SYMBOL_ASSUMPTION_PRESETS,
-  TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD, TIER_VERIFIED_WORD,
-  defaultCriteriaForKind, defaultTargetForKind, formatCriterionLabel, formatTierName,
-  isSameModelSelection, pickDistinctVerifierModel,
+  ASK_BEFORE_RUNNING_LABEL, DEFAULT_SOLVE_BUDGETS, DEFAULT_SOLVE_REVIEW_BY_KIND, NO_MODEL_BANNER,
+  PROVE_PROSE_NOTICE, SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_BUDGETS_BY_KIND, SOLVE_PROVIDERS_HINT,
+  SYMBOL_ASSUMPTION_PRESETS, TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD,
+  TIER_VERIFIED_WORD, defaultBudgetsForKind, defaultCriteriaForKind, defaultReviewForKind,
+  defaultTargetForKind, formatCriterionLabel, formatTierName, isSameModelSelection,
+  pickDistinctVerifierModel,
 };
 
 const cloneTarget = (t) => (t && typeof t === 'object' ? { ...t } : null);
@@ -86,6 +88,15 @@ export function switchTaskKind(state, kindId) {
   state.done = defaultCriteriaForKind(kindId, state.allowNumericTarget);
   state.userOwned.done = false;
   state.doneEnabledById = {};
+  if (!state.userOwned.budgets) {
+    state.budgets = defaultBudgetsForKind(kindId);
+    if (state.prefillBase) state.prefillBase.budgets = { ...state.budgets };
+    if (!state.setup && state.runState) state.runState.model_calls_max = state.budgets.max_model_calls;
+  }
+  if (!state.userOwned.review) {
+    state.review = defaultReviewForKind(kindId);
+    if (state.prefillBase) state.prefillBase.review = state.review;
+  }
   return true;
 }
 
@@ -119,8 +130,8 @@ export function createInitialSolveState(initial = {}) {
   const done = Array.isArray(initial.done)
     ? initial.done.map((c) => ({ ...c, enabled: c.enabled !== false }))
     : defaultCriteriaForKind(taskKind, Boolean(initial.allowNumericTarget));
-  const budgets = { ...DEFAULT_SOLVE_BUDGETS, ...(initial.budgets || {}) };
-  const review = initial.review || 'prose_only';
+  const budgets = { ...defaultBudgetsForKind(taskKind), ...(initial.budgets || {}) };
+  const review = initial.review || defaultReviewForKind(taskKind);
   const solver = initial.solver || { provider: '', model: '' };
   const connectedModels = Array.isArray(initial.connectedModels) ? initial.connectedModels : [];
   let verifier = initial.verifier || { provider: '', model: '' };
@@ -179,7 +190,7 @@ export function createInitialSolveState(initial = {}) {
     artifacts: Array.isArray(initial.artifacts) ? initial.artifacts : [],
     doneResult: initial.doneResult || null,
     plan: initial.plan || null,
-    runState: initial.runState || { state: 'ready', label: 'Ready', model_calls_used: 0, model_calls_max: 60 },
+    runState: initial.runState || { state: 'ready', label: 'Ready', model_calls_used: 0, model_calls_max: budgets.max_model_calls },
     userOwned, removedSymbols: [], editedSymbols: [], doneEnabledById, error: '', recheckNotice: '',
   };
   state.prefillBase = snapshotPrefillBase(state);
@@ -270,8 +281,9 @@ export function applyPrefillToState(state, resp) {
   const conventions = pickField('conventions', state.conventions, typeof p.conventions === 'string', p.conventions);
   const incomingDims = p.dimensions ? dimensionsObjectToRows(p.dimensions) : null;
   const dimensions = pickField('dimensions', state.dimensions, Boolean(incomingDims), incomingDims, cloneDimensions);
-  const budgets = pickField('budgets', state.budgets, Boolean(p.budgets), p.budgets ? { ...DEFAULT_SOLVE_BUDGETS, ...p.budgets } : null, (b) => ({ ...b }));
-  const review = pickField('review', state.review, Boolean(p.review), p.review);
+  const kindBudgets = defaultBudgetsForKind(taskKind);
+  const budgets = pickField('budgets', state.budgets, Boolean(p.budgets || p.task_kind), p.budgets ? { ...kindBudgets, ...p.budgets } : kindBudgets, (b) => ({ ...b }));
+  const review = pickField('review', state.review, Boolean(p.review || p.task_kind), p.review || defaultReviewForKind(taskKind));
 
   let symbols = state.symbols;
   let removedSymbols = [...(state.removedSymbols || [])];
@@ -373,8 +385,8 @@ export function applySolveViewToState(state, view) {
     next.solverEffort = typeof setup.reasoning_effort === 'string' ? setup.reasoning_effort : '';
     next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);
     next.sameModelWarning = next.sameModel ? SAME_MODEL_WARNING : null;
-    next.budgets = setup.budgets ? { ...DEFAULT_SOLVE_BUDGETS, ...setup.budgets } : next.budgets;
-    next.review = setup.review || next.review;
+    next.budgets = setup.budgets ? { ...defaultBudgetsForKind(next.taskKind), ...setup.budgets } : next.budgets;
+    next.review = setup.review || next.review || defaultReviewForKind(next.taskKind);
     next.askBeforeRunning = Boolean(setup.ask_before_running);
     next.allowNumericTarget = next.done.some(
       (c) => (c.id === 'final_result_tier' || c.id === 'closure_checked') && c.params?.tier === 'checked_numerically',
@@ -441,11 +453,46 @@ export function buildSetupSubmission(state) {
       solver: { provider: String(state.solver?.provider || ''), model: String(state.solver?.model || '') },
       verifier: { provider: String(state.verifier?.provider || ''), model: String(state.verifier?.model || '') },
     },
-    budgets: { ...DEFAULT_SOLVE_BUDGETS, ...(state.budgets || {}) },
-    review: state.review || 'prose_only', tool_profile: 'solve/1',
+    budgets: { ...defaultBudgetsForKind(state.taskKind), ...(state.budgets || {}) },
+    review: state.review || defaultReviewForKind(state.taskKind), tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
     reasoning_effort: state.solverEffort || null,
   };
+}
+
+function clipBalancedMath(stmt, maxChars = 95) {
+  if (stmt.length <= maxChars + 1) return stmt;
+  let cut = stmt.slice(0, maxChars);
+  let inMath = false;
+  let delimLen = 0;
+  let lastOpenIdx = -1;
+  for (let i = 0; i < cut.length; i += 1) {
+    if (cut[i] === '\\') { i += 1; continue; }
+    if (cut[i] !== '$') continue;
+    const isDouble = cut[i + 1] === '$';
+    const tokLen = isDouble ? 2 : 1;
+    if (!inMath) {
+      inMath = true;
+      delimLen = tokLen;
+      lastOpenIdx = i;
+      i += tokLen - 1;
+    } else if (delimLen === 2 && isDouble) {
+      inMath = false;
+      delimLen = 0;
+      lastOpenIdx = -1;
+      i += 1;
+    } else if (delimLen === 1) {
+      inMath = false;
+      delimLen = 0;
+      lastOpenIdx = -1;
+    }
+  }
+  if (inMath && lastOpenIdx >= 0) {
+    cut = cut.slice(0, lastOpenIdx).replace(/\s+$/, '');
+  } else if (cut.endsWith('\\') && !cut.endsWith('\\\\')) {
+    cut = cut.slice(0, -1);
+  }
+  return cut ? `${cut}…` : '…';
 }
 
 export function summarizeCollapsedSetup(setup) {
@@ -454,7 +501,7 @@ export function summarizeCollapsedSetup(setup) {
   const kindLabel = kindMeta ? kindMeta.label : String(setup.task_kind || 'Solve');
   const rev = setup.revision ? `rev ${setup.revision}` : 'draft';
   const stmt = String(setup.statement || '').replace(/\s+/g, ' ').trim();
-  const clipped = stmt.length > 96 ? `${stmt.slice(0, 95)}…` : stmt;
+  const clipped = clipBalancedMath(stmt, 95);
   const symCount = Array.isArray(setup.symbols) ? setup.symbols.length : 0;
   return `${kindLabel} (${rev}, ${symCount} symbol${symCount === 1 ? '' : 's'}): ${clipped}`;
 }

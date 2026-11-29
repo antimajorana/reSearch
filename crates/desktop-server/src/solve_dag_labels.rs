@@ -82,6 +82,32 @@ pub fn relabel_for_solve(dag: &mut Value, events: &[Event]) {
     }
 }
 
+/// For non-Solve (Direct / Research) sessions, replace raw `"pending"` statuses on unverified
+/// DAG entries with `"Not reviewed"` while preserving `"pending"` in `review_status`.
+pub fn relabel_unreviewed(dag: &mut Value, events: &[Event]) {
+    if is_solve_session(events) {
+        return;
+    }
+    let Some(entries) = dag.get_mut("entries").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for entry in entries {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if is_superseded_entry(obj) {
+            continue;
+        }
+        let is_pending = obj.get("status").and_then(Value::as_str) == Some("pending");
+        let no_verification = obj.get("verification").is_none_or(Value::is_null);
+        let no_review_status = !obj.contains_key("review_status");
+        if is_pending && no_verification && no_review_status {
+            obj.insert("review_status".to_string(), Value::String("pending".to_string()));
+            obj.insert("status".to_string(), Value::String("Not reviewed".to_string()));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +354,29 @@ mod tests {
         assert_eq!(dag, before);
         assert!(dag["entries"][0].get("solve_tier").is_none());
         assert!(dag["entries"][1].get("solve_tier").is_none());
+    }
+
+    #[test]
+    fn relabel_unreviewed_marks_direct_pending_entries_not_reviewed() {
+        let events = vec![
+            mk_event(1, "session.start", json!({ "prompt": "Compute integral" })),
+            mk_event(2, event_kinds::PROOF_ENTRY, json!({
+                "entry_id": "e-1", "entry_type": "derivation", "summary": "Step", "details": "d"
+            })),
+        ];
+        let mut dag = json!({
+            "session": "s-direct",
+            "entries": [
+                { "entry_id": "e-1", "status": "pending", "verification": null, "superseded_by": null },
+                { "entry_id": "e-2", "status": "accepted", "verification": { "verdict": "accepted" }, "superseded_by": null },
+                { "entry_id": "e-3", "status": "pending", "superseded_by": "e-4" }
+            ]
+        });
+        relabel_unreviewed(&mut dag, &events);
+        assert_eq!(dag["entries"][0]["status"], "Not reviewed");
+        assert_eq!(dag["entries"][0]["review_status"], "pending");
+        assert_eq!(dag["entries"][1]["status"], "accepted");
+        assert!(dag["entries"][1].get("review_status").is_none());
+        assert_eq!(dag["entries"][2]["status"], "pending");
     }
 }

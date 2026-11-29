@@ -143,3 +143,16 @@ pub fn done_open_items(state: &SolveState) -> Value {
     }
     Value::Array(items)
 }
+
+/// Serialize `count_model_calls_breakdown` for the Solve run bar (`solver`, `verifier`, `delegated`).
+pub fn run_calls_breakdown_json(events: &[Event]) -> Value {
+    let b = research_tools::run_budget::count_model_calls_breakdown(
+        events,
+        research_tools::run_budget::RunScope::All,
+    );
+    json!({
+        "solver": b.main_loop,
+        "verifier": b.verifier,
+        "delegated": b.delegated,
+    })
+}

@@ -106,6 +106,28 @@ impl Default for SolveBudgets {
     }
 }
 
+impl SolveBudgets {
+    /// Canonical default budgets by [`TaskKind`].
+    pub const fn for_task_kind(kind: TaskKind) -> Self {
+        match kind {
+            TaskKind::Calculate => Self {
+                max_model_calls: 24,
+                max_wall_minutes: 10,
+                max_model_calls_per_leg: 16,
+                max_review_loops: 2,
+                max_gate_bounces: 2,
+            },
+            TaskKind::Prove | TaskKind::CheckDerivation => Self {
+                max_model_calls: 60,
+                max_wall_minutes: 30,
+                max_model_calls_per_leg: 48,
+                max_review_loops: 6,
+                max_gate_bounces: 3,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewPolicy {
@@ -114,6 +136,16 @@ pub enum ReviewPolicy {
     All,
     FinalOnly,
     Off,
+}
+
+impl ReviewPolicy {
+    /// Canonical default finish-time review policy by [`TaskKind`].
+    pub const fn for_task_kind(kind: TaskKind) -> Self {
+        match kind {
+            TaskKind::Calculate => Self::FinalOnly,
+            TaskKind::Prove | TaskKind::CheckDerivation => Self::ProseOnly,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

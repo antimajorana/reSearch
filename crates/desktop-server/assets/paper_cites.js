@@ -5,6 +5,7 @@ const CITE_PART_RE = /L(\d+)(?:[–-](\d+))?/g;
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'BUTTON', 'A', 'SCRIPT', 'STYLE']);
 const SKIP_CLASSES = new Set(['katex', 'katex-display', 'math-source-fallback', 'math-pending']);
 const CITE_TITLE = 'Opens these lines with context. The model chose this citation; the app has not checked that it supports the sentence.';
+const UNCONFIRMED_CITE_TITLE = 'Opens these lines. The app could not confirm the model read them in this turn.';
 
 function shouldSkip(node) {
   if (!node || node.nodeType === 3) return false;
@@ -15,20 +16,43 @@ function shouldSkip(node) {
   return String(node.className || '').split(/\s+/).some((cls) => SKIP_CLASSES.has(cls));
 }
 
-function buildAllowedSet(cites) {
-  const allowed = new Set();
+function buildCiteMap(cites) {
+  const citeMap = new Map();
   for (const item of Array.isArray(cites) ? cites : []) {
-    if (!item || item.read !== true) continue;
+    if (!item) continue;
     const start = Number(item.start);
     const end = Number(item.end);
     if (Number.isInteger(start) && Number.isInteger(end) && start >= 1 && start <= end) {
-      allowed.add(`${start}:${end}`);
+      const key = `${start}:${end}`;
+      const isRead = item.read === true;
+      citeMap.set(key, citeMap.get(key) === true || isRead);
     }
   }
-  return allowed;
+  return citeMap;
 }
 
-function replaceTextWithCites(text, allowed, open) {
+export function extractTextLineCites(text) {
+  const cites = [];
+  const seen = new Set();
+  const raw = String(text ?? '');
+  CITE_GROUP_RE.lastIndex = 0;
+  for (const match of raw.matchAll(CITE_GROUP_RE)) {
+    const inner = match[0].slice(1, -1);
+    CITE_PART_RE.lastIndex = 0;
+    for (const part of inner.matchAll(CITE_PART_RE)) {
+      const start = Number(part[1]);
+      const end = part[2] !== undefined ? Number(part[2]) : start;
+      const key = `${start}:${end}`;
+      if (Number.isInteger(start) && Number.isInteger(end) && start >= 1 && start <= end && !seen.has(key)) {
+        seen.add(key);
+        cites.push({ start, end, read: false });
+      }
+    }
+  }
+  return cites;
+}
+
+function replaceTextWithCites(text, citeMap, open) {
   CITE_GROUP_RE.lastIndex = 0;
   const nodes = [];
   let last = 0;
@@ -46,15 +70,18 @@ function replaceTextWithCites(text, allowed, open) {
       if (part.index > partLast) pieces.push(document.createTextNode(inner.slice(partLast, part.index)));
       const start = Number(part[1]);
       const end = part[2] !== undefined ? Number(part[2]) : start;
-      if (Number.isInteger(start) && Number.isInteger(end) && start >= 1 && start <= end && allowed.has(`${start}:${end}`)) {
+      const key = `${start}:${end}`;
+      if (Number.isInteger(start) && Number.isInteger(end) && start >= 1 && start <= end && citeMap.has(key)) {
+        const isRead = citeMap.get(key) === true;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'line-cite';
+        btn.className = isRead ? 'line-cite' : 'line-cite line-cite--unconfirmed';
         btn.textContent = part[0];
-        btn.title = CITE_TITLE;
+        btn.title = isRead ? CITE_TITLE : UNCONFIRMED_CITE_TITLE;
         if (btn.dataset) {
           btn.dataset.start = String(start);
           btn.dataset.end = String(end);
+          btn.dataset.read = String(isRead);
         }
         btn.addEventListener('click', () => open?.(start, end));
         pieces.push(btn);
@@ -78,14 +105,14 @@ function replaceTextWithCites(text, allowed, open) {
   return nodes;
 }
 
-function walk(node, allowed, open) {
+function walk(node, citeMap, open) {
   if (!node || shouldSkip(node)) return;
   const list = [...(node.childNodes || node.children || [])];
   for (const child of list) {
     if (child.nodeType === 3) {
       const value = child.nodeValue ?? child.textContent ?? '';
       if (!value.includes('[L')) continue;
-      const replacement = replaceTextWithCites(value, allowed, open);
+      const replacement = replaceTextWithCites(value, citeMap, open);
       if (!replacement) continue;
       if (typeof child.replaceWith === 'function') {
         child.replaceWith(...replacement);
@@ -94,14 +121,23 @@ function walk(node, allowed, open) {
         node.removeChild(child);
       }
     } else {
-      walk(child, allowed, open);
+      walk(child, citeMap, open);
     }
   }
 }
 
 export function linkLineCitations(container, cites, open) {
   if (!container) return;
-  const allowed = buildAllowedSet(cites);
-  if (!allowed.size) return;
-  walk(container, allowed, open);
+  const citeMap = buildCiteMap(cites);
+  if (!citeMap.size) return;
+  walk(container, citeMap, open);
+}
+
+export function openPaperLineCite(sid, sourceRef, start, end, openSource, notify) {
+  if (!sid || !sourceRef?.source_id || !sourceRef?.path) return;
+  const clampedEnd = Math.min(end, start + 512);
+  openSource(sid, sourceRef.source_id, sourceRef.path, {
+    source_id: sourceRef.source_id, path: sourceRef.path, start_line: start, end_line: clampedEnd,
+  });
+  if (clampedEnd < end) notify?.(`Showing lines ${start}–${clampedEnd} of ${start}–${end} (513-line viewer limit).`);
 }

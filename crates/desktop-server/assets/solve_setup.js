@@ -140,7 +140,9 @@ export function createSolveSetupView(host, options = {}) {
   function renderCollapsed() {
     const bar = el('div', 'solve-collapsed-bar');
     bar.setAttribute('data-testid', 'solve-collapsed-bar');
-    bar.append(el('span', 'solve-collapsed-summary', summarizeCollapsedSetup(state.setup)));
+    const summaryEl = el('span', 'solve-collapsed-summary');
+    renderStepRich(summaryEl, summarizeCollapsedSetup(state.setup), false);
+    bar.append(summaryEl);
 
     const btns = el('div', 'solve-collapsed-actions');
     const editBtn = el('button', 'pill-btn sm', 'Edit setup');

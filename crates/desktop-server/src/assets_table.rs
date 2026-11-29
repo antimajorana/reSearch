@@ -137,6 +137,14 @@ pub(crate) fn lookup_extended_asset(clean: &str) -> Option<StaticAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/solve_state_roles.js"),
         }),
+        "/assets/solve_why_helpers.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/solve_why_helpers.js"),
+        }),
+        "/assets/step_cites.js" => Some(StaticAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../assets/step_cites.js"),
+        }),
         _ => None,
     }
 }

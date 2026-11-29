@@ -393,17 +393,23 @@ test('stream.js live handleTextDelta upgrades mid-stream split formula via rende
 
     const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
     const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
+    const stepCitesUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'step_cites.js')).href);
+    const paperCitesUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'paper_cites.js')).href);
     const traceStub = JSON.stringify(`data:text/javascript;base64,${Buffer.from('export const buildHonestyNoticeCard = () => null; export const buildStructuredTraceCard = () => document.createElement("div"); export const buildVerificationVerdictCard = () => null;').toString('base64')}`);
     const apiStub = JSON.stringify(`data:text/javascript;base64,${Buffer.from('export const respondApproval = async () => ({});').toString('base64')}`);
     const turnsSrc = fs.readFileSync(path.join(assetsDir, 'stream_turns.js'), 'utf8')
       .replaceAll("'/assets/math.js'", mathUrl)
       .replaceAll("'/assets/rich_render.js'", richUrl)
+      .replaceAll("'/assets/step_cites.js'", stepCitesUrl)
+      .replaceAll("'/assets/paper_cites.js'", paperCitesUrl)
       .replaceAll("'/assets/trace_cards.js'", traceStub);
     const turnsUrl = JSON.stringify(`data:text/javascript;base64,${Buffer.from(turnsSrc).toString('base64')}`);
     const streamSrc = fs.readFileSync(path.join(assetsDir, 'stream.js'), 'utf8')
       .replaceAll("'/assets/api.js'", apiStub)
       .replaceAll("'/assets/math.js'", mathUrl)
       .replaceAll("'/assets/rich_render.js'", richUrl)
+      .replaceAll("'/assets/step_cites.js'", stepCitesUrl)
+      .replaceAll("'/assets/paper_cites.js'", paperCitesUrl)
       .replaceAll("'/assets/trace_cards.js'", traceStub)
       .replaceAll("'/assets/stream_turns.js'", turnsUrl);
     const streamMod = await import(`data:text/javascript;base64,${Buffer.from(streamSrc).toString('base64')}`);

@@ -20,6 +20,7 @@ import { loadSubagents } from '/assets/subagents.js';
 import { refreshWorkspaceFiles } from '/assets/canvas_latex.js';
 import { onDagTabShown, refreshDag, selectNodeById } from '/assets/canvas_dag.js';
 import { askInExplain, loadSessionSources, openSessionSource, refreshSourcesAndSidetalk, setProjectLibraryTarget } from '/assets/canvas_sources.js';
+import { openPaperLineCite } from '/assets/paper_cites.js';
 import { initFormalLibrary, setFormalLibraryWorkspace } from '/assets/formal_library.js';
 import { closeProjects, initProjects, openProjects, refreshProjectSessions } from '/assets/projects.js';
 import { buildRecoveryPrompt } from '/assets/trace_cards.js';
@@ -66,8 +67,10 @@ let canvasManuallySet = false;
 
 const canvasTabOpts = () => ({ onDagShown: onDagTabShown, shell: el.shell, setDrawerOpen });
 const inspectStepInCanvas = (stepId) => {
+  if (!selectNodeById(stepId, false)) { showToast('This proof step is not in the proof ledger.'); return false; }
   activateCanvasTab('tab-dag', canvasTabOpts());
-  selectNodeById(stepId);
+  selectNodeById(stepId, true);
+  return true;
 };
 const runtimeCtx = () => ({
   el, state, closeSse, applyModeChrome, refreshSessionList, renderSessionList, resetToBlankState,
@@ -109,6 +112,7 @@ async function boot() {
     onPromptPick: (prompt) => setComposerPrompt(prompt, true),
     onNotify: showToast,
     onInspectStep: inspectStepInCanvas,
+    onOpenLineCite: (sid, src, s, e) => openPaperLineCite(sid, src, s, e, openSessionSource, showToast),
     attachClaimTrace: (row, text, meta, id) => attachAnswerTrace(row, text, meta.seq, id, {
       inspectStep: inspectStepInCanvas,
       openSource: (reader) => openSessionSource(id, reader.source_id, reader.path, reader),

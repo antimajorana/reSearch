@@ -12,6 +12,11 @@ export const DONE_LABEL = 'Done';
 export const DONE_OPEN_ITEMS_LABEL = 'Done with open items';
 export const NOT_DONE_LABEL = 'Not done';
 
+function makeText(doc, text) {
+  if (typeof doc?.createTextNode === 'function') return doc.createTextNode(text);
+  return el(doc, 'span', '', text);
+}
+
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -77,11 +82,17 @@ export function computeFinalClosureIds(steps = [], finalEntryId = null) {
  * Rule R15: "Done" without "with open items" is reachable ONLY when `done.status === 'finished'`
  * and every recorded criterion has `met === true`.
  */
-export function resolveDoneHeading(done) {
+export function resolveDoneHeading(done, resultSheet = null) {
+  if (resultSheet && typeof resultSheet === 'object' && resultSheet.done === false) {
+    return String(resultSheet.status_line || '').trim() || NOT_DONE_LABEL;
+  }
   if (!done || typeof done !== 'object') return NOT_DONE_LABEL;
-  const criteria = Array.isArray(done.criteria) ? done.criteria : [];
+  const criteria = Array.isArray(resultSheet?.criteria)
+    ? resultSheet.criteria
+    : (Array.isArray(done.criteria) ? done.criteria : []);
   const allMet = criteria.every((c) => Boolean(c && c.met === true));
-  return done.status === 'finished' && allMet ? DONE_LABEL : DONE_OPEN_ITEMS_LABEL;
+  const status = String(resultSheet?.status || done.status || '');
+  return status === 'finished' && allMet ? DONE_LABEL : DONE_OPEN_ITEMS_LABEL;
 }
 
 /**
@@ -173,15 +184,16 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   const done = view?.done;
   if (!done || typeof done !== 'object') return null;
 
-  const liveSheet = view?.result_sheet && view.result_sheet.done === true ? view.result_sheet : null;
-  const effectiveStatus = String(liveSheet?.status || done.status || '');
+  const resultSheet = view?.result_sheet && typeof view.result_sheet === 'object' ? view.result_sheet : null;
+  const liveSheet = resultSheet && resultSheet.done === true ? resultSheet : null;
+  const effectiveStatus = String(resultSheet?.status || done.status || '');
   const sheet = el(doc, 'section', 'solve-result-sheet');
   sheet.setAttribute('data-testid', 'solve-result-sheet');
   sheet.setAttribute('data-done-status', effectiveStatus);
 
   const head = el(doc, 'div', 'solve-result-head');
-  const liveStatusLine = String(view?.result_sheet?.status_line || '').trim();
-  const headingText = liveStatusLine || resolveDoneHeading(done);
+  const liveStatusLine = String(resultSheet?.status_line || '').trim();
+  const headingText = liveStatusLine || resolveDoneHeading(done, resultSheet);
   const title = el(doc, 'h3', 'solve-result-title', headingText);
   title.setAttribute('data-testid', 'solve-done-heading');
   head.append(title);
@@ -216,9 +228,11 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     sheet.append(ansBox);
   }
 
-  const criteria = Array.isArray(liveSheet?.criteria)
-    ? liveSheet.criteria
-    : (Array.isArray(done.criteria) ? done.criteria : []);
+  const isFinalStaleOrSuperseded = Boolean(finalStep?.badge?.stale || finalStep?.superseded_by);
+  const isNotDoneSheet = resultSheet?.done === false || /^Not done\b/i.test(liveStatusLine);
+  const criteria = Array.isArray(resultSheet?.criteria)
+    ? resultSheet.criteria
+    : (isNotDoneSheet || isFinalStaleOrSuperseded ? [] : (Array.isArray(done.criteria) ? done.criteria : []));
   const setupCriteria = Array.isArray(view?.setup?.done) ? view.setup.done : [];
   if (criteria.length > 0) {
     const list = el(doc, 'ul', 'solve-result-criteria');
@@ -238,17 +252,16 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     sheet.append(list);
   }
 
-  const rests = liveSheet?.rests_on || done.rests_on || {};
+  const rests = resultSheet?.rests_on || done.rests_on || {};
   const assumed = Array.isArray(rests.assumed_by_model) ? rests.assumed_by_model : [];
   const weakest = Array.isArray(rests.weakest) ? rests.weakest : [];
   if (assumed.length > 0 || weakest.length > 0) {
     const restsSec = el(doc, 'div', 'solve-result-rests');
     restsSec.setAttribute('data-testid', 'solve-result-rests');
-    restsSec.append(el(doc, 'strong', 'solve-subhead', 'Rests on'));
+    restsSec.append(el(doc, 'strong', 'solve-subhead', 'Rests on'), makeText(doc, ': '));
     const errBox = el(doc, 'div', 'solve-error-banner');
     errBox.hidden = true;
     errBox.setAttribute('role', 'alert');
-    restsSec.append(errBox);
     for (const eid of assumed) {
       const row = el(doc, 'div', 'solve-rests-item');
       const jump = el(doc, 'button', 'solve-step-link', `${eid} (assumed by model)`);
@@ -282,15 +295,19 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       }
       restsSec.append(row);
     }
+    let weakestCount = 0;
     for (const w of weakest) {
       if (!w?.entry_id) continue;
+      if (weakestCount > 0) restsSec.append(makeText(doc, ', '));
       const wStep = steps.find((s) => String(s?.entry_id) === String(w.entry_id));
       const tierText = wStep?.badge?.stale ? SOLVE_TIER_LABELS.stale : formatSafeWeakestTier(w.tier);
       const btn = el(doc, 'button', 'solve-step-link', `${w.entry_id} (${tierText})`);
       btn.type = 'button';
       btn.addEventListener('click', () => opts.onSelectStep?.(String(w.entry_id)));
       restsSec.append(btn);
+      weakestCount += 1;
     }
+    restsSec.append(errBox);
     sheet.append(restsSec);
   }
 

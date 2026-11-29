@@ -186,6 +186,11 @@ export function mapBadgeToUiSpec(stepBadge = {}, opts = {}) {
   };
 }
 
+function makeText(doc, text) {
+  if (typeof doc?.createTextNode === 'function') return doc.createTextNode(text);
+  return makeEl(doc, 'span', '', text);
+}
+
 function makeEl(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -272,6 +277,9 @@ export function createSolveBadgeGroup(stepBadge = {}, opts = {}) {
       restsEl.appendChild(makeEl(doc, 'span', 'solve-rests-on-text', restsOnText));
     }
     if (typeof opts.onSelectStep === 'function' && depIds.length) {
+      if (restsOnText) {
+        restsEl.appendChild(makeText(doc, ' '));
+      }
       const links = makeEl(doc, 'span', 'solve-rests-on-links');
       for (const depId of depIds) {
         const btn = makeEl(doc, 'button', 'solve-step-link', String(depId));
