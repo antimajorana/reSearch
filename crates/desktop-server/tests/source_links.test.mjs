@@ -262,9 +262,11 @@ test('Sources passage search shows exact provenance and discards replies from a 
     .replace("'/assets/api.js'", apiStubUrl)
     .replace("'/assets/math.js'", JSON.stringify(mathUrl))
     .replace("'/assets/source_links.js'", linksUrl);
+  const richRenderUrl = pathToFileURL(path.join(assetsDir, 'rich_render.js')).href;
   const code = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8')
     .replace("'/assets/api.js'", apiStubUrl)
     .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
     .replace("'/assets/model_picker.js'", JSON.stringify(moduleUrl('export function getModelChoice() { return null; }')))
     .replace("'/assets/source_links.js'", linksUrl)
     .replace("'/assets/canvas_sources_search.js'", JSON.stringify(moduleUrl(searchCode)));

@@ -1,7 +1,8 @@
 // Left rail session list: Active vs Archived filter, search query filter,
 // mode rail tags (F5; overview 5.2, 5.3), verification/step/running badges,
 // and inline Archive/Unarchive + Delete actions.
-import { escapeHtml, mathTextToHtml } from '/assets/math.js';
+import { escapeHtml } from '/assets/math.js';
+import { renderRichInline, richInlineToHtml } from '/assets/rich_render.js';
 
 // Named constants for on-screen mode rail tags (overview 5.2, 5.3, 8.2 decision 7).
 export const MODE_TAG_LABELS = Object.freeze({
@@ -177,13 +178,16 @@ export function renderSessionRailList(containerEl, opts = {}) {
     if (s.workspace_root) metaParts.push(basenameOf(s.workspace_root));
     if (metaParts.length === 0) metaParts.push(s.id);
 
+    const titleText = s.title || s.id;
     btn.innerHTML = `
       <div class="session-title-row">
-        <span class="session-item-title">${mathTextToHtml(s.title || s.id)}</span>
+        <span class="session-item-title">${richInlineToHtml(titleText, { katex: opts.katex })}</span>
         <span class="session-badges">${badges.join('')}</span>
       </div>
       <div class="session-item-meta"><span>${escapeHtml(metaParts.join(' · '))}</span></div>
     `;
+    const titleSpan = typeof btn.querySelector === 'function' ? btn.querySelector('.session-item-title') : null;
+    if (titleSpan) renderRichInline(titleSpan, titleText, { katex: opts.katex });
     btn.addEventListener('click', () => {
       if (typeof opts.onSelect === 'function') opts.onSelect(s.id);
     });
