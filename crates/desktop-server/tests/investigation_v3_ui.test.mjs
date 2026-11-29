@@ -439,3 +439,13 @@ test('#2 investigation_v3_shell ask action dispatches bubbling input event after
   assert.equal(dispatched[0].type, 'input');
   assert.equal(dispatched[0].bubbles, true);
 });
+
+test('#3/#5/#6 outline subsection stacking, results filter pills, and wholemap focus grid stay responsive without @media (max-width: 900px)', () => {
+  const shellCss = fs.readFileSync(path.join(assetsDir, 'investigation_shell.css'), 'utf8');
+  const wholemapCss = fs.readFileSync(path.join(assetsDir, 'investigation_wholemap.css'), 'utf8');
+  assert.match(shellCss, /\.inv-outline-item\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(shellCss, /\.inv-outline-btn\.is-selected/);
+  assert.match(shellCss, /\.inv-results-filter-pill\.is-active/);
+  assert.doesNotMatch(wholemapCss, /@media\s*\(max-width:\s*900px\)/);
+  assert.match(wholemapCss, /\.inv-wm-focus-grid\s*\{[^}]*auto-fit,\s*minmax\(min\(100%,\s*175px\),\s*1fr\)/);
+});

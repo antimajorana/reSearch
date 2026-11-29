@@ -64,9 +64,10 @@ export function initComposer(opts = {}) {
   resizeObserver = null;
   if (inputEl && typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => {
-      if (inputEl.isConnected && inputEl.getClientRects().length > 0) resizeTextarea();
+      if (inputEl.isConnected && (inputEl.getClientRects?.()?.length ?? 1) > 0) resizeTextarea();
     });
-    resizeObserver.observe(formEl || inputEl);
+    if (inputEl !== formEl) resizeObserver.observe(inputEl);
+    if (formEl) resizeObserver.observe(formEl);
   }
 
   if (formEl) {

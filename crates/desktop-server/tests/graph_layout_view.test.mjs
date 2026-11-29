@@ -356,3 +356,46 @@ test('#4 graph_view skips fitting detached/zero-width viewport, refits via Resiz
     dom.restore();
   }
 });
+
+test('#4 sibling-heavy 82-node 8-section graph wraps lane cells so scale > 0.08 and edge/lane invariants hold', () => {
+  const dom = makeFakeDom();
+  try {
+    const nodes = [];
+    const edges = [];
+    for (let s = 0; s < 8; s++) {
+      for (let i = 0; i < 10; i++) {
+        nodes.push({ id: `n-${s}-${i}`, label: `Stmt ${s}.${i}`, group: `sec_${s}` });
+      }
+    }
+    nodes.push({ id: 'n-top', label: 'Intro', group: 'sec_0' });
+    nodes.push({ id: 'n-thm', label: 'Main Theorem', group: 'sec_7' });
+    edges.push({ src: 'n-top', dst: 'n-0-0', kind: 'uses' });
+    edges.push({ src: 'n-0-0', dst: 'n-thm', kind: 'proves' });
+    const graph = { nodes, edges };
+    const layout = layoutGraphView(graph);
+    assert.equal(layout.lanes.length, 8);
+    const byId = new Map(layout.nodes.map((n) => [n.id, n]));
+    for (const e of edges) {
+      const a = byId.get(e.src);
+      const b = byId.get(e.dst);
+      assert.ok(a.y + a.h <= b.y, `edge ${e.src}->${e.dst} violated top-down order`);
+    }
+    for (const lane of layout.lanes) {
+      for (const id of lane.nodeIds) {
+        const n = byId.get(id);
+        assert.ok(n.x >= lane.x && n.x + n.w <= lane.x + lane.w, `node ${id} outside lane ${lane.key}`);
+      }
+    }
+    const host = dom.makeEl('div');
+    const view = createGraphView(host, graph);
+    const viewport = view.element.querySelector('.gv-viewport');
+    viewport.clientWidth = 900;
+    viewport.clientHeight = 600;
+    view.fitToView();
+    const { scale } = view.getViewTransform();
+    assert.ok(scale > 0.08, `expected sibling-heavy scale > 0.08 at 900x600, got ${scale}`);
+    view.destroy();
+  } finally {
+    dom.restore();
+  }
+});

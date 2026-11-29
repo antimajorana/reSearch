@@ -123,7 +123,7 @@ export function createModeStagesController(deps = {}) {
   let activeExploreCtrl = null;
   let activeModelsCleanup = null;
   let solvePollTimer = null;
-  let creatingSolve = false;
+  let creatingSolve = false, desiredSessionId = null;
   let inFlightMount = null;
 
   const getEl = (id) => (typeof deps.getElementById === 'function'
@@ -495,6 +495,7 @@ export function createModeStagesController(deps = {}) {
   }
 
   async function syncFromRail(activeSessionId, sessions = []) {
+    desiredSessionId = activeSessionId || null;
     if (Array.isArray(sessions)) {
       for (const s of sessions) if (s?.id && s?.mode) modeBySession.set(s.id, normalizeMode(s.mode));
     }
@@ -538,28 +539,25 @@ export function createModeStagesController(deps = {}) {
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
+    const seq0 = syncSeq;
     try {
       const payload = { mode: 'solve', ...(createOpts && typeof createOpts === 'object' ? createOpts : {}) };
       const res = (!customFetch && typeof apiMod.createSession === 'function')
         ? await apiMod.createSession(payload)
         : await fetchJson('POST', '/api/sessions', payload);
       const id = res?.id || res?.session?.id || res?.session_id;
-      if (!id) return null;
-      modeBySession.set(id, 'solve');
+      if (id) modeBySession.set(id, 'solve');
+      if (!id || syncSeq !== seq0) return id ? res : null;
       const title = String(res?.title || res?.session?.title || 'Solve');
-      const projEl = getEl('project-overview');
+      const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
       if (projEl) projEl.hidden = true;
-      const titleEl = getEl('active-session-title');
       if (titleEl) titleEl.textContent = title;
       const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
-      const handled = rail
-        ? await rail.upsertSession?.({ id, title, mode: 'solve', archived: false }, { select: true })
-        : false;
-      if (inFlightMount?.sessionId === id && inFlightMount.seq === syncSeq) {
-        await inFlightMount.promise;
-      } else if (!handled || mountedSessionId !== id || mountedMode !== 'solve') {
-        await mountSolveStage(id, ++syncSeq);
-      }
+      const seq1 = syncSeq;
+      const handled = rail ? await rail.upsertSession?.({ id, title, mode: 'solve', archived: false }, { select: true }) : false;
+      if (handled ? desiredSessionId !== id : syncSeq !== seq1) return res;
+      if (inFlightMount?.sessionId === id && inFlightMount.seq === syncSeq) await inFlightMount.promise;
+      else if (!handled || mountedSessionId !== id || mountedMode !== 'solve') await mountSolveStage(id, ++syncSeq);
       return res;
     } finally {
       creatingSolve = false;

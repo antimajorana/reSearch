@@ -278,3 +278,56 @@ test('openNewSolveSession joins active matching inFlightMount triggered by rail 
     dom.restore();
   }
 });
+
+test('openNewSolveSession aborted by rapid switch to research does not mount solve stage over research', async () => {
+  const dom = makeResyncDom();
+  try {
+    let resolveCreate = null;
+    let upsertCalls = 0;
+    const stages = createModeStagesController({
+      isModelConnected: () => false,
+      solveOpts: { debounceMs: 0 },
+      fetchJson: async (method, url) => {
+        if (method === 'POST' && url === '/api/sessions') {
+          return new Promise((resolve) => { resolveCreate = resolve; });
+        }
+        throw new Error(`Unexpected: ${method} ${url}`);
+      },
+    });
+    await stages.syncFromRail('s-init', [{ id: 's-init', mode: 'research' }]);
+    globalThis.__reSearchSessionRail = {
+      async upsertSession() { upsertCalls += 1; return true; },
+    };
+
+    const solvePromise = stages.openNewSolveSession();
+    await new Promise((r) => setTimeout(r, 10));
+    // User rapidly clicks New research before Solve POST completes.
+    await stages.syncFromRail('s-res-1', [{ id: 's-res-1', mode: 'research' }]);
+    resolveCreate({ id: 's-solve-late', mode: 'solve', title: 'Solve Late' });
+    await solvePromise;
+
+    assert.equal(upsertCalls, 0, 'superseded openNewSolveSession must not reselect rail item');
+    assert.equal(stages.getActiveSessionId(), 's-res-1');
+    assert.equal(stages.getActiveMode(), 'research');
+    assert.equal(dom.solveStage.hidden, true);
+    assert.notEqual(dom.doc.getElementById('active-session-title').textContent, 'Solve Late');
+
+    // Also guard against switch occurring while rail.upsertSession awaits.
+    let resolveUpsert2 = null;
+    globalThis.__reSearchSessionRail = {
+      upsertSession() { return new Promise((resolve) => { resolveUpsert2 = resolve; }); },
+    };
+    const solve2 = stages.openNewSolveSession();
+    await new Promise((r) => setTimeout(r, 10));
+    resolveCreate({ id: 's-solve-2', mode: 'solve', title: 'Solve 2' });
+    await new Promise((r) => setTimeout(r, 10));
+    await stages.syncFromRail('s-res-2', [{ id: 's-res-2', mode: 'research' }]);
+    resolveUpsert2(true);
+    await solve2;
+    assert.equal(stages.getActiveSessionId(), 's-res-2');
+    assert.equal(stages.getActiveMode(), 'research');
+    assert.equal(dom.solveStage.hidden, true);
+  } finally {
+    dom.restore();
+  }
+});
