@@ -424,8 +424,7 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   await stop.click();
   composer.setComposerBusy(true);
   assert.equal(stop.disabled, true);
-  assert.equal(stopInHeader.disabled, true);
-  await stopInHeader.click();
+  await stop.click();
   documentKeys.forEach((handler) => handler(escape()));
   assert.equal(calls, 1);
   composer.setComposerBusy(false);

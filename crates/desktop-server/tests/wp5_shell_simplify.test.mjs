@@ -1,0 +1,402 @@
+// WP5-A regression tests: App Shell, Top Bar, Rail, Composer, Mode Deduplication & asset registration.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  activateCanvasTab,
+  initTopbarSessionMenu,
+  syncModeChrome,
+  syncTopbarSessionMenu,
+} from '../assets/app_topbar.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const crateRoot = path.resolve(here, '..');
+const assetsDir = path.join(crateRoot, 'assets');
+
+function makeFakeDom() {
+  const byId = new Map();
+  const docListeners = new Map();
+
+  const makeEl = (tag = 'div', id = '') => {
+    let text = '';
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id,
+      parentElement: null,
+      children: [],
+      options: [],
+      dataset: {},
+      style: {},
+      hidden: false,
+      disabled: false,
+      open: false,
+      tabIndex: 0,
+      title: '',
+      value: '',
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c);
+          else classes.delete(c);
+          return next;
+        },
+      },
+      get textContent() { return text; },
+      set textContent(v) { text = String(v ?? ''); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...nodes) {
+        for (const n of nodes) {
+          if (n && typeof n === 'object') n.parentElement = this;
+          this.children.push(n);
+        }
+      },
+      replaceChildren(...nodes) {
+        this.children = [];
+        text = '';
+        this.append(...nodes);
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c.contains?.(target));
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const event = {
+          prevented: false,
+          stopped: false,
+          preventDefault() { this.prevented = true; },
+          stopPropagation() { this.stopped = true; },
+          target: this,
+          ...ev,
+        };
+        for (const fn of listeners.get(type) || []) fn(event);
+        return event;
+      },
+      focus() { doc.activeElement = this; },
+    };
+    if (id) byId.set(id, node);
+    return node;
+  };
+
+  const doc = {
+    activeElement: null,
+    getElementById: (id) => byId.get(id) || null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchDoc(type, ev = {}) {
+      for (const fn of docListeners.get(type) || []) fn(ev);
+    },
+  };
+
+  return { doc, makeEl, byId };
+}
+
+async function importSessionRail() {
+  const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
+  const src = fs
+    .readFileSync(path.join(assetsDir, 'session_rail.js'), 'utf8')
+    .replace("'/assets/math.js'", mathUrl);
+  return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
+}
+
+test('index.html & assets.rs: WP5-A removals, session overflow menu, and split module registration', () => {
+  const indexHtml = fs.readFileSync(path.join(assetsDir, 'index.html'), 'utf8');
+  const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
+  const appJs = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
+  const topbarJs = fs.readFileSync(path.join(assetsDir, 'app_topbar.js'), 'utf8');
+  const sseJs = fs.readFileSync(path.join(assetsDir, 'app_sse.js'), 'utf8');
+
+  // Removed clutter elements
+  assert.doesNotMatch(indexHtml, /id="composer-connect"/, '#composer-connect must be removed');
+  assert.doesNotMatch(indexHtml, /id="home-explore-card"/, '#home-explore-card must be removed');
+  assert.doesNotMatch(indexHtml, /id="topbar-stop-btn"/, 'redundant #topbar-stop-btn must be removed');
+
+  // Top-bar overflow menu groups Archive + Delete
+  const menuMatch = indexHtml.match(/<details id="topbar-session-menu"[\s\S]*?<\/details>/);
+  assert.ok(menuMatch, '#topbar-session-menu disclosure must exist');
+  assert.match(menuMatch[0], /id="topbar-session-menu-btn"[\s\S]*?>⋯</);
+  assert.match(menuMatch[0], /id="topbar-archive-btn"/);
+  assert.match(menuMatch[0], /id="topbar-delete-btn"/);
+
+  // Rail folder filter hidden by default with compact manage action
+  assert.match(indexHtml, /<select id="session-folder-filter"[^>]*\bhidden\b/);
+  assert.match(indexHtml, /id="manage-session-folders"/);
+
+  // Grants pill starts hidden
+  assert.match(indexHtml, /<button id="session-grants-pill"[^>]*\bhidden\b/);
+
+  // Compact research-options disclosure remains
+  assert.match(indexHtml, /<details id="research-options">/);
+
+  // Split app.js modules registered in assets.rs and within line limits
+  assert.match(assetsRs, /"\/assets\/app_topbar\.js"/);
+  assert.match(assetsRs, /"\/assets\/app_sse\.js"/);
+  assert.ok(appJs.split(/\r?\n/).length <= 550, `app.js must be <= 550 lines, got ${appJs.split(/\r?\n/).length}`);
+  assert.ok(topbarJs.split(/\r?\n/).length <= 550, 'app_topbar.js must be <= 550 lines');
+  assert.ok(sseJs.split(/\r?\n/).length <= 550, 'app_sse.js must be <= 550 lines');
+  assert.doesNotMatch(appJs, /\.innerHTML\s*=/, 'app.js must not write innerHTML');
+  assert.doesNotMatch(topbarJs, /\.innerHTML\s*=/, 'app_topbar.js must not write innerHTML');
+
+  // Zero raw internal IDs in user-facing labels
+  for (const forbidden of ['max_turns', 'final_different_model_review', 'solve.done', 'proof.entry']) {
+    assert.ok(!indexHtml.includes(forbidden), `index.html must not expose raw internal ID ${forbidden}`);
+  }
+});
+
+test('syncModeChrome hides #tab-dag in Solve (switches away from active DAG), keeps visible in Research, and hides #pipeline-bar & #stream-status-pill in Solve/Investigate', (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, makeEl } = makeFakeDom();
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 1400 };
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  });
+
+  const shell = makeEl('div', 'app-shell');
+  const tabLatex = makeEl('button', 'tab-latex');
+  const panelLatex = makeEl('section', 'panel-latex');
+  const tabDag = makeEl('button', 'tab-dag');
+  const panelDag = makeEl('section', 'panel-dag');
+  const tabSources = makeEl('button', 'tab-sources');
+  const panelSources = makeEl('section', 'panel-sources');
+  const tabExplain = makeEl('button', 'tab-sidetalk');
+  const panelExplain = makeEl('section', 'panel-sidetalk');
+  const pipelineBar = makeEl('div', 'pipeline-bar');
+  const statusPill = makeEl('span', 'stream-status-pill');
+
+  // Research session: DAG tab active & visible, pipeline/status allowed
+  activateCanvasTab('tab-dag', { shell });
+  pipelineBar.hidden = false;
+  syncModeChrome('research', { shell });
+  assert.equal(tabDag.hidden, false);
+  assert.equal(tabDag.classList.contains('is-active'), true);
+  assert.equal(panelDag.classList.contains('is-active'), true);
+  assert.equal(pipelineBar.hidden, false);
+  assert.equal(statusPill.hidden, false);
+
+  // Switch into Solve: #tab-dag hidden, active tab switches to LaTeX without forcing drawer open, #pipeline-bar & #stream-status-pill hidden
+  let drawerOpened = false;
+  syncModeChrome('solve', { shell, setDrawerOpen: () => { drawerOpened = true; } });
+  assert.equal(shell.getAttribute('data-session-mode'), 'solve');
+  assert.equal(tabDag.hidden, true);
+  assert.equal(tabDag.classList.contains('is-active'), false);
+  assert.equal(panelDag.classList.contains('is-active'), false);
+  assert.equal(tabLatex.classList.contains('is-active'), true);
+  assert.equal(panelLatex.classList.contains('is-active'), true);
+  assert.equal(drawerOpened, false, 'switching active tab away from hidden DAG must not pop open closed drawer');
+  assert.equal(pipelineBar.hidden, true);
+  assert.equal(statusPill.hidden, true);
+
+  // Trying to activate hidden #tab-dag in Solve redirects to visible LaTeX tab
+  const resolved = activateCanvasTab('tab-dag', { shell });
+  assert.equal(resolved, 'tab-latex');
+  assert.equal(tabSources.classList.contains('is-active'), false);
+  assert.equal(tabExplain.classList.contains('is-active'), false);
+  assert.equal(panelSources.classList.contains('is-active'), false);
+  assert.equal(panelExplain.classList.contains('is-active'), false);
+
+  // Investigate mode: #pipeline-bar & #stream-status-pill hidden, #tab-dag unhidden
+  pipelineBar.hidden = false;
+  syncModeChrome('investigation', { shell });
+  assert.equal(shell.getAttribute('data-session-mode'), 'investigate');
+  assert.equal(tabDag.hidden, false);
+  assert.equal(pipelineBar.hidden, true);
+  assert.equal(statusPill.hidden, true);
+});
+
+test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support', (t) => {
+  const prevDoc = globalThis.document;
+  const { doc, makeEl } = makeFakeDom();
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = prevDoc; });
+
+  const menuEl = makeEl('details', 'topbar-session-menu');
+  const triggerEl = makeEl('summary', 'topbar-session-menu-btn');
+  const archiveBtn = makeEl('button', 'topbar-archive-btn');
+  const deleteBtn = makeEl('button', 'topbar-delete-btn');
+  menuEl.append(triggerEl, archiveBtn, deleteBtn);
+
+  let archived = 0;
+  let deleted = 0;
+  initTopbarSessionMenu({
+    menuEl,
+    triggerEl,
+    archiveBtn,
+    deleteBtn,
+    onArchive: () => { archived += 1; },
+    onDelete: () => { deleted += 1; },
+  });
+
+  // Blank state hides menu
+  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, null);
+  assert.equal(menuEl.hidden, true);
+
+  // Active session shows menu with Archive/Delete items
+  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: false });
+  assert.equal(menuEl.hidden, false);
+  assert.equal(archiveBtn.textContent, 'Archive chat');
+
+  // Escape closes open menu and returns focus to trigger
+  menuEl.open = true;
+  archiveBtn.focus();
+  const esc = menuEl.dispatch('keydown', { key: 'Escape' });
+  assert.equal(esc.prevented, true);
+  assert.equal(esc.stopped, true);
+  assert.equal(menuEl.open, false);
+  assert.equal(doc.activeElement, triggerEl);
+
+  // Clicking Archive/Delete closes menu and invokes handlers
+  menuEl.open = true;
+  archiveBtn.dispatch('click');
+  assert.equal(menuEl.open, false);
+  assert.equal(archived, 1);
+
+  menuEl.open = true;
+  deleteBtn.dispatch('click');
+  assert.equal(menuEl.open, false);
+  assert.equal(deleted, 1);
+
+  // Archived session shows Restore label
+  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: true });
+  assert.equal(archiveBtn.textContent, 'Restore chat');
+});
+
+test('#session-grants-pill hidden when 0 grants and #session-folder-filter hidden when 0 folders', async (t) => {
+  const rail = await importSessionRail();
+  const prevDoc = globalThis.document;
+  const { doc, makeEl } = makeFakeDom();
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = prevDoc; });
+
+  const grantsPill = makeEl('button', 'session-grants-pill');
+  rail.renderSessionGrantsPill(grantsPill, []);
+  assert.equal(grantsPill.hidden, true);
+  assert.equal(grantsPill.textContent, '');
+
+  rail.renderSessionGrantsPill(grantsPill, ['execute-code']);
+  assert.equal(grantsPill.hidden, false);
+  assert.match(grantsPill.textContent, /SymPy/);
+
+  rail.renderSessionGrantsPill(grantsPill, null);
+  assert.equal(grantsPill.hidden, true);
+
+  const wrap = makeEl('div');
+  const folderSelect = makeEl('select', 'session-folder-filter');
+  wrap.append(folderSelect);
+  folderSelect.options = [{ value: '*' }, { value: '' }];
+  assert.equal(rail.syncFolderFilterVisibility(folderSelect), false);
+  assert.equal(folderSelect.hidden, true);
+  assert.equal(wrap.classList.contains('has-folders'), false);
+
+  folderSelect.options = [{ value: '*' }, { value: '' }, { value: 'fld-1' }];
+  assert.equal(rail.syncFolderFilterVisibility(folderSelect), true);
+  assert.equal(folderSelect.hidden, false);
+  assert.equal(wrap.classList.contains('has-folders'), true);
+});
+
+test('V3 investigation hides #investigation-map / #investigation-legacy and suppresses redundant #investigation-status when Orient RunBar is active', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevOption = globalThis.Option;
+  const { doc, makeEl, byId } = makeFakeDom();
+  const ids = [
+    'app-shell', 'investigation-map', 'investigation-legacy', 'investigation-conventions', 'new-investigation-btn',
+    'show-paper-map', 'show-investigation-chat', 'investigation-file', 'investigation-existing',
+    'investigation-original', 'investigation-setup', 'investigation-pages', 'investigation-panel',
+    'investigation-nav', 'investigation-status', 'investigation-origin', 'investigation-question',
+    'investigation-page-start', 'investigation-page-end', 'investigation-existing-wrap',
+    'investigation-v3-shell', 'composer-model',
+  ];
+  for (const id of ids) makeEl('div', id);
+  byId.get('investigation-conventions').append(makeEl('summary'));
+  byId.get('investigation-file').files = [];
+  byId.get('investigation-existing').options = [];
+  byId.get('investigation-existing').add = (opt) => byId.get('investigation-existing').options.push(opt);
+  byId.get('investigation-existing').replaceChildren = (...nodes) => { byId.get('investigation-existing').options = [...nodes]; };
+  byId.get('investigation-origin').replaceChildren = () => {};
+  byId.get('investigation-status').replaceChildren = () => { byId.get('investigation-status').textContent = ''; };
+  byId.get('investigation-status').after = () => {};
+  byId.get('investigation-setup').reset = () => {};
+  byId.get('investigation-setup').querySelector = () => makeEl('button');
+  byId.get('composer-model').value = '0:0';
+
+  globalThis.document = {
+    ...doc,
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (v) => ({ textContent: String(v ?? ''), children: [] }),
+  };
+  globalThis.window = {};
+  globalThis.Option = function Option(label, value) { return { label, value }; };
+  let capturedHooks = null;
+  const prevV3 = globalThis.__reSearchInvestigationV3;
+  globalThis.__reSearchInvestigationV3 = {
+    syncSession(_id, _data, hooks) { capturedHooks = hooks || null; },
+  };
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Option = prevOption;
+    globalThis.__reSearchInvestigationV3 = prevV3;
+  });
+
+  const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
+  const mathUrl = pathToFileURL(path.join(assetsDir, 'math.js')).href;
+  const stateUrl = pathToFileURL(path.join(assetsDir, 'investigation_state.js')).href;
+  const scopeUrl = pathToFileURL(path.join(assetsDir, 'investigation_scope.js')).href;
+  let invSrc = fs.readFileSync(path.join(assetsDir, 'investigation.js'), 'utf8')
+    .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+    .replace("'/assets/investigation_state.js'", JSON.stringify(stateUrl))
+    .replace("'/assets/investigation_scope.js'", JSON.stringify(scopeUrl));
+  const stubs = {
+    'api.js': 'export const getSession = async () => ({}); export const findInvestigationConventions = async () => {};',
+    'composer.js': 'export const arrayBufferToBase64 = () => ""; export const setComposerPlaceholder = () => {};',
+    'investigation_map.js': 'export const DEFAULT_PAPER_REQUEST = "Identify"; export const createPaperMap = () => ({ reset() {}, update() {}, updateSummary() {}, renderAnchors() {}, openNode: () => true });',
+    'pdf_preview.js': 'export const openOriginalPdf = () => {};',
+    'investigation_conventions.js': 'export const createConventionCatalog = () => ({ reset() {}, update() {} });',
+    'investigation_answer.js': 'export const createAnswerCard = () => ({ reset() {}, update() {} });',
+    'source_links.js': 'export const citedPaperLinks = () => [];',
+  };
+  for (const [name, stub] of Object.entries(stubs)) {
+    invSrc = invSrc.replace(`'/assets/${name}'`, JSON.stringify(dataUrl(stub)));
+  }
+  const mod = await import(dataUrl(invSrc));
+  mod.initInvestigation({ create: async () => {}, open: async () => {}, useQuestion: () => {}, requestOptions: () => ({}), send: async () => {}, openSource: () => {} });
+  mod.showInvestigationSession('s-v3', {
+    mode: 'investigation',
+    running: true,
+    pending_approvals: [],
+    sources: [{ source_id: 'src-1', format: 'tex', primary_path: 'paper.tex' }],
+    events: [{ seq: 2, ts_ms: Date.now() - 2000, kind: 'investigation.mapping_requested', payload: {} }],
+    investigation: { source_id: 'src-1', skeleton_seq: 1, mapping_requested: true, answers: [] },
+  });
+  t.after(() => mod.showInvestigationSession(null, null));
+
+  // Model connection check works without #composer-connect present
+  assert.equal(capturedHooks.isModelConnected(), true);
+  byId.get('composer-model').classList.add('is-empty');
+  assert.equal(capturedHooks.isModelConnected(), false);
+
+  // When Orient RunBar reports active, redundant #investigation-status hides cleanly
+  capturedHooks.onOrientRunBarChange(true);
+  assert.equal(byId.get('investigation-status').hidden, true);
+  assert.equal(byId.get('investigation-status').textContent, '');
+});

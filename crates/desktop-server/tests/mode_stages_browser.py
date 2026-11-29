@@ -26,25 +26,8 @@ def check_mode_stages(browser, binary):
             expect(page.locator("#new-explore-btn")).to_be_disabled()
             expect(page.locator("#new-explore-btn")).to_contain_text("not built yet")
 
-            # 2. Home Explore card (`new_menu.js` + `idea_setup.js`) renders when flag enabled
-            #    and submitting opens `#explore-session-stage` (`idea.js`) immediately!
-            home_explore = page.locator("#home-explore-card")
-            expect(home_explore).to_be_visible()
-            home_explore.locator("#idea-setup-text").fill(
-                "Explore spectral gap scaling in coupled harmonic chains"
-            )
-            home_explore.locator("#idea-setup-offline").check()
-            home_explore.locator("#idea-setup-submit").click()
-
-            explore_stage = page.locator("#explore-session-stage")
-            expect(explore_stage).to_be_visible()
-            expect(home_explore).to_be_hidden()
-            expect(explore_stage.locator('[data-idea-shell="true"]')).to_be_visible()
-            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Idea")
-            expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Directions")
-            expect(explore_stage.locator('[data-idea-section="idea-card"]')).to_contain_text(
-                "Explore spectral gap scaling in coupled harmonic chains"
-            )
+            # 2. Redundant #home-explore-card was removed in WP5 (Explore lives in the left rail).
+            expect(page.locator("#home-explore-card")).to_have_count(0)
 
             # 3. Click left-rail Solve directly (no reload/API workaround) ->
             #    `mode_stages.js` mounts `solve_setup.js`, `solve_steps.js`, and `solve_transcribe.js` in `#solve-session-stage`!
@@ -52,8 +35,9 @@ def check_mode_stages(browser, binary):
 
             solve_stage = page.locator("#solve-session-stage")
             expect(solve_stage).to_be_visible()
-            expect(explore_stage).to_be_hidden()
+            expect(page.locator("#tab-dag")).to_be_hidden()
             expect(solve_stage.locator('[data-testid="solve-setup-card"]')).to_be_visible()
+            expect(solve_stage.locator('[data-testid="solve-setup-options"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-workspace"]')).to_be_visible()
             transcribe_tab = solve_stage.locator('[data-tab-id="transcribe"]')
             expect(transcribe_tab).to_be_visible()
@@ -77,19 +61,14 @@ def check_mode_stages(browser, binary):
             expect(stmt).to_be_focused()
             expect(stmt).to_have_value(r"Compute $V_1(\phi)$ for $\lambda > 0$.")
             expect(solve_stage.locator('[data-testid="solve-katex-preview"] .katex').first).to_be_visible()
+            # WP5-B: secondary setup fields live inside progressive disclosure `<details data-testid="solve-setup-options">`.
+            solve_stage.locator('[data-testid="solve-setup-options"] > summary').click()
             solve_stage.locator('[data-testid="solve-conventions-input"]').fill("Euclidean signature, hbar = 1")
             solve_stage.locator('[data-testid="solve-run-btn"]').click()
 
             expect(solve_stage.locator('[data-testid="solve-collapsed-bar"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Given")
             expect(solve_stage.locator('[data-testid="solve-given-steps"]')).to_contain_text("Euclidean signature")
-
-            # Switch back to the Explore session in the rail -> swaps cleanly to `#explore-session-stage`!
-            page.locator("#session-list .session-item").filter(
-                has=page.locator('[data-mode-tag="explore"]')
-            ).click()
-            expect(explore_stage).to_be_visible()
-            expect(solve_stage).to_be_hidden()
 
             # 4. Open Projects -> Sources tab -> add a paper -> verify `library_send_back.js` mounts!
             page.locator("#projects-open-btn").click()

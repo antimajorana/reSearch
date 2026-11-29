@@ -5,8 +5,15 @@ import subprocess
 from playwright.sync_api import expect
 
 
+def _open_project_more_menu(page):
+    menu = page.locator("#project-more-menu")
+    if menu.count() > 0 and menu.get_attribute("open") is None:
+        menu.locator("summary").first.click()
+
+
 def check_project_backup(browser, binary, root, original):
     archive = root / "project.research-backup.zip"
+    _open_project_more_menu(original)
     with original.expect_download() as downloaded:
         original.get_by_role("button", name="Back up project").click()
     downloaded.value.save_as(archive)
@@ -22,6 +29,7 @@ def check_project_backup(browser, binary, root, original):
         page.goto(json.loads(server.stdout.readline())["url"])
         page.locator("#projects-open-btn").click()
         expect(page.locator("#project-select")).to_contain_text("No projects")
+        _open_project_more_menu(page)
         with page.expect_file_chooser() as picker:
             page.get_by_role("button", name="Restore backup").click()
         picker.value.set_files(archive)

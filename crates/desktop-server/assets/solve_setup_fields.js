@@ -355,6 +355,53 @@ export function renderChecklistSection(card, state, render) {
   card.append(sec);
 }
 
+export function renderConventionsSection(container, state) {
+  const convField = el('div', 'solve-field');
+  convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
+  const convIn = el('textarea', 'text-input solve-conventions-input');
+  convIn.rows = 2;
+  convIn.value = state.conventions;
+  convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';
+  convIn.setAttribute('maxlength', '2000');
+  convIn.setAttribute('data-testid', 'solve-conventions-input');
+  convIn.addEventListener('input', (ev) => {
+    state.conventions = ev.target.value;
+    markFieldOwned(state, 'conventions');
+  });
+  convField.append(convIn);
+  container.append(convField);
+}
+
+export function hasPendingApprovalAttention(state) {
+  const ag = state?.approvalGrants;
+  if (!ag || typeof ag !== 'object') return false;
+  if (Array.isArray(ag.pending_approvals) && ag.pending_approvals.length > 0) return true;
+  const grants = Array.isArray(ag.grants) ? ag.grants : [];
+  return grants.some((g) => g && !g.granted && (
+    g.status === 'pending' || g.status === 'error' || g.status === 'denied' || Boolean(g.call_id)
+  ));
+}
+
+export function formatOptionsHint(state) {
+  const parts = [];
+  const symCount = (Array.isArray(state?.symbols) ? state.symbols : [])
+    .filter((s) => String(s?.name || '').trim()).length;
+  if (symCount > 0) parts.push(`${symCount} symbol${symCount === 1 ? '' : 's'}`);
+  if (String(state?.conventions || '').trim()) parts.push('conventions');
+  const dimCount = (Array.isArray(state?.dimensions) ? state.dimensions : [])
+    .filter((d) => String(d?.symbol || '').trim()).length;
+  if (dimCount > 0) parts.push(`${dimCount} dimension${dimCount === 1 ? '' : 's'}`);
+  const needsApproval = hasPendingApprovalAttention(state);
+  const grantCount = Array.isArray(state?.approvalGrants?.grants) ? state.approvalGrants.grants.length : 0;
+  if (needsApproval) parts.push('approval needed');
+  else if (state?.autoApproveTools) parts.push('tools auto-approved');
+  else if (grantCount > 0) parts.push(`${grantCount} approval${grantCount === 1 ? '' : 's'}`);
+  return {
+    text: parts.length > 0 ? parts.join(' · ') : 'Conventions, symbols, checklist, approvals',
+    attention: needsApproval,
+  };
+}
+
 export function renderModelsSection(card, state, updateSameModelFlags, render) {
   const modelSec = el('div', 'solve-models-grid');
   const modelField = (label, testId, current, assign) => {
