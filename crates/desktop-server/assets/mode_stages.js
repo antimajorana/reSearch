@@ -6,6 +6,7 @@ import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
 import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
+import { normalizeProviderGroups } from './model_catalog_client.js';
 import {
   SOLVE_ARTIFACTS_TAB,
   mountSolveArtifactsSection,
@@ -66,40 +67,31 @@ function normalizeMode(raw) {
   return (norm === 'investigation' || norm === 'investigate') ? 'investigate' : 'research';
 }
 
-const CLI_ROUTE_PROVIDERS = new Set(['claude-cli', 'antigravity']);
-
 export function normalizeConnectedModels(raw) {
-  const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.providers) ? raw.providers : []);
+  const groups = normalizeProviderGroups(raw);
   const out = [];
   const seen = new Set();
-  const pushItem = (provider, model, label, providerLabel = '') => {
-    const p = String(provider || '').trim();
-    const m = String(model || '').trim();
-    if (!p || !m || CLI_ROUTE_PROVIDERS.has(p)) return;
-    const key = `${p}::${m}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({
-      provider: p,
-      model: m,
-      providerLabel: String(providerLabel || '').trim(),
-      label: String(label || m),
-    });
-  };
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    if (Array.isArray(item.models)) {
-      if (CLI_ROUTE_PROVIDERS.has(item.id) || CLI_ROUTE_PROVIDERS.has(item.route)) continue;
-      const groupLabel = String(item.label || item.id || '').trim();
-      for (const m of item.models) {
-        if (!m || typeof m !== 'object') continue;
-        const prov = m.provider || item.id;
-        const modId = m.id || m.model;
-        const modLabel = String(m.label || modId || '').trim();
-        pushItem(prov, modId, modLabel, groupLabel);
-      }
-    } else {
-      pushItem(item.provider, item.model || item.id, item.label, item.providerLabel || '');
+  for (const g of groups) {
+    for (const entry of g.catalog || []) {
+      const key = `${g.id}::${entry.base_id || entry.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        provider: g.id,
+        model: entry.id,
+        baseId: entry.base_id || entry.id,
+        providerLabel: g.label,
+        shortLabel: g.short_label,
+        label: entry.label,
+        route: g.route,
+        family: entry.family,
+        version: entry.version,
+        isLatest: entry.is_latest,
+        default: entry.default,
+        defaultEffort: entry.default_effort,
+        efforts: entry.efforts,
+        effortModels: entry.effort_models,
+      });
     }
   }
   return out;
@@ -349,22 +341,23 @@ export function createModeStagesController(deps = {}) {
           const hadSetup = Boolean(currentView?.setup);
           const res = await fetchJson('POST', `/api/sessions/${encSid}/solve/setup`, body);
           if (res?.view || res?.artifacts) applyUpdatedView(res.view || res, { updateSetup: false });
-          const cliOnly = Boolean(res?.view?.cli_review?.on_cli_route) && !body?.roles?.solver?.provider && connectedModels.length === 0;
-          const hasInCoreModel = !cliOnly && Boolean(
+          const hasModel = Boolean(
             connectedModels.length > 0 || body?.roles?.solver?.provider
             || res?.view?.model_connected || currentView?.model_connected || detectModelConnected(deps),
           );
-          if (!hadSetup && !body?.ask_before_running && seq === syncSeq) {
-            if (hasInCoreModel) {
-              try {
-                const cont = await postAndRefresh(`/api/sessions/${encSid}/solve/continue`, {});
-                return { ...(res && typeof res === 'object' ? res : {}), view: cont?.view || currentView, started: true };
-              } catch (err) {
-                showStageBanner(err?.message || 'Setup saved, but automatic Solve run could not start.');
+          if (!hadSetup && !body?.ask_before_running && seq === syncSeq && hasModel) {
+            try {
+              const contBody = body?.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {};
+              const cont = await postAndRefresh(`/api/sessions/${encSid}/solve/continue`, contBody);
+              if (currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
+                showStageBanner(currentView.cli_review.notice, 'warn');
               }
-            } else if (cliOnly) {
-              showStageBanner(res?.view?.cli_review?.notice || 'Solve continuation requires an in-core API or ChatGPT provider.', 'warn');
+              return { ...(res && typeof res === 'object' ? res : {}), view: cont?.view || currentView, started: true };
+            } catch (err) {
+              showStageBanner(err?.message || 'Setup saved, but automatic Solve run could not start.');
             }
+          } else if (currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
+            showStageBanner(currentView.cli_review.notice, 'warn');
           }
           return res;
         },
@@ -469,7 +462,7 @@ export function createModeStagesController(deps = {}) {
     });
   }
 
-  async function mountExploreStage(sessionId, seq, preloadedIdea = null) {
+  async function mountExploreStage(sessionId, seq, preloadedIdea = null, initialModelChoice = null) {
     const exploreHost = getEl('explore-session-stage');
     if (!exploreHost) return null;
     ensureIdeaStylesheet();
@@ -481,7 +474,11 @@ export function createModeStagesController(deps = {}) {
     setShellStageAttr('explore');
     exploreHost.hidden = false;
 
-    const ctrl = createExploreSessionController(exploreHost, { hasModel: detectModelConnected(deps), ...(deps.exploreDeps || {}) });
+    const ctrl = createExploreSessionController(exploreHost, {
+      hasModel: detectModelConnected(deps),
+      ...(initialModelChoice ? { modelChoice: initialModelChoice } : {}),
+      ...(deps.exploreDeps || {}),
+    });
     activeExploreCtrl = ctrl;
     mountedSessionId = sessionId;
     mountedMode = 'explore';
@@ -574,7 +571,10 @@ export function createModeStagesController(deps = {}) {
     if (titleEl && (res?.title || res?.session?.title)) titleEl.textContent = title;
     const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
     await rail?.upsertSession?.({ id, title, mode: 'explore', archived: false }, { select: false });
-    return mountExploreStage(id, ++syncSeq, res?.idea || null);
+    const initialChoice = res?.default_provider && res?.default_model
+      ? { provider: res.default_provider, model: res.default_model, effort: res.reasoning_effort || '' }
+      : null;
+    return mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
   }
 
   return {

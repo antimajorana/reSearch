@@ -123,22 +123,6 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "text/css; charset=utf-8",
             bytes: include_bytes!("../assets/experiments.css"),
         }),
-        "/assets/investigation.css" => Some(StaticAsset {
-            content_type: "text/css; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation.css"),
-        }),
-        "/assets/investigation.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation.js"),
-        }),
-        "/assets/investigation_map.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_map.js"),
-        }),
-        "/assets/investigation_graph.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_graph.js"),
-        }),
         "/assets/graph_layout.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/graph_layout.js"),
@@ -239,105 +223,13 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "text/css; charset=utf-8",
             bytes: include_bytes!("../assets/idea.css"),
         }),
-        "/assets/investigation_conventions.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_conventions.js"),
-        }),
-        "/assets/investigation_state.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_state.js"),
-        }),
-        "/assets/investigation_answer.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_answer.js"),
-        }),
         "/assets/paper_cites.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/paper_cites.js"),
         }),
-        "/assets/investigation_scope.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_scope.js"),
-        }),
-        "/assets/investigation_outline.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_outline.js"),
-        }),
-        "/assets/investigation_results.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_results.js"),
-        }),
-        "/assets/investigation_node.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_node.js"),
-        }),
-        "/assets/investigation_v3_shell.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_v3_shell.js"),
-        }),
         "/assets/mode_stages.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../assets/mode_stages.js"),
-        }),
-        "/assets/investigation_shell.css" => Some(StaticAsset {
-            content_type: "text/css; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_shell.css"),
-        }),
-        "/assets/investigation_entry.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_entry.js"),
-        }),
-        "/assets/investigation_skip.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_skip.js"),
-        }),
-        "/assets/investigation_wholemap_model.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_wholemap_model.js"),
-        }),
-        "/assets/investigation_wholemap.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_wholemap.js"),
-        }),
-        "/assets/investigation_wholemap.css" => Some(StaticAsset {
-            content_type: "text/css; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_wholemap.css"),
-        }),
-        "/assets/investigation_badges.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_badges.js"),
-        }),
-        "/assets/investigation_node_model.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_node_model.js"),
-        }),
-        "/assets/investigation_notes_ui.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_notes_ui.js"),
-        }),
-        "/assets/investigation_context.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_context.js"),
-        }),
-        "/assets/investigation_context_cards.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_context_cards.js"),
-        }),
-        "/assets/investigation_orient_ui.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_orient_ui.js"),
-        }),
-        "/assets/investigation_share_ui.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_share_ui.js"),
-        }),
-        "/assets/investigation_handoff_ui.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_handoff_ui.js"),
-        }),
-        "/assets/investigation_legacy.js" => Some(StaticAsset {
-            content_type: "application/javascript; charset=utf-8",
-            bytes: include_bytes!("../assets/investigation_legacy.js"),
         }),
         "/assets/api.js" => Some(StaticAsset {
             content_type: "application/javascript; charset=utf-8",
@@ -535,7 +427,8 @@ pub fn lookup_asset(path: &str) -> Option<StaticAsset> {
             content_type: "text/css; charset=utf-8",
             bytes: include_bytes!("../vendor/katex/katex.min.css"),
         }),
-        _ => crate::assets_fonts::lookup_katex_font(clean),
+        _ => crate::assets_table::lookup_extended_asset(clean)
+            .or_else(|| crate::assets_fonts::lookup_katex_font(clean)),
     }
 }
 
@@ -556,6 +449,8 @@ mod tests {
             "workspace-dialog",
             "session-folder-dialog",
             "worked-example",
+            "settings-tab-models",
+            "settings-panel-models",
             "settings-tab-usage",
             "settings-panel-usage",
             "session-usage-line",

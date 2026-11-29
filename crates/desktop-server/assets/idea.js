@@ -13,6 +13,7 @@ import {
   selectRunBarModel,
   selectStageRail,
 } from './idea_state.js';
+import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { createRunBar } from './run_bar.js';
 import { createBadge } from './ui_badge.js';
 
@@ -96,6 +97,19 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     onRetry: callbacks.onRetry,
   });
   shell.append(runBarHost);
+
+  const modelBarHost = el('div', 'idea-model-bar');
+  modelBarHost.setAttribute('data-idea-section', 'model-picker');
+  createThreeStepModelPicker(modelBarHost, {
+    testIdPrefix: 'explore-session-model',
+    allowEmpty: true,
+    allowCli: true,
+    modelValueMode: 'key',
+    ...(callbacks.providers !== undefined ? { providers: callbacks.providers } : {}),
+    value: callbacks.modelChoice || { provider: '', model: '', effort: '' },
+    onChange: (sel) => { if (typeof callbacks.onModelChange === 'function') callbacks.onModelChange(sel); },
+  });
+  shell.append(modelBarHost);
 
   // 3. No-model banner (`explore.md` 3).
   if (!state?.hasModel) {
@@ -215,6 +229,11 @@ export function createExploreSessionController(hostEl, deps = {}) {
   const fetchSession = deps.getExploreSession || getExploreSession;
   const runOp = deps.postIdeaOp || postIdeaOp;
   let state = createInitialIdeaState({ hasModel: Boolean(deps.hasModel) });
+  let modelChoice = {
+    provider: String(deps.modelChoice?.provider || ''),
+    model: String(deps.modelChoice?.model || ''),
+    effort: String(deps.modelChoice?.effort || ''),
+  };
   let loadSeq = 0;
 
   function patchCandidateCardsOnly() {
@@ -245,6 +264,16 @@ export function createExploreSessionController(hostEl, deps = {}) {
 
   function render() {
     renderExploreSession(hostEl, state, {
+      ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
+      modelChoice,
+      onModelChange: (sel) => {
+        modelChoice = {
+          provider: String(sel?.provider || ''),
+          model: String(sel?.model || ''),
+          effort: String(sel?.effort || ''),
+        };
+        if (typeof deps.onModelChange === 'function') deps.onModelChange({ ...modelChoice });
+      },
       onFilterChange: (patch) => dispatch({ type: 'SET_FILTER', patch }, { candidatesOnly: true }),
       onStop: () => void invokeOp('stop'),
       onContinue: () => void handleContinueClick(),
@@ -252,16 +281,25 @@ export function createExploreSessionController(hostEl, deps = {}) {
     });
   }
 
+  function modelPayload() {
+    if (!modelChoice.provider || !modelChoice.model) return {};
+    return {
+      provider: modelChoice.provider,
+      model: modelChoice.model,
+      ...(modelChoice.effort ? { reasoning_effort: modelChoice.effort } : {}),
+    };
+  }
+
   async function handleContinueClick() {
     const rb = selectRunBarModel(state);
     const payload = rb.state === 'paused'
       ? { extra_queries: 6, extra_papers: 2, extra_model_calls: 6 }
-      : {};
+      : modelPayload();
     return invokeOp('continue', payload);
   }
 
   async function handleRetryClick() {
-    return invokeOp('continue', {});
+    return invokeOp('continue', modelPayload());
   }
 
   async function invokeOp(op, payload = {}) {
@@ -300,6 +338,14 @@ export function createExploreSessionController(hostEl, deps = {}) {
     try {
       const data = await fetchSession(sessionId);
       if (seq !== loadSeq) return null;
+      const meta = data?.meta || data;
+      if (meta?.default_provider && meta?.default_model) {
+        modelChoice = {
+          provider: String(meta.default_provider),
+          model: String(meta.default_model),
+          effort: String(meta.reasoning_effort || ''),
+        };
+      }
       dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null });
       return data;
     } catch (err) {
@@ -340,6 +386,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
     handleSseEvent,
     invokeOp,
     resetFilters,
+    getModelChoice: () => ({ ...modelChoice }),
     getState: () => state,
   };
 }

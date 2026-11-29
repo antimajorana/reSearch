@@ -3,6 +3,7 @@
 
 import { katexOptions } from './math_katex.js';
 import { extractMath } from './math_scan.js';
+import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { renderRichBlock } from './rich_render.js';
 import {
   SAME_MODEL_DETAIL,
@@ -413,23 +414,40 @@ export function formatOptionsHint(state) {
 
 export function renderModelsSection(card, state, updateSameModelFlags, render) {
   const modelSec = el('div', 'solve-models-grid');
-  const modelField = (label, testId, current, assign) => {
+  const modelField = (label, prefix, allowCli, current, currentEffort, assign) => {
     const wrap = el('div', 'solve-field');
     wrap.append(el('label', 'solve-label', label));
-    const sel = el('select', 'compact-select');
-    sel.setAttribute('data-testid', testId);
-    buildModelOptions(sel, state.connectedModels, current);
-    sel.addEventListener('change', (ev) => {
-      assign(parseModelKey(ev.target.value));
-      updateSameModelFlags();
-      render();
+    const pickerHost = el('div', 'solve-model-picker-host');
+    createThreeStepModelPicker(pickerHost, {
+      testIdPrefix: prefix,
+      allowEmpty: true,
+      allowCli,
+      modelValueMode: 'key',
+      providers: state.connectedModels,
+      value: { provider: current?.provider || '', model: current?.model || '', effort: currentEffort || '' },
+      providerAriaLabel: `${label} provider`,
+      modelAriaLabel: label,
+      effortAriaLabel: `${label} effort`,
+      onChange: (sel) => {
+        assign({ provider: sel.provider || '', model: sel.model || '' }, sel.effort || '');
+        updateSameModelFlags();
+        render();
+      },
     });
-    wrap.append(sel);
+    wrap.append(pickerHost);
     return wrap;
   };
   modelSec.append(
-    modelField('Solver model', 'solve-solver-select', state.solver, (v) => { state.solver = v; state.solverTouched = true; }),
-    modelField('Verifier model', 'solve-verifier-select', state.verifier, (v) => { state.verifier = v; state.verifierTouched = true; }),
+    modelField('Solver model', 'solve-solver', true, state.solver, state.solverEffort, (v, eff) => {
+      state.solver = v;
+      state.solverEffort = eff;
+      state.solverTouched = true;
+    }),
+    modelField('Verifier model', 'solve-verifier', false, state.verifier, state.verifierEffort, (v, eff) => {
+      state.verifier = v;
+      state.verifierEffort = eff;
+      state.verifierTouched = true;
+    }),
   );
   card.append(modelSec);
 

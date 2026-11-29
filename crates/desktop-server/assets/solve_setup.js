@@ -3,6 +3,7 @@
 
 import { createApprovalCard } from './approval_card.js';
 import { keepFocus } from './dom_focus.js';
+import { getPickerSettings } from './model_catalog_client.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
 import {
   checkboxRow,
@@ -56,6 +57,7 @@ export function createSolveSetupView(host, options = {}) {
 
   let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
+  let lastPickerSig = '';
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
@@ -366,6 +368,7 @@ export function createSolveSetupView(host, options = {}) {
   }
 
   function render() {
+    lastPickerSig = JSON.stringify(getPickerSettings());
     if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
       const liveOpen = Boolean(activeOptionsDetails.open);
       if (liveOpen !== lastRenderedOptionsOpen) {
@@ -405,10 +408,14 @@ export function createSolveSetupView(host, options = {}) {
     applyView(view) {
       const prevPhase = state.phase;
       const prevSig = setupCardSig(state);
-      state = applySolveViewToState(state, view);
-      if (prevPhase !== 'collapsed' && state.phase !== 'collapsed' && setupCardSig(state) === prevSig) {
+      const prevPicker = lastPickerSig;
+      const next = applySolveViewToState(state, view);
+      const nextPicker = JSON.stringify(getPickerSettings());
+      if (prevPhase !== 'collapsed' && next.phase !== 'collapsed' && setupCardSig(next) === prevSig && nextPicker === prevPicker) {
+        Object.assign(state, next);
         return;
       }
+      state = next;
       render();
     },
     submitSetup,
