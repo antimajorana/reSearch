@@ -45,6 +45,7 @@ pub mod cli_turn_setup;
 pub mod cli_turn_solve;
 pub mod connections;
 mod explain_export;
+#[allow(clippy::manual_unwrap_or)]
 mod evidence;
 mod experiments;
 mod project_context;
@@ -109,6 +110,7 @@ mod session_view;
 pub mod solve;
 pub mod solve_artifacts_route;
 pub mod solve_check_routes;
+pub mod solve_dag_labels;
 pub(crate) mod solve_host_hooks;
 pub mod solve_intake;
 pub mod solve_migrate;
@@ -121,9 +123,11 @@ pub mod sse;
 pub mod state;
 pub mod subagents;
 pub mod turn_control;
+mod turn_delegation;
 pub mod turn_runner;
 pub mod ui_settings;
 mod upload_codec;
+pub mod usage_stats;
 mod validation_plans;
 pub mod workspace_ops;
 

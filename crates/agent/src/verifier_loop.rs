@@ -8,18 +8,21 @@
 
 #[path = "verifier_finish.rs"]
 mod finish;
+#[path = "verifier_handle_sources.rs"]
+pub(crate) mod handle_sources;
 #[path = "verifier_loop_support.rs"]
 mod support;
 
 pub use self::finish::{
     batch_review_targets, count_review_loops, handle_review_steps, run_finish_review_batches,
-    select_finish_review_targets, FinishReviewSummary,
+    select_finish_review_targets, select_finish_review_targets_for, FinishReviewSummary,
 };
 pub use self::support::build_solve_review_prompt;
 
+use self::handle_sources::extract_sympy_code_by_call;
 use self::support::{
-    entry_digest, pause_trigger_json, persist_solve_verdicts, solve_verifier_system_prompt,
-    validate_report_verdict, validate_target_batch,
+    build_solve_review_prompt_with_code, entry_digest, pause_trigger_json, persist_solve_verdicts,
+    solve_verifier_system_prompt, validate_report_verdict, validate_target_batch,
 };
 use crate::runner::EVENT_VERSION;
 use crate::transport::{
@@ -179,11 +182,13 @@ pub fn run_solve_verifier_loop(
     let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
     let closure_list = closure_entries(&state.entries, &target_refs);
     let closure_set: BTreeSet<String> = closure_list.iter().map(|e| e.entry_id.clone()).collect();
-    let initial_prompt = build_solve_review_prompt(
+    let code_by_call = extract_sympy_code_by_call(&events, Some(ctx.ledger));
+    let initial_prompt = build_solve_review_prompt_with_code(
         &setup,
         &state,
         &targets,
         &closure_list,
+        &code_by_call,
         ctx.config.closure_char_budget,
     );
 
@@ -202,7 +207,28 @@ pub fn run_solve_verifier_loop(
         .max_model_calls
         .clamp(1, SOLVE_VERIFIER_MAX_MODEL_CALLS);
     let max_tokens = ctx.config.max_tokens.clamp(256, SOLVE_VERIFIER_MAX_TOKENS);
-    let independence = compute_review_independence(&setup.roles.solver, &ctx.config.verifier_role);
+    let effective_solver = if !setup.roles.solver.provider.trim().is_empty()
+        && !setup.roles.solver.model.trim().is_empty()
+    {
+        setup.roles.solver.clone()
+    } else {
+        events
+            .iter()
+            .rev()
+            .find_map(|ev| {
+                if !matches!(ev.kind.as_str(), "session.start" | "session.resume") {
+                    return None;
+                }
+                let p = ev.payload.get("provider").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                let m = ev.payload.get("model").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                (!p.is_empty() && !m.is_empty()).then(|| RoleModel {
+                    provider: p.to_string(),
+                    model: m.to_string(),
+                })
+            })
+            .unwrap_or_else(|| setup.roles.solver.clone())
+    };
+    let independence = compute_review_independence(&effective_solver, &ctx.config.verifier_role);
 
     let mut messages = vec![Message {
         role: Role::User,
@@ -444,3 +470,7 @@ pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "verifier_loop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "verifier_finish_tests.rs"]
+mod finish_tests;

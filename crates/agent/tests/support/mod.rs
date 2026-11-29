@@ -1,6 +1,9 @@
 //! Shared local mock server, approver, worker epoch, and ledger helpers for
 //! `crates/agent` integration tests.
 
+#[path = "../common/strict_fake_validation.rs"]
+pub mod strict_fake_validation;
+
 use agent::{
     AgentConfig, AnthropicConfig, AnthropicTransport, EventSink, SecretKey, DEFAULT_MAX_TOKENS, DEFAULT_MAX_TURNS,
     DEFAULT_SYSTEM_PROMPT,
@@ -8,12 +11,14 @@ use agent::{
 use ledger::{AppendedEvent, Ledger};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use strict_fake_validation::{
+    read_http_request, validate_provider_http_request, write_bad_request, write_http_response,
+};
 use tools::builtin;
 use tools::{ApprovalReply, ApprovalRequest, Approver, CallCtx, Registry, Router, WorkerEpoch};
 
@@ -34,35 +39,13 @@ impl MockServer {
         let handle = thread::spawn(move || {
             while let Some((status, body)) = queue.pop_front() {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let mut content_len: usize = 0;
-                loop {
-                    line.clear();
-                    let n = reader.read_line(&mut line).unwrap();
-                    if n == 0 || line == "\r\n" || line == "\n" {
-                        break;
-                    }
-                    if let Some((k, v)) = line.trim_end_matches(['\r', '\n']).split_once(':') {
-                        if k.eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
+                let req = read_http_request(&mut stream).unwrap();
+                rec_clone.lock().unwrap().push(req.body.clone());
+                if let Err(err_body) = validate_provider_http_request(&req.method, &req.target, &req.body) {
+                    write_bad_request(&mut stream, &err_body);
+                    continue;
                 }
-                let mut req_body = vec![0u8; content_len];
-                if content_len > 0 {
-                    reader.read_exact(&mut req_body).unwrap();
-                }
-                rec_clone.lock().unwrap().push(req_body);
-
-                let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-                let _ = stream.flush();
+                write_http_response(&mut stream, status, "application/json", &body);
             }
         });
 

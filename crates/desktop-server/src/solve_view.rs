@@ -19,6 +19,9 @@ use research_tools::solve_status::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "solve_view_helpers.rs"]
+mod helpers;
+
 /// On-screen label when a Solve session has been created/configured but no leg has run yet.
 /// Kept as a single named constant (`00-overview.md` 3.3, `solve.md` 5.5).
 pub const RUN_STATE_READY: &str = "ready";
@@ -81,29 +84,17 @@ fn run_state_key(state: RunState) -> &'static str {
     }
 }
 
-fn has_leg_activity(events: &[Event]) -> bool {
-    events.iter().any(|ev| {
-        matches!(
-            ev.kind.as_str(),
-            "session.start" | "session.resume" | "model.request" | "tool.request"
-        )
-    })
-}
-
-fn done_open_items(state: &SolveState) -> Value {
-    let Some(done) = &state.done else {
-        return json!([]);
-    };
-    let mut items = Vec::new();
-    for c in &done.criteria {
-        if !c.met {
-            items.push(json!({ "kind": "unmet_criterion", "id": c.id }));
-        }
+fn last_leg_stop_reason(events: &[Event]) -> Option<Option<&str>> {
+    if let Some(idx) = events.iter().rposition(|ev| matches!(ev.kind.as_str(), "session.start" | "session.resume")) {
+        let end = events[idx + 1..].iter().rev().find(|ev| ev.kind == "session.end");
+        return Some(end.map(|ev| ev.payload.get("stop_reason").and_then(Value::as_str).unwrap_or("end_turn")));
     }
-    for eid in &done.rests_on.assumed_by_model {
-        items.push(json!({ "kind": "unacknowledged_assumption", "entry_id": eid }));
-    }
-    Value::Array(items)
+    let has_orphan = events.iter().any(|ev| {
+        ev.kind == "model.request"
+            || (ev.kind == "tool.request"
+                && !matches!(ev.payload.get("caller").and_then(Value::as_str), Some("user" | "host:check")))
+    });
+    has_orphan.then_some(None)
 }
 
 fn build_run_state_json(
@@ -128,7 +119,7 @@ fn build_run_state_json(
         match state.run_status {
             SolveRunStatus::Done(_) => {
                 let mapped = state.run_status.to_run_state().unwrap_or(RunState::Done);
-                (run_state_key(mapped), mapped.label(), None, done_open_items(state))
+                (run_state_key(mapped), mapped.label(), None, helpers::done_open_items(state))
             }
             SolveRunStatus::Paused(r) => {
                 let mapped = state.run_status.to_run_state().unwrap_or(RunState::Paused);
@@ -139,13 +130,12 @@ fn build_run_state_json(
                     .unwrap_or_else(|| json!([]));
                 (run_state_key(mapped), mapped.label(), Some(r.as_str().to_string()), open_items)
             }
-            SolveRunStatus::Running if has_leg_activity(events) => (
-                run_state_key(RunState::Interrupted),
-                RunState::Interrupted.label(),
-                Some("interrupted".to_string()),
-                json!([]),
-            ),
-            SolveRunStatus::Idle | SolveRunStatus::Running => {
+            SolveRunStatus::Running => match last_leg_stop_reason(events) {
+                Some(Some(stop)) => (run_state_key(RunState::Paused), RunState::Paused.label(), Some(stop.to_string()), json!([])),
+                Some(None) => (run_state_key(RunState::Interrupted), RunState::Interrupted.label(), Some("interrupted".to_string()), json!([])),
+                None => (RUN_STATE_READY, RUN_STATE_READY_LABEL, None, json!([])),
+            },
+            SolveRunStatus::Idle => {
                 (RUN_STATE_READY, RUN_STATE_READY_LABEL, None, json!([]))
             }
         }
@@ -407,6 +397,18 @@ pub fn build_solve_view(
     approval_grants: Value,
     model_connected: bool,
 ) -> Value {
+    build_solve_view_with_ledger(events, None, running, toolbox, approval_grants, model_connected)
+}
+
+/// Build the Solve view payload, optionally resolving blob-stored `sympy_eval` code from `ledger`.
+pub fn build_solve_view_with_ledger(
+    events: &[Event],
+    ledger: Option<&ledger::Ledger>,
+    running: bool,
+    toolbox: Value,
+    approval_grants: Value,
+    model_connected: bool,
+) -> Value {
     let state = SolveState::from_events(events);
     let badges = compute_all_badges(&state);
     let current_math_sha = state.setup.as_ref().map(|s| s.math_sha256.as_str());
@@ -436,30 +438,8 @@ pub fn build_solve_view(
         .collect();
 
     let graph = build_graph_view(&state, &ordered_entries, &badges);
-    let handles: Vec<Value> = state
-        .handles
-        .iter()
-        .map(|(h, expr)| {
-            json!({
-                "handle": h.to_string(),
-                "name": expr.name,
-                "version": expr.version,
-                "latex": expr.latex,
-                "str_preview": expr.str_preview,
-                "srepr_sha256": expr.srepr_sha256,
-                "free_symbols": expr.free_symbols,
-                "produced_by": expr.produced_by,
-                "owner_entry": expr.owner_entry,
-                "portable": expr.portable,
-            })
-        })
-        .collect();
-
-    let receipts: Vec<Value> = state
-        .receipts
-        .values()
-        .filter_map(|r| serde_json::to_value(r).ok())
-        .collect();
+    let handles = helpers::build_handles_json(&state);
+    let receipts = helpers::build_receipts_json(&state, events, ledger);
 
     let setup_json = match &state.setup {
         Some(s) => {
@@ -493,10 +473,12 @@ pub fn build_solve_view(
         "checks": state.checks,
         "artifacts": state.artifacts,
         "done": state.done,
+        "done_history": state.done_history,
         "result_sheet": crate::cli_turn_solve::build_ledger_result_sheet(&state),
         "plan": state.plan,
         "toolbox": toolbox,
         "approval_grants": approval_grants,
+        "auto_approve_tools": approval_grants.get("auto_approve_tools").and_then(Value::as_bool).unwrap_or(false),
         "model_connected": model_connected,
         "lessons_supplied": {
             "count": supplied_count,
@@ -549,6 +531,7 @@ pub fn probe_toolbox(state: &crate::state::DesktopState) -> Value {
 ///   caller/tool/def_hash/policy/live `WorkerEpoch` and require `contained == true`, so they are
 ///   prompted when the first turn starts a contained worker; zero auto-approve).
 pub fn build_solve_approval_grants(state: &crate::state::DesktopState, session_id: &str) -> Value {
+    let auto_approve_tools = state.load_ui_settings().auto_approve_tools;
     let active_session_grants = crate::session_lifecycle::list_session_grants(state, session_id);
     let pending = state.pending_for_session(session_id);
     let contained = cfg!(windows);
@@ -580,6 +563,7 @@ pub fn build_solve_approval_grants(state: &crate::state::DesktopState, session_i
         }),
     ];
     json!({
+        "auto_approve_tools": auto_approve_tools,
         "pre_turn_approver_supported": false,
         "pre_turn_session_capability_supported": true,
         "pre_turn_worker_session_supported": false,

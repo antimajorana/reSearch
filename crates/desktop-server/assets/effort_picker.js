@@ -1,12 +1,13 @@
 // Secondary smaller floating window for selecting reasoning effort after picking a model
 // (and anytime via the compact "Effort: ..." pill next to the model selector).
+// Zero hardcoded model IDs; zero innerHTML writes.
 
 const EFFORT_OPTIONS = [
   { id: '', label: 'Default', badge: 'Default', desc: 'Use provider & model default behavior' },
   { id: 'low', label: 'Low', badge: 'Low', desc: 'Fast replies & quick sanity checks' },
   { id: 'medium', label: 'Medium', badge: 'Medium', desc: 'Balanced derivation depth & speed' },
   { id: 'high', label: 'High', badge: 'High', desc: 'Deep multi-step reasoning & proofs' },
-  { id: 'xhigh', label: 'Extra High', badge: 'X-High', desc: 'Extended thinking budget (Claude / ChatGPT)' },
+  { id: 'xhigh', label: 'Extra High', badge: 'X-High', desc: 'Extended thinking budget' },
   { id: 'max', label: 'Max', badge: 'Max', desc: 'Maximum reasoning depth supported' },
 ];
 

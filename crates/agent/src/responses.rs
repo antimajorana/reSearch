@@ -206,6 +206,9 @@ pub fn serialize_responses_request(req: &ModelRequest) -> Result<Vec<u8>, Transp
     for msg in &req.messages {
         encode_message(msg, &mut input)?;
     }
+    if input.is_empty() {
+        return Err(config_err("request has no input messages"));
+    }
     obj.insert("input".into(), Value::Array(input));
     if !req.tools.is_empty() {
         obj.insert(
@@ -267,7 +270,7 @@ fn encode_message(msg: &Message, out: &mut Vec<Value>) -> Result<(), TransportEr
                         "call_id": tool_use_id,
                         "output": content,
                     })),
-                    ContentBlock::Text { text: t } if !t.is_empty() => {
+                    ContentBlock::Text { text: t } if !t.trim().is_empty() => {
                         if has_image {
                             parts.push(json!({ "type": "input_text", "text": t }));
                         } else {

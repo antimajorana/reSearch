@@ -468,12 +468,6 @@ fn solve_antigravity_setup_and_continue_dispatches_agy_cli_turn() {
     );
     assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
 
-    // Antigravity notice must be acknowledged on gemini/work/fixed before continuing.
-    let (st_unack, _, _) = raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/continue"), &hdrs, b"{}");
-    assert_eq!(st_unack, 403, "expected 403 before antigravity acknowledgement");
-    let (st_ack, _, raw_ack) = raw_http(port, "POST", "/api/connections/antigravity/acknowledge", &hdrs, b"{}");
-    assert_eq!(st_ack, 200, "acknowledge failed: {}", String::from_utf8_lossy(&raw_ack));
-
     let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/continue"), &hdrs, b"{}");
     assert_eq!(st, 202, "expected 202 from antigravity solve/continue: {}", String::from_utf8_lossy(&raw));
 

@@ -471,7 +471,6 @@ fn resolve_explore_transport_refuses_api_to_cli_and_cross_cli_mixing() {
         Arc::new(desktop_server::sse::SseHub::new()),
         chatgpt,
     );
-    desktop_server::antigravity::handle_acknowledge(&state).unwrap();
     let ledger = state.open_ledger().unwrap();
 
     // 1. Session with prior `session.start` on `anthropic` refuses `claude-cli` with 409.

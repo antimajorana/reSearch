@@ -82,7 +82,9 @@ def check_mode_stages(browser, binary):
             solve_stage = page.locator("#solve-session-stage")
             expect(solve_stage).to_be_visible()
             expect(explore_stage).to_be_hidden()
+            expect(page.locator("#tab-dag")).to_be_hidden()
             expect(solve_stage.locator('[data-testid="solve-setup-card"]')).to_be_visible()
+            expect(solve_stage.locator('[data-testid="solve-setup-options"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-workspace"]')).to_be_visible()
             transcribe_tab = solve_stage.locator('[data-tab-id="transcribe"]')
             expect(transcribe_tab).to_be_visible()
@@ -95,8 +97,19 @@ def check_mode_stages(browser, binary):
             assert "Checked numerically" not in solve_stage.inner_text()
 
             stmt = solve_stage.locator('[data-testid="solve-statement-input"]')
-            stmt.fill(r"Compute $V_1(\phi)$ for $\lambda > 0$.")
+            stmt.click()
+            with page.expect_response("**/solve/prefill"):
+                stmt.press_sequentially(r"Compute $V_1(\phi)$", delay=20)
+            expect(solve_stage.locator(".solve-sym-name")).to_have_count(1)
+            expect(stmt).to_be_focused()
+            with page.expect_response("**/solve/prefill"):
+                page.keyboard.type(r" for $\lambda > 0$.", delay=20)
+            expect(solve_stage.locator(".solve-sym-name")).to_have_count(2)
+            expect(stmt).to_be_focused()
+            expect(stmt).to_have_value(r"Compute $V_1(\phi)$ for $\lambda > 0$.")
             expect(solve_stage.locator('[data-testid="solve-katex-preview"] .katex').first).to_be_visible()
+            # WP5-B: secondary setup fields live inside progressive disclosure `<details data-testid="solve-setup-options">`.
+            solve_stage.locator('[data-testid="solve-setup-options"] > summary').click()
             solve_stage.locator('[data-testid="solve-conventions-input"]').fill("Euclidean signature, hbar = 1")
             solve_stage.locator('[data-testid="solve-run-btn"]').click()
 
@@ -133,6 +146,58 @@ def check_mode_stages(browser, binary):
             expect(send_back).to_contain_text("synth2024")
             send_back.locator(".send-back-export-btn").click()
             expect(send_back.locator(".send-back-dialog")).to_be_visible()
+
+            # 5. Investigate setup renders its "Investigate a paper" heading only once (no duplicate heading).
+            page.locator("#new-investigation-btn").click()
+            expect(page.locator("#investigation-setup")).to_be_visible()
+            expect(page.get_by_role("heading", name="Investigate a paper", exact=True)).to_have_count(1)
+
+            # 6. With two connected models, Solve's Solver dropdown lists both plus "Not selected",
+            #    and clicking Run with "Ask before running" unchecked starts the first leg automatically.
+            continue_calls = []
+            page.unroute("**/api/models*")
+            page.route(
+                "**/api/models*",
+                lambda r: r.fulfill(
+                    json={
+                        "providers": [
+                            {
+                                "id": "chatgpt",
+                                "label": "ChatGPT",
+                                "route": "api",
+                                "models": [
+                                    {"id": "gpt-6.2-sol", "label": "gpt-6.2-sol", "default": True},
+                                    {"id": "gpt-5.4", "label": "gpt-5.4", "default": False},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+            )
+            page.route(
+                "**/solve/continue",
+                lambda r: (
+                    continue_calls.append((r.request.url, r.request.post_data)),
+                    r.fulfill(status=202, json={"ok": True, "accepted": True}),
+                ),
+            )
+            page.locator("#new-solve-btn").click()
+            solver_opts = solve_stage.locator('[data-testid="solve-solver-select"] option')
+            expect(solver_opts).to_have_count(3)
+            expect(solver_opts.nth(0)).to_have_text("Not selected")
+            expect(solver_opts.nth(1)).to_contain_text("gpt-6.2-sol")
+            expect(solver_opts.nth(2)).to_contain_text("gpt-5.4")
+            solver_opts_select = solve_stage.locator('[data-testid="solve-solver-select"]')
+            solver_opts_select.select_option("chatgpt::gpt-6.2-sol")
+            solve_stage.locator('[data-testid="solve-statement-input"]').fill(r"Compute $\int_0^1 x^2\,dx$.")
+            with page.expect_response("**/solve/continue"):
+                solve_stage.locator('[data-testid="solve-run-btn"]').click()
+            assert len(continue_calls) == 1 and continue_calls[0][1] == "{}", continue_calls
+
+            # Clicking RunBar Continue sends clean "{}" JSON (never serialized PointerEvent {"isTrusted":true}).
+            with page.expect_response("**/solve/continue"):
+                solve_stage.locator('[data-run-action="continue"]').click()
+            assert len(continue_calls) == 2 and continue_calls[1][1] == "{}", continue_calls
 
             # 7. Unified 3-step picker across Chat & Solve (ChatGPT + Claude Code + Antigravity),
             #    effort-slug switching, and Settings -> Models persistence across reload.

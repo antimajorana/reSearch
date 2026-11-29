@@ -7,119 +7,32 @@
 
 mod common;
 
-use common::{launch_cookie, raw_http, test_cfg};
+use common::{launch_cookie, raw_http, test_cfg, StrictJsonMock as ScriptedMock};
 use desktop_server::start_desktop_server;
 use ledger::Ledger;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 
-type CapturedHandler = Box<dyn Fn(&str, &Value) -> Value + Send + Sync>;
-
-struct ScriptedMock {
-    base_url: String,
-    seen: Arc<Mutex<Vec<(String, Value)>>>,
-}
-
-impl ScriptedMock {
-    fn start(handler: CapturedHandler) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let seen_cl = Arc::clone(&seen);
-        let handler = Arc::new(handler);
-
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let handler = Arc::clone(&handler);
-                let seen_inner = Arc::clone(&seen_cl);
-                std::thread::spawn(move || {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                    let mut reader = BufReader::new(stream);
-                    let mut req_line = String::new();
-                    if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
-                        return;
-                    }
-                    let path = req_line.split_whitespace().nth(1).unwrap_or("").to_string();
-                    let mut content_len = 0usize;
-                    loop {
-                        let mut line = String::new();
-                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
-                            break;
-                        }
-                        if let Some((k, v)) = line.split_once(':') {
-                            if k.eq_ignore_ascii_case("content-length") {
-                                content_len = v.trim().parse().unwrap_or(0);
-                            }
-                        }
-                    }
-                    let mut buf = vec![0u8; content_len];
-                    let _ = reader.read_exact(&mut buf);
-                    let body: Value = serde_json::from_slice(&buf).unwrap_or(Value::Null);
-                    seen_inner.lock().unwrap().push((path.clone(), body.clone()));
-                    let reply = handler(&path, &body);
-                    let bytes = serde_json::to_vec(&reply).unwrap();
-                    let mut s = reader.into_inner();
-                    let hdr = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        bytes.len()
-                    );
-                    let _ = s.write_all(hdr.as_bytes());
-                    let _ = s.write_all(&bytes);
-                    let _ = s.flush();
-                });
-            }
-        });
-
-        Self {
-            base_url: format!("http://{addr}"),
-            seen,
-        }
-    }
-
-    fn captured(&self) -> Vec<(String, Value)> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
 fn anthropic_text(model: &str, text: &str) -> Value {
-    json!({
-        "id": "msg_1",
-        "type": "message",
-        "role": "assistant",
-        "model": model,
-        "stop_reason": "end_turn",
-        "content": [{ "type": "text", "text": text }],
-        "usage": { "input_tokens": 12, "output_tokens": 18 }
-    })
+    json!({ "id": "msg_1", "type": "message", "role": "assistant", "model": model,
+        "stop_reason": "end_turn", "content": [{ "type": "text", "text": text }],
+        "usage": { "input_tokens": 12, "output_tokens": 18 } })
 }
 
 fn anthropic_tool(model: &str, call_id: &str, name: &str, input: Value) -> Value {
-    json!({
-        "id": "msg_t",
-        "type": "message",
-        "role": "assistant",
-        "model": model,
-        "stop_reason": "tool_use",
-        "content": [{ "type": "tool_use", "id": call_id, "name": name, "input": input }],
-        "usage": { "input_tokens": 12, "output_tokens": 18 }
-    })
+    json!({ "id": "msg_t", "type": "message", "role": "assistant", "model": model,
+        "stop_reason": "tool_use", "content": [{ "type": "tool_use", "id": call_id, "name": name, "input": input }],
+        "usage": { "input_tokens": 12, "output_tokens": 18 } })
 }
 
 fn openai_text(model: &str, text: &str) -> Value {
-    json!({
-        "id": "chatcmpl_1",
-        "model": model,
-        "choices": [{
-            "index": 0,
-            "message": { "role": "assistant", "content": text },
-            "finish_reason": "stop"
-        }],
-        "usage": { "prompt_tokens": 15, "completion_tokens": 25 }
-    })
+    json!({ "id": "chatcmpl_1", "model": model,
+        "choices": [{ "index": 0, "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 15, "completion_tokens": 25 } })
 }
 
 fn clear_provider_env() {

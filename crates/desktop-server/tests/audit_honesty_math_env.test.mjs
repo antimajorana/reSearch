@@ -8,11 +8,13 @@ const katex = require('../vendor/katex/katex.min.js');
 
 const assetsDir = new URL('../assets/', import.meta.url);
 const mathUrl = new URL('math.js', assetsDir).href;
+const richRenderUrl = new URL('rich_render.js', assetsDir).href;
 const graphUrl = new URL('investigation_graph.js', assetsDir).href;
 
 let mapSrc = await readFile(new URL('investigation_map.js', assetsDir), 'utf8');
 mapSrc = mapSrc
   .replace("'/assets/math.js'", JSON.stringify(mathUrl))
+  .replace("'/assets/rich_render.js'", JSON.stringify(richRenderUrl))
   .replace("'/assets/investigation_graph.js'", JSON.stringify(graphUrl));
 const { foldSearchSpan, renderAnchorExcerptInto } = await import(
   'data:text/javascript;base64,' + Buffer.from(mapSrc).toString('base64')

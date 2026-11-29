@@ -3,6 +3,8 @@
 //!
 //! Uses loopback `127.0.0.1` HTTP mocks only — zero live network calls, zero `eval_support` edits.
 
+mod common;
+
 use agent::role_routing::{
     build_role_transport, resolve_role, resolve_run_roles, ResolvedRole, RoleModelInput,
     RoleRoutingInputs, RoleRoutingPolicy, RoutingReason, ROLE_COMPUTE_BLIND, ROLE_ORCHESTRATOR,
@@ -14,6 +16,9 @@ use agent::transport::{
 };
 use agent::usage::{extract_usage, inject_openai_stream_usage, RoleUsageRollup};
 use agent::ProviderKeyStore;
+use common::strict_fake_validation::{
+    read_http_request, validate_provider_http_request, write_bad_request, write_http_response,
+};
 use ledger::Ledger;
 use research_tools::budget_pool::{
     ExhaustedScope, PoolCaller, RunBudgetPool, DEFAULT_FRONTIER_RESERVE,
@@ -21,7 +26,6 @@ use research_tools::budget_pool::{
 use research_tools::run_budget::{count_model_calls, RunScope};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -62,46 +66,21 @@ impl LoopbackProvider {
                             (Arc::clone(&cap_t), Arc::clone(&handler), Arc::clone(&seq));
                         workers.push(thread::spawn(move || {
                             let _ = stream.set_nonblocking(false);
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                            let mut reader = BufReader::new(stream.try_clone().unwrap());
-                            let mut line = String::new();
-                            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            let Ok(parsed) = read_http_request(&mut stream) else {
+                                return;
+                            };
+                            if let Err(err_body) = validate_provider_http_request(&parsed.method, &parsed.target, &parsed.body) {
+                                write_bad_request(&mut stream, &err_body);
                                 return;
                             }
-                            let mut hdrs = BTreeMap::new();
-                            let mut len = 0usize;
-                            loop {
-                                line.clear();
-                                if reader.read_line(&mut line).unwrap_or(0) == 0
-                                    || line == "\r\n"
-                                    || line == "\n"
-                                {
-                                    break;
-                                }
-                                if let Some((k, v)) = line.trim_end().split_once(':') {
-                                    let kl = k.trim().to_ascii_lowercase();
-                                    let vl = v.trim().to_string();
-                                    if kl == "content-length" {
-                                        len = vl.parse().unwrap_or(0);
-                                    }
-                                    hdrs.insert(kl, vl);
-                                }
-                            }
-                            let mut body = vec![0u8; len];
-                            if len > 0 {
-                                let _ = reader.read_exact(&mut body);
-                            }
-                            let req = CapturedHttpReq { headers: hdrs, body };
+                            let req = CapturedHttpReq {
+                                headers: parsed.headers.into_iter().collect(),
+                                body: parsed.body,
+                            };
                             let idx = seq_c.fetch_add(1, Ordering::SeqCst);
                             cap_c.lock().unwrap().push(req.clone());
                             let (status, resp_body) = h_c(idx, &req);
-                            let head = format!(
-                                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                resp_body.len()
-                            );
-                            let _ = stream.write_all(head.as_bytes());
-                            let _ = stream.write_all(&resp_body);
-                            let _ = stream.flush();
+                            write_http_response(&mut stream, &format!("{status} OK"), "application/json", &resp_body);
                         }));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

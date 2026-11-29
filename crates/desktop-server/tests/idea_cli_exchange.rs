@@ -156,25 +156,16 @@ fn http_sharpen_runs_end_to_end_on_fake_claude_and_antigravity_with_consent_and_
     assert_eq!(req_blob["route"], "claude-code-cli");
     assert_eq!(req_blob["provenance"], cli_route::PROVENANCE);
 
-    // 2. Antigravity route: MUST return 403 before acknowledgement and NEVER invoke the CLI.
+    // 2. Antigravity route: succeeds directly with no acknowledgement gate and audits antigravity provenance.
     let create_agy = serde_json::to_vec(&json!({
         "id": "s-x18-agy", "mode": "explore", "text": IDEA_TEXT,
         "provider": "antigravity", "offline": true, "queries": []
     }))
     .unwrap();
     assert_eq!(raw_http(port, "POST", "/api/sessions", &auth, &create_agy).0, 200);
-    let (st_unack, _, body_unack) =
-        raw_http(port, "POST", "/api/sessions/s-x18-agy/idea/sharpen", &auth, b"{}");
-    assert_eq!(st_unack, 403, "unacknowledged agy must 403: {}", String::from_utf8_lossy(&body_unack));
-    assert!(fake_agy.argv().is_none(), "unacknowledged agy must never spawn CLI");
-
-    // 3. Acknowledge Antigravity -> HTTP Sharpen now succeeds and audits antigravity provenance.
-    let (st_ack, _, _) =
-        raw_http(port, "POST", "/api/connections/antigravity/acknowledge", &auth, b"{}");
-    assert_eq!(st_ack, 200);
     let (st_ok, _, raw_agy) =
         raw_http(port, "POST", "/api/sessions/s-x18-agy/idea/sharpen", &auth, b"{}");
-    assert_eq!(st_ok, 200, "acknowledged agy sharpen failed: {}", String::from_utf8_lossy(&raw_agy));
+    assert_eq!(st_ok, 200, "antigravity sharpen failed: {}", String::from_utf8_lossy(&raw_agy));
     let agy_events = ledger.read_session("s-x18-agy").unwrap();
     let agy_ex = agy_events.iter().find(|e| e.kind == EVENT_IDEA_EXCHANGE).unwrap();
     assert_eq!(agy_ex.payload["provider"], "antigravity");
@@ -184,7 +175,7 @@ fn http_sharpen_runs_end_to_end_on_fake_claude_and_antigravity_with_consent_and_
     )
     .unwrap();
     assert_eq!(agy_resp_blob["route"], "antigravity");
-    assert_eq!(agy_resp_blob["confinement"], cli_route::antigravity::CONFINEMENT);
+    assert!(agy_resp_blob.get("confinement").is_none());
     assert_eq!(agy_resp_blob["provenance"], cli_route::PROVENANCE);
     srv.shutdown();
 

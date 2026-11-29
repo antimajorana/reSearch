@@ -1,6 +1,8 @@
 //! Shared helpers for the desktop-server integration tests.
 #![allow(dead_code)]
 
+pub mod strict_fake_validation;
+
 use desktop_server::chatgpt::ChatGptTestHooks;
 use desktop_server::DesktopConfig;
 use research_tools::LiteratureEndpoints;
@@ -9,6 +11,12 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
+
+#[allow(unused_imports)]
+pub use strict_fake_validation::{
+    read_http_request, validate_provider_http_request, write_bad_request, write_http_response,
+    StrictJsonMock,
+};
 
 pub struct MockReply {
     pub status: u16,
@@ -28,7 +36,15 @@ impl MockHttp {
         let handle = thread::spawn(move || {
             for r in replies {
                 let (mut stream, _) = listener.accept().unwrap();
-                drain_http_request(&mut stream);
+                let Ok(req) = read_http_request(&mut stream) else {
+                    continue;
+                };
+                if let Err(err_body) =
+                    validate_provider_http_request(&req.method, &req.target, &req.body)
+                {
+                    write_bad_request(&mut stream, &err_body);
+                    continue;
+                }
                 let hdr = format!(
                     "HTTP/1.1 {} OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     r.status,

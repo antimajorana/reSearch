@@ -4,6 +4,7 @@
 import { katexOptions } from './math_katex.js';
 import { extractMath } from './math_scan.js';
 import { createThreeStepModelPicker } from './model_picker_3step.js';
+import { renderRichBlock } from './rich_render.js';
 import {
   SAME_MODEL_DETAIL,
   SAME_MODEL_WARNING,
@@ -12,6 +13,10 @@ import {
   TIER_NUMERIC_WORD,
   TIER_VERIFIED_WORD,
   formatCriterionLabel,
+  markDoneToggled,
+  markFieldOwned,
+  markSymbolEdited,
+  markSymbolRemoved,
 } from './solve_state.js';
 
 export function el(tag, className, text) {
@@ -21,11 +26,12 @@ export function el(tag, className, text) {
   return node;
 }
 
-export function textInput(cls, placeholder, value, onInput) {
+export function textInput(cls, placeholder, value, onInput, ariaLabel = null) {
   const inp = el('input', cls);
   inp.type = 'text';
   inp.placeholder = placeholder;
   inp.value = value;
+  if (ariaLabel) inp.setAttribute('aria-label', ariaLabel);
   inp.addEventListener('input', (ev) => onInput(ev.target.value));
   return inp;
 }
@@ -41,19 +47,25 @@ export function checkboxRow(labelText, checked, testId, onChange) {
   return row;
 }
 
-// Live statement math preview with zero innerHTML (uses katex.render + textContent only).
+// Live statement math preview: routes through rich_render.js (renderRichBlock) when KaTeX renderToString
+// is available, with pure-DOM fallback for headless/katex.render-only environments and zero raw innerHTML.
 export function renderSafeMathPreview(container, rawText, katexImpl = globalThis.window?.katex) {
-  if (!container) return;
+  if (!container) return '';
   const text = String(rawText ?? '');
-  container.replaceChildren();
   if (!text.trim()) {
+    container.replaceChildren();
     container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
-    return;
+    return '';
   }
+  if (katexImpl && typeof katexImpl.renderToString === 'function') {
+    return renderRichBlock(container, text, { katex: katexImpl });
+  }
+  container.replaceChildren();
   const tokens = [];
   const marked = extractMath(text.replace(/\u0000/g, ''), tokens, {
     protectInlineCode: true,
     allowSingleDollar: true,
+    preserveRaw: true,
   });
   let last = 0;
   for (const m of marked.matchAll(/\u0000M(\d+)\u0000/g)) {
@@ -64,12 +76,13 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
       const mathEl = el('span', tok.display ? 'solve-preview-math is-display' : 'solve-preview-math');
       if (katexImpl && typeof katexImpl.render === 'function') {
         try {
-          katexImpl.render(tok.tex, mathEl, katexOptions(tok.display));
+          katexImpl.render(tok.tex, mathEl, { ...katexOptions(tok.display), throwOnError: true });
         } catch {
-          mathEl.textContent = tok.tex;
+          mathEl.replaceChildren();
+          mathEl.append(el('code', 'math-source-fallback', tok.raw ?? tok.tex));
         }
       } else {
-        mathEl.textContent = tok.tex;
+        mathEl.append(el('code', 'math-source-fallback math-pending', tok.raw ?? tok.tex));
       }
       container.append(mathEl);
     }
@@ -77,6 +90,126 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
   }
   const tail = marked.slice(last);
   if (tail) container.append(el('span', 'solve-preview-text', tail));
+  return '';
+}
+
+const PROVIDER_HEADINGS = Object.freeze({
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  chatgpt: 'ChatGPT',
+  gemini: 'Google Gemini',
+  ollama: 'Ollama',
+});
+
+function providerTokens(providerLabel, providerId) {
+  const out = new Set();
+  const push = (v) => {
+    const s = String(v || '').trim();
+    if (s) out.add(s);
+  };
+  push(providerLabel);
+  const base = String(providerLabel || '').split(/\s*(?:\(|·)/)[0].trim();
+  push(base);
+  if (/\s+api$/i.test(base)) push(base.replace(/\s+api$/i, '').trim());
+  push(providerId);
+  const known = PROVIDER_HEADINGS[String(providerId || '').trim().toLowerCase()];
+  if (known) push(known);
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+export function formatShortModelLabel(rawLabel, modelId, providerLabel = '', providerId = '') {
+  const fallback = String(modelId || rawLabel || '').trim();
+  let text = String(rawLabel || modelId || '').trim();
+  if (!text) return fallback;
+  if (/^models\//i.test(text)) text = text.slice(7).trim();
+  const tokens = providerTokens(providerLabel, providerId);
+  for (const tok of tokens) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedPrefix = text.replace(new RegExp(`^${esc}(?:\\s*(?:/|:|·|—)\\s*|\\s+-\\s+)`, 'i'), '').trim();
+    if (strippedPrefix && strippedPrefix !== text) { text = strippedPrefix; break; }
+  }
+  for (const tok of tokens) {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedSuffix = text
+      .replace(new RegExp(`(?:\\s*\\(${esc}\\)|\\s*(?:·|—|/)\\s*${esc}|\\s+-\\s+${esc})$`, 'i'), '')
+      .trim();
+    if (strippedSuffix && strippedSuffix !== text) { text = strippedSuffix; break; }
+  }
+  return text || fallback;
+}
+
+function resolveProviderHeading(item) {
+  const explicit = String(item?.providerLabel || '').trim();
+  if (explicit) return explicit;
+  const rawLabel = String(item?.label || '').trim();
+  const slashIdx = rawLabel.indexOf(' / ');
+  if (slashIdx > 0) return rawLabel.slice(0, slashIdx).trim();
+  const key = String(item?.provider || '').trim().toLowerCase();
+  return PROVIDER_HEADINGS[key] || String(item?.provider || 'Provider');
+}
+
+export function buildModelOptions(selectEl, models, current) {
+  selectEl.replaceChildren();
+  const noneOpt = el('option', '', 'Not selected');
+  noneOpt.value = '';
+  selectEl.append(noneOpt);
+  const currentKey = current?.provider && current?.model ? `${current.provider}::${current.model}` : '';
+  let seenCurrent = false;
+  const groupsByProvider = new Map();
+  for (const item of Array.isArray(models) ? models : []) {
+    const provider = String(item?.provider || '').trim();
+    const model = String(item?.model || '').trim();
+    if (!provider || !model) continue;
+    let group = groupsByProvider.get(provider);
+    if (!group) {
+      group = { provider, label: resolveProviderHeading(item), items: [] };
+      groupsByProvider.set(provider, group);
+    }
+    group.items.push(item);
+  }
+  for (const group of groupsByProvider.values()) {
+    const og = el('optgroup');
+    og.label = group.label;
+    og.setAttribute('label', group.label);
+    for (const item of group.items) {
+      const key = `${item.provider}::${item.model}`;
+      if (key === currentKey) seenCurrent = true;
+      const opt = el('option', '', formatShortModelLabel(item.label, item.model, group.label, item.provider));
+      opt.value = key;
+      opt.title = String(item.model);
+      if (key === currentKey) opt.selected = true;
+      og.append(opt);
+    }
+    if (currentKey && !seenCurrent && current.provider === group.provider) {
+      const opt = el('option', '', formatShortModelLabel(current.model, current.model, group.label, current.provider));
+      opt.value = currentKey;
+      opt.title = String(current.model);
+      opt.selected = true;
+      og.append(opt);
+      seenCurrent = true;
+    }
+    selectEl.append(og);
+  }
+  if (currentKey && !seenCurrent) {
+    const heading = resolveProviderHeading({ provider: current.provider, label: '' });
+    const og = el('optgroup');
+    og.label = heading;
+    og.setAttribute('label', heading);
+    const opt = el('option', '', formatShortModelLabel(current.model, current.model, heading, current.provider));
+    opt.value = currentKey;
+    opt.title = String(current.model);
+    opt.selected = true;
+    og.append(opt);
+    selectEl.append(og);
+  }
+  selectEl.value = currentKey;
+}
+
+export function parseModelKey(val) {
+  const s = String(val || '');
+  const idx = s.indexOf('::');
+  if (idx < 0) return { provider: '', model: '' };
+  return { provider: s.slice(0, idx), model: s.slice(idx + 2) };
 }
 
 export function renderSymbolsSection(card, state, render) {
@@ -105,7 +238,11 @@ export function renderSymbolsSection(card, state, render) {
     nameIn.value = sym.name;
     nameIn.placeholder = 'symbol';
     nameIn.setAttribute('aria-label', `Symbol ${idx + 1} name`);
-    nameIn.addEventListener('input', (ev) => { sym.name = ev.target.value; });
+    nameIn.addEventListener('input', (ev) => {
+      const prev = sym.name;
+      sym.name = ev.target.value;
+      markSymbolEdited(state, sym.name, prev);
+    });
 
     const assumpSel = el('select', 'compact-select solve-sym-assump');
     assumpSel.setAttribute('aria-label', `Symbol ${idx + 1} assumptions`);
@@ -122,11 +259,14 @@ export function renderSymbolsSection(card, state, render) {
     assumpSel.value = curText;
     assumpSel.addEventListener('change', (ev) => {
       sym.assumptions = String(ev.target.value || '').split(',').map((x) => x.trim()).filter(Boolean);
+      markSymbolEdited(state, sym.name);
     });
 
     const delBtn = el('button', 'pill-btn sm', 'Remove');
     delBtn.type = 'button';
+    delBtn.setAttribute('aria-label', `Remove symbol ${idx + 1}`);
     delBtn.addEventListener('click', () => {
+      markSymbolRemoved(state, sym.name);
       state.symbols.splice(idx, 1);
       render();
     });
@@ -146,6 +286,7 @@ export function renderDimensionsSection(card, state, render) {
   addBtn.setAttribute('data-action', 'add-dimension');
   addBtn.addEventListener('click', () => {
     state.dimensions.push({ symbol: '', base: 'mass', power: '1' });
+    markFieldOwned(state, 'dimensions');
     render();
   });
   head.append(addBtn);
@@ -155,12 +296,26 @@ export function renderDimensionsSection(card, state, render) {
   table.setAttribute('data-testid', 'solve-dimensions-table');
   state.dimensions.forEach((dim, idx) => {
     const row = el('div', 'solve-table-row');
-    const symIn = textInput('text-input', 'symbol', dim.symbol, (v) => { dim.symbol = v; });
-    const baseIn = textInput('text-input', 'base (e.g. mass)', dim.base, (v) => { dim.base = v; });
-    const powIn = textInput('text-input', 'power (e.g. 1)', dim.power, (v) => { dim.power = v; });
+    const symIn = textInput('text-input', 'symbol', dim.symbol, (v) => {
+      dim.symbol = v;
+      markFieldOwned(state, 'dimensions');
+    }, `Dimension ${idx + 1} symbol`);
+    const baseIn = textInput('text-input', 'base (e.g. mass)', dim.base, (v) => {
+      dim.base = v;
+      markFieldOwned(state, 'dimensions');
+    }, `Dimension ${idx + 1} base`);
+    const powIn = textInput('text-input', 'power (e.g. 1)', dim.power, (v) => {
+      dim.power = v;
+      markFieldOwned(state, 'dimensions');
+    }, `Dimension ${idx + 1} power`);
     const delBtn = el('button', 'pill-btn sm', 'Remove');
     delBtn.type = 'button';
-    delBtn.addEventListener('click', () => { state.dimensions.splice(idx, 1); render(); });
+    delBtn.setAttribute('aria-label', `Remove dimension ${idx + 1}`);
+    delBtn.addEventListener('click', () => {
+      state.dimensions.splice(idx, 1);
+      markFieldOwned(state, 'dimensions');
+      render();
+    });
     row.append(symIn, baseIn, powIn, delBtn);
     table.append(row);
   });
@@ -200,10 +355,61 @@ export function renderChecklistSection(card, state, render) {
   const list = el('div', 'solve-checklist');
   list.setAttribute('data-testid', 'solve-done-checklist');
   state.done.forEach((crit) => {
-    list.append(checkboxRow(formatCriterionLabel(crit), crit.enabled !== false, null, (c) => { crit.enabled = c; }));
+    const testId = crit?.id ? `solve-done-${crit.id}` : null;
+    list.append(checkboxRow(formatCriterionLabel(crit), crit.enabled !== false, testId, (c) => {
+      crit.enabled = c;
+      markDoneToggled(state, crit?.id, c);
+    }));
   });
   sec.append(list);
   card.append(sec);
+}
+
+export function renderConventionsSection(container, state) {
+  const convField = el('div', 'solve-field');
+  convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
+  const convIn = el('textarea', 'text-input solve-conventions-input');
+  convIn.rows = 2;
+  convIn.value = state.conventions;
+  convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';
+  convIn.setAttribute('maxlength', '2000');
+  convIn.setAttribute('data-testid', 'solve-conventions-input');
+  convIn.addEventListener('input', (ev) => {
+    state.conventions = ev.target.value;
+    markFieldOwned(state, 'conventions');
+  });
+  convField.append(convIn);
+  container.append(convField);
+}
+
+export function hasPendingApprovalAttention(state) {
+  const ag = state?.approvalGrants;
+  if (!ag || typeof ag !== 'object') return false;
+  if (Array.isArray(ag.pending_approvals) && ag.pending_approvals.length > 0) return true;
+  const grants = Array.isArray(ag.grants) ? ag.grants : [];
+  return grants.some((g) => g && !g.granted && (
+    g.status === 'pending' || g.status === 'error' || g.status === 'denied' || Boolean(g.call_id)
+  ));
+}
+
+export function formatOptionsHint(state) {
+  const parts = [];
+  const symCount = (Array.isArray(state?.symbols) ? state.symbols : [])
+    .filter((s) => String(s?.name || '').trim()).length;
+  if (symCount > 0) parts.push(`${symCount} symbol${symCount === 1 ? '' : 's'}`);
+  if (String(state?.conventions || '').trim()) parts.push('conventions');
+  const dimCount = (Array.isArray(state?.dimensions) ? state.dimensions : [])
+    .filter((d) => String(d?.symbol || '').trim()).length;
+  if (dimCount > 0) parts.push(`${dimCount} dimension${dimCount === 1 ? '' : 's'}`);
+  const needsApproval = hasPendingApprovalAttention(state);
+  const grantCount = Array.isArray(state?.approvalGrants?.grants) ? state.approvalGrants.grants.length : 0;
+  if (needsApproval) parts.push('approval needed');
+  else if (state?.autoApproveTools) parts.push('tools auto-approved');
+  else if (grantCount > 0) parts.push(`${grantCount} approval${grantCount === 1 ? '' : 's'}`);
+  return {
+    text: parts.length > 0 ? parts.join(' · ') : 'Conventions, symbols, checklist, approvals',
+    attention: needsApproval,
+  };
 }
 
 export function renderModelsSection(card, state, updateSameModelFlags, render) {

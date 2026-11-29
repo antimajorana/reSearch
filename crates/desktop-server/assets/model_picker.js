@@ -242,12 +242,9 @@ function detectNewlyDiscoveredModels(fetchedGroups) {
     nextKnown[g.id] = Array.from(new Set([...(prevList || []), ...ids])).slice(-200);
   }
   writeStore(KNOWN_MODELS_KEY, nextKnown);
-  if (announcements.length > 0) {
-    notify(`New models available — ${announcements.join('; ')}`);
-  }
+  if (announcements.length > 0) notify(`New models available — ${announcements.join('; ')}`);
 }
 
-// Load (or reload) the list; `refresh` asks the server to bypass its cache.
 export function loadModels(refresh = false) {
   if (loading && !refresh) return loading;
   const revision = ++loadRevision;
@@ -295,8 +292,6 @@ function openConnect() {
   if (typeof callbacks.onOpenConnect === 'function') callbacks.onOpenConnect();
 }
 
-const AGY_FALLBACK_NOTE = 'Antigravity CLI · vendor-sandboxed';
-
 function lockOf(sess) {
   const events = Array.isArray(sess && sess.events) ? sess.events : [];
   const started = events.some((e) => e && (e.kind === 'session.start' || e.kind === 'session.resume'))
@@ -330,7 +325,7 @@ export function applySession(id, sess) {
   const isAgy = routeLock === AGY_ROUTE_ID || meta.route === AGY_ROUTE_ID || (sess && sess.route === AGY_ROUTE_ID);
   sessionRouteNote = routeGroup && routeGroup.session_note
     ? String(routeGroup.session_note)
-    : (isAgy ? String((sess && sess.route_label) || (meta && meta.route_label) || AGY_FALLBACK_NOTE) : '');
+    : (isAgy ? String((sess && sess.route_label) || (meta && meta.route_label) || '') : '');
   const onRoute = (c) => (c && (!meta.route || c.provider === meta.route) ? c : null);
   const preferred = onRoute(remembered) || onRoute(fromMeta) || remembered || fromMeta;
   pendingPreferred = groups.length === 0 ? preferred : null;
@@ -448,6 +443,7 @@ function render() {
   });
   const more = document.createElement('optgroup');
   more.label = 'More';
+  more.setAttribute?.('label', 'More');
   if (hasModels) more.append(makeOption('Refresh model lists...', REFRESH_VALUE));
   more.append(makeOption(hasModels ? 'Connect another provider...' : 'Open Connect...', CONNECT_VALUE));
   selectEl.append(more);

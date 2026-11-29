@@ -366,48 +366,32 @@ fn question_turn_session_view_and_handoff_research_after_mapping() {
 }
 
 fn start_openai_capture_mock() -> (String, std::sync::Arc<Mutex<Vec<Value>>>) {
-    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
     let seen_cl = std::sync::Arc::clone(&seen);
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        for mut stream in listener.incoming().flatten() {
             let seen_inner = std::sync::Arc::clone(&seen_cl);
             std::thread::spawn(move || {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut reader = BufReader::new(stream);
-                let mut len = 0usize;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.eq_ignore_ascii_case("content-length") {
-                            len = v.trim().parse().unwrap_or(0);
-                        }
-                    }
+                let Ok(req) = common::read_http_request(&mut stream) else {
+                    return;
+                };
+                if let Err(err_body) =
+                    common::validate_provider_http_request(&req.method, &req.target, &req.body)
+                {
+                    common::write_bad_request(&mut stream, &err_body);
+                    return;
                 }
-                let mut buf = vec![0u8; len];
-                let _ = reader.read_exact(&mut buf);
-                let body: Value = serde_json::from_slice(&buf).unwrap_or(Value::Null);
+                let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
                 seen_inner.lock().unwrap().push(body);
                 let reply = serde_json::to_vec(&json!({
                     "id": "chatcmpl_1", "object": "chat.completion", "model": "gpt-4.1",
                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Done."}}],
                     "usage": {"prompt_tokens": 10, "completion_tokens": 5}
                 })).unwrap();
-                let mut s = reader.into_inner();
-                let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                let _ = s.write_all(hdr.as_bytes());
-                let _ = s.write_all(&reply);
-                let _ = s.flush();
+                common::write_http_response(&mut stream, "200 OK", "application/json", &reply);
             });
         }
     });

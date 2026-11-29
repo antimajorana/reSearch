@@ -4,6 +4,7 @@
 // with zero model calls (including when no model provider is connected).
 
 import * as api from '/assets/api.js';
+import { renderRichInline } from '/assets/rich_render.js';
 import { renderInvestigationEntry } from '/assets/investigation_entry.js';
 import { createInvestigationContextDrawer } from '/assets/investigation_context.js';
 import { renderInvestigationNodeCard } from '/assets/investigation_node.js';
@@ -72,15 +73,21 @@ export function createInvestigationV3Controller(deps = {}) {
   let activeWholeMap = null;
   let stopModelWatch = null;
 
+  function syncV3Chrome(host, active, orientBarVisible, hooks) {
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      document.getElementById('app-shell')?.setAttribute?.('data-investigation-v3', active ? 'true' : 'false');
+      const mapEl = document.getElementById('investigation-map');
+      if (mapEl) mapEl.hidden = Boolean(active);
+      const legEl = document.getElementById('investigation-legacy');
+      if (legEl) legEl.hidden = Boolean(active);
+    }
+    host?.setAttribute?.('data-orient-runbar', active && orientBarVisible ? 'true' : 'false');
+    hooks?.onOrientRunBarChange?.(Boolean(active && orientBarVisible));
+  }
+
   function destroyWholeMap() {
-    if (stopModelWatch) {
-      stopModelWatch();
-      stopModelWatch = null;
-    }
-    if (activeWholeMap) {
-      activeWholeMap.destroy?.();
-      activeWholeMap = null;
-    }
+    if (stopModelWatch) { stopModelWatch(); stopModelWatch = null; }
+    if (activeWholeMap) { activeWholeMap.destroy?.(); activeWholeMap = null; }
   }
 
   function sessionState(sessionId) {
@@ -117,8 +124,8 @@ export function createInvestigationV3Controller(deps = {}) {
     const st = sessionState(sessionId);
     const mv = st.mapview;
     if (!mv || mv.skeleton_seq == null) {
-      host.hidden = true;
-      host.replaceChildren();
+      syncV3Chrome(host, false, false, hooks);
+      host.hidden = true; host.replaceChildren();
       return;
     }
     if (!st.selectedTag || !mv.nodes?.some((n) => n.id === st.selectedTag)) {
@@ -147,6 +154,7 @@ export function createInvestigationV3Controller(deps = {}) {
     toolbar.append(focusBtn, mapBtn, orientBtn);
     const orientStatusHost = el('div', 'inv-v7-orient-runbar');
     stopModelWatch = mountOrientControls({ toolbar, statusHost: orientStatusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh: refreshMv }).stopWatch;
+    syncV3Chrome(host, true, !orientStatusHost.hidden, hooks);
 
     if (st.trail.length > 1) {
       const backBtn = el('button', 'inv-node-action-btn', '← Previous statement');
@@ -200,6 +208,13 @@ export function createInvestigationV3Controller(deps = {}) {
     const innerBanner = outlineHost.querySelector?.('.inv-quality-line');
     if (innerBanner && outlineHost.children?.length > 1) {
       outlineHost.replaceChildren(...[...outlineHost.children].filter((c) => c !== innerBanner));
+    }
+    if (typeof globalThis.window?.katex?.renderToString === 'function') {
+      const noMath = new Set((mv.nodes || []).filter((n) => n?.render_math === false).map((n) => String(n.id)));
+      for (const btn of outlineHost.querySelectorAll?.('.inv-outline-btn') || []) {
+        const titleEl = btn.querySelector?.('.inv-outline-title');
+        if (titleEl && !noMath.has(btn.getAttribute?.('data-tag') || '')) renderRichInline(titleEl, titleEl.textContent);
+      }
     }
 
     if (Array.isArray(mv.nodes) && mv.nodes.length > 0) {
@@ -532,59 +547,43 @@ export function createInvestigationV3Controller(deps = {}) {
       activeSessionId = sessionId || null;
       if (!host) return false;
       if (!sessionId || sessionData?.mode !== 'investigation') {
-        activeKey = '';
-        destroyWholeMap();
-        ensureEntryCard(sessionId, false, hooks);
-        mountLegacyPanel(null, null);
-        host.hidden = true; host.replaceChildren();
-        return false;
+        activeKey = ''; destroyWholeMap(); ensureEntryCard(sessionId, false, hooks);
+        mountLegacyPanel(null, null); syncV3Chrome(host, false, false, hooks);
+        host.hidden = true; host.replaceChildren(); return false;
       }
       const inv = sessionData.investigation || {};
-      const pinned = inv.source_id
-        ? sessionData.sources?.find((s) => s.source_id === inv.source_id)
-        : null;
+      const pinned = inv.source_id ? sessionData.sources?.find((s) => s.source_id === inv.source_id) : null;
       const showEntry = !inv.source_id && !inv.map && !(inv.answers?.length);
       ensureEntryCard(sessionId, showEntry, hooks);
       const eligible = inv.skeleton_seq != null || Boolean(inv.skeleton) || isSkeletonSource(pinned);
       if (!eligible) {
-        activeKey = '';
-        destroyWholeMap();
-        mountLegacyPanel(null, null);
-        host.hidden = true; host.replaceChildren();
-        return false;
+        activeKey = ''; destroyWholeMap(); mountLegacyPanel(null, null); syncV3Chrome(host, false, false, hooks);
+        host.hidden = true; host.replaceChildren(); return false;
       }
       const st = sessionState(sessionId);
       const evs = Array.isArray(sessionData.events) ? sessionData.events : [];
       const tailSeq = evs.length ? (evs[evs.length - 1]?.seq ?? evs.length) : 0;
       const nextKey = `${sessionId}:${inv.skeleton_seq ?? 'auto'}:${inv.source_id ?? ''}:${tailSeq}`;
-      if (st.mapview && activeKey === nextKey) {
-        renderShell(host, sessionId, sessionData, hooks);
-        return true;
-      }
+      if (st.mapview && activeKey === nextKey) { renderShell(host, sessionId, sessionData, hooks); return true; }
       const token = ++loadToken;
       try {
         const mv = await apiMod.getInvestigationMapview(sessionId);
         if (token !== loadToken || activeSessionId !== sessionId) return false;
         if (!mv || mv.skeleton_seq == null) {
-          destroyWholeMap();
+          destroyWholeMap(); syncV3Chrome(host, false, false, hooks);
           const hasFallback = Boolean(mv?.legacy?.fallback_old_view && mv?.legacy?.has_legacy);
           mountLegacyPanel(hasFallback ? host : null, mv?.legacy);
-          host.hidden = !hasFallback; if (!hasFallback) host.replaceChildren();
-          return false;
+          host.hidden = !hasFallback; if (!hasFallback) host.replaceChildren(); return false;
         }
-        st.mapview = mv;
-        st.etag = mv.etag || '';
-        activeKey = nextKey;
+        st.mapview = mv; st.etag = mv.etag || ''; activeKey = nextKey;
         const setupEl = document.getElementById('investigation-setup');
         if (setupEl) setupEl.hidden = true;
         ensureEntryCard(sessionId, false, hooks);
-        renderShell(host, sessionId, sessionData, hooks);
-        return true;
+        renderShell(host, sessionId, sessionData, hooks); return true;
       } catch (err) {
         if (token === loadToken) {
-          destroyWholeMap();
-          host.hidden = true;
-          hooks?.showStatus?.(err?.message || 'Could not load paper structure.');
+          destroyWholeMap(); syncV3Chrome(host, false, false, hooks);
+          host.hidden = true; hooks?.showStatus?.(err?.message || 'Could not load paper structure.');
         }
         return false;
       }

@@ -1,7 +1,7 @@
 // Investigate V3 node card built on F6's shared node-card shell (00-overview.md §2.6, investigate.md §3).
 // Block A shows source-backed content by code (solid); Block B holds model explanations (dashed).
 import { BORDER_DASHED, BORDER_SOLID, createBadge, createNodeCardShell } from './ui_badge.js';
-import { renderMathTextInto } from './math.js';
+import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { renderInvestigationBadges } from './investigation_badges.js';
 import { findLatestNodeTask, renderInvestigationNodeModel } from './investigation_node_model.js';
 import { extractNodeNotes, renderInvestigationNotes } from './investigation_notes_ui.js';
@@ -31,6 +31,27 @@ export const NODE_ACTIONS = Object.freeze([
 
 const LOADING_STATEMENT_TEXT = 'Loading statement from source...';
 const MODEL_CONNECTED_EMPTY_TEXT = 'Open to generate an explanation (model)';
+const HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
+
+function renderNodeProse(el, text, katexOpt) {
+  const raw = String(text ?? '');
+  const katexImpl = katexOpt ?? globalThis.window?.katex;
+  if (typeof katexImpl?.renderToString !== 'function') {
+    el.textContent = raw;
+    return;
+  }
+  renderRichBlock(el, raw, { katex: katexImpl });
+}
+
+function renderChipLabel(el, text, katexOpt) {
+  const raw = String(text ?? '');
+  const katexImpl = katexOpt ?? globalThis.window?.katex;
+  if (typeof katexImpl?.renderToString === 'function' && HAS_RICH_INLINE_RE.test(raw)) {
+    renderRichInline(el, raw, { katex: katexImpl });
+  } else {
+    el.textContent = raw;
+  }
+}
 
 function formatOneSpan(span) {
   if (!span || typeof span !== 'object') return '';
@@ -175,7 +196,7 @@ function createChipRow(rowClass, label) {
   return { row, list };
 }
 
-function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode) {
+function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode, katexOpt) {
   if (!items.length) return null;
   const { row, list } = createChipRow(rowClass, label);
   for (const item of items) {
@@ -186,7 +207,7 @@ function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode) {
     btn.setAttribute('data-border', item.dashed ? BORDER_DASHED : BORDER_SOLID);
     btn.setAttribute('data-basis', item.basis);
     if (item.rule) btn.setAttribute('data-rule', item.rule);
-    btn.textContent = item.label;
+    renderChipLabel(btn, item.label, katexOpt);
     btn.title = [item.label, item.kind, item.dashed ? `${item.basis} (not checked by code)` : `${item.basis} (by code)`]
       .filter(Boolean).join(' · ');
     btn.addEventListener('click', () => onSelectNode?.(item.id));
@@ -235,7 +256,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
 
   const allowMath = node.render_math !== false && opts.renderMath !== false;
 
-  // 1. Verbatim statement rendered safely via renderMathTextInto (plain text on OCR per Rule 6.21).
+  // 1. Verbatim statement rendered safely via renderRichBlock (plain text on OCR per Rule 6.21).
   const statementEl = document.createElement('div');
   statementEl.className = 'inv-node-statement';
   if (opts.nodeText == null) {
@@ -244,7 +265,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   } else if (!allowMath) {
     statementEl.textContent = String(opts.nodeText);
   } else {
-    renderMathTextInto(statementEl, opts.nodeText, { katex: opts.katex });
+    renderNodeProse(statementEl, opts.nodeText, opts.katex);
   }
   blockAContent.appendChild(statementEl);
 
@@ -290,7 +311,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     const proofBody = document.createElement('div');
     proofBody.className = 'inv-node-proof-body';
     if (!allowMath || proofNode?.render_math === false) proofBody.textContent = String(opts.proofText);
-    else renderMathTextInto(proofBody, opts.proofText, { katex: opts.katex });
+    else renderNodeProse(proofBody, opts.proofText, opts.katex);
     proofSection.append(proofHeader, proofBody);
     blockAContent.appendChild(proofSection);
   }
@@ -304,10 +325,11 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   };
 
   // 3-6. Statement uses, Proof uses, Used by, and Citations chip rows.
+  const chipKatex = allowMath ? opts.katex : null;
   const rows = [
-    buildNodeChipRow('inv-chip-row--statement', 'inv-chip--statement', STATEMENT_USES_LABEL, statementUses, opts.onSelectNode),
-    buildNodeChipRow('inv-chip-row--proof', 'inv-chip--proof', PROOF_USES_LABEL, proofUses, opts.onSelectNode),
-    buildNodeChipRow('inv-chip-row--used-by', 'inv-chip--used-by', USED_BY_LABEL, usedBy, opts.onSelectNode),
+    buildNodeChipRow('inv-chip-row--statement', 'inv-chip--statement', STATEMENT_USES_LABEL, statementUses, opts.onSelectNode, chipKatex),
+    buildNodeChipRow('inv-chip-row--proof', 'inv-chip--proof', PROOF_USES_LABEL, proofUses, opts.onSelectNode, chipKatex),
+    buildNodeChipRow('inv-chip-row--used-by', 'inv-chip--used-by', USED_BY_LABEL, usedBy, opts.onSelectNode, chipKatex),
     buildCitationsRow(citations, opts.onSelectCitation),
   ];
   for (const row of rows) if (row) blockAContent.appendChild(row);
