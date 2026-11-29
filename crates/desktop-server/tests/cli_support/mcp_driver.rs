@@ -127,6 +127,10 @@ pub fn resolve_math_runtime() -> (PathBuf, PathBuf) {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .filter(|p| p.is_file())
-        .expect("RE_SEARCH_WORKER_SCRIPT must point to python/worker.py for SymPy E2E tests");
+        .or_else(|| {
+            let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("python/worker.py");
+            repo.is_file().then_some(repo)
+        })
+        .expect("RE_SEARCH_WORKER_SCRIPT (or repo python/worker.py) must exist for SymPy E2E tests");
     (py, worker)
 }
