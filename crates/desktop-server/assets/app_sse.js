@@ -9,9 +9,9 @@ import {
   renderApprovalCard, renderSessionStream, resetLiveTurnState, resolveApprovalCard, setStreamStatus,
 } from '/assets/stream.js';
 import { getComposerOptions, reuseComposerPrompt, setComposerBusy, setComposerPrompt, setComposerRoute } from '/assets/composer.js';
-import { applySession, getModelChoice, initModelPicker, loadModels, noModelReason } from '/assets/model_picker.js';
+import { applySession, getModelChoice, initModelPicker, loadModels, noModelReason, setComposerEffort } from '/assets/model_picker.js';
 import { initConnect, openConnect } from '/assets/connect.js';
-import { initEffortPicker, openEffortWindow, setReasoningEffort } from '/assets/effort_picker.js';
+import { initEffortPicker, setAllowedEfforts, setReasoningEffort } from '/assets/effort_picker.js';
 import { renderGuide } from '/assets/guide.js';
 import { initSubagents, loadSubagents } from '/assets/subagents.js';
 import { initLatexCanvas, refreshWorkspaceFiles } from '/assets/canvas_latex.js';
@@ -33,13 +33,14 @@ export function initAuxPanels(ctx) {
     onTabOpened: (tab) => {
       if (tab === 'subagents') loadSubagents();
       else if (tab === 'guide') renderGuide();
+      else if (tab === 'models') globalThis.__reSearchModelSettings?.loadModelSettings?.(false);
     },
     onChanged: async () => {
       await Promise.all([loadModels(true), refreshConnectionBadge(false), refreshConventionsState()]);
       refreshEmptyHeroIfVisible();
     },
   });
-  initEffortPicker({ getModelChoice });
+  initEffortPicker({ getModelChoice, onEffortChanged: (eff) => setComposerEffort(eff) });
   initSubagents({
     onNotify: showToast,
     getModelChoice,
@@ -55,7 +56,14 @@ export function initAuxPanels(ctx) {
   initModelPicker({
     onNotify: showToast,
     onOpenConnect: () => openConnect('providers'),
-    onModelSelected: (c) => openEffortWindow(c),
+    onEffortSync: (eff, efforts) => {
+      setAllowedEfforts(efforts);
+      setReasoningEffort(eff, { silent: true });
+    },
+    onModelSelected: (c) => {
+      if (Array.isArray(c?.efforts)) setAllowedEfforts(c.efforts);
+      if (c && c.effort !== undefined) setReasoningEffort(c.effort, { silent: true });
+    },
   });
   initLatexCanvas({
     onNotify: showToast,

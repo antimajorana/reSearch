@@ -145,5 +145,81 @@ def check_mode_stages(browser, binary):
                 solve_stage.locator('[data-run-action="continue"]').click()
             assert len(continue_calls) == 2 and continue_calls[1][1] == "{}", continue_calls
 
+            # 7. Unified 3-step picker across Chat & Solve (ChatGPT + Claude Code + Antigravity),
+            #    effort-slug switching, and Settings -> Models persistence across reload.
+            def handle_unified_models(route):
+                resp = route.fetch()
+                data = resp.json()
+                data["providers"] = [
+                    {
+                        "id": "chatgpt", "label": "ChatGPT", "short_label": "ChatGPT", "route": "api",
+                        "catalog": [
+                            {"id": "gpt-6.2-astra", "base_id": "gpt-6.2-astra", "label": "Astra 6.2", "family": "astra", "version": "6.2", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}, {"id": "xhigh", "label": "Extra High"}]},
+                            {"id": "gpt-6.1-astra", "base_id": "gpt-6.1-astra", "label": "Astra 6.1", "family": "astra", "version": "6.1", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"}]},
+                            {"id": "gpt-6.2-sol", "base_id": "gpt-6.2-sol", "label": "Sol 6.2", "family": "sol", "version": "6.2", "is_latest": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
+                        ],
+                    },
+                    {
+                        "id": "claude-cli", "label": "Claude Code", "short_label": "Claude Code", "route": "claude-cli",
+                        "catalog": [
+                            {"id": "claude-sonnet-5-5", "base_id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "family": "claude-sonnet", "version": "5.5", "is_latest": True, "default": True, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}, {"id": "max", "label": "Max"}]},
+                            {"id": "claude-sonnet-4-6", "base_id": "claude-sonnet-4-6", "label": "Sonnet 4.6", "family": "claude-sonnet", "version": "4.6", "is_latest": False, "default_effort": "", "efforts": [{"id": "", "label": "Default"}, {"id": "high", "label": "High"}]},
+                        ],
+                    },
+                    {
+                        "id": "antigravity", "label": "Antigravity (Google)", "short_label": "Antigravity", "route": "antigravity",
+                        "models": [
+                            {"id": "gemini-4-neon-medium", "label": "Gemini 4 Neon (Medium)"},
+                            {"id": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (Extra High)"},
+                        ],
+                    },
+                ]
+                route.fulfill(response=resp, json=data)
+
+            page.unroute("**/api/models*")
+            page.route("**/api/models*", handle_unified_models)
+            with page.expect_response("**/api/models*"):
+                page.reload()
+            page.locator("#rail-more-menu > summary").click()
+            page.locator("#new-research-btn").click()
+
+            # Chat 3-step picker: newest-per-family hides Astra 6.1, shows Astra 6.2 + Sol 6.2, Antigravity effort resolves slug.
+            expect(page.locator("#composer-provider option")).to_have_count(5)  # 3 providers + 2 More actions
+            expect(page.locator("#composer-model")).to_contain_text("Astra 6.2")
+            assert "Astra 6.1" not in page.locator("#composer-model").inner_text()
+            page.locator("#composer-provider").select_option("antigravity")
+            expect(page.locator("#composer-effort option")).to_have_count(2)
+            page.locator("#composer-effort").select_option("xhigh")
+            expect(page.locator("#composer-effort")).to_have_value("xhigh")
+
+            # Solve shows ALL signed-in providers in Solver, excludes CLI in Verifier.
+            page.locator("#new-solve-btn").click()
+            expect(solve_stage.locator('[data-testid="solve-solver-provider"] option')).to_have_count(3)
+            expect(solve_stage.locator('[data-testid="solve-verifier-provider"] option')).to_have_count(1)
+            solve_stage.locator('[data-testid="solve-solver-provider"]').select_option("chatgpt")
+            assert "Astra 6.1" not in solve_stage.locator('[data-testid="solve-solver-select"]').inner_text()
+
+            # Settings -> Models: toggle "Show older versions" ON + uncheck Sol 6.2 -> persists across reload!
+            page.locator("#settings-btn").click()
+            page.locator("#settings-tab-models").click()
+            with page.expect_response(lambda r: "/api/settings/providers" in r.url and r.request.method == "PUT"):
+                page.locator("#models-show-older-toggle").check()
+            with page.expect_response(lambda r: "/api/settings/providers" in r.url and r.request.method == "PUT"):
+                page.locator('[data-model-key="chatgpt::gpt-6.2-sol"]').uncheck()
+            page.locator("#settings-close-btn").click()
+
+            expect(solve_stage.locator('[data-testid="solve-solver-select"]')).to_contain_text("Astra 6.1")
+            assert "Sol 6.2" not in solve_stage.locator('[data-testid="solve-solver-select"]').inner_text()
+
+            with page.expect_response("**/api/models*"):
+                page.reload()
+            page.locator("#rail-more-menu > summary").click()
+            page.locator("#new-research-btn").click()
+            expect(page.locator("#composer-provider")).to_have_value("antigravity")
+            expect(page.locator("#composer-effort")).to_have_value("xhigh")
+            page.locator("#composer-provider").select_option("chatgpt")
+            expect(page.locator("#composer-model")).to_contain_text("Astra 6.1")
+            assert "Sol 6.2" not in page.locator("#composer-model").inner_text()
+
             assert not errors, errors
-    print("Mode stages (Solve setup, Explore shell, and Library send-back) browser check passed")
+    print("Mode stages (Solve setup, Explore shell, Library send-back, and Unified 3-step models) browser check passed")

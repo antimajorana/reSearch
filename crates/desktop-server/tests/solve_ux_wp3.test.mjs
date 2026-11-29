@@ -259,7 +259,7 @@ test('Item 3: default Verifier picks a distinct connected model (preferring diff
   }
 });
 
-test('Items 6 & 7: Solve role dropdowns use provider <optgroup> headings, concise short model names, exact values, and one-line provider hint', () => {
+test('Items 6 & 7: Solve Solver exposes all signed-in providers (including CLI routes) via 3-step picker while Verifier stays in-core', () => {
   const dom = makeFakeDom();
   try {
     const normalized = normalizeConnectedModels({
@@ -285,44 +285,49 @@ test('Items 6 & 7: Solve role dropdowns use provider <optgroup> headings, concis
         },
       ],
     });
-    assert.equal(normalized.length, 3, 'CLI routes must be excluded from Solve models');
+    assert.equal(normalized.length, 5, 'All connected models including CLI routes (1 claude-cli + 1 antigravity + 2 chatgpt + 1 anthropic) must be preserved for Solve');
 
     const host = dom.makeEl('div');
     createSolveSetupView(host, {
       initial: { modelConnected: true, connectedModels: normalized },
     });
 
-    for (const testId of ['solve-solver-select', 'solve-verifier-select']) {
-      const sel = host.querySelector(`[data-testid="${testId}"]`);
-      const groups = sel.querySelectorAll('optgroup');
-      assert.equal(groups.length, 2, `${testId} should have one <optgroup> per connected provider`);
-      assert.equal(groups[0].getAttribute('label'), 'ChatGPT (your subscription, Sign in with ChatGPT)');
-      assert.deepEqual(
-        groups[0].children.map((o) => ({ text: o.textContent, value: o.value })),
-        [
-          { text: 'gpt-5.4', value: 'chatgpt::gpt-5.4' },
-          { text: 'o4-mini', value: 'chatgpt::o4-mini' },
-        ],
-      );
-      assert.equal(groups[1].getAttribute('label'), 'Anthropic API');
-      assert.deepEqual(
-        groups[1].children.map((o) => ({ text: o.textContent, value: o.value })),
-        [{ text: 'Claude Sonnet 4.6', value: 'anthropic::claude-sonnet-4-6' }],
-      );
-      // Ensure long provider suffixes are NOT repeated on individual options.
-      for (const opt of sel.querySelectorAll('option')) {
-        assert.ok(!opt.textContent.includes('Sign in with ChatGPT'));
-        assert.ok(!opt.textContent.includes('Anthropic API'));
-      }
+    const solverProv = host.querySelector('[data-testid="solve-solver-provider"]');
+    assert.deepEqual(
+      solverProv.querySelectorAll('option').map((o) => o.value),
+      ['claude-cli', 'antigravity', 'chatgpt', 'anthropic'],
+      'Solver must offer all signed-in providers including Claude Code and Antigravity',
+    );
+    solverProv.value = 'chatgpt';
+    solverProv.dispatch('change');
+    const solverSel = host.querySelector('[data-testid="solve-solver-select"]');
+    assert.deepEqual(
+      solverSel.querySelectorAll('option').map((o) => ({ text: o.textContent, value: o.value })),
+      [
+        { text: 'Not selected', value: '' },
+        { text: 'gpt-5.4', value: 'chatgpt::gpt-5.4' },
+        { text: 'o4-mini', value: 'chatgpt::o4-mini' },
+      ],
+    );
+
+    const verProv = host.querySelector('[data-testid="solve-verifier-provider"]');
+    assert.deepEqual(
+      verProv.querySelectorAll('option').map((o) => o.value),
+      ['chatgpt', 'anthropic'],
+      'Verifier stays restricted to in-core providers (allowCli: false)',
+    );
+    const verSel = host.querySelector('[data-testid="solve-verifier-select"]');
+    for (const opt of [...solverSel.querySelectorAll('option'), ...verSel.querySelectorAll('option')]) {
+      assert.ok(!opt.textContent.includes('Sign in with ChatGPT'));
+      assert.ok(!opt.textContent.includes('Anthropic API'));
     }
 
-    // Item 7: one-line hint explaining why Solve lists only in-core providers.
     const hint = host.querySelector('[data-testid="solve-models-provider-hint"]');
     assert.ok(hint, 'Solve provider hint must be rendered');
     assert.equal(hint.textContent, SOLVE_PROVIDERS_HINT);
-    assert.ok(hint.textContent.includes('API-key'));
-    assert.ok(hint.textContent.includes('ChatGPT'));
-    assert.ok(hint.textContent.includes('CLI routes'));
+    assert.ok(hint.textContent.includes('Claude Code'));
+    assert.ok(hint.textContent.includes('Antigravity'));
+    assert.ok(hint.textContent.includes('Verifier'));
     assert.equal(dom.innerHtmlWrites, 0);
   } finally {
     dom.restore();

@@ -42,6 +42,13 @@ pub fn handle_put_settings(state: &DesktopState, body: &[u8]) -> ApiResult {
         None => None,
     };
     let reader_patch = crate::paper_reader::parse_reader_settings_patch(&val)?;
+    let model_picker_patch = match val.get("model_picker") {
+        Some(mp_val) => {
+            let current = state.load_ui_settings().model_picker_enabled;
+            Some(crate::ui_settings::parse_model_picker_patch(mp_val, &current)?)
+        }
+        None => None,
+    };
 
     if let Some(roles_val) = val.get("roles") {
         let parsed: RoleAssignment =
@@ -97,6 +104,9 @@ pub fn handle_put_settings(state: &DesktopState, body: &[u8]) -> ApiResult {
             if let Some(am) = next_agent_models { ui.agent_models = am; }
             if let Some(en) = reader_patch.enabled { ui.paper_readers_enabled = en; }
             if let Some(mp) = reader_patch.max_parallel { ui.paper_reader_max_parallel = mp; }
+            if let Some(patch) = model_picker_patch {
+                crate::ui_settings::apply_model_picker_patch(ui, patch);
+            }
         })
         .map_err(internal)?;
     if val.get("keys").is_some() || val.get("base_urls").is_some() {

@@ -506,6 +506,11 @@ textarea.text-input { height: auto; padding: 8px 10px; }
 .toast-item { padding: 9px 14px; border-radius: var(--radius-sm); background: var(--bg-elevated); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); font-size: 12.5px; line-height: 1.4; color: var(--ink-primary); overflow-wrap: anywhere; pointer-events: auto; cursor: pointer; }
 
 /* Model picker (composer) and the subscription-route note beside it */
+.model-picker-3step { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; max-width: 100%; }
+.model-picker-provider { max-width: 132px; min-width: 88px; text-overflow: ellipsis; }
+.model-picker-model { max-width: 196px; min-width: 112px; text-overflow: ellipsis; }
+.model-picker-effort { max-width: 112px; min-width: 78px; }
+.model-picker-step:disabled { opacity: 0.55; cursor: default; }
 .model-picker { max-width: 196px; min-width: 120px; text-overflow: ellipsis; }
 .model-picker.is-empty { color: var(--status-warn); border-color: var(--status-warn-border); }
 .model-picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
