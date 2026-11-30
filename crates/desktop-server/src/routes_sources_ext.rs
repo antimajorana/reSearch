@@ -80,7 +80,9 @@ pub fn handle_export_bibtex(state: &DesktopState, body: &[u8]) -> ApiResult {
         keys.push(PaperKey::parse(s).map_err(bad)?);
     }
 
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Err(not_found(format!("paper `{}` not found in library", keys[0])));
+    };
     let mut used_keys = BTreeSet::new();
     let mut entries = Vec::with_capacity(keys.len());
 
@@ -210,7 +212,9 @@ pub fn handle_send_kandinsky_with_bin(
         .filter(|s| !s.is_empty())
     {
         let key = PaperKey::parse(raw_key).map_err(bad)?;
-        let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+        let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+            return Err(not_found(format!("paper `{key}` not found in library")));
+        };
         let (validated, lib_title) = resolve_kandinsky_target_for_paper(&lib, &key)
             .map_err(|e| if e.contains("not found") { not_found(e) } else { bad(e) })?;
         let title = explicit_title.or_else(|| (!lib_title.trim().is_empty()).then_some(lib_title));

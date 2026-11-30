@@ -1,26 +1,32 @@
 //! Portable, project-scoped backups. Payload files are content-addressed and never extracted by ZIP path.
+#[path = "project_backup_restore.rs"]
+mod restore;
+
+pub(crate) use restore::restore;
+
 use super::{
-    bad, conflict, internal, ApiResult, Project, ProjectStore, Result, SessionMeta, MAX_PROJECTS,
+    bad, conflict, internal, with_project, with_project_readonly, ApiResult, Project, Result,
+    SessionMeta,
 };
 use crate::state::DesktopState;
 use crate::{experiments, validation_plans};
-use ledger::{sha256_hex, Event, Ledger};
+use ledger::{sha256_hex, Event};
 use research_tools::{
     is_symlink_or_junction, sandbox::sanitize_rel_components, session_activity,
-    validate_session_id, WorkspaceSandbox,
+    validate_session_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 
 pub(crate) const MAX_ARCHIVE: usize = 60 * 1024 * 1024;
-const MAX_CONTENT: usize = 256 * 1024 * 1024;
-const MAX_ENTRIES: usize = 16384;
-const FORMAT: &str = "reSearch-project-v1";
+pub(super) const MAX_CONTENT: usize = 256 * 1024 * 1024;
+pub(super) const MAX_ENTRIES: usize = 16384;
+pub(super) const FORMAT: &str = "reSearch-project-v1";
 
 pub(crate) struct Download {
     id: String,
@@ -31,7 +37,7 @@ pub(crate) struct Download {
 // Backups include private validation controls and conversations. The stream cookie alone
 // cannot authorize one. A header-authenticated click mints a short-lived single-use ticket.
 pub(crate) fn prepare_download(state: &DesktopState, id: &str) -> ApiResult {
-    let bytes = export(state, id)?;
+    let bytes = export_with_locks(state, id, true)?;
     let mut pool = state
         .backup_downloads
         .lock()
@@ -75,31 +81,31 @@ pub(crate) fn take_download(state: &DesktopState, id: &str, ticket: &str) -> Res
 }
 
 #[derive(Serialize, Deserialize)]
-struct Manifest {
-    format: String,
-    project: Project,
-    sessions: BTreeMap<String, SessionMeta>,
-    ledgers: BTreeMap<String, Vec<Event>>,
-    files: BTreeMap<String, String>,
-    experiments: Vec<experiments::Experiment>,
-    validation_plans: Vec<validation_plans::StoredPlan>,
+pub(super) struct Manifest {
+    pub(super) format: String,
+    pub(super) project: Project,
+    pub(super) sessions: BTreeMap<String, SessionMeta>,
+    pub(super) ledgers: BTreeMap<String, Vec<Event>>,
+    pub(super) files: BTreeMap<String, String>,
+    pub(super) experiments: Vec<experiments::Experiment>,
+    pub(super) validation_plans: Vec<validation_plans::StoredPlan>,
     #[serde(default)]
-    folders: BTreeMap<String, String>,
+    pub(super) folders: BTreeMap<String, String>,
 }
 
-fn invalid(error: impl std::fmt::Display) -> super::ApiError {
+pub(super) fn invalid(error: impl std::fmt::Display) -> super::ApiError {
     bad(format!("Project backup: {error}"))
 }
-fn storage(error: impl std::fmt::Display) -> super::ApiError {
+pub(super) fn storage(error: impl std::fmt::Display) -> super::ApiError {
     internal(format!("Project storage: {error}"))
 }
-fn is_digest(s: &str) -> bool {
+pub(super) fn is_digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-fn components(rel: &str) -> Result<Vec<String>> {
+pub(super) fn components(rel: &str) -> Result<Vec<String>> {
     let (parts, canonical) = sanitize_rel_components(rel, false).map_err(invalid)?;
     if canonical != rel
         || parts
@@ -112,7 +118,7 @@ fn components(rel: &str) -> Result<Vec<String>> {
 }
 
 // Check each component before reading any user-controlled sidecar.
-fn checked_path(root: &Path, rel: &str) -> Result<Option<PathBuf>> {
+pub(super) fn checked_path(root: &Path, rel: &str) -> Result<Option<PathBuf>> {
     let mut path = root.to_path_buf();
     for part in components(rel)? {
         path.push(part);
@@ -128,7 +134,7 @@ fn checked_path(root: &Path, rel: &str) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
-fn read_limited(file: impl Read, limit: usize) -> Result<Vec<u8>> {
+pub(super) fn read_limited(file: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take((limit + 1) as u64)
         .read_to_end(&mut bytes)
@@ -139,7 +145,7 @@ fn read_limited(file: impl Read, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn recorded_sources(events: &[Event]) -> Result<BTreeMap<String, Option<String>>> {
+pub(super) fn recorded_sources(events: &[Event]) -> Result<BTreeMap<String, Option<String>>> {
     let mut files = BTreeMap::new();
     for event in events.iter().filter(|e| e.kind == "source.ingested") {
         let p = &event.payload;
@@ -170,13 +176,13 @@ fn recorded_sources(events: &[Event]) -> Result<BTreeMap<String, Option<String>>
 }
 
 #[derive(Default)]
-struct Objects {
-    bytes: BTreeMap<String, Vec<u8>>,
-    size: usize,
+pub(super) struct Objects {
+    pub(super) bytes: BTreeMap<String, Vec<u8>>,
+    pub(super) size: usize,
 }
 
 impl Objects {
-    fn add(&mut self, bytes: Vec<u8>) -> Result<String> {
+    pub(super) fn add(&mut self, bytes: Vec<u8>) -> Result<String> {
         let hash = sha256_hex(&bytes);
         if !self.bytes.contains_key(&hash) {
             self.size += bytes.len();
@@ -194,10 +200,26 @@ impl Objects {
 }
 
 pub(crate) fn export(state: &DesktopState, id: &str) -> Result<Vec<u8>> {
-    super::with_project(state, id, |root, project| {
-        let _activity = reserve_sessions(root, &project.session_ids, None)?;
-        let _drafts = crate::manuscript_drafts::lock_writes(state)?;
-        let ledger = state.open_ledger().map_err(storage)?;
+    export_with_locks(state, id, false)
+}
+
+fn export_with_locks(state: &DesktopState, id: &str, create_locks: bool) -> Result<Vec<u8>> {
+    let run = |root: &Path, project: &Project| -> Result<Vec<u8>> {
+        let _activity = if create_locks {
+            reserve_sessions(root, &project.session_ids, None)?
+        } else {
+            reserve_sessions_readonly(root, &project.session_ids)?
+        };
+        let _drafts = if create_locks {
+            Some(crate::manuscript_drafts::lock_writes(state)?)
+        } else {
+            crate::manuscript_drafts::lock_writes_if_exists(state)?
+        };
+        let ledger = if create_locks {
+            Some(state.open_ledger_readwrite().map_err(storage)?)
+        } else {
+            state.open_ledger_readonly().map_err(storage)?
+        };
         let mut data = Manifest {
             format: FORMAT.into(),
             project: project.clone(),
@@ -216,18 +238,20 @@ pub(crate) fn export(state: &DesktopState, id: &str) -> Result<Vec<u8>> {
                     "Wait for the project's active research turn to finish, then back up again.",
                 ));
             }
-            for key in [sid.clone(), format!("sidetalk:{sid}")] {
-                match ledger.backup_session(&key) {
-                    Ok((events, hashes)) => {
-                        for hash in hashes {
-                            if !objects.bytes.contains_key(&hash) {
-                                objects.add(ledger.get_blob(&hash).map_err(storage)?)?;
+            if let Some(ledger) = ledger.as_ref() {
+                for key in [sid.clone(), format!("sidetalk:{sid}")] {
+                    match ledger.backup_session(&key) {
+                        Ok((events, hashes)) => {
+                            for hash in hashes {
+                                if !objects.bytes.contains_key(&hash) {
+                                    objects.add(ledger.get_blob(&hash).map_err(storage)?)?;
+                                }
                             }
+                            data.ledgers.insert(key, events);
                         }
-                        data.ledgers.insert(key, events);
+                        Err(ledger::Error::UnknownSession(_)) => (),
+                        Err(e) => return Err(invalid(e)),
                     }
-                    Err(ledger::Error::UnknownSession(_)) => (),
-                    Err(e) => return Err(invalid(e)),
                 }
             }
             let mut meta: SessionMeta =
@@ -302,12 +326,71 @@ pub(crate) fn export(state: &DesktopState, id: &str) -> Result<Vec<u8>> {
             return Err(invalid("compressed project backup exceeds 60 MiB"));
         }
         Ok(bytes)
-    })
+    };
+    if create_locks {
+        with_project(state, id, run)
+    } else {
+        with_project_readonly(state, id, run)
+    }
+}
+
+// Inspect existing activity locks and markers without creating files on read-only export.
+fn reserve_sessions_readonly(root: &Path, sessions: &[String]) -> Result<Vec<fs::File>> {
+    let mut guards = Vec::with_capacity(sessions.len());
+    for sid in sessions {
+        validate_session_id(sid).map_err(invalid)?;
+        if let Some(path) = checked_path(root, &format!(".session-activity-{sid}.lock"))? {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .map_err(storage)?;
+            file.try_lock().map_err(|e| match e {
+                std::fs::TryLockError::WouldBlock => conflict(format!(
+                    "Session {sid} is busy. Wait for its turn, backup or restore to finish."
+                )),
+                std::fs::TryLockError::Error(err) => storage(err),
+            })?;
+            guards.push(file);
+        }
+        check_session_markers(root, sid, None)?;
+    }
+    Ok(guards)
+}
+
+fn check_session_markers(root: &Path, sid: &str, resume: Option<&str>) -> Result<()> {
+    if let Some(path) = checked_path(root, &session_activity::pending_name(sid))? {
+        let pending = fs::read(path).map_err(storage)?;
+        if Some(pending.as_slice()) != resume.map(str::as_bytes) {
+            return Err(conflict(
+                "Finish the interrupted restore with its original backup file.",
+            ));
+        }
+    }
+    // Older standalone CLI processes did not take the reservation.
+    if let Some(path) = checked_path(root, &format!("sessions/{sid}/.active.lock"))? {
+        let pid = fs::read_to_string(&path).map_err(storage)?;
+        if pid
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|pid| *pid > 0)
+            .is_none_or(|pid| pid == std::process::id())
+            || cli_route::recorder::locked_by_other_live_process(
+                path.parent().expect("session directory"),
+            )
+        {
+            return Err(conflict(format!(
+                "Wait for the active CLI turn in session {sid} to finish."
+            )));
+        }
+    }
+    Ok(())
 }
 
 // The same file locks are held by desktop solver/review/Explain turns and CLI run/resume.
 // On a crash, the per-session pending marker keeps a partially published session quiescent.
-fn reserve_sessions(
+pub(super) fn reserve_sessions(
     root: &Path,
     sessions: &[String],
     resume: Option<&str>,
@@ -321,404 +404,8 @@ fn reserve_sessions(
                 storage(e)
             }
         })?;
-        if let Some(path) = checked_path(root, &session_activity::pending_name(sid))? {
-            let pending = fs::read(path).map_err(storage)?;
-            if Some(pending.as_slice()) != resume.map(str::as_bytes) {
-                return Err(conflict(
-                    "Finish the interrupted restore with its original backup file.",
-                ));
-            }
-        }
-        // Older standalone CLI processes did not take the reservation.
-        if let Some(path) = checked_path(root, &format!("sessions/{sid}/.active.lock"))? {
-            let pid = fs::read_to_string(&path).map_err(storage)?;
-            if pid
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|pid| *pid > 0)
-                .is_none_or(|pid| pid == std::process::id())
-                || cli_route::recorder::locked_by_other_live_process(
-                    path.parent().expect("session directory"),
-                )
-            {
-                return Err(conflict(format!(
-                    "Wait for the active CLI turn in session {sid} to finish."
-                )));
-            }
-        }
+        check_session_markers(root, sid, resume)?;
         guards.push(guard);
     }
     Ok(guards)
-}
-
-fn finish_restore(root: &Path, sessions: &[String], marker: &str) -> Result<()> {
-    // Remove the project marker last. A crash during cleanup can retry the same archive.
-    for name in sessions
-        .iter()
-        .map(|sid| session_activity::pending_name(sid))
-        .chain([marker.to_owned()])
-    {
-        if let Some(path) = checked_path(root, &name)? {
-            fs::remove_file(path).map_err(storage)?;
-        }
-    }
-    Ok(())
-}
-
-fn unpack(body: &[u8]) -> Result<(Manifest, Objects)> {
-    if body.len() > MAX_ARCHIVE {
-        return Err(invalid("project backup exceeds 60 MiB"));
-    }
-    let mut archive = zip::ZipArchive::new(Cursor::new(body)).map_err(invalid)?;
-    if archive.len() > MAX_ENTRIES {
-        return Err(invalid("too many entries"));
-    }
-    let mut names = BTreeSet::new();
-    let mut manifest = Vec::new();
-    let mut checksum = Vec::new();
-    let mut objects = Objects::default();
-    let mut remaining = MAX_CONTENT;
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(invalid)?;
-        let name = file.name().map_err(invalid)?.into_owned();
-        if !names.insert(name.clone()) {
-            return Err(invalid("duplicate archive entry"));
-        }
-        if file.size() > remaining as u64 {
-            return Err(invalid("expanded backup exceeds 256 MiB"));
-        }
-        let bytes = read_limited(&mut file, remaining)?;
-        remaining -= bytes.len();
-        match name.as_str() {
-            "project.json" => manifest = bytes,
-            "project.sha256" => checksum = bytes,
-            _ => {
-                let expected = name
-                    .strip_prefix("objects/")
-                    .filter(|s| is_digest(s))
-                    .ok_or_else(|| invalid("unrecognized ZIP entry"))?;
-                if objects.add(bytes)? != expected {
-                    return Err(invalid("damaged backup object"));
-                }
-            }
-        }
-    }
-    if checksum != sha256_hex(&manifest).as_bytes() {
-        return Err(invalid("project manifest checksum mismatch"));
-    }
-    let data: Manifest = serde_json::from_slice(&manifest).map_err(invalid)?;
-    if data.format != FORMAT {
-        return Err(invalid("unsupported project backup version"));
-    }
-    Ok((data, objects))
-}
-
-fn validate(data: &Manifest, objects: &Objects) -> Result<()> {
-    let project = &data.project;
-    validate_session_id(&project.id).map_err(invalid)?;
-    components(&project.id)?;
-    if project.session_ids.len() > super::MAX_SESSIONS
-        || project.items.len() > super::MAX_ITEMS
-        || project.sources.len() > super::MAX_SOURCES
-        || project.title.trim().is_empty()
-        || project.title.chars().count() > 256
-        || project.revision == 0
-    {
-        return Err(invalid("invalid project metadata"));
-    }
-    let ids: BTreeSet<_> = project.session_ids.iter().collect();
-    if ids.len() != project.session_ids.len() || ids != data.sessions.keys().collect() {
-        return Err(invalid("project and session IDs do not agree"));
-    }
-    if data
-        .folders
-        .keys()
-        .any(|sid| !data.sessions.contains_key(sid))
-    {
-        return Err(invalid("folder assignment outside project"));
-    }
-    super::check_text(project.title.clone(), "title", 256)?;
-    super::check_text(project.question.clone(), "question", 16_000)?;
-    super::check_text(project.conventions.clone(), "conventions", 2000)?;
-    let session_events = |id: Option<&str>| id.and_then(|id| data.ledgers.get(id)).map(Vec::as_slice).unwrap_or(&[]);
-    for item in &project.items {
-        let ingested = item.source_id.as_deref().filter(|id| !project.sources.iter().any(|paper| paper.id == *id));
-        super::check_event_links(session_events(item.session_id.as_deref()), item.entry_id.as_deref(), ingested)?;
-    }
-    for source in &project.sources {
-        super::check_event_links(session_events(source.session_id.as_deref()), None, source.source_id.as_deref())?;
-        if let Some(doi) = &source.doi {
-            super::validated_doi(doi.clone())?;
-        }
-        if let Some(url) = &source.url {
-            super::validated_url(url.clone())?;
-        }
-    }
-    for sid in project
-        .items
-        .iter()
-        .filter_map(|item| item.session_id.as_ref())
-        .chain(
-            project
-                .sources
-                .iter()
-                .filter_map(|source| source.session_id.as_ref()),
-        )
-    {
-        if !data.sessions.contains_key(sid) {
-            return Err(invalid(
-                "project note or source refers to another project's session",
-            ));
-        }
-    }
-    experiments::check_backup_anchors(&data.experiments, &data.ledgers)?;
-    let mut allowed = BTreeMap::new();
-    for (sid, meta) in &data.sessions {
-        validate_session_id(sid).map_err(invalid)?;
-        components(sid)?;
-        if sid != &meta.id {
-            return Err(invalid("session metadata ID mismatch"));
-        }
-        if meta.workspace_root.is_some() {
-            return Err(invalid(
-                "a portable backup cannot bind an external workspace folder",
-            ));
-        }
-        if !meta.deleted {
-            let events = data.ledgers.get(sid).map(Vec::as_slice).unwrap_or_default();
-            for (path, expected) in recorded_sources(events)? {
-                let rel = format!("sessions/{sid}/sources/{path}");
-                if !data.files.contains_key(&rel) {
-                    return Err(invalid("referenced source file is missing"));
-                }
-                allowed.insert(rel, expected);
-            }
-            for name in ["sidetalk.jsonl", "manuscript-drafts.json"] {
-                allowed.insert(format!("sessions/{sid}/{name}"), None);
-            }
-        }
-    }
-    let mut case_names = BTreeSet::new();
-    for (rel, hash) in &data.files {
-        let expected = allowed
-            .get(rel)
-            .ok_or_else(|| invalid("unexpected session file"))?;
-        if !case_names.insert(rel.to_lowercase())
-            || !objects.bytes.contains_key(hash)
-            || expected.as_ref().is_some_and(|expected| expected != hash)
-        {
-            return Err(invalid("damaged or ambiguous session file"));
-        }
-        if rel.ends_with("/manuscript-drafts.json") && rel.split('/').count() == 3 {
-            crate::manuscript_drafts::validate_backup(&objects.bytes[hash])?;
-        }
-    }
-    for key in data.ledgers.keys() {
-        let sid = key.strip_prefix("sidetalk:").unwrap_or(key);
-        if !data.sessions.contains_key(sid) {
-            return Err(invalid("ledger belongs to a different project"));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn restore(state: &DesktopState, body: &[u8]) -> ApiResult {
-    let (mut data, objects) = unpack(body)?;
-    validate(&data, &objects)?;
-    let mut store = ProjectStore::open(state)?;
-    let id = &data.project.id;
-    let marker_name = format!(".restore-{}.pending", sha256_hex(id.as_bytes()));
-    let archive_hash = sha256_hex(body);
-    let resuming = match checked_path(&store.root, &marker_name)? {
-        Some(path) if fs::read(&path).map_err(storage)? == archive_hash.as_bytes() => true,
-        Some(_) => {
-            return Err(conflict(
-                "An interrupted restore is waiting for its original backup file.",
-            ))
-        }
-        None => false,
-    };
-    let _activity = reserve_sessions(
-        &store.root,
-        &data.project.session_ids,
-        resuming.then_some(archive_hash.as_str()),
-    )?;
-    if let Some(existing) = store.projects.iter().find(|p| &p.id == id) {
-        if resuming && existing == &data.project {
-            finish_restore(&store.root, &data.project.session_ids, &marker_name)?;
-            return Ok((
-                200,
-                json!({"id": id, "title": existing.title, "sessions": existing.session_ids.len()}),
-            ));
-        }
-        return Err(conflict("This project already exists. Restore into a separate data directory to keep both copies."));
-    }
-    if store.projects.len() >= MAX_PROJECTS {
-        return Err(conflict("the project limit has been reached"));
-    }
-    let stage = tempfile::Builder::new()
-        .prefix(".restore-")
-        .tempdir_in(&store.root)
-        .map_err(storage)?;
-    let staged = Ledger::open(stage.path()).map_err(storage)?;
-    let mut refs = BTreeSet::new();
-    for (hash, bytes) in &objects.bytes {
-        if staged.put_blob(bytes).map_err(storage)? != *hash {
-            return Err(invalid("object checksum mismatch"));
-        }
-    }
-    staged.restore_sessions(&data.ledgers).map_err(invalid)?;
-    for (sid, events) in &data.ledgers {
-        if !events.is_empty() {
-            refs.extend(staged.backup_session(sid).map_err(invalid)?.1);
-        }
-    }
-    let file_hashes: BTreeSet<_> = data.files.values().collect();
-    if objects
-        .bytes
-        .keys()
-        .any(|h| !refs.contains(h) && !file_hashes.contains(h))
-    {
-        return Err(invalid("unreferenced backup object"));
-    }
-
-    // Materialize in a private tree before publishing anything. Workspace bindings and process grants
-    // are local capabilities, so the restored session keeps only its scientific record and settings.
-    for (sid, meta) in &mut data.sessions {
-        meta.workspace_root = None;
-        meta.workspace_detached = true;
-        let parts = components(&format!("sessions/{sid}/meta.json"))?;
-        WorkspaceSandbox::atomic_write_in_root(
-            stage.path(),
-            &parts,
-            &serde_json::to_vec(meta).map_err(storage)?,
-        )
-        .map_err(storage)?;
-    }
-    let mut staged_file_hashes = data.files.clone();
-    for (rel, hash) in &data.files {
-        let portable;
-        let bytes = if rel.ends_with("/manuscript-drafts.json") && rel.split('/').count() == 3 {
-            // An older archive can still contain a machine-local workspace label.
-            portable = crate::manuscript_drafts::portable_backup(&objects.bytes[hash])?;
-            staged_file_hashes.insert(rel.clone(), sha256_hex(&portable));
-            portable.as_slice()
-        } else {
-            objects.bytes[hash].as_slice()
-        };
-        WorkspaceSandbox::atomic_write_in_root(stage.path(), &components(rel)?, bytes)
-            .map_err(storage)?;
-    }
-    experiments::restore_experiments(state, &data.project, &data.experiments, false)?;
-    crate::session_folders::restore_members(state, &data.folders, false)?;
-    validation_plans::restore_plans(
-        &store.root,
-        &data.project,
-        &data.validation_plans,
-        &staged,
-        false,
-    )?;
-    let db = state.open_ledger().map_err(storage)?;
-    checked_path(&store.root, "sessions")?;
-    let mut published_sessions = BTreeSet::new();
-    for sid in &data.project.session_ids {
-        if store.session_owner(sid).is_some()
-            || crate::session_lifecycle::is_turn_running(state, sid)
-        {
-            return Err(conflict(format!(
-                "Session {sid} already belongs to this installation."
-            )));
-        }
-        let dest = checked_path(&store.root, &format!("sessions/{sid}"))?;
-        if !resuming && dest.is_some() {
-            return Err(conflict(format!("Session {sid} already exists.")));
-        }
-        for key in [sid.clone(), format!("sidetalk:{sid}")] {
-            let rows = db.read_session(&key).map_err(storage)?;
-            if !rows.is_empty() && (!resuming || data.ledgers.get(&key) != Some(&rows)) {
-                return Err(conflict(format!(
-                    "Session {sid} has existing research data."
-                )));
-            }
-        }
-        if resuming && dest.is_some() {
-            published_sessions.insert(sid.clone());
-            let meta = format!("sessions/{sid}/meta.json");
-            let expected = serde_json::to_vec(&data.sessions[sid]).map_err(storage)?;
-            let current = checked_path(&store.root, &meta)?
-                .ok_or_else(|| conflict("existing session conflicts with restore"))?;
-            if fs::read(current).map_err(storage)? != expected {
-                return Err(conflict("restored session has since changed"));
-            }
-            for (rel, hash) in staged_file_hashes.range(format!("sessions/{sid}/")..) {
-                if !rel.starts_with(&format!("sessions/{sid}/")) {
-                    break;
-                }
-                let path = checked_path(&store.root, rel)?
-                    .ok_or_else(|| conflict("restored files have since changed"))?;
-                if sha256_hex(&read_limited(
-                    fs::File::open(path).map_err(storage)?,
-                    MAX_CONTENT,
-                )?) != *hash
-                {
-                    return Err(conflict("restored files have since changed"));
-                }
-            }
-        }
-    }
-    store.projects.push(data.project.clone());
-    if serde_json::to_vec(&store.projects).map_err(storage)?.len() > super::MAX_STORE_BYTES {
-        return Err(conflict("project storage size limit exceeded"));
-    }
-    // The shared project lock serializes publishers. The marker makes a process or disk interruption
-    // retryable with the exact same validated archive. Existing sessions are never overwritten.
-    if !resuming {
-        WorkspaceSandbox::atomic_write_in_root(
-            &store.root,
-            std::slice::from_ref(&marker_name),
-            archive_hash.as_bytes(),
-        )
-        .map_err(storage)?;
-    }
-    for sid in &data.project.session_ids {
-        WorkspaceSandbox::atomic_write_in_root(
-            &store.root,
-            &[session_activity::pending_name(sid)],
-            archive_hash.as_bytes(),
-        )
-        .map_err(storage)?;
-    }
-    for hash in refs {
-        db.put_blob(&objects.bytes[&hash]).map_err(storage)?;
-        db.get_blob(&hash).map_err(storage)?;
-    }
-    db.restore_sessions(&data.ledgers).map_err(invalid)?;
-    fs::create_dir_all(store.root.join("sessions")).map_err(storage)?;
-    for sid in data.sessions.keys() {
-        let rel = format!("sessions/{sid}");
-        if !published_sessions.contains(sid) {
-            if checked_path(&store.root, &rel)?.is_some() {
-                return Err(conflict(format!(
-                    "Session {sid} was created during restore."
-                )));
-            }
-            fs::rename(stage.path().join(&rel), store.root.join(&rel)).map_err(storage)?;
-        }
-    }
-    experiments::restore_experiments(state, &data.project, &data.experiments, true)?;
-    crate::session_folders::restore_members(state, &data.folders, true)?;
-    validation_plans::restore_plans(
-        &store.root,
-        &data.project,
-        &data.validation_plans,
-        &staged,
-        true,
-    )?;
-    store.save()?;
-    finish_restore(&store.root, &data.project.session_ids, &marker_name)?;
-    Ok((
-        201,
-        json!({"id": id, "title": data.project.title, "sessions": data.sessions.len()}),
-    ))
 }

@@ -17,7 +17,7 @@
 use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult};
 use crate::state::DesktopState;
 use research_tools::library::{Library, SourceKind};
-use research_tools::source_dedupe::find_duplicates;
+use research_tools::source_dedupe::{find_duplicates, DedupeAnalysis};
 use research_tools::source_sync::{
     preview_source, register_source_with_status, remove_source, sync_all_sources, sync_source,
     SyncOptions,
@@ -58,7 +58,9 @@ pub fn handle_sources(
 
 /// `GET /api/sources`
 pub fn handle_list_sources(state: &DesktopState) -> ApiResult {
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((200, json!({ "sources": [], "count": 0 })));
+    };
     let sources = lib.list_sources().map_err(internal)?;
     let mut rows = Vec::with_capacity(sources.len());
     for src in sources {
@@ -153,7 +155,9 @@ pub fn handle_add_source(state: &DesktopState, body: &[u8]) -> ApiResult {
 
 /// `GET /api/sources/{id}`
 pub fn handle_get_source(state: &DesktopState, source_id: &str) -> ApiResult {
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Err(not_found(format!("paper source `{source_id}` not found")));
+    };
     let Some(source) = lib
         .list_sources()
         .map_err(internal)?
@@ -179,7 +183,9 @@ pub fn handle_get_source(state: &DesktopState, source_id: &str) -> ApiResult {
 
 /// `GET /api/sources/{id}/items`
 pub fn handle_list_source_items(state: &DesktopState, source_id: &str) -> ApiResult {
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Err(not_found(format!("paper source `{source_id}` not found")));
+    };
     let exists = lib
         .list_sources()
         .map_err(internal)?
@@ -236,7 +242,9 @@ pub fn handle_sync_all(state: &DesktopState, body: &[u8]) -> ApiResult {
 
 /// `GET /api/sources/duplicates`
 pub fn handle_list_duplicates(state: &DesktopState) -> ApiResult {
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((200, json!({ "duplicates": DedupeAnalysis::default() })));
+    };
     let items = lib.list_all_source_items().map_err(internal)?;
     let analysis = find_duplicates(&items);
     Ok((200, json!({ "duplicates": analysis })))

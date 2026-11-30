@@ -85,7 +85,7 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
     let raw_focus = parse_optional_text(req_json.get("focus"), "focus", MAX_FOCUS_CHARS)?;
     let focus = crate::investigation_context_tasks::canonicalize_task_focus(task, raw_focus);
 
-    let ledger = state.open_ledger().map_err(storage)?;
+    let ledger = state.open_ledger_readwrite().map_err(storage)?;
     let events = ledger.read_session(session_id).map_err(storage)?;
     if !is_investigation(&events) {
         return Err(bad("Open an Investigation session before starting an Investigate task."));
@@ -114,7 +114,7 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
     drop(ledger);
     crate::turn_runner::spawn_task_turn_thread(Arc::clone(state), session_id.to_owned(), req_json, prompt)?;
 
-    let req_seq = state.open_ledger().ok()
+    let req_seq = state.open_ledger_readonly().ok().flatten()
         .and_then(|l| l.read_session(session_id).ok())
         .and_then(|evs| {
             evs.iter().rev()
@@ -155,7 +155,7 @@ pub(crate) fn prepare_task(
     let focus = crate::investigation_context_tasks::canonicalize_task_focus(task, raw_focus);
     let cap = clamp_cap(spec.get("cap").and_then(Value::as_u64), task_cap_for_state(state, task));
 
-    let ledger = state.open_ledger().map_err(storage)?;
+    let ledger = state.open_ledger_readwrite().map_err(storage)?;
     let events = ledger.read_session(session_id).map_err(storage)?;
     if !is_investigation(&events) {
         return Err(bad("Open an Investigation session before starting an Investigate task."));

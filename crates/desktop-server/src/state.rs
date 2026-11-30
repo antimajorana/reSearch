@@ -230,7 +230,15 @@ impl DesktopState {
     }
 
     pub fn open_ledger(&self) -> Result<Ledger, String> {
-        Ledger::open(&self.cfg.data_dir).map_err(|e| e.to_string())
+        self.open_ledger_readwrite()
+    }
+
+    pub fn open_ledger_readwrite(&self) -> Result<Ledger, String> {
+        Ledger::open_readwrite(&self.cfg.data_dir).map_err(|e| e.to_string())
+    }
+
+    pub fn open_ledger_readonly(&self) -> Result<Option<Ledger>, String> {
+        Ledger::open_readonly(&self.cfg.data_dir).map_err(|e| e.to_string())
     }
 
     pub fn session_dir(&self, session_id: &str) -> Result<PathBuf, String> {
@@ -290,7 +298,9 @@ impl DesktopState {
         if let Some(meta) = self.load_meta(session_id) {
             return Ok(!meta.deleted);
         }
-        let ledger = self.open_ledger()?;
+        let Some(ledger) = self.open_ledger_readonly()? else {
+            return Ok(false);
+        };
         Ok(!ledger.read_session(session_id).map_err(|e| e.to_string())?.is_empty())
     }
 

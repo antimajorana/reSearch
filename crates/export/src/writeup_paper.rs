@@ -71,7 +71,7 @@ pub fn build_writeup_with_options(
     opts: PaperWriteupOptions,
 ) -> Result<PaperWriteupBuild, String> {
     validate_session_id(session_id).map_err(|e| e.to_string())?;
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| format!("failed to open ledger: {e}"))?;
+    let ledger = crate::open_ledger_readonly(data_dir)?;
     let (_report, events) = ledger
         .read_verified_session(session_id)
         .map_err(|e| format!("session `{session_id}` failed ledger verification: {e}"))?;

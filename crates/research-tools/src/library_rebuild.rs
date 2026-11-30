@@ -39,8 +39,8 @@ pub(crate) fn rebuild_from_ledger(db: &mut LibraryDb) -> Result<RebuildReport, S
     let mut sessions_scanned = 0usize;
     let mut events_scanned = 0usize;
 
-    match Ledger::open_existing(&data_dir) {
-        Ok(ledger) => {
+    match Ledger::open_readonly(&data_dir) {
+        Ok(Some(ledger)) => {
             let mut sessions = ledger
                 .sessions()
                 .map_err(|e| format!("failed to list ledger sessions: {e}"))?;
@@ -61,6 +61,7 @@ pub(crate) fn rebuild_from_ledger(db: &mut LibraryDb) -> Result<RebuildReport, S
                 ingest_session_events(&ledger, &session_id, mode, &events, &mut state);
             }
         }
+        Ok(None) => {}
         Err(ledger::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("failed to open ledger for library rebuild: {e}")),
     }

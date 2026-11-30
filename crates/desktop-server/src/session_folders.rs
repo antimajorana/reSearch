@@ -76,8 +76,15 @@ fn name_for(input: &str, catalog: &Catalog, except: Option<&str>) -> Result<Stri
 }
 
 pub(crate) fn handle(state: &DesktopState, body: Option<&[u8]>) -> ApiResult {
+    let Some(body) = body else {
+        if !state.cfg.data_dir.is_dir() {
+            return Ok((200, json!(Catalog::default())));
+        }
+        let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
+        return Ok((200, json!(read(&root)?)));
+    };
+    fs::create_dir_all(&state.cfg.data_dir).map_err(io_error)?;
     let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
-    let Some(body) = body else { return Ok((200, json!(read(&root)?))); };
     let data = crate::routes_session::parse_json_body(body)?;
     let revision = data["revision"].as_u64().ok_or_else(|| bad("Missing folder revision."))?;
     let change: Change = serde_json::from_value(data).map_err(|e| bad(e.to_string()))?;
@@ -117,6 +124,9 @@ pub(crate) fn handle(state: &DesktopState, body: Option<&[u8]>) -> ApiResult {
 }
 
 pub(crate) fn forget_session(state: &DesktopState, session: &str) -> Result<(), Error> {
+    if !state.cfg.data_dir.is_dir() {
+        return Ok(());
+    }
     let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
     let _guard = locked(&root)?;
     let mut catalog = read(&root)?;
@@ -125,6 +135,9 @@ pub(crate) fn forget_session(state: &DesktopState, session: &str) -> Result<(), 
 }
 
 pub(crate) fn backup_members(state: &DesktopState, sessions: &[String]) -> Result<BTreeMap<String, String>, Error> {
+    if !state.cfg.data_dir.is_dir() {
+        return Ok(BTreeMap::new());
+    }
     let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
     let catalog = read(&root)?;
     let mut names = BTreeMap::new();
@@ -140,9 +153,18 @@ pub(crate) fn backup_members(state: &DesktopState, sessions: &[String]) -> Resul
 
 pub(crate) fn restore_members(state: &DesktopState, members: &BTreeMap<String, String>, apply: bool) -> Result<(), Error> {
     if members.is_empty() { return Ok(()); }
-    let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
-    let _guard = locked(&root)?;
-    let mut catalog = read(&root)?;
+    let dir_ctx = if !apply && !state.cfg.data_dir.is_dir() {
+        None
+    } else {
+        fs::create_dir_all(&state.cfg.data_dir).map_err(io_error)?;
+        let root = state.cfg.data_dir.canonicalize().map_err(io_error)?;
+        let guard = locked(&root)?;
+        Some((root, guard))
+    };
+    let mut catalog = match &dir_ctx {
+        Some((root, _)) => read(root)?,
+        None => Catalog::default(),
+    };
     let mut changed = false;
     for (session, name) in members {
         let id = if let Some(folder) = catalog.folders.iter().find(|f| f.name.to_lowercase() == name.to_lowercase()) {
@@ -161,6 +183,8 @@ pub(crate) fn restore_members(state: &DesktopState, members: &BTreeMap<String, S
         }
     }
     if serde_json::to_vec(&catalog).map_err(io_error)?.len() >= MAX_BYTES { return Err(conflict("Session folder catalog is full.")); }
-    if apply && changed { save(&root, &mut catalog)?; }
+    if let Some((ref root, ref _guard)) = dir_ctx {
+        if apply && changed { save(root, &mut catalog)?; }
+    }
     Ok(())
 }

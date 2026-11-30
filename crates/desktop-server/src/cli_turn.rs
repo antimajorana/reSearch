@@ -118,11 +118,11 @@ pub(crate) fn run_cli_turn(
         return Err("model name is empty".to_string());
     }
     if message.trim().is_empty() {
-        let is_solve = state.cfg.data_dir.join("ledger.db").exists()
-            && ledger::Ledger::open_existing(&state.cfg.data_dir)
-                .ok()
-                .and_then(|l| l.read_session(session_id).ok())
-                .is_some_and(|evs| research_tools::tool_profile::session_mode_from_events(&evs) == Mode::Solve);
+        let is_solve = ledger::Ledger::open_readonly(&state.cfg.data_dir)
+            .ok()
+            .flatten()
+            .and_then(|l| l.read_session(session_id).ok())
+            .is_some_and(|evs| research_tools::tool_profile::session_mode_from_events(&evs) == Mode::Solve);
         if !is_solve {
             return Err("prompt must not be empty".to_string());
         }

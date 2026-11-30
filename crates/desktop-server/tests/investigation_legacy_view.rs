@@ -134,7 +134,7 @@ fn legacy_route_enforces_auth_set_r_shapes_fallback_and_pure_v2() {
 
     // 3. Set R.2: Pre-pointer 7c36a0e Investigation (one span-placed node, one pre-pointer node without lines).
     let sid_r2 = "s-v9-setr-7c36a0e";
-    {
+    let src_r2 = {
         let ledger = Ledger::open(dir.path()).unwrap();
         ledger
             .append_with_hash(sid_r2, MARKER_INVESTIGATION_STARTED, 1, &json!({ "title": "Pre-pointer" }))
@@ -201,7 +201,8 @@ fn legacy_route_enforces_auth_set_r_shapes_fallback_and_pure_v2() {
                 }),
             )
             .unwrap();
-    }
+        source_id
+    };
     let (st_r2, v_r2) = get_legacy(port, &tok, sid_r2);
     assert_eq!(st_r2, 200);
     assert_eq!(v_r2["has_legacy"], json!(true));
@@ -211,11 +212,28 @@ fn legacy_route_enforces_auth_set_r_shapes_fallback_and_pure_v2() {
     assert_eq!(v_r2["edges"][0]["role"], json!(LEGACY_EDGE_ROLE));
     assert_eq!(v_r2["edges"][0]["basis"], json!("model"));
     assert_eq!(v_r2["edges"][0]["dashed"], json!(true));
-    // Determinism & idempotent skeleton open upgrade (second call returns identical projection and zero duplicate skeletons).
+    // Determinism & read-only GET (H4: GET /legacy synthesizes deterministically without ledger writes),
+    // followed by idempotent mutating skeleton persistence on POST /investigation/skeleton.
     let (st_r2b, v_r2b) = get_legacy(port, &tok, sid_r2);
     assert_eq!(st_r2b, 200);
     assert_eq!(v_r2, v_r2b);
-    let r2_events = Ledger::open(dir.path()).unwrap().read_session(sid_r2).unwrap();
+    let r2_events_ro = Ledger::open_readonly(dir.path()).unwrap().unwrap().read_session(sid_r2).unwrap();
+    assert_eq!(r2_events_ro.iter().filter(|e| e.kind == "investigation.skeleton").count(), 0);
+    for _ in 0..2 {
+        let body = serde_json::to_vec(&json!({ "source_id": src_r2 })).unwrap();
+        let (pst, _, _) = raw_http(
+            port,
+            "POST",
+            &format!("/api/sessions/{sid_r2}/investigation/skeleton"),
+            &[("X-ReSearch-Token", tok.as_str()), ("Content-Type", "application/json")],
+            &body,
+        );
+        assert_eq!(pst, 200);
+    }
+    let (st_r2c, v_r2c) = get_legacy(port, &tok, sid_r2);
+    assert_eq!(st_r2c, 200);
+    assert_eq!(v_r2, v_r2c);
+    let r2_events = Ledger::open_readonly(dir.path()).unwrap().unwrap().read_session(sid_r2).unwrap();
     assert_eq!(r2_events.iter().filter(|e| e.kind == "investigation.skeleton").count(), 1);
     assert!(!r2_events.iter().skip_while(|e| e.kind != "investigation.map").any(|e| e.kind == "model.request"));
 

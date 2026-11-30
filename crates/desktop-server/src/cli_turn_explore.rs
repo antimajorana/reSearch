@@ -470,7 +470,7 @@ pub fn record_explore_cli_citations(
     caller: &str,
     answer_text: &str,
 ) -> Result<Vec<CheckedExploreCitation>, String> {
-    let ledger = state.open_ledger()?;
+    let ledger = state.open_ledger_readwrite()?;
     let events = ledger.read_session(session_id).map_err(|e| e.to_string())?;
     let cites = check_explore_cli_citations(Some(&ledger), &events, since_seq, caller, answer_text);
     if !cites.is_empty() {

@@ -9,6 +9,7 @@ mod handoff_view;
 pub mod html;
 pub mod idea;
 pub mod latex;
+mod latex_render;
 pub mod notebook;
 mod notebook_prelude;
 mod notebook_render;
@@ -38,6 +39,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
+
+pub(crate) fn open_ledger_readonly(data_dir: &Path) -> Result<Ledger, String> {
+    Ledger::open_readonly(data_dir)
+        .map_err(|e| format!("failed to open ledger: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "ledger database not found: {}",
+                data_dir.join("ledger.db").display()
+            )
+        })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForkOptions {
@@ -152,7 +164,7 @@ pub fn export_session_bytes_with_options(
     include_all_runs: bool,
 ) -> Result<(String, Vec<u8>), String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| e.to_string())?;
+    let ledger = open_ledger_readonly(data_dir)?;
     let (report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("cannot export unverified session `{session}`: {e}"))?;
@@ -237,8 +249,7 @@ impl WriteupFormat {
 /// Dispatch a verified session to its mode-specific F15 write-up adapter (zero model calls).
 pub fn build_session_writeup(data_dir: &Path, session: &str) -> Result<writeup::Writeup, String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger =
-        Ledger::open_existing(data_dir).map_err(|e| format!("failed to open ledger: {e}"))?;
+    let ledger = open_ledger_readonly(data_dir)?;
     let (_report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("ledger verification failed for `{session}`: {e}"))?;

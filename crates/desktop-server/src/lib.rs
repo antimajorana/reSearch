@@ -23,6 +23,7 @@ mod investigation_scope;
 pub mod investigation_settings;
 mod investigation_share;
 pub mod investigation_skeleton;
+mod investigation_skeleton_ro;
 mod investigation_system_prompt;
 pub mod investigation_task_context;
 pub mod investigation_task_prompts;
@@ -226,8 +227,6 @@ impl Drop for RunningDesktopServer {
 /// Binds a loopback HTTP + SSE desktop server on `127.0.0.1:<port>` (`0` for ephemeral)
 /// and launches the background accept loop.
 pub fn start_desktop_server(cfg: DesktopConfig) -> Result<RunningDesktopServer, String> {
-    std::fs::create_dir_all(&cfg.data_dir)
-        .map_err(|e| format!("failed to create data directory `{}`: {e}", cfg.data_dir.display()))?;
     if let Some(ws) = &cfg.workspace_root {
         if !ws.exists() || !ws.is_dir() {
             return Err(format!(

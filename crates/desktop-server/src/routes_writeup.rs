@@ -28,10 +28,9 @@ fn session_has_ledger_events_readonly(
     data_dir: &std::path::Path,
     session_id: &str,
 ) -> Result<bool, String> {
-    if !data_dir.join("ledger.db").is_file() {
+    let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
         return Ok(false);
-    }
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| e.to_string())?;
+    };
     let events = ledger.read_session(session_id).map_err(|e| e.to_string())?;
     Ok(!events.is_empty())
 }

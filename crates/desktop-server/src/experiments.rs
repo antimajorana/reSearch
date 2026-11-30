@@ -1,150 +1,60 @@
 //! Project experiments compare researcher-recorded observations from one frozen fork point.
 
+#[path = "experiments_model.rs"]
+mod model;
+pub(crate) use model::{
+    collect_tool_receipts, Baseline, Branch, Budget, Direction, Evidence, Experiment, Metric,
+    NewBranch, NewExperiment, NewObservation, Observation, Outcome, MAX_BRANCHES,
+    MAX_OBSERVATIONS,
+};
+
 use crate::projects::{load_project, ApiError, Project};
 use crate::routes_session::{bad, conflict, internal, not_found, parse_json_body, ApiResult};
 use crate::state::{now_ms, DesktopState};
-use ledger::{Event, Ledger};
+use ledger::Event;
 use research_tools::{is_symlink_or_junction, validate_session_id, WorkspaceSandbox};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tools::canon::random_hex;
 
 const STORE_FILE: &str = "experiments.json";
 const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EXPERIMENTS: usize = 64;
-const MAX_BRANCHES: usize = 32;
-const MAX_OBSERVATIONS: usize = 32;
-const MAX_TOOL_RECEIPTS: usize = 32;
 type Result<T> = std::result::Result<T, ApiError>;
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Experiment {
-    id: String,
-    project_id: String,
-    question: String,
-    metric: Metric,
-    budget: Budget,
-    baseline: Baseline,
-    created_ms: i64,
-    revision: u64,
-    branches: Vec<Branch>,
+fn read_experiments_from_root(root: &Path) -> Result<Vec<Experiment>> {
+    let target = root.join(STORE_FILE);
+    match fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if !meta.is_file() || is_symlink_or_junction(&target, &meta) {
+                return Err(internal("invalid experiment storage file"));
+            }
+            let mut bytes = Vec::new();
+            File::open(target)
+                .map_err(storage_error)?
+                .take((MAX_STORE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(storage_error)?;
+            if bytes.len() > MAX_STORE_BYTES {
+                return Err(internal("the experiment store exceeds its size limit"));
+            }
+            serde_json::from_slice(&bytes)
+                .map_err(|err| internal(format!("could not load experiments: {err}")))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(storage_error(err)),
+    }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Metric {
-    name: String,
-    unit: String,
-    direction: Direction,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
-enum Direction {
-    Minimize,
-    Maximize,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Budget {
-    limit: f64,
-    unit: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Baseline {
-    session_id: String,
-    at_seq: u64,
-    event_hash: String,
-    entry_id: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Branch {
-    session_id: String,
-    label: String,
-    fork_seq: u64,
-    fork_event_hash: String,
-    registered_ms: i64,
-    observations: Vec<Observation>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Observation {
-    status: Outcome,
-    actual_budget: f64,
-    score: Option<f64>,
-    note: String,
-    within_budget: bool,
-    observed_ms: i64,
-    evidence: Evidence,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
-enum Outcome {
-    Completed,
-    Failed,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Evidence {
-    seq: u64,
-    event_hash: String,
-    entry_id: Option<String>,
-    tools: Vec<ToolReceipt>,
-    tools_omitted: usize,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ToolReceipt {
-    tool: String,
-    call_id: String,
-    request_seq: u64,
-    result_seq: Option<u64>,
-    result: ToolResult,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ToolResult {
-    Pending,
-    RecordedOk,
-    Denied,
-    Error,
-}
-
-#[derive(Deserialize)]
-struct NewExperiment {
-    question: String,
-    metric: Metric,
-    budget: Budget,
-    baseline: Cutoff,
-}
-
-#[derive(Deserialize)]
-struct Cutoff {
-    session_id: String,
-    at_seq: u64,
-}
-
-#[derive(Deserialize)]
-struct NewBranch {
-    session_id: String,
-    label: String,
-}
-
-#[derive(Deserialize)]
-struct NewObservation {
-    status: Outcome,
-    actual_budget: f64,
-    score: Option<f64>,
-    #[serde(default)]
-    note: String,
-    at_seq: Option<u64>,
+fn read_experiments_readonly(state: &DesktopState) -> Result<Vec<Experiment>> {
+    if !state.cfg.data_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let root = state.cfg.data_dir.canonicalize().map_err(storage_error)?;
+    read_experiments_from_root(&root)
 }
 
 struct Store {
@@ -155,6 +65,7 @@ struct Store {
 
 impl Store {
     fn open(state: &DesktopState) -> Result<Self> {
+        fs::create_dir_all(&state.cfg.data_dir).map_err(storage_error)?;
         let root = state.cfg.data_dir.canonicalize().map_err(storage_error)?;
         let lock = OpenOptions::new()
             .read(true)
@@ -164,27 +75,7 @@ impl Store {
             .open(root.join("experiments.lock"))
             .map_err(storage_error)?;
         lock.lock().map_err(storage_error)?;
-        let target = root.join(STORE_FILE);
-        let experiments = match fs::symlink_metadata(&target) {
-            Ok(meta) => {
-                if !meta.is_file() || is_symlink_or_junction(&target, &meta) {
-                    return Err(internal("invalid experiment storage file"));
-                }
-                let mut bytes = Vec::new();
-                File::open(target)
-                    .map_err(storage_error)?
-                    .take((MAX_STORE_BYTES + 1) as u64)
-                    .read_to_end(&mut bytes)
-                    .map_err(storage_error)?;
-                if bytes.len() > MAX_STORE_BYTES {
-                    return Err(internal("the experiment store exceeds its size limit"));
-                }
-                serde_json::from_slice(&bytes)
-                    .map_err(|err| internal(format!("could not load experiments: {err}")))?
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(storage_error(err)),
-        };
+        let experiments = read_experiments_from_root(&root)?;
         Ok(Self {
             _lock: lock,
             root,
@@ -229,7 +120,10 @@ fn get_project(state: &DesktopState, id: &str) -> Result<Project> {
 }
 
 pub(crate) fn backup_experiments(state: &DesktopState, id: &str) -> Result<Vec<Experiment>> {
-    Ok(Store::open(state)?.experiments.into_iter().filter(|row| row.project_id == id).collect())
+    Ok(read_experiments_readonly(state)?
+        .into_iter()
+        .filter(|row| row.project_id == id)
+        .collect())
 }
 
 pub(crate) fn check_backup_anchors(rows: &[Experiment], ledgers: &std::collections::BTreeMap<String, Vec<Event>>) -> Result<()> {
@@ -321,8 +215,11 @@ fn required_text(text: &str, field: &str, limit: usize) -> Result<String> {
 }
 
 fn verified_events(state: &DesktopState, session_id: &str) -> Result<Vec<Event>> {
-    Ledger::open_existing(&state.cfg.data_dir)
-        .and_then(|ledger| ledger.read_verified_session(session_id))
+    state
+        .open_ledger_readonly()
+        .map_err(|err| bad(format!("could not verify session `{session_id}`: {err}")))?
+        .ok_or_else(|| bad(format!("could not verify session `{session_id}`: ledger database not found")))?
+        .read_verified_session(session_id)
         .map(|(_, events)| events)
         .map_err(|err| bad(format!("could not verify session `{session_id}`: {err}")))
 }
@@ -390,9 +287,7 @@ fn experiment_json(experiment: &Experiment) -> Value {
 
 pub(crate) fn handle_list(state: &DesktopState, project_id: &str) -> ApiResult {
     get_project(state, project_id)?;
-    let store = Store::open(state)?;
-    let experiments: Vec<_> = store
-        .experiments
+    let experiments: Vec<_> = read_experiments_readonly(state)?
         .iter()
         .filter(|experiment| experiment.project_id == project_id)
         .map(experiment_json)
@@ -405,9 +300,7 @@ pub(crate) fn experiment_context(
     project_id: &str,
     session_id: &str,
 ) -> Result<Vec<Value>> {
-    let store = Store::open(state)?;
-    Ok(store
-        .experiments
+    Ok(read_experiments_readonly(state)?
         .iter()
         .rev()
         .filter_map(|experiment| {
@@ -549,46 +442,6 @@ pub(crate) fn handle_add_branch(
     Ok((201, value))
 }
 
-fn collect_tool_receipts(events: &[Event]) -> (Vec<ToolReceipt>, usize) {
-    let mut indices = HashMap::new();
-    let mut receipts: Vec<ToolReceipt> = Vec::new();
-    for event in events {
-        let Some(call_id) = event.payload["call_id"].as_str() else {
-            continue;
-        };
-        match event.kind.as_str() {
-            "tool.request" => {
-                if let Some(tool) = event.payload["tool"].as_str() {
-                    indices.insert(call_id, receipts.len());
-                    receipts.push(ToolReceipt {
-                        tool: tool.chars().take(128).collect(),
-                        call_id: call_id.chars().take(128).collect(),
-                        request_seq: event.seq,
-                        result_seq: None,
-                        result: ToolResult::Pending,
-                    });
-                }
-            }
-            "tool.result" | "tool.denied" => {
-                if let Some(&index) = indices.get(call_id) {
-                    let receipt = &mut receipts[index];
-                    receipt.result_seq = Some(event.seq);
-                    receipt.result = if event.kind == "tool.denied" {
-                        ToolResult::Denied
-                    } else if event.payload["ok"].as_bool() == Some(true) {
-                        ToolResult::RecordedOk
-                    } else {
-                        ToolResult::Error
-                    };
-                }
-            }
-            _ => {}
-        }
-    }
-    let omitted = receipts.len().saturating_sub(MAX_TOOL_RECEIPTS);
-    (receipts.split_off(omitted), omitted)
-}
-
 pub(crate) fn handle_branch_diff(
     state: &DesktopState,
     project_id: &str,
@@ -598,17 +451,22 @@ pub(crate) fn handle_branch_diff(
     let project = get_project(state, project_id)?;
     linked_session(&project, session_id)?;
     let (fork_seq, fork_hash) = {
-        let mut store = Store::open(state)?;
-        let branch = store
-            .get_mut(project_id, experiment_id)?
+        let experiments = read_experiments_readonly(state)?;
+        let experiment = experiments
+            .iter()
+            .find(|experiment| experiment.project_id == project_id && experiment.id == experiment_id)
+            .ok_or_else(|| not_found("experiment not found in this project"))?;
+        let branch = experiment
             .branches
             .iter()
             .find(|branch| branch.session_id == session_id)
             .ok_or_else(|| not_found("fork not registered in this experiment"))?;
         (branch.fork_seq, branch.fork_event_hash.clone())
     };
-    let ledger =
-        Ledger::open_existing(&state.cfg.data_dir).map_err(|err| internal(err.to_string()))?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found("ledger database not found"))?;
     let report =
         export::diff::compute_fork_diff(&ledger, session_id, fork_seq, &fork_hash).map_err(bad)?;
     Ok((200, json!(report)))

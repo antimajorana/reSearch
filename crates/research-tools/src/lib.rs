@@ -39,7 +39,7 @@ pub mod lessons_select;
 pub mod lines_sent;
 pub mod library;
 mod library_ext_types;
-mod library_marks;
+pub mod library_marks;
 mod library_rebuild;
 mod library_rebuild_lit;
 pub mod library_schema;

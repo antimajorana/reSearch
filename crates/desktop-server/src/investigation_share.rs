@@ -9,13 +9,11 @@ use export::paper_map::{
 };
 use export::paper_map_html::render_paper_map_html;
 use export::paper_map_import::import_paper_map;
-use ledger::sha256_hex;
 use research_tools::validate_session_id;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub const EVENT_INVESTIGATION_EXPORTED: &str = "investigation.exported";
 pub const EVENT_INVESTIGATION_IMPORTED: &str = "investigation.imported";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,9 +73,25 @@ fn map_export_err(err: PaperMapError) -> (u16, String) {
     }
 }
 
-fn read_investigate_session(state: &DesktopState, session_id: &str) -> Result<ledger::Ledger, (u16, String)> {
+fn read_investigate_session_readonly(state: &DesktopState, session_id: &str) -> Result<ledger::Ledger, (u16, String)> {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))?;
+    let events = ledger.read_session(session_id).map_err(|e| not_found(e.to_string()))?;
+    if events.is_empty() || latest(&events, "session.created").is_none() && !is_investigation(&events) {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    if !is_investigation(&events) {
+        return Err(bad("This endpoint is only available for Investigate sessions."));
+    }
+    Ok(ledger)
+}
+
+fn read_investigate_session_readwrite(state: &DesktopState, session_id: &str) -> Result<ledger::Ledger, (u16, String)> {
+    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let events = ledger.read_session(session_id).map_err(|e| not_found(e.to_string()))?;
     if events.is_empty() || latest(&events, "session.created").is_none() && !is_investigation(&events) {
         return Err(not_found(format!("session `{session_id}` not found")));
@@ -119,7 +133,7 @@ pub fn handle_export(
     let include_full_statements = parse_bool_flag(query, "include_statements")?;
     let include_notes = parse_bool_flag(query, "include_notes")?;
 
-    let ledger = read_investigate_session(state, session_id)?;
+    let _ledger = read_investigate_session_readonly(state, session_id)?;
     let exported = build_paper_map_export(
         &state.cfg.data_dir,
         session_id,
@@ -131,24 +145,8 @@ pub fn handle_export(
         ExportFormat::Rsmap => serialize_paper_map_json(&exported).map_err(map_export_err)?,
         ExportFormat::Html => render_paper_map_html(&exported).into_bytes(),
     };
-    let sha256 = sha256_hex(&bytes);
     let stem = sanitize_filename_stem(&exported.paper_key);
     let filename = format!("{stem}.{}", format.as_str());
-
-    let _lock = state.ledger_write_lock.lock().map_err(|_| internal("ledger lock poisoned"))?;
-    ledger
-        .append(
-            session_id,
-            EVENT_INVESTIGATION_EXPORTED,
-            1,
-            &json!({
-                "format": format.as_str(),
-                "sha256": sha256,
-                "statements_included": exported.statements_included,
-                "notes_included": exported.notes_included,
-            }),
-        )
-        .map_err(|e| internal(e.to_string()))?;
 
     Ok((filename, format.content_type(), bytes))
 }
@@ -170,7 +168,7 @@ fn extract_rsmap_bytes(body: &[u8]) -> Result<Vec<u8>, (u16, String)> {
 /// Handle `POST /api/sessions/{id}/investigation/import`.
 pub fn handle_import(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiResult {
     let rsmap_bytes = extract_rsmap_bytes(body)?;
-    let ledger = read_investigate_session(state, session_id)?;
+    let ledger = read_investigate_session_readwrite(state, session_id)?;
     let _lock = state.ledger_write_lock.lock().map_err(|_| internal("ledger lock poisoned"))?;
 
     let report = import_paper_map(&state.cfg.data_dir, session_id, &rsmap_bytes).map_err(map_export_err)?;

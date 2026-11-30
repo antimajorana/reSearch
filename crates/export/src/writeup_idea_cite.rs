@@ -29,8 +29,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const LIBRARY_DB_NAME: &str = "library.db";
-
 /// Pre-verified full-text quote waiting to be committed to the bibliography if its overlap survives.
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedFullTextData {
@@ -68,12 +66,7 @@ pub(crate) struct ResolvedAbstractQuote {
 
 /// Open `<data_dir>/library/library.db` ONLY if the file already exists (zero writes if absent).
 pub(crate) fn open_existing_library(data_dir: &Path) -> Option<Library> {
-    data_dir
-        .join("library")
-        .join(LIBRARY_DB_NAME)
-        .is_file()
-        .then(|| Library::open(data_dir).ok())
-        .flatten()
+    Library::open_readonly(data_dir).ok().flatten()
 }
 
 /// Stateful per-writeup citation resolver that pre-verifies `xe-*` quotes via F4 `verify_quote_ref`
@@ -153,7 +146,7 @@ impl<'a> IdeaCiteResolver<'a> {
             session_id,
             events,
             sandbox,
-            ledger: Ledger::open_existing(data_dir).ok(),
+            ledger: Ledger::open_readonly(data_dir).ok().flatten(),
             lib,
             ingested_by_source,
             source_origin_keys,

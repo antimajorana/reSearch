@@ -210,10 +210,14 @@ pub fn maybe_run_post_cli_solve_review(
     session_id: &str,
     stop: &StopHandle,
 ) -> Result<(), String> {
-    let ledger = state.open_ledger()?;
-    let events = ledger
-        .read_session(session_id)
-        .map_err(|e| format!("failed to read session `{session_id}` for CLI review: {e}"))?;
+    let events = {
+        let Some(ro_ledger) = state.open_ledger_readonly()? else {
+            return Ok(());
+        };
+        ro_ledger
+            .read_session(session_id)
+            .map_err(|e| format!("failed to read session `{session_id}` for CLI review: {e}"))?
+    };
     let folded = SolveState::from_events(&events);
     let Some(ref setup) = folded.setup else {
         return Ok(());
@@ -253,17 +257,18 @@ pub fn maybe_run_post_cli_solve_review(
             let approver: Arc<dyn Approver> =
                 Arc::new(UiApprover::new(Arc::clone(state), containment, contained));
             let config = SolveVerifierConfig::new(target.role);
-            let ctx = SolveVerifierRunCtx {
-                transport: target.transport.as_ref(),
-                ledger: &ledger,
-                env: Arc::clone(research),
-                session: session_id,
-                config: &config,
-                approver,
-                factory: &factory,
-                cancel: Some(&cancel),
-            };
             if let Some(ref done) = folded.done {
+                let ledger = state.open_ledger_readwrite()?;
+                let ctx = SolveVerifierRunCtx {
+                    transport: target.transport.as_ref(),
+                    ledger: &ledger,
+                    env: Arc::clone(research),
+                    session: session_id,
+                    config: &config,
+                    approver,
+                    factory: &factory,
+                    cancel: Some(&cancel),
+                };
                 let summary = run_finish_review_batches(&ctx, &done.final_entry_id)?;
                 if summary.batches_run > 0 {
                     let independence = summary.outcomes.first().map(|o| o.independence());
@@ -305,6 +310,17 @@ pub fn maybe_run_post_cli_solve_review(
             if targets.is_empty() {
                 return Ok(());
             }
+            let ledger = state.open_ledger_readwrite()?;
+            let ctx = SolveVerifierRunCtx {
+                transport: target.transport.as_ref(),
+                ledger: &ledger,
+                env: Arc::clone(research),
+                session: session_id,
+                config: &config,
+                approver,
+                factory: &factory,
+                cancel: Some(&cancel),
+            };
             for batch in batch_review_targets(&targets).into_iter().take(remaining_loops) {
                 if stop.is_stopped() {
                     cancel.cancel();

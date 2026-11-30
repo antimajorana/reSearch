@@ -14,11 +14,13 @@ impl LibraryDb {
     /// Re-index one paper in `paper_fts` (title, authors, abstract, finding gists, and
     /// extracted full text where `paper_text` has a readable verified blob).
     pub fn refresh_fts_for_paper(&self, paper_key: &str) -> Result<()> {
+        self.ensure_writable("refresh library FTS")?;
         refresh_fts_with_conn(&self.conn, self, paper_key)
     }
 
     /// Rebuild `paper_fts` for every row currently in `paper`.
     pub fn rebuild_all_fts(&mut self) -> Result<()> {
+        self.ensure_writable("rebuild library FTS")?;
         let keys: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -48,6 +50,9 @@ impl LibraryDb {
     /// Search and filter papers by free-text FTS5 `q`, `title`, `author`, `year`, `paper_key`
     /// (with alias resolution), `status`, and `role`.
     pub fn search_papers(&self, p: &LibrarySearchParams) -> Result<Vec<LibrarySearchRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "paper")? {
+            return Ok(Vec::new());
+        }
         let mut sql = String::from(
             "SELECT p.paper_key, p.ids_json, p.title, p.authors_json, p.year,
                     p.abstract, p.bibtex, p.flags_json, p.first_seen_ms, p.last_seen_ms
@@ -128,6 +133,9 @@ impl LibraryDb {
 
     /// Most recently seen papers carrying `role` (used e.g. for Investigate's "recent papers").
     pub fn recent_papers_by_role(&self, role: &str, limit: usize) -> Result<Vec<LibrarySearchRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "paper")? {
+            return Ok(Vec::new());
+        }
         let lim = limit.clamp(1, 200) as i64;
         let papers = {
             let mut stmt = self.conn.prepare(

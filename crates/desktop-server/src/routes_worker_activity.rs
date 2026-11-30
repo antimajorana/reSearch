@@ -59,7 +59,21 @@ pub fn handle_list_workers(state: &DesktopState, session_id: &str) -> ApiResult 
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        let controls = RunControlsView::default();
+        let roles = resolve_roles_display(state, &[], &controls, &BTreeMap::new());
+        let usage_rollup = agent::usage::RoleUsageRollup::from_events(&[]).to_json();
+        return Ok((
+            200,
+            json!({
+                "session": session_id,
+                "jobs": [],
+                "usage_rollup": usage_rollup,
+                "roles": roles,
+                "controls": controls,
+            }),
+        ));
+    };
     let events = ledger.read_session(session_id).map_err(internal_str)?;
     let secrets = collect_redaction_secrets(state);
     let folded = fold_worker_activity(&events, &ledger, &secrets, None);
@@ -90,7 +104,10 @@ pub fn handle_get_worker_detail(
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("worker job `{job_id}` not found in session `{session_id}`")))?;
     let events = ledger.read_session(session_id).map_err(internal_str)?;
     let secrets = collect_redaction_secrets(state);
     let folded = fold_worker_activity(&events, &ledger, &secrets, Some(job_id));
@@ -124,7 +141,7 @@ pub fn handle_post_run_control(
     let val = parse_json_body(body)?;
     let payload = validate_run_control_payload(&val)?;
 
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let seq = {
         let _lock = state
             .ledger_write_lock

@@ -122,7 +122,9 @@ pub fn handle_get_handoffs(state: &DesktopState, session_id: &str) -> ApiResult 
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(|e| internal(e.to_string()))?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(|e| internal(e.to_string()))? else {
+        return Ok((200, json!({ "outgoing": [], "child_statuses": [] })));
+    };
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     let view = read_session_handoffs(&ledger, session_id).map_err(internal)?;
     let child_statuses =

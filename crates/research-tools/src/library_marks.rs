@@ -103,6 +103,10 @@ pub(crate) fn build_backup(marks: &[UserMark]) -> Result<UserMarksBackup, String
     })
 }
 
+pub fn empty_user_marks_backup() -> Result<UserMarksBackup, String> {
+    build_backup(&[])
+}
+
 /// Serialize `marks` as pretty-printed UTF-8 JSON inside a checksummed [`UserMarksBackup`].
 pub(crate) fn export_backup_bytes(marks: &[UserMark]) -> Result<Vec<u8>, String> {
     let envelope = build_backup(marks)?;

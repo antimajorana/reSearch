@@ -14,7 +14,8 @@ use crate::investigation_legacy_model::{
     match_innermost_skeleton_node, opt_str, parse_legacy_anchor, strip_disallowed_keys,
     string_list,
 };
-use crate::investigation_skeleton::{ensure_skeleton_on_open, fallback_note, open_and_read};
+use crate::investigation_skeleton::{fallback_note, open_and_read};
+use crate::investigation_skeleton_ro::ensure_skeleton_on_open_readonly;
 use crate::routes_session::ApiResult;
 use crate::state::DesktopState;
 use ledger::Event;
@@ -142,7 +143,7 @@ pub fn embed_legacy_into_mapview(
 /// Ensures a deterministic skeleton is attached on open when source hashes still match,
 /// otherwise leaves the ledger unchanged and returns `fallback_old_view: true`.
 pub fn handle_get_legacy(state: &DesktopState, session_id: &str) -> ApiResult {
-    let rec = ensure_skeleton_on_open(state, session_id)?;
+    let rec = ensure_skeleton_on_open_readonly(state, session_id)?;
     let (_, events) = open_and_read(state, session_id)?;
     let skel = rec.as_ref().map(|r| &r.skeleton);
     let projection = adapt_legacy_investigation(&events, skel);

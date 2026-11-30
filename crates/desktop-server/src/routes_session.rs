@@ -152,8 +152,11 @@ pub(crate) fn session_title(meta: Option<&SessionMeta>, events: &[ledger::Event]
 }
 
 pub fn handle_list_sessions(state: &DesktopState) -> ApiResult {
-    let ledger = state.open_ledger().map_err(internal)?;
-    let ledger_ids = ledger.sessions().map_err(|e| internal(e.to_string()))?;
+    let ledger = state.open_ledger_readonly().map_err(internal)?;
+    let ledger_ids = match ledger.as_ref() {
+        Some(l) => l.sessions().map_err(|e| internal(e.to_string()))?,
+        None => Vec::new(),
+    };
     let meta_ids = state.list_meta_ids();
     let projects = list_projects(state)?;
     let membership: HashMap<_, _> = projects
@@ -178,7 +181,7 @@ pub fn handle_list_sessions(state: &DesktopState) -> ApiResult {
             continue;
         }
         let archived = meta.as_ref().is_some_and(|m| m.archived);
-        let events = ledger.read_session(&id).unwrap_or_default();
+        let events = ledger.as_ref().and_then(|l| l.read_session(&id).ok()).unwrap_or_default();
         let parent_session = session_fork_info(meta.as_ref(), &events).map(|fork| fork.parent_session);
         let title = session_title(meta.as_ref(), &events, &id);
         let workspace_root = state.workspace_for(meta.as_ref());
@@ -327,7 +330,7 @@ pub fn handle_create_session(state: &Arc<DesktopState>, body: &[u8]) -> ApiResul
     save_new_session(state, &meta, project_id)?;
     if let Some(marker) = crate::session_mode::start_marker_for_mode(mode) {
         state
-            .open_ledger()
+            .open_ledger_readwrite()
             .map_err(internal)?
             .append_new_session(&id, &[(marker, 1, &json!({}))])
             .map_err(|e| internal(e.to_string()))?;
@@ -372,12 +375,15 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
     crate::cli_turn::sweep_session_tool_config(state, session_id);
     let meta = state.load_meta(session_id);
     let running = is_turn_running(state, session_id);
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state.open_ledger_readonly().map_err(internal)?;
     let events = ledger
-        .read_session(session_id)
-        .map_err(|e| internal(e.to_string()))?;
+        .as_ref()
+        .map(|l| l.read_session(session_id))
+        .transpose()
+        .map_err(|e| internal(e.to_string()))?
+        .unwrap_or_default();
     let (messages, traces, sources) = reconstruct_session_view(&events);
-    let linked_sources = crate::evidence::linked_session_sources(state, &ledger, &events);
+    let linked_sources = ledger.as_ref().map(|l| crate::evidence::linked_session_sources(state, l, &events)).unwrap_or_default();
     let stats = summarize_session_events(&events);
     let title = session_title(meta.as_ref(), &events, session_id);
     let workspace_root = state.workspace_for(meta.as_ref());
@@ -511,7 +517,7 @@ pub fn handle_fork(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
     }
     let val = parse_json_body(body)?;
     let parent_project = project_for_session(state, session_id)?;
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let events = ledger
         .read_session(session_id)
         .map_err(|e| internal(e.to_string()))?;
@@ -572,7 +578,8 @@ pub fn handle_fork(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
 pub fn handle_diff(state: &DesktopState, base_id: &str, other_id: &str) -> ApiResult {
     validate_session_id(base_id).map_err(|e| bad(e.to_string()))?;
     validate_session_id(other_id).map_err(|e| bad(e.to_string()))?;
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state.open_ledger_readonly().map_err(internal)?
+        .ok_or_else(|| not_found(format!("session `{base_id}` not found")))?;
     let report = compute_branch_diff(&ledger, base_id, other_id).map_err(bad)?;
     Ok((200, serde_json::to_value(report).map_err(|e| internal(e.to_string()))?))
 }

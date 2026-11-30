@@ -140,7 +140,7 @@ pub fn search_library_matches(
     seeds: &[PaperKey],
     limit: usize,
 ) -> Vec<PaperSummary> {
-    let Ok(lib) = Library::open(data_dir) else {
+    let Ok(Some(lib)) = Library::open_readonly(data_dir) else {
         return Vec::new();
     };
     let cap = limit.clamp(1, MAX_PREVIEW_LIBRARY_MATCHES);

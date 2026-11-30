@@ -63,11 +63,37 @@ pub struct FulltextCache {
     conn: Connection,
     ledger_blob_dir: PathBuf,
     cache_blob_dir: PathBuf,
+    read_only: bool,
 }
 
 impl FulltextCache {
+    pub(crate) fn from_parts(
+        conn: Connection,
+        ledger_blob_dir: PathBuf,
+        cache_blob_dir: PathBuf,
+        read_only: bool,
+    ) -> Self {
+        Self { conn, ledger_blob_dir, cache_blob_dir, read_only }
+    }
+
+    pub(crate) fn read_only_flag(&self) -> bool {
+        self.read_only
+    }
+
+    fn ensure_writable(&self, op: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly(format!("read-only fulltext cache cannot {op}")));
+        }
+        Ok(())
+    }
+
     /// Open or create `<data_dir>/library/library.db` and ensure the `fulltext` table exists.
     pub fn open(data_dir: &Path) -> Result<Self> {
+        Self::open_readwrite(data_dir)
+    }
+
+    /// Open or create `<data_dir>/library/library.db` read-write.
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self> {
         let lib_dir = data_dir.join(LIBRARY_DIR_NAME);
         std::fs::create_dir_all(&lib_dir)?;
         let db_path = lib_dir.join(LIBRARY_DB_NAME);
@@ -81,6 +107,7 @@ impl FulltextCache {
             conn,
             ledger_blob_dir: data_dir.join("blobs"),
             cache_blob_dir: lib_dir.join("blobs"),
+            read_only: false,
         })
     }
 
@@ -94,6 +121,7 @@ impl FulltextCache {
         origin: &str,
         bytes: &[u8],
     ) -> Result<FulltextEntry> {
+        self.ensure_writable("write fulltext bytes")?;
         validate_non_empty("paper_key", paper_key)?;
         validate_non_empty("format", format)?;
         validate_non_empty("origin", origin)?;
@@ -115,6 +143,7 @@ impl FulltextCache {
         bytes: u64,
         origin: &str,
     ) -> Result<FulltextEntry> {
+        self.ensure_writable("index fulltext blob")?;
         validate_non_empty("paper_key", paper_key)?;
         validate_non_empty("format", format)?;
         validate_non_empty("origin", origin)?;
@@ -165,6 +194,9 @@ impl FulltextCache {
     /// `None`, returns the most recently cached entry for `paper_key` (preferring non-PDF
     /// TeX sources when timestamps tie).
     pub fn get_entry(&self, paper_key: &str, version: Option<&str>) -> Result<Option<FulltextEntry>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "fulltext")? {
+            return Ok(None);
+        }
         let row = match version.map(str::trim).filter(|v| !v.is_empty()) {
             Some(ver) => self
                 .conn
@@ -220,6 +252,7 @@ impl FulltextCache {
 
     /// Remove cached index row(s) for `paper_key` (one version when `Some`, all when `None`).
     pub fn remove(&self, paper_key: &str, version: Option<&str>) -> Result<usize> {
+        self.ensure_writable("remove fulltext entry")?;
         let count = match version.map(str::trim).filter(|v| !v.is_empty()) {
             Some(ver) => self.conn.execute(
                 "DELETE FROM fulltext WHERE paper_key = ?1 AND version = ?2",

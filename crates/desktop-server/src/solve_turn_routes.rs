@@ -402,61 +402,58 @@ pub fn handle_reconcile(state: &DesktopState, session_id: &str, _body: &[u8]) ->
 
 /// Startup reconciliation called once when `start_desktop_server` boots (never on `GET solve/view`).
 pub fn reconcile_interrupted_solve_sessions(state: &DesktopState) -> usize {
-    if !state.cfg.data_dir.join("ledger.db").is_file() {
-        return 0;
-    }
-    let Ok(ro_ledger) = Ledger::open_existing(&state.cfg.data_dir) else {
-        return 0;
-    };
-    let mut ids = BTreeSet::new();
-    if let Ok(rows) = ro_ledger.sessions() {
-        for (id, _) in rows {
-            if validate_session_id(&id).is_ok() {
-                ids.insert(id);
+    let pending: Vec<(String, Vec<Event>)> = {
+        let Ok(Some(ro_ledger)) = state.open_ledger_readonly() else {
+            return 0;
+        };
+        let mut ids = BTreeSet::new();
+        if let Ok(rows) = ro_ledger.sessions() {
+            for (id, _) in rows {
+                if validate_session_id(&id).is_ok() {
+                    ids.insert(id);
+                }
             }
         }
+        for id in state.list_meta_ids() {
+            ids.insert(id);
+        }
+        let mut out = Vec::new();
+        for sid in ids {
+            if is_turn_running(state, &sid) {
+                continue;
+            }
+            let Ok(events) = ro_ledger.read_session(&sid) else {
+                continue;
+            };
+            if session_mode(&events) == Mode::Solve && pending_interrupted_leg(&events).is_some() {
+                out.push((sid, events));
+            }
+        }
+        out
+    };
+    if pending.is_empty() {
+        return 0;
     }
-    for id in state.list_meta_ids() {
-        ids.insert(id);
-    }
-
-    let mut rw_ledger: Option<Ledger> = None;
+    let Ok(rw_ledger) = state.open_ledger_readwrite() else {
+        return 0;
+    };
     let mut count = 0usize;
-    for sid in ids {
-        if is_turn_running(state, &sid) {
-            continue;
-        }
-        let Ok(events) = ro_ledger.read_session(&sid) else {
-            continue;
-        };
-        if session_mode(&events) != Mode::Solve {
-            continue;
-        }
-        let ledger_ref = match rw_ledger {
-            Some(ref l) => l,
-            None => match state.open_ledger() {
-                Ok(l) => rw_ledger.insert(l),
-                Err(_) => return count,
-            },
-        };
-        if reconcile_one_session(ledger_ref, &sid, &events).unwrap_or(false) {
+    for (sid, events) in pending {
+        if reconcile_one_session(&rw_ledger, &sid, &events).unwrap_or(false) {
             count += 1;
         }
     }
     count
 }
 
-fn reconcile_one_session(ledger: &Ledger, session_id: &str, events: &[Event]) -> Result<bool, String> {
+fn pending_interrupted_leg(events: &[Event]) -> Option<&[Event]> {
     let state = SolveState::from_events(events);
     if state.run_status != SolveRunStatus::Running {
-        return Ok(false);
+        return None;
     }
-    let Some(last_leg_start) = events
+    let last_leg_start = events
         .iter()
-        .rposition(|e| matches!(e.kind.as_str(), "session.start" | "session.resume"))
-    else {
-        return Ok(false);
-    };
+        .rposition(|e| matches!(e.kind.as_str(), "session.start" | "session.resume"))?;
     let tail = &events[last_leg_start..];
     if tail.iter().any(|e| {
         matches!(
@@ -464,8 +461,15 @@ fn reconcile_one_session(ledger: &Ledger, session_id: &str, events: &[Event]) ->
             "solve.paused" | "solve.done" | "session.end" | "session.abort"
         )
     }) {
-        return Ok(false);
+        return None;
     }
+    Some(tail)
+}
+
+fn reconcile_one_session(ledger: &Ledger, session_id: &str, events: &[Event]) -> Result<bool, String> {
+    let Some(tail) = pending_interrupted_leg(events) else {
+        return Ok(false);
+    };
     let leg = tail
         .iter()
         .rev()

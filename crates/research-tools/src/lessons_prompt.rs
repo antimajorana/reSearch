@@ -15,7 +15,7 @@ use crate::lessons_capture::{
 };
 use crate::paper_key::{Mode, NodeRef, PaperKey};
 use crate::solve_model::{event_kinds, SolveSetup};
-use ledger::{Event, Ledger, LESSONS_DB_NAME};
+use ledger::{Event, Ledger};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -312,11 +312,9 @@ pub fn prepare_mode_lessons(
     ctx: &LessonMatchContext,
     run_id: &str,
 ) -> Result<Option<PreparedLessonsSupply>, String> {
-    let db_path = data_dir.join("library").join(LESSONS_DB_NAME);
-    if !db_path.is_file() {
+    let Some(store) = UserLessonsStore::open_readonly(data_dir)? else {
         return Ok(None);
-    }
-    let store = UserLessonsStore::open(data_dir)?;
+    };
     let all = store.list_lessons()?;
     let selected = select_lessons_for_run(&all, ctx);
     if selected.is_empty() {

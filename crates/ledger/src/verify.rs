@@ -45,13 +45,14 @@ impl Ledger {
     /// Import exact event records, preserving every timestamp and receipt. A conflict or a
     /// verification error rolls back all sessions together. Exact retries are idempotent.
     pub fn restore_sessions(&self, sessions: &std::collections::BTreeMap<String, Vec<Event>>) -> Result<()> {
+        self.ensure_writable("restore sessions")?;
         if self.legacy_unchained {
             return Err(Error::LegacyUnchainedSchema);
         }
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
         self.verify_schema_triggers()?;
         for (session, events) in sessions {
-            let existing = self.read_session(session)?;
+            let existing = self.read_raw_session(session)?;
             if !existing.is_empty() && &existing != events {
                 return Err(Error::Tamper(format!("session `{session}` already contains different events")));
             }

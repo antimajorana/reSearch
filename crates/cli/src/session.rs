@@ -162,7 +162,12 @@ fn progress(session: &str, data_dir: &std::path::Path, kind: &str, data: &Value)
 
 /// Print one session's ledger events, one per line.
 pub fn show(data_dir: &std::path::Path, session: &str) -> Result<(), String> {
-    let ledger = Ledger::open(data_dir).map_err(|e| e.to_string())?;
+    let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
+        return Err(format!(
+            "no ledger database found at `{}`",
+            data_dir.join("ledger.db").display()
+        ));
+    };
     let events = ledger.read_session(session).map_err(|e| e.to_string())?;
     if events.is_empty() {
         return Err(format!("no events for session `{session}`"));
@@ -179,7 +184,9 @@ pub fn show(data_dir: &std::path::Path, session: &str) -> Result<(), String> {
 }
 
 pub fn list(data_dir: &std::path::Path) -> Result<(), String> {
-    let ledger = Ledger::open(data_dir).map_err(|e| e.to_string())?;
+    let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
     for (session, count) in ledger.sessions().map_err(|e| e.to_string())? {
         println!("{session}  {count} events");
     }
@@ -189,8 +196,14 @@ pub fn list(data_dir: &std::path::Path) -> Result<(), String> {
 /// Verify one session or the entire ledger, returning CLI exit codes:
 /// 0 = valid, 1 = tamper/corrupt/bad-hash/unknown-session, 2 = missing DB or I/O, 4 = legacy unchained schema.
 pub fn verify(data_dir: &std::path::Path, session: Option<&str>) -> Result<i32, String> {
-    let ledger = match Ledger::open_existing(data_dir) {
-        Ok(l) => l,
+    let ledger = match Ledger::open_readonly(data_dir) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            return Err(format!(
+                "no ledger database found at `{}`",
+                data_dir.join("ledger.db").display()
+            ));
+        }
         Err(e @ (ledger::Error::Tamper(_) | ledger::Error::Sqlite(_) | ledger::Error::BadHash(_))) => {
             eprintln!("re-search verify: {e}");
             return Ok(1);

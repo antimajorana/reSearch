@@ -150,7 +150,24 @@ fn collect_usage_report(
     session_filter: Option<&str>,
     reference_now_ms: i64,
 ) -> Result<UsageReport, (u16, String)> {
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        let session = if let Some(sid) = session_filter {
+            if !state.session_exists(sid).map_err(internal)? {
+                return Err(not_found(format!("session `{sid}` not found")));
+            }
+            let meta = state.load_meta(sid);
+            Some(summarize_session_usage(sid, meta.as_ref(), &[]))
+        } else {
+            None
+        };
+        return Ok(UsageReport {
+            totals: UsageTotals::default(),
+            by_provider_model: Vec::new(),
+            by_day: Vec::new(),
+            by_session: Vec::new(),
+            session,
+        });
+    };
     let session_ids: Vec<String> = match session_filter {
         Some(sid) => vec![sid.to_string()],
         None => ledger

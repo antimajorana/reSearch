@@ -244,10 +244,11 @@ fn investigation_share_http_auth_gates_export_roundtrip_tamper_and_readonly_fall
     assert!(html.contains("trajectories remain globally bounded"));
     assert!(!html.to_ascii_lowercase().contains("verified"));
 
-    let src_events = Ledger::open_existing(dir.path()).unwrap().read_session(&sid).unwrap();
-    let exp_ev = src_events.iter().rfind(|e| e.kind == "investigation.exported").unwrap();
-    assert_eq!(exp_ev.payload["format"], "html");
-    assert_eq!(exp_ev.payload["sha256"], ledger::sha256_hex(&ht_bytes));
+    let src_events = Ledger::open_readonly(dir.path()).unwrap().unwrap().read_session(&sid).unwrap();
+    assert!(
+        !src_events.iter().any(|e| e.kind == "investigation.exported"),
+        "GET /investigation/export must stay strictly read-only without writing investigation.exported"
+    );
 
     // 4. Import .rsmap into another Investigate session in same data_dir (local source matched).
     let dst_sid = create_investigate_session(port, &tok, "Import target");

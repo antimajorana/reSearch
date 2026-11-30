@@ -154,7 +154,7 @@ fn find_local_candidate(
         }
     }
 
-    if let Ok(lib) = Library::open(data_dir) {
+    if let Some(lib) = Library::open_readonly(data_dir).ok().flatten() {
         if let Ok(Some((rec, bytes))) = lib.read_fulltext_bytes(&paper_key, map.version.as_deref()) {
             let slug: String = paper_key.as_str().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
             let ver_sfx = map.version.as_deref().unwrap_or("");
@@ -339,13 +339,17 @@ fn verify_model_node_item<'a>(
 fn resolve_or_ingest_local_source(
     data_dir: &Path, sandbox: &WorkspaceSandbox, session_id: &str, events: &[Event], map: &PaperMapExport,
 ) -> Result<Option<String>, PaperMapError> {
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| PaperMapError::internal(format!("failed to open ledger: {e}")))?;
+    let Some(ledger) = Ledger::open_readonly(data_dir)
+        .map_err(|e| PaperMapError::internal(format!("failed to open ledger: {e}")))?
+    else {
+        return Ok(None);
+    };
     let Some(candidate) = find_local_candidate(data_dir, &ledger, events, map)? else { return Ok(None); };
     drop(ledger);
     match candidate {
         LocalSourceCandidate::ExistingReceipt { source_id } => Ok(Some(source_id)),
         LocalSourceCandidate::RawBytes { file_name, origin, title, raw_bytes } => {
-            let mutex = Mutex::new(Ledger::open_existing(data_dir).map_err(|e| PaperMapError::internal(e.to_string()))?);
+            let mutex = Mutex::new(Ledger::open_readwrite(data_dir).map_err(|e| PaperMapError::internal(e.to_string()))?);
             let ing = ingest_bytes(sandbox, &mutex, &IngestRequest {
                 session_id, file_name: &file_name, origin: &origin, raw_bytes: &raw_bytes,
                 source_id_hint: None, section_filter: None, title: title.as_deref(),
@@ -540,10 +544,16 @@ pub fn import_paper_map(data_dir: &Path, session_id: &str, rsmap_bytes: &[u8]) -
     validate_session_id(session_id).map_err(|e| PaperMapError::bad(e.to_string()))?;
     let sha256 = sha256_hex(rsmap_bytes);
     let map = validate_export_shape(rsmap_bytes)?;
-    let events = Ledger::open_existing(data_dir)
-        .map_err(|e| PaperMapError::internal(format!("failed to open ledger: {e}")))?
-        .read_session(session_id)
-        .map_err(|e| PaperMapError::not_found(format!("session `{session_id}` not found: {e}")))?;
+    let events = {
+        let ledger = Ledger::open_readonly(data_dir)
+            .map_err(|e| PaperMapError::internal(format!("failed to open ledger: {e}")))?
+            .ok_or_else(|| {
+                PaperMapError::not_found(format!("session `{session_id}` not found: ledger.db missing"))
+            })?;
+        ledger
+            .read_session(session_id)
+            .map_err(|e| PaperMapError::not_found(format!("session `{session_id}` not found: {e}")))?
+    };
     if session_mode_from_events(&events) != Mode::Investigate {
         return Err(PaperMapError::bad("Import requires an active Investigate session."));
     }
@@ -560,7 +570,7 @@ pub fn import_paper_map(data_dir: &Path, session_id: &str, rsmap_bytes: &[u8]) -
         });
     };
 
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| PaperMapError::internal(e.to_string()))?;
+    let ledger = Ledger::open_readwrite(data_dir).map_err(|e| PaperMapError::internal(e.to_string()))?;
     let rebuilt = rebuild_and_persist_skeleton(&ledger, &sandbox, session_id, &local_source_id, &map)?;
     let (items_matched, items_dropped, dropped_reasons) = verify_and_persist_layer2(
         &ledger, &sandbox, session_id, &local_source_id, &rebuilt, &map,
