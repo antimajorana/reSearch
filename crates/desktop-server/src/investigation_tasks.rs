@@ -102,6 +102,7 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
     let prev_last_seq = events.last().map_or(0, |e| e.seq).max(skeleton_seq);
 
     strip_internal_task_fields(&mut req_json);
+    crate::turn_runner::strip_internal_paper_fields(&mut req_json);
     require_task_provider_configured(state, session_id, &req_json)?;
     req_json[TASK_SPEC_FIELD] = json!({
         "task": task.as_str(), "tags": tags, "depth": depth, "focus": focus,

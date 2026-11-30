@@ -7,7 +7,7 @@ use crate::investigation_system_prompt::INVESTIGATION_SYSTEM_PROMPT;
 use crate::mode_driver::{AssetEntry, CliPromptRequest, ModeDriver, RouteDispatch};
 use crate::routes_session::{internal, ApiResult};
 use crate::session_lifecycle::is_turn_running;
-use crate::session_mode::{profile_for_mode, MODE_API_INVESTIGATE};
+use crate::session_mode::{profile_for_mode, LABEL_INVESTIGATE, MODE_API_INVESTIGATE};
 use crate::state::DesktopState;
 use crate::turn_runner::{run_autonomous_desktop_turn, AutonomousTurnPolicy};
 use crate::DesktopConfig;
@@ -15,6 +15,7 @@ use agent::CancelToken;
 use cli_route::history::{build_session_prompt, DEFAULT_HISTORY_BUDGET};
 use ledger::{Event, Ledger};
 use research_tools::paper_key::Mode;
+use research_tools::tool_profile::MARKER_INVESTIGATION_STARTED;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::TcpStream;
@@ -173,6 +174,14 @@ impl ModeDriver for InvestigateModeDriver {
 
     fn api_name(&self) -> &'static str {
         MODE_API_INVESTIGATE
+    }
+
+    fn label(&self) -> &'static str {
+        LABEL_INVESTIGATE
+    }
+
+    fn start_marker(&self) -> Option<&'static str> {
+        Some(MARKER_INVESTIGATION_STARTED)
     }
 
     fn view_field_name(&self) -> Option<&'static str> {

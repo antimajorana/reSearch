@@ -3,8 +3,9 @@
 use crate::cli_turn_setup::{path_str, CliPromptBuild};
 use crate::investigation::PaperRoute;
 use crate::mode_driver::{AssetEntry, CliPromptRequest, ModeDriver};
-use crate::routes_session::ApiResult;
-use crate::session_mode::{profile_for_mode, MODE_API_RESEARCH};
+use crate::routes_session::{internal, ApiResult};
+use crate::session_lifecycle::is_turn_running;
+use crate::session_mode::{profile_for_mode, LABEL_RESEARCH, MODE_API_RESEARCH};
 use crate::state::DesktopState;
 use crate::turn_runner::{run_autonomous_desktop_turn, AutonomousTurnPolicy};
 use crate::DesktopConfig;
@@ -41,6 +42,14 @@ impl ModeDriver for ResearchModeDriver {
 
     fn api_name(&self) -> &'static str {
         MODE_API_RESEARCH
+    }
+
+    fn label(&self) -> &'static str {
+        LABEL_RESEARCH
+    }
+
+    fn start_marker(&self) -> Option<&'static str> {
+        None
     }
 
     fn validate_create_session(
@@ -173,12 +182,18 @@ impl ModeDriver for ResearchModeDriver {
 
     fn view_snapshot(
         &self,
-        _state: &DesktopState,
-        _session_id: &str,
-        _ledger: Option<&Ledger>,
-        _events: &[Event],
+        state: &DesktopState,
+        session_id: &str,
+        ledger: Option<&Ledger>,
+        events: &[Event],
     ) -> Result<Option<Value>, (u16, String)> {
-        Ok(None)
+        let running = is_turn_running(state, session_id);
+        let view = if ledger.is_some() || events.is_empty() {
+            crate::investigation::view_cached(state, ledger, session_id, running).map_err(internal)?
+        } else {
+            crate::investigation_view::view(events, running)
+        };
+        Ok((!view.is_null()).then_some(view))
     }
 
     fn assets(&self) -> &'static [AssetEntry] {

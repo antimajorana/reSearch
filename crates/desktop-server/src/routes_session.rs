@@ -358,7 +358,6 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
 
     let mode = crate::session_mode::session_mode(&events);
     let driver = crate::mode_driver::driver_for(mode);
-    let mode_view = driver.view_snapshot(state, session_id, ledger.as_ref(), &events)?;
     let mut body = json!({
         "id": session_id,
         "title": title,
@@ -385,14 +384,7 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         "pending_approvals": pending,
         "pending_checkpoints": state.hitl.list_pending(session_id),
     });
-    if let (Some(field), Some(val)) = (driver.view_field_name(), mode_view) {
-        body[field] = val;
-    } else if driver.view_field_name().is_none() {
-        // Preserves `{"origin": ...}` on Research sessions forked via `investigation.handoff`.
-        body["investigation"] =
-            crate::investigation::view_cached(state, ledger.as_ref(), session_id, running)
-                .map_err(internal)?;
-    }
+    driver.apply_session_view(state, session_id, ledger.as_ref(), &events, &mut body)?;
     Ok((200, body))
 }
 

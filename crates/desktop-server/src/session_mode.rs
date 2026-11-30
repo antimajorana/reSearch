@@ -55,22 +55,12 @@ pub fn api_mode_name(mode: Mode) -> &'static str {
 
 /// Human-readable on-screen mode label (`00-overview.md` 5.2).
 pub fn mode_label(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Research => LABEL_RESEARCH,
-        Mode::Investigate => LABEL_INVESTIGATE,
-        Mode::Explore => LABEL_EXPLORE,
-        Mode::Solve => LABEL_SOLVE,
-    }
+    crate::mode_driver::driver_for(mode).label()
 }
 
 /// Host-written starting marker event kind for a newly created session of `mode`, if any.
 pub fn start_marker_for_mode(mode: Mode) -> Option<&'static str> {
-    match mode {
-        Mode::Research => None,
-        Mode::Investigate => Some(MARKER_INVESTIGATION_STARTED),
-        Mode::Explore => Some(MARKER_IDEA_STARTED),
-        Mode::Solve => Some(MARKER_SOLVE_STARTED),
-    }
+    crate::mode_driver::driver_for(mode).start_marker()
 }
 
 /// Parse a mode string from `POST /api/sessions`.

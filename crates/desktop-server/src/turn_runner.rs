@@ -13,6 +13,24 @@ use agent::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// Strip internal paper/reader control keys from caller request bodies before mode dispatch.
+pub(crate) fn strip_internal_paper_fields(req: &mut Value) {
+    if let Some(obj) = req.as_object_mut() {
+        for field in [
+            "_paper_context",
+            "_paper_request",
+            "_paper_map_request",
+            "_paper_branch_request",
+            "_paper_conventions_request",
+            "_paper_question_request",
+            "_paper_scope",
+            "paper_readers_enabled",
+        ] {
+            obj.remove(field);
+        }
+    }
+}
+
 pub(crate) fn spawn_turn_thread(
     state: Arc<DesktopState>,
     session_id: String,
@@ -85,6 +103,7 @@ fn spawn_turn_thread_inner(
     prompt: String,
     allow_task_spec: bool,
 ) -> Result<(), (u16, String)> {
+    strip_internal_paper_fields(&mut req_json);
     let ledger = state.open_ledger().map_err(|e| (500, e))?;
     let pre_events = ledger
         .read_session(&session_id)

@@ -5,12 +5,13 @@ use crate::http_srv::{write_api_res, ParsedRequest};
 use crate::mode_driver::{AssetEntry, CliPromptRequest, ModeDriver, RouteDispatch};
 use crate::routes_session::{bad, internal, ApiResult};
 use crate::session_lifecycle::is_turn_running;
-use crate::session_mode::{DESKTOP_MODE_EXPLORE_CLI_ENABLED, MODE_API_EXPLORE};
+use crate::session_mode::{DESKTOP_MODE_EXPLORE_CLI_ENABLED, LABEL_EXPLORE, MODE_API_EXPLORE};
 use crate::state::DesktopState;
 use crate::DesktopConfig;
 use agent::CancelToken;
 use ledger::{Event, Ledger};
 use research_tools::paper_key::Mode;
+use research_tools::tool_profile::MARKER_IDEA_STARTED;
 use research_tools::ResearchEnv;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -97,6 +98,14 @@ impl ModeDriver for ExploreModeDriver {
 
     fn api_name(&self) -> &'static str {
         MODE_API_EXPLORE
+    }
+
+    fn label(&self) -> &'static str {
+        LABEL_EXPLORE
+    }
+
+    fn start_marker(&self) -> Option<&'static str> {
+        Some(MARKER_IDEA_STARTED)
     }
 
     fn view_field_name(&self) -> Option<&'static str> {

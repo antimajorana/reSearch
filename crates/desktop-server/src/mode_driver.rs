@@ -66,6 +66,12 @@ pub trait ModeDriver: Sync {
     /// Wire mode name emitted on `/api/sessions` and `/api/sessions/{id}`.
     fn api_name(&self) -> &'static str;
 
+    /// Human-readable on-screen mode label (`session_mode::mode_label`).
+    fn label(&self) -> &'static str;
+
+    /// Host-written starting ledger event kind for a newly created session of this mode, if any.
+    fn start_marker(&self) -> Option<&'static str>;
+
     /// Optional top-level field name on `GET /api/sessions/{id}` (`investigation`, `solve`, `idea`).
     fn view_field_name(&self) -> Option<&'static str> {
         None
@@ -224,6 +230,37 @@ pub trait ModeDriver: Sync {
         ledger: Option<&Ledger>,
         events: &[Event],
     ) -> Result<Option<Value>, (u16, String)>;
+
+    /// Populate mode-owned view fields on `GET /api/sessions/{id}` (`H1`/`H3`/`H4`).
+    fn apply_session_view(
+        &self,
+        state: &DesktopState,
+        session_id: &str,
+        ledger: Option<&Ledger>,
+        events: &[Event],
+        body: &mut Value,
+    ) -> Result<(), (u16, String)> {
+        let mode_view = self.view_snapshot(state, session_id, ledger, events)?;
+        match self.view_field_name() {
+            Some(field) => {
+                if let Some(val) = mode_view {
+                    body[field] = val;
+                }
+                if field != "investigation" {
+                    let running = crate::session_lifecycle::is_turn_running(state, session_id);
+                    body["investigation"] =
+                        crate::investigation::view_cached(state, ledger, session_id, running)
+                            .map_err(crate::routes_session::internal)?;
+                }
+            }
+            None => {
+                if let Some(val) = mode_view {
+                    body["investigation"] = val;
+                }
+            }
+        }
+        Ok(())
+    }
 
     /// Handle mode-owned sub-routes under `/api/sessions/{id}/...`.
     fn dispatch_session_route(

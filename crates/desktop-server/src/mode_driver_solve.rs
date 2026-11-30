@@ -9,7 +9,7 @@ use crate::http_srv::{write_api_res, ParsedRequest};
 use crate::mode_driver::{AssetEntry, CliPromptRequest, ModeDriver, RouteDispatch};
 use crate::routes_session::{bad, internal, ApiResult};
 use crate::session_lifecycle::is_turn_running;
-use crate::session_mode::{profile_for_mode, MODE_API_SOLVE};
+use crate::session_mode::{profile_for_mode, LABEL_SOLVE, MODE_API_SOLVE};
 use crate::state::DesktopState;
 use crate::DesktopConfig;
 use agent::CancelToken;
@@ -20,6 +20,7 @@ use research_tools::policy_preset::SOLVE_CHECK_CALLER;
 use research_tools::solve_model::{CheckOutcome, ReviewVerdict, StepOrigin};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::Tier;
+use research_tools::tool_profile::MARKER_SOLVE_STARTED;
 use research_tools::ResearchEnv;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -112,6 +113,14 @@ impl ModeDriver for SolveModeDriver {
 
     fn api_name(&self) -> &'static str {
         MODE_API_SOLVE
+    }
+
+    fn label(&self) -> &'static str {
+        LABEL_SOLVE
+    }
+
+    fn start_marker(&self) -> Option<&'static str> {
+        Some(MARKER_SOLVE_STARTED)
     }
 
     fn view_field_name(&self) -> Option<&'static str> {
