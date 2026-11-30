@@ -93,7 +93,7 @@ pub fn handle_draft_subagent(state: &Arc<DesktopState>, body: &[u8]) -> ApiResul
         max_tokens: 2048,
         reasoning_effort: None,
     };
-    let prepared = transport.prepare_request(&req).map_err(|e| bad(e.to_string()))?;
+    let prepared = agent::admit_and_prepare(&*transport, &req).map_err(|e| bad(e.to_string()))?;
     let resp = transport.send_prepared(&prepared).map_err(|e| bad(e.to_string()))?;
     let raw_text: String = resp
         .content

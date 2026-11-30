@@ -1,5 +1,6 @@
 //! Autonomous Solver -> Independent Stateless Verifier -> Research Strategist -> Revise loop.
 
+use crate::admission::{admit_and_normalize_messages, admit_turn_inputs, is_cancelled_before_admission};
 pub use crate::autonomous_prompts::RESEARCH_SYSTEM_PROMPT;
 use crate::autonomous_prompts::{
     build_revision_prompt, build_unverified_recovery, ensure_active_final_answer_entry, format_unverified_banner,
@@ -74,15 +75,10 @@ pub fn run_autonomous_research_loop(
     cancel: Option<&CancelToken>,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    if cfg.max_turns == 0 {
-        return Err("max_turns must be >= 1".into());
+    if is_cancelled_before_admission(cancel) {
+        return Ok(SessionOutcome::Aborted { turns: 0, reason: "cancelled before admission".into() });
     }
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
+    let model = admit_turn_inputs(&cfg.model, cfg.max_turns, cfg.max_tokens, &cfg.prompt)?;
     let base_prompt = if cfg.system_prompt.trim().is_empty()
         || cfg.system_prompt == crate::runner::DEFAULT_SYSTEM_PROMPT
     {
@@ -109,6 +105,18 @@ pub fn run_autonomous_research_loop(
     let info = solver_transport.info();
     let defs = router.registry().defs();
     let events = ledger.read_session(session).map_err(|e| e.to_string())?;
+    let mut initial_content: Vec<_> = events.iter().filter_map(fork_assumption)
+        .map(|assumption| ContentBlock::Text { text: format_fork_assumption(assumption) })
+        .collect();
+    if let Some(context) = &auto_cfg.project_context {
+        initial_content.push(ContentBlock::Text { text: context.clone() });
+    }
+    initial_content.push(ContentBlock::Text { text: cfg.prompt.clone() });
+    let mut initial_messages = vec![Message { role: Role::User, content: initial_content }];
+    admit_and_normalize_messages(&mut initial_messages).map_err(|e| e.to_string())?;
+    if is_cancelled_before_admission(cancel) {
+        return Ok(SessionOutcome::Aborted { turns: 0, reason: "cancelled before admission".into() });
+    }
     let last_seq = events.last().map_or(0, |e| e.seq);
     let mut audit = Audit { ledger, session, sink, last_seq };
     let mut start_payload = json!({
@@ -118,7 +126,7 @@ pub fn run_autonomous_research_loop(
         "endpoint": info.endpoint,
         "api_key_env": info.api_key_env,
         "model_requested": cfg.model_requested,
-        "model": cfg.model,
+        "model": model,
         "prompt": cfg.prompt,
         "project_context": auto_cfg.project_context,
         "workspace_revision": env.workspace_root.as_deref().and_then(crate::workspace_revision),
@@ -140,21 +148,13 @@ pub fn run_autonomous_research_loop(
     insert_tool_profile(&mut start_payload, router, &events);
     audit.emit("session.start", start_payload)?;
 
-    let mut initial_content: Vec<_> = events.iter().filter_map(fork_assumption)
-        .map(|assumption| ContentBlock::Text { text: format_fork_assumption(assumption) })
-        .collect();
-    if let Some(context) = &auto_cfg.project_context {
-        initial_content.push(ContentBlock::Text { text: context.clone() });
-    }
-    initial_content.push(ContentBlock::Text { text: cfg.prompt.clone() });
-    let initial_messages = vec![Message { role: Role::User, content: initial_content }];
     drive_autonomous_rounds(
         solver_transport,
         roles,
         router,
         env,
         &mut audit,
-        &cfg.model,
+        &model,
         &system_prompt,
         cfg.max_turns,
         cfg.max_tokens,
@@ -178,18 +178,10 @@ pub fn resume_autonomous_research_loop(
     cancel: Option<&CancelToken>,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    if cfg.max_turns == 0 {
-        return Err("max_turns must be >= 1".into());
+    if is_cancelled_before_admission(cancel) {
+        return Ok(SessionOutcome::Aborted { turns: 0, reason: "cancelled before admission".into() });
     }
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
-    if cfg.prompt.trim().is_empty() {
-        return Err("prompt must not be empty".into());
-    }
+    let model = admit_turn_inputs(&cfg.model, cfg.max_turns, cfg.max_tokens, &cfg.prompt)?;
 
     let session = router.session();
     let defs = router.registry().defs();
@@ -207,6 +199,7 @@ pub fn resume_autonomous_research_loop(
     } else {
         messages.push(Message { role: Role::User, content: current_content });
     }
+    admit_and_normalize_messages(&mut messages).map_err(|e| e.to_string())?;
 
     let base_sys = cfg.system_prompt.as_deref().unwrap_or(&inspection.system_prompt);
     let mut system_prompt = if base_sys == crate::runner::DEFAULT_SYSTEM_PROMPT {
@@ -234,6 +227,9 @@ pub fn resume_autonomous_research_loop(
             auto_cfg.pause_after_explore,
         );
     }
+    if is_cancelled_before_admission(cancel) {
+        return Ok(SessionOutcome::Aborted { turns: 0, reason: "cancelled before admission".into() });
+    }
 
     let mut audit = Audit { ledger, session, sink, last_seq: inspection.resumed_from_seq };
     let mut resume_payload = json!({
@@ -247,7 +243,7 @@ pub fn resume_autonomous_research_loop(
         "endpoint": info.endpoint,
         "api_key_env": info.api_key_env,
         "model_requested": cfg.model_requested,
-        "model": cfg.model,
+        "model": model,
         "prompt": cfg.prompt,
         "project_context": auto_cfg.project_context,
         "workspace_revision": env.workspace_root.as_deref().and_then(crate::workspace_revision),
@@ -276,7 +272,7 @@ pub fn resume_autonomous_research_loop(
         router,
         env,
         &mut audit,
-        &cfg.model,
+        &model,
         &system_prompt,
         cfg.max_turns,
         cfg.max_tokens,

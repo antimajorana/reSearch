@@ -338,10 +338,40 @@ impl CancelToken {
     }
 }
 
-/// Receives live token / reasoning deltas and reports cancellation during an in-flight model call.
+/// Outcome of a non-succeeded model call attempt recorded as a durable `"model.attempt"` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptOutcome {
+    Retried,
+    Failed,
+    Cancelled,
+}
+
+impl AttemptOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Retried => "retried",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Telemetry for an individual failed, retried, or mid-flight cancelled model call attempt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransportAttempt {
+    pub attempt: u32,
+    pub outcome: AttemptOutcome,
+    pub error_kind: Option<TransportErrorKind>,
+    pub status: Option<u16>,
+    pub duration_ms: u64,
+    pub usage: Option<Value>,
+}
+
+/// Receives live token / reasoning deltas, retry attempt records, and reports cancellation during an in-flight model call.
 pub trait StreamObserver {
     fn on_text_delta(&mut self, _delta: &str) {}
     fn on_thinking_delta(&mut self, _delta: &str) {}
+    fn on_attempt(&mut self, _attempt: &TransportAttempt) {}
     fn is_cancelled(&self) -> bool {
         false
     }

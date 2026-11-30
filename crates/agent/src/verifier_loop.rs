@@ -225,7 +225,7 @@ pub fn run_solve_verifier_loop(
                 max_tokens,
                 reasoning_effort: None,
             };
-            let prepared = ctx.transport.prepare_request(&req).map_err(|e| e.to_string())?;
+            let prepared = crate::admission::admit_and_prepare(ctx.transport, &req).map_err(|e| e.to_string())?;
             let req_blob = ctx
                 .ledger
                 .put_blob(&prepared.body)

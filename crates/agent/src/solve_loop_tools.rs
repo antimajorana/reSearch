@@ -28,13 +28,8 @@ pub(super) enum DispatchStep {
     Pause(PauseTrigger),
 }
 
-pub(super) fn validate_solve_cfg(router: &Router, cfg: &SolveLoopConfig<'_>) -> Result<(), String> {
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
+pub(super) fn validate_solve_cfg(router: &Router, cfg: &SolveLoopConfig<'_>) -> Result<String, String> {
+    let model = crate::admission::admit_turn_limits_and_model(&cfg.model, 1, cfg.max_tokens)?;
     if let Some(p) = router.tool_profile() {
         if p != PROFILE_SOLVE_V1 {
             return Err(format!(
@@ -42,7 +37,7 @@ pub(super) fn validate_solve_cfg(router: &Router, cfg: &SolveLoopConfig<'_>) -> 
             ));
         }
     }
-    Ok(())
+    Ok(model)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,7 +69,7 @@ pub(super) fn emit_brief_resume(
             "endpoint": info.endpoint,
             "api_key_env": info.api_key_env,
             "model_requested": cfg.model_requested,
-            "model": cfg.model,
+            "model": cfg.model.trim(),
             "prompt": prompt_val,
             "max_turns": max_turns,
             "max_tokens": cfg.max_tokens,
@@ -114,6 +109,34 @@ pub(super) fn write_checkpoint(
         }),
     )?;
     Ok((brief, brief_sha256))
+}
+
+pub(super) fn preview_or_load_brief(
+    ledger: &ledger::Ledger,
+    state: &SolveState,
+    events: &[Event],
+    last_seq: u64,
+    budget_chars: usize,
+) -> (String, Option<String>) {
+    match &state.last_checkpoint {
+        Some(cp) if cp.upto_seq == last_seq => {
+            let loaded = ledger
+                .get_blob(&cp.brief_blob)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_else(|| build_resume_brief(events, cp.upto_seq, budget_chars));
+            (loaded, Some(cp.brief_sha256.clone()))
+        }
+        _ => (build_resume_brief(events, last_seq, budget_chars), None),
+    }
+}
+
+pub(super) fn compose_resume_user_msg(brief: String, prompt: &str) -> String {
+    if prompt.trim().is_empty() {
+        brief
+    } else {
+        format!("{brief}\n\n## User Continuation Note\n{}", prompt.trim())
+    }
 }
 
 pub(super) fn dispatch_solve_tools(

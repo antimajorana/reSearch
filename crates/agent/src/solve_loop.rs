@@ -6,12 +6,14 @@
 #[path = "solve_loop_tools.rs"]
 pub(crate) mod loop_tools;
 
+use crate::admission::{
+    admit_and_normalize_messages, admit_model_request_in_place, is_cancelled_before_admission,
+};
+use crate::attempts::{record_terminal_attempt_failure, LoopAttemptObserver};
 use crate::dispatch::collect_text;
 use crate::interaction::{ask_user_tool_spec, inject_pending_steers, HumanChannel};
-use crate::resume_brief::build_resume_brief;
 use crate::runner::{
-    record_content_blocks, tool_defs_json, validate_turn, Audit, AuditStreamObserver, EventSink,
-    SessionOutcome,
+    record_content_blocks, tool_defs_json, validate_turn, Audit, EventSink, SessionOutcome,
 };
 use crate::solve_prompts::build_solve_system_prompt;
 use crate::transport::{
@@ -20,9 +22,9 @@ use crate::transport::{
 };
 use ledger::Ledger;
 use loop_tools::{
-    dispatch_solve_tools, emit_brief_resume, estimate_prompt_chars, latest_leg, latest_run_id,
-    latest_turn, pause_on_transport, pause_solve, validate_solve_cfg, write_checkpoint,
-    DispatchStep,
+    compose_resume_user_msg, dispatch_solve_tools, emit_brief_resume, estimate_prompt_chars,
+    latest_leg, latest_run_id, latest_turn, pause_on_transport, pause_solve, preview_or_load_brief,
+    validate_solve_cfg, write_checkpoint, DispatchStep,
 };
 use research_tools::lessons_prompt::{
     extract_solve_match_context, prepare_mode_lessons, LESSONS_SUPPLIED_EVENT,
@@ -140,7 +142,10 @@ pub fn run_solve_loop(
     cfg: &SolveLoopConfig<'_>,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    validate_solve_cfg(router, cfg)?;
+    if is_cancelled_before_admission(cfg.cancel) {
+        return Ok(SessionOutcome::Paused { turns: 0, reason: PauseReason::User.as_str().to_string() });
+    }
+    let model = validate_solve_cfg(router, cfg)?;
     let session = router.session();
     let existing = ledger.read_session(session).map_err(|e| e.to_string())?;
     let state = SolveState::from_events(&existing);
@@ -150,6 +155,25 @@ pub fn run_solve_loop(
         .ok_or_else(|| "Solve session requires `solve.setup` before starting a run".to_string())?;
     if existing.iter().any(|e| e.kind == "session.start") {
         return Err(format!("Solve session `{session}` has already started; use `resume_solve_loop`"));
+    }
+
+    let first_user_text = if cfg.prompt.trim().is_empty() {
+        let stmt = setup.statement.trim();
+        if stmt.is_empty() {
+            "Solve the problem stated in the instructions.".to_string()
+        } else {
+            format!("Solve the problem stated in the instructions.\n\n## Problem\n{stmt}")
+        }
+    } else {
+        cfg.prompt.clone()
+    };
+    let mut initial_messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: first_user_text.clone() }],
+    }];
+    admit_and_normalize_messages(&mut initial_messages).map_err(|e| e.to_string())?;
+    if is_cancelled_before_admission(cfg.cancel) {
+        return Ok(SessionOutcome::Paused { turns: 0, reason: PauseReason::User.as_str().to_string() });
     }
 
     let run_id = cfg.run_id.clone().unwrap_or_else(|| format!("solve-{}", random_hex(8)));
@@ -162,16 +186,6 @@ pub fn run_solve_loop(
         prompt_extra.push(p.prompt_section.as_str());
     }
     let system_prompt = build_solve_system_prompt(&setup, &prompt_extra);
-    let first_user_text = if cfg.prompt.trim().is_empty() {
-        let stmt = setup.statement.trim();
-        if stmt.is_empty() {
-            "Solve the problem stated in the instructions.".to_string()
-        } else {
-            format!("Solve the problem stated in the instructions.\n\n## Problem\n{stmt}")
-        }
-    } else {
-        cfg.prompt.clone()
-    };
     let first_user_text_sha256 = ledger::sha256_hex(first_user_text.as_bytes());
     let mut audit = Audit {
         ledger,
@@ -188,7 +202,7 @@ pub fn run_solve_loop(
             "endpoint": info.endpoint,
             "api_key_env": info.api_key_env,
             "model_requested": cfg.model_requested,
-            "model": cfg.model,
+            "model": model,
             "prompt": cfg.prompt,
             "first_user_text_sha256": first_user_text_sha256,
             "system_prompt": system_prompt,
@@ -222,10 +236,6 @@ pub fn run_solve_loop(
         }
         None => Arc::new(SolveGate::new(Arc::clone(&cfg.env), start_ev.seq, start_ev.seq)),
     };
-    let initial_messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text { text: first_user_text }],
-    }];
     let ctx = LegContext {
         leg: 1,
         run_id,
@@ -247,6 +257,9 @@ pub fn resume_solve_loop(
     cfg: &SolveLoopConfig<'_>,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
+    if is_cancelled_before_admission(cfg.cancel) {
+        return Ok(SessionOutcome::Paused { turns: 0, reason: PauseReason::User.as_str().to_string() });
+    }
     validate_solve_cfg(router, cfg)?;
     let session = router.session();
     let existing = ledger.read_session(session).map_err(|e| e.to_string())?;
@@ -277,16 +290,22 @@ pub fn resume_solve_loop(
         .find(|e| e.kind == "session.start")
         .map_or(0, |e| e.seq.saturating_sub(1));
 
-    let (brief, brief_sha256) = match &state.last_checkpoint {
-        Some(cp) if cp.upto_seq == audit.last_seq => {
-            let loaded = ledger
-                .get_blob(&cp.brief_blob)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-                .unwrap_or_else(|| build_resume_brief(&existing, cp.upto_seq, cfg.brief_budget_chars));
-            (loaded, cp.brief_sha256.clone())
-        }
-        _ => write_checkpoint(&mut audit, &existing, prev_leg, "continue", cfg.brief_budget_chars)?,
+    let next_turn = latest_turn(&existing).saturating_add(1);
+    let (loaded_brief, existing_sha) =
+        preview_or_load_brief(ledger, &state, &existing, audit.last_seq, cfg.brief_budget_chars);
+    let preview_msg = compose_resume_user_msg(loaded_brief.clone(), &cfg.prompt);
+    let mut resume_messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: preview_msg }],
+    }];
+    admit_and_normalize_messages(&mut resume_messages).map_err(|e| e.to_string())?;
+    if is_cancelled_before_admission(cfg.cancel) {
+        return Ok(SessionOutcome::Paused { turns: 0, reason: PauseReason::User.as_str().to_string() });
+    }
+
+    let (brief, brief_sha256) = match existing_sha {
+        Some(sha) => (loaded_brief, sha),
+        None => write_checkpoint(&mut audit, &existing, prev_leg, "continue", cfg.brief_budget_chars)?,
     };
 
     let resume_ev = emit_brief_resume(
@@ -307,21 +326,17 @@ pub fn resume_solve_loop(
         }
         None => Arc::new(SolveGate::new(Arc::clone(&cfg.env), run_start_seq, resume_ev.seq)),
     };
-    let next_turn = latest_turn(&existing).saturating_add(1);
-    let user_msg = if cfg.prompt.trim().is_empty() {
-        brief
-    } else {
-        format!("{brief}\n\n## User Continuation Note\n{}", cfg.prompt.trim())
-    };
+    let user_msg = compose_resume_user_msg(brief, &cfg.prompt);
+    resume_messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: user_msg }],
+    }];
     let ctx = LegContext {
         leg: next_leg,
         run_id,
         start_turn: next_turn,
         total_turns_before: 0,
-        messages: vec![Message {
-            role: Role::User,
-            content: vec![ContentBlock::Text { text: user_msg }],
-        }],
+        messages: resume_messages,
         repair_used: false,
         pending_repair_prompt: None,
         supplied_lessons_section: None,
@@ -411,7 +426,7 @@ fn run_solve_legs(
         }
 
         let turn = ctx.start_turn;
-        let req = ModelRequest {
+        let mut req = ModelRequest {
             model: cfg.model.clone(),
             system: Some(system_prompt.clone()),
             messages: ctx.messages.clone(),
@@ -419,9 +434,13 @@ fn run_solve_legs(
             max_tokens: cfg.max_tokens,
             reasoning_effort: cfg.reasoning_effort.clone(),
         };
+        if let Err(err) = admit_model_request_in_place(&mut req) {
+            return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
+        }
         let prepared = match transport.prepare_request(&req) {
             Ok(p) => p,
             Err(err) => {
+                record_terminal_attempt_failure(audit, turn, info.provider, &req.model, 1, 0, &err)?;
                 return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
             }
         };
@@ -430,7 +449,7 @@ fn run_solve_legs(
             "model.request",
             json!({
                 "turn": turn,
-                "model": cfg.model,
+                "model": &req.model,
                 "caller": SOLVE_CALLER,
                 "tool_profile": PROFILE_SOLVE_V1,
                 "run_id": ctx.run_id,
@@ -442,26 +461,34 @@ fn run_solve_legs(
         )?;
 
         let turn_start = Instant::now();
-        let resp_res = {
-            let mut obs = AuditStreamObserver { audit, cancel: cfg.cancel };
-            transport.send_prepared_streaming(&prepared, &mut obs)
+        let (resp_res, next_attempt, attempt_ms, emit_err) = {
+            let mut obs = LoopAttemptObserver::new(audit, cfg.cancel, turn, info.provider, &req.model);
+            let res = transport.send_prepared_streaming(&prepared, &mut obs);
+            let next_a = obs.next_attempt_num();
+            let a_ms = obs.current_attempt_duration_ms();
+            let e_err = obs.take_emit_error();
+            (res, next_a, a_ms, e_err)
         };
+        if let Some(err) = emit_err {
+            return Err(err);
+        }
         let resp = match resp_res {
             Ok(r) => r,
-            Err(err) if err.kind == TransportErrorKind::Cancelled => {
-                return pause_solve(
-                    audit,
-                    ctx.leg,
-                    turn,
-                    total_turns,
-                    PauseTrigger {
-                        reason: PauseReason::User,
-                        message: "stopped by user".into(),
-                        open_items: Vec::new(),
-                    },
-                );
-            }
             Err(err) => {
+                record_terminal_attempt_failure(audit, turn, info.provider, &req.model, next_attempt, attempt_ms, &err)?;
+                if err.kind == TransportErrorKind::Cancelled {
+                    return pause_solve(
+                        audit,
+                        ctx.leg,
+                        turn,
+                        total_turns,
+                        PauseTrigger {
+                            reason: PauseReason::User,
+                            message: "stopped by user".into(),
+                            open_items: Vec::new(),
+                        },
+                    );
+                }
                 return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
             }
         };

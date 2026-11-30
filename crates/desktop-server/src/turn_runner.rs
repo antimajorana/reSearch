@@ -276,6 +276,10 @@ fn run_session_turn(
         .and_then(|n| u32::try_from(n).ok())
         .filter(|&n| n >= 1)
         .unwrap_or(DEFAULT_MAX_TOKENS);
+    let model = agent::admit_turn_inputs(&model, max_turns, max_tokens, prompt)?;
+    if cancel.is_cancelled() {
+        return Err("stopped by user".into());
+    }
 
     let env = Arc::new(state.research_env_for_session(session_id)?);
     let prepared_paper_reader = crate::paper_reader::prepare_for_turn(

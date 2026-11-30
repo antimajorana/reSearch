@@ -221,12 +221,8 @@ fn serialize_openai_request(provider: ProviderKind, req: &ModelRequest) -> Resul
             wire_messages.push(json!({ "role": "system", "content": sys }));
         }
     }
-    let non_system_start = wire_messages.len();
     for msg in &req.messages {
         encode_message(msg, &mut wire_messages)?;
-    }
-    if wire_messages.len() == non_system_start {
-        return Err(config_err("request has no input messages"));
     }
     obj.insert("messages".into(), Value::Array(wire_messages));
 

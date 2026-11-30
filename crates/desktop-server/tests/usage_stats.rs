@@ -372,3 +372,120 @@ fn usage_endpoint_enforces_authentication_and_cli_result_fallback() {
 
     srv.shutdown();
 }
+
+#[test]
+fn h2_usage_stats_counts_model_attempts_without_double_counting_and_view_excludes_them() {
+    let temp = TempDir::new().unwrap();
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let ledger = Ledger::open(&data_dir).unwrap();
+    let today_noon = (now_ms().div_euclid(MS_PER_DAY)) * MS_PER_DAY + 12 * 3_600_000;
+
+    save_meta(&data_dir, &SessionMeta {
+        id: "s-attempts".into(),
+        title: "Attempt Telemetry".into(),
+        created_ms: today_noon,
+        ..Default::default()
+    });
+    ledger.append_with_ts("s-attempts", "session.start", 1, &json!({
+        "provider": "anthropic-messages", "model": "claude-sonnet-4-6", "prompt": "Check attempts"
+    }), today_noon).unwrap();
+    // Turn 1: retried once (503) then succeeded -> 1 model.attempt (retried) + 1 model.response = 2 calls.
+    ledger.append_with_ts("s-attempts", "model.request", 1, &json!({
+        "turn": 1, "model": "claude-sonnet-4-6"
+    }), today_noon + 1).unwrap();
+    ledger.append_with_ts("s-attempts", "model.attempt", 1, &json!({
+        "turn": 1, "provider": "anthropic-messages", "model": "claude-sonnet-4-6",
+        "attempt": 1, "outcome": "retried", "error_kind": "http_status", "status": 503, "duration_ms": 18
+    }), today_noon + 5).unwrap();
+    ledger.append_with_ts("s-attempts", "model.response", 1, &json!({
+        "turn": 1, "model": "claude-sonnet-4-6",
+        "usage": { "input_tokens": 500, "output_tokens": 120 }
+    }), today_noon + 25).unwrap();
+    // Turn 2: failed attempt + model.error -> 1 call.
+    ledger.append_with_ts("s-attempts", "model.request", 1, &json!({
+        "turn": 2, "model": "claude-sonnet-4-6"
+    }), today_noon + 30).unwrap();
+    ledger.append_with_ts("s-attempts", "model.attempt", 1, &json!({
+        "turn": 2, "provider": "anthropic-messages", "model": "claude-sonnet-4-6",
+        "attempt": 1, "outcome": "failed", "error_kind": "http_status", "status": 500, "duration_ms": 40
+    }), today_noon + 40).unwrap();
+    ledger.append_with_ts("s-attempts", "model.error", 1, &json!({
+        "turn": 2, "kind": "http_status", "status": 500, "message": "HTTP 500"
+    }), today_noon + 41).unwrap();
+    // Turn 3: cancelled mid-flight with partial usage -> 1 call with partial tokens.
+    ledger.append_with_ts("s-attempts", "model.request", 1, &json!({
+        "turn": 3, "model": "claude-sonnet-4-6"
+    }), today_noon + 50).unwrap();
+    ledger.append_with_ts("s-attempts", "model.attempt", 1, &json!({
+        "turn": 3, "provider": "anthropic-messages", "model": "claude-sonnet-4-6",
+        "attempt": 1, "outcome": "cancelled", "duration_ms": 95,
+        "usage": { "input_tokens": 200, "output_tokens": 30 }
+    }), today_noon + 60).unwrap();
+    ledger.append_with_ts("s-attempts", "session.abort", 1, &json!({
+        "reason": "stopped by user", "stopped": true
+    }), today_noon + 61).unwrap();
+
+    // Also test a normal succeeded session (1 model.response, 0 model.attempt -> 1 call).
+    save_meta(&data_dir, &SessionMeta {
+        id: "s-normal".into(),
+        title: "Normal Run".into(),
+        created_ms: today_noon + 100,
+        ..Default::default()
+    });
+    ledger.append_with_ts("s-normal", "session.start", 1, &json!({
+        "provider": "openai-chat", "model": "gpt-4.1", "prompt": "Normal"
+    }), today_noon + 100).unwrap();
+    ledger.append_with_ts("s-normal", "model.request", 1, &json!({ "turn": 1, "model": "gpt-4.1" }), today_noon + 101).unwrap();
+    ledger.append_with_ts("s-normal", "model.response", 1, &json!({
+        "turn": 1, "model": "gpt-4.1", "usage": { "prompt_tokens": 100, "completion_tokens": 25 }
+    }), today_noon + 110).unwrap();
+
+    drop(ledger);
+
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let hdr = [("X-ReSearch-Token", srv.info.token.as_str())];
+
+    let (st, _, raw) = raw_http(port, "GET", "/api/usage", &hdr, b"");
+    assert_eq!(st, 200);
+    let report: Value = serde_json::from_slice(&raw).unwrap();
+    // Total calls = 4 (s-attempts: 1 retried + 1 response + 1 failed + 1 cancelled) + 1 (s-normal) = 5.
+    assert_eq!(report["totals"]["today"]["calls"], 5);
+    assert_eq!(report["totals"]["today"]["input_tokens"], 800);
+    assert_eq!(report["totals"]["today"]["output_tokens"], 175);
+    assert_eq!(report["totals"]["today"]["unreported_calls"], 2);
+    assert_eq!(report["totals"]["all_time"]["calls"], 5);
+
+    let pm = report["by_provider_model"].as_array().unwrap();
+    let ant = pm.iter().find(|r| r["provider"] == "anthropic").unwrap();
+    assert_eq!(ant["calls"], 4);
+    assert_eq!(ant["input_tokens"], 700);
+    assert_eq!(ant["output_tokens"], 150);
+    assert_eq!(ant["unreported_calls"], 2);
+
+    let days = report["by_day"].as_array().unwrap();
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0]["calls"], 5);
+
+    let sess = report["by_session"].as_array().unwrap();
+    let sa = sess.iter().find(|s| s["session_id"] == "s-attempts").unwrap();
+    assert_eq!(sa["calls"], 4);
+    assert_eq!(sa["input_tokens"], 700);
+    assert_eq!(sa["output_tokens"], 150);
+
+    let (st_sess, _, raw_sess) = raw_http(port, "GET", "/api/sessions/s-attempts", &hdr, b"");
+    assert_eq!(st_sess, 200);
+    let sj: Value = serde_json::from_slice(&raw_sess).unwrap();
+    assert_eq!(sj["usage"]["calls"], 4);
+    assert_eq!(sj["usage"]["input_tokens"], 700);
+    assert_eq!(sj["usage"]["output_tokens"], 150);
+    // Session view / messages projection must exclude all model.attempt records from UI bubbles.
+    let msgs = sj["messages"].as_array().unwrap();
+    let msgs_str = serde_json::to_string(msgs).unwrap();
+    assert!(!msgs_str.contains("model.attempt") && !msgs_str.contains("503"), "attempt leaked into view: {msgs_str}");
+    assert!(!msgs.iter().any(|m| m["role"] == "assistant"), "unsettled attempts must not render assistant bubbles: {msgs_str}");
+    assert!(msgs.iter().any(|m| m["role"] == "user" && m["text"] == "Check attempts"));
+
+    srv.shutdown();
+}

@@ -244,7 +244,7 @@ where
             max_tokens: spec.max_tokens.max(256),
             reasoning_effort: spec.reasoning_effort.clone(),
         };
-        let prepared = transport.prepare_request(&req).map_err(|e| ExchangeError::Transport {
+        let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| ExchangeError::Transport {
             attempts: attempt - 1,
             message: e.to_string(),
         })?;

@@ -43,11 +43,13 @@ fn http_errors_carry_code_param_and_hint_but_no_secret_or_raw_text() {
     assert_eq!(e.message, "HTTP 502");
 }
 #[test]
-fn serialize_rejects_empty_or_blank_user_turn_without_emitting_empty_input() {
+fn admission_gate_rejects_empty_or_blank_user_turn_while_serializer_stays_panic_free() {
     for txt in ["", "   \n\t "] {
         let req = ModelRequest { model: "gpt-6.2-sol".into(), system: Some("sys".into()), messages: vec![Message { role: Role::User, content: vec![ContentBlock::Text { text: txt.into() }] }], tools: Vec::new(), max_tokens: 1024, reasoning_effort: None };
-        let err = serialize_responses_request(&req).expect_err("empty user turn must fail locally");
+        let err = crate::admission::admit_model_request(&req).expect_err("empty user turn must fail locally at admission");
         assert!(err.kind == TransportErrorKind::Config && err.message.contains("no input messages"), "{err}");
+        let wire: Value = serde_json::from_slice(&serialize_responses_request(&req).expect("serializer stays panic-free")).unwrap();
+        assert!(wire["input"].as_array().is_some());
     }
 }
 

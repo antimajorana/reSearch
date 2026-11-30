@@ -1,8 +1,10 @@
 //! In-core agent loop driving a [`crate::Transport`] and [`tools::Router`].
 
+use crate::admission::{admit_initial_turn, admit_model_request_in_place};
+use crate::attempts::{record_terminal_attempt_failure, LoopAttemptObserver};
 use crate::transport::{
     sends_output_cap, CancelToken, ContentBlock, Message, ModelRequest, ModelResponse, Role, StopReason,
-    StreamObserver, ToolSpec, Transport, TransportError, TransportErrorKind,
+    ToolSpec, Transport, TransportError, TransportErrorKind,
 };
 use ledger::{AppendedEvent, Ledger};
 use serde_json::{json, Value};
@@ -134,25 +136,6 @@ pub(crate) struct LegResult {
     pub(crate) last_text: String,
 }
 
-pub(crate) struct AuditStreamObserver<'b, 'a> {
-    pub(crate) audit: &'b mut Audit<'a>,
-    pub(crate) cancel: Option<&'b CancelToken>,
-}
-
-impl StreamObserver for AuditStreamObserver<'_, '_> {
-    fn on_text_delta(&mut self, delta: &str) {
-        self.audit.sink.on_text_delta(delta);
-    }
-
-    fn on_thinking_delta(&mut self, delta: &str) {
-        self.audit.sink.on_thinking_delta(delta);
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancel.is_some_and(CancelToken::is_cancelled)
-    }
-}
-
 pub(crate) fn tool_defs_json(defs: &[&tools::ToolDef]) -> Vec<Value> {
     defs.iter()
         .map(|d| {
@@ -173,15 +156,17 @@ pub fn run_agent_loop(
     cfg: &AgentConfig,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    if cfg.max_turns == 0 {
-        return Err("max_turns must be >= 1".into());
-    }
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
+    let mut initial_messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: cfg.prompt.clone() }],
+    }];
+    let model = admit_initial_turn(
+        &cfg.model,
+        cfg.max_turns,
+        cfg.max_tokens,
+        &cfg.prompt,
+        &mut initial_messages,
+    )?;
     let session = router.session();
     let info = transport.info();
     let defs = router.registry().defs();
@@ -195,7 +180,7 @@ pub fn run_agent_loop(
             "endpoint": info.endpoint,
             "api_key_env": info.api_key_env,
             "model_requested": cfg.model_requested,
-            "model": cfg.model,
+            "model": model,
             "prompt": cfg.prompt,
             "system_prompt": cfg.system_prompt,
             "max_turns": cfg.max_turns,
@@ -208,16 +193,12 @@ pub fn run_agent_loop(
         }),
     )?;
 
-    let initial_messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text { text: cfg.prompt.clone() }],
-    }];
     run_turn_loop(
         transport,
         router,
         &mut audit,
         LoopParams {
-            model: &cfg.model,
+            model: &model,
             system_prompt: &cfg.system_prompt,
             max_turns: cfg.max_turns,
             max_tokens: cfg.max_tokens,
@@ -302,7 +283,7 @@ pub(crate) fn run_turn_leg(
             None => messages.clone(),
         };
         let turn_tools = filter_turn_tools(&tool_specs, leg_turns == params.max_turns, params.final_turn_tools);
-        let req = ModelRequest {
+        let mut req = ModelRequest {
             model: params.model.to_string(),
             system: Some(system.clone()),
             messages: outgoing_messages,
@@ -310,9 +291,14 @@ pub(crate) fn run_turn_leg(
             max_tokens: params.max_tokens,
             reasoning_effort: params.reasoning_effort.map(str::to_string),
         };
+        if let Err(err) = admit_model_request_in_place(&mut req) {
+            let outcome = abort_on_transport(audit, leg_turns, turn, err)?;
+            return Ok(LegResult { outcome, messages, last_turn: turn, last_text: String::new() });
+        }
         let prepared = match transport.prepare_request(&req) {
             Ok(p) => p,
             Err(err) => {
+                record_terminal_attempt_failure(audit, turn, info.provider, &req.model, 1, 0, &err)?;
                 let outcome = abort_on_transport(audit, leg_turns, turn, err)?;
                 return Ok(LegResult { outcome, messages, last_turn: turn, last_text: String::new() });
             }
@@ -323,7 +309,7 @@ pub(crate) fn run_turn_leg(
             "model.request",
             json!({
                 "turn": turn,
-                "model": params.model,
+                "model": &req.model,
                 "message_count": req.messages.len(),
                 "max_tokens": params.max_tokens,
                 "max_tokens_sent": sends_output_cap(info.provider),
@@ -334,18 +320,26 @@ pub(crate) fn run_turn_leg(
         )?;
 
         let turn_start = Instant::now();
-        let resp_res = {
-            let mut obs = AuditStreamObserver { audit, cancel: params.cancel };
-            transport.send_prepared_streaming(&prepared, &mut obs)
+        let (resp_res, next_attempt, attempt_ms, emit_err) = {
+            let mut obs = LoopAttemptObserver::new(audit, params.cancel, turn, info.provider, &req.model);
+            let res = transport.send_prepared_streaming(&prepared, &mut obs);
+            let next_a = obs.next_attempt_num();
+            let a_ms = obs.current_attempt_duration_ms();
+            let e_err = obs.take_emit_error();
+            (res, next_a, a_ms, e_err)
         };
+        if let Some(err) = emit_err {
+            return Err(err);
+        }
         let resp = match resp_res {
             Ok(r) => r,
-            Err(err) if err.kind == TransportErrorKind::Cancelled => {
-                let outcome = abort_stopped(audit, leg_turns)?;
-                return Ok(LegResult { outcome, messages, last_turn: turn, last_text: String::new() });
-            }
             Err(err) => {
-                let outcome = abort_on_transport(audit, leg_turns, turn, err)?;
+                record_terminal_attempt_failure(audit, turn, info.provider, &req.model, next_attempt, attempt_ms, &err)?;
+                let outcome = if err.kind == TransportErrorKind::Cancelled {
+                    abort_stopped(audit, leg_turns)?
+                } else {
+                    abort_on_transport(audit, leg_turns, turn, err)?
+                };
                 return Ok(LegResult { outcome, messages, last_turn: turn, last_text: String::new() });
             }
         };

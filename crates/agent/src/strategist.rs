@@ -110,7 +110,7 @@ pub fn consult_strategist_cancellable(
         max_tokens: STRATEGIST_MAX_TOKENS,
         reasoning_effort: None,
     };
-    let prepared = transport.prepare_request(&req).map_err(|e| e.to_string())?;
+    let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| e.to_string())?;
     let req_blob = ledger
         .put_blob(&prepared.body)
         .map_err(|e| format!("strategist request put_blob failed: {e}"))?;

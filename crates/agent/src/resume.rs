@@ -145,7 +145,7 @@ pub(crate) fn verify_and_read_with_profile(
                 last_provider = Some(ProviderKind::parse(req_str(ev, "provider")?).map_err(|e| corrupt(format!("seq {}: {e}", ev.seq)))?);
                 last_model = Some(req_str(ev, "model")?.to_string());
             }
-            "model.request" | "model.response" | "model.error" | "model.tool_result" => {
+            "model.request" | "model.attempt" | "model.response" | "model.error" | "model.tool_result" => {
                 if let Some(t) = ev.payload.get("turn").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) {
                     max_turn_seen = max_turn_seen.max(t);
                 }
@@ -346,7 +346,10 @@ fn collect_committed_tool_results(
 
     let mut found: HashMap<String, ContentBlock> = HashMap::new();
     for (j, ev) in events.iter().enumerate().skip(resp_idx + 1) {
-        if matches!(ev.kind.as_str(), "model.request" | "session.resume" | "session.abort" | "session.end") {
+        if matches!(
+            ev.kind.as_str(),
+            "model.request" | "model.attempt" | "session.resume" | "session.abort" | "session.end"
+        ) {
             break;
         }
         if ev.kind == "model.tool_result" {
@@ -427,6 +430,7 @@ pub(crate) fn rehydrate_history(
                     }
                 }
             }
+            "model.attempt" => {}
             _ => {}
         }
     }
@@ -462,18 +466,7 @@ pub fn resume_agent_loop(
     cfg: &ResumeConfig,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    if cfg.max_turns == 0 {
-        return Err("max_turns must be >= 1".into());
-    }
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
-    if cfg.prompt.trim().is_empty() {
-        return Err("prompt must not be empty".into());
-    }
+    let model = crate::admission::admit_turn_inputs(&cfg.model, cfg.max_turns, cfg.max_tokens, &cfg.prompt)?;
 
     let session = router.session();
     let defs = router.registry().defs();
@@ -489,6 +482,7 @@ pub fn resume_agent_loop(
     } else {
         messages.push(Message { role: Role::User, content: vec![ContentBlock::Text { text: cfg.prompt.clone() }] });
     }
+    crate::admission::admit_and_normalize_messages(&mut messages).map_err(|e| e.to_string())?;
 
     let system_prompt = cfg
         .system_prompt
@@ -507,7 +501,7 @@ pub fn resume_agent_loop(
         "endpoint": info.endpoint,
         "api_key_env": info.api_key_env,
         "model_requested": cfg.model_requested,
-        "model": cfg.model,
+        "model": model,
         "prompt": cfg.prompt,
         "system_prompt": system_prompt,
         "max_turns": cfg.max_turns,
@@ -527,7 +521,7 @@ pub fn resume_agent_loop(
         router,
         &mut audit,
         LoopParams {
-            model: &cfg.model,
+            model: &model,
             system_prompt: &system_prompt,
             max_turns: cfg.max_turns,
             max_tokens: cfg.max_tokens,

@@ -491,7 +491,7 @@ pub fn handle_transcribe_with_provider(
     validate_request_images(provider, &model_req).map_err(|e| bad(e.message))?;
 
     let transport = state.build_transport(provider, &model).map_err(bad)?;
-    let prepared = transport.prepare_request(&model_req).map_err(|e| bad(e.to_string()))?;
+    let prepared = agent::admit_and_prepare(&*transport, &model_req).map_err(|e| bad(e.to_string()))?;
     if worker.cancel.is_cancelled() {
         return Err((409, "Equation transcription cancelled.".into()));
     }

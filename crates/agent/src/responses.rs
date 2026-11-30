@@ -22,12 +22,13 @@ use crate::http::{
 };
 use crate::stream_http::{post_sse_streaming, SseFlavor};
 use crate::transport::{
-    ContentBlock, Message, ModelRequest, ModelResponse, PreparedRequest, ProviderKind, Role, StopReason,
-    StreamObserver, ToolSpec, Transport, TransportError, TransportErrorKind, TransportInfo, DEFAULT_CHATGPT_BASE,
+    AttemptOutcome, ContentBlock, Message, ModelRequest, ModelResponse, PreparedRequest, ProviderKind, Role,
+    StopReason, StreamObserver, ToolSpec, Transport, TransportAttempt, TransportError, TransportErrorKind,
+    TransportInfo, DEFAULT_CHATGPT_BASE,
 };
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Name of the namespace tool that holds re:Search's function tools.
 pub const TOOL_NAMESPACE: &str = "research";
@@ -131,6 +132,7 @@ impl ChatGptTransport {
     ) -> Result<ModelResponse, TransportError> {
         let key = self.source.bearer()?;
         let secret = key.as_str();
+        let attempt_start = Instant::now();
         match self.post_with_key(&prepared.body, &key, match observer.as_deref_mut() {
             Some(o) => Some(&mut *o),
             None => None,
@@ -142,6 +144,16 @@ impl ChatGptTransport {
                 if described.status == Some(401) && !is_user_not_eligible(&described) {
                     if let Ok(fresh) = self.source.force_refresh(secret) {
                         if fresh.as_str() != secret {
+                            if let Some(obs) = observer.as_deref_mut() {
+                                obs.on_attempt(&TransportAttempt {
+                                    attempt: 1,
+                                    outcome: AttemptOutcome::Retried,
+                                    error_kind: Some(described.kind),
+                                    status: described.status,
+                                    duration_ms: attempt_start.elapsed().as_millis() as u64,
+                                    usage: None,
+                                });
+                            }
                             let fresh_secret = fresh.as_str();
                             let raw = self.post_with_key(&prepared.body, &fresh, observer).map_err(|e2| {
                                 if e2.kind == TransportErrorKind::Cancelled { e2 } else { describe_http_error(e2, fresh_secret) }
@@ -205,9 +217,6 @@ pub fn serialize_responses_request(req: &ModelRequest) -> Result<Vec<u8>, Transp
     let mut input = Vec::new();
     for msg in &req.messages {
         encode_message(msg, &mut input)?;
-    }
-    if input.is_empty() {
-        return Err(config_err("request has no input messages"));
     }
     obj.insert("input".into(), Value::Array(input));
     if !req.tools.is_empty() {

@@ -164,6 +164,8 @@ test('renderUsagePanel renders all sections, tokens not reported, zero cost esti
     assert.match(fullText, /By session/);
     assert.match(fullText, /tokens not reported/);
     assert.match(fullText, /50\.0k in \/ 8\.0k out/);
+    assert.match(fullText, /model\.attempt/);
+    assert.match(fullText, /failed,\s*retried,\s*and cancelled/i);
     assert.doesNotMatch(fullText, /\$|USD|\bcost\b|\bprice\b/i, 'UI must contain zero cost estimates');
 
     // Hostile XSS strings stay literal textContent; zero injected IMG or SCRIPT tags.

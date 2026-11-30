@@ -136,6 +136,16 @@ pub fn run_turn(
     spec: &TurnSpec<'_>,
     stop: &StopHandle,
 ) -> Result<TurnReport, String> {
+    if stop.is_stopped() {
+        // Pre-admission cancellation: nothing was recorded or started.
+        return Ok(TurnReport { end: TurnEnd::Stopped, final_text: String::new() });
+    }
+    if spec.model.trim().is_empty() {
+        return Err("model name is empty".to_string());
+    }
+    if spec.prompt.trim().is_empty() {
+        return Err("prompt must not be empty".to_string());
+    }
     // Bounded (see `ClaudeCode::version`), so a stop during it takes effect right after.
     let version = vendor.version(spec.exe)?;
     if stop.is_stopped() {

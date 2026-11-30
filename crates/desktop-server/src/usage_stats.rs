@@ -1,9 +1,10 @@
 //! Ledger-derived token and call usage aggregation (`GET /api/usage`).
 //!
-//! Single source of truth: aggregates strictly from existing `model.response`
-//! ledger events (joining session/request metadata for provider, model, title,
-//! and mode; falling back to `cli.result` only on subscription-CLI turns that
-//! emit no `model.response` events). Produces zero cost estimates.
+//! Single source of truth: aggregates from `model.response` and durable
+//! `model.attempt` (failed/retried/cancelled) ledger events (joining
+//! session/request metadata for provider, model, title, and mode; falling back
+//! to `cli.result` only on subscription-CLI turns that emit no `model.response`
+//! events). Produces zero cost estimates.
 
 use crate::routes_session::{bad, internal, not_found, session_title, ApiResult};
 use crate::state::{now_ms, DesktopState, SessionMeta, ANTIGRAVITY_ROUTE, CLAUDE_CLI_ROUTE};
@@ -245,6 +246,20 @@ fn extract_session_calls(meta: Option<&SessionMeta>, events: &[ledger::Event]) -
                 req_model = non_empty(p, &["model"]).map(str::to_string);
             }
             "model.error" | "session.abort" | "session.end" => { (req_provider, req_model) = (None, None); }
+            "model.attempt" => {
+                let is_retry = p.get("outcome").and_then(Value::as_str) == Some("retried");
+                let provider = non_empty(p, &["provider"]).map(normalize_provider)
+                    .or_else(|| non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)).map(normalize_provider))
+                    .or_else(|| if is_retry { req_provider.clone() } else { req_provider.take() })
+                    .unwrap_or_else(|| cur_provider.clone());
+                let model = non_empty(p, &["used_model", "model"]).map(str::to_string)
+                    .or_else(|| if is_retry { req_model.clone() } else { req_model.take() })
+                    .unwrap_or_else(|| cur_model.clone());
+                if !is_retry {
+                    (req_provider, req_model) = (None, None);
+                }
+                out.push(parse_call_usage(ev.ts_ms, provider, model, 1, p));
+            }
             "model.response" => {
                 let provider = non_empty(p, &["provider"]).map(normalize_provider)
                     .or_else(|| non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)).map(normalize_provider))

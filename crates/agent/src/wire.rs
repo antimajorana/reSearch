@@ -40,9 +40,6 @@ pub(crate) fn serialize_request(req: &ModelRequest) -> Result<Vec<u8>, Transport
         obj.insert("tools".into(), Value::Array(req.tools.iter().map(encode_tool).collect()));
     }
     let messages: Vec<Value> = req.messages.iter().filter_map(encode_message).collect();
-    if messages.is_empty() {
-        return Err(config_err("request has no input messages"));
-    }
     obj.insert("messages".into(), Value::Array(messages));
     if let Some(effort) = crate::transport::normalize_reasoning_effort(req.reasoning_effort.as_deref()) {
         let mapped = if effort == "xhigh" { "max" } else { effort.as_str() };
@@ -229,7 +226,7 @@ mod tests {
     use crate::transport::{Transport, TransportErrorKind};
 
     #[test]
-    fn all_api_transports_reject_empty_or_blank_user_turn_locally() {
+    fn admission_gate_rejects_empty_or_blank_user_turn_across_all_api_transports() {
         let mk_key = || SecretKey::new("sk-test-dummy-123456".to_string()).unwrap();
         let ant = AnthropicTransport::new(AnthropicConfig::default(), mk_key(), "TEST").unwrap();
         let oai = OpenAiTransport::new(OpenAiConfig::default(), Some(mk_key()), "TEST").unwrap();
@@ -254,9 +251,13 @@ mod tests {
                     max_tokens: 512,
                     reasoning_effort: None,
                 };
-                let err = tr.prepare_request(&req).expect_err("empty user turn must fail locally");
+                // Single pre-step admission gate rejects blank turns once across all transports.
+                let err = crate::admission::admit_and_prepare(tr, &req)
+                    .expect_err("empty user turn must fail locally at admission");
                 assert_eq!(err.kind, TransportErrorKind::Config, "{model}: {err}");
                 assert!(err.message.contains("no input messages"), "{model}: {err}");
+                // Direct wire serialization remains panic-free without duplicated empty-turn guards.
+                assert!(tr.prepare_request(&req).is_ok(), "{model}: serializer should stay panic-free");
             }
         }
     }

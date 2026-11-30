@@ -174,7 +174,7 @@ pub fn ask_sidetalk(
         max_tokens: SIDETALK_MAX_TOKENS,
         reasoning_effort: None,
     };
-    let prepared = transport.prepare_request(&req).map_err(|e| e.to_string())?;
+    let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| e.to_string())?;
     let req_blob = ledger
         .put_blob(&prepared.body)
         .map_err(|e| format!("sidetalk request put_blob failed: {e}"))?;

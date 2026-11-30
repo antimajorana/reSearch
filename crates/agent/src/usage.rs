@@ -228,6 +228,20 @@ impl RoleUsageRollup {
                     let usage = p.get("usage").map(extract_usage).unwrap_or_default();
                     rollup.record_call(role, prov, used, usage);
                 }
+                "model.attempt" => {
+                    let is_retry = p.get("outcome").and_then(Value::as_str) == Some("retried");
+                    let usage = p.get("usage").map(extract_usage).unwrap_or_default();
+                    let (role, prov, req_m) = if is_retry {
+                        pending_main.clone()
+                    } else {
+                        pending_main.take()
+                    }
+                    .unwrap_or_else(|| ("orchestrator".into(), current_provider.clone(), current_model.clone()));
+                    let role = non_empty(p, &["role"]).unwrap_or(&role).to_string();
+                    let prov = non_empty(p, &["provider"]).unwrap_or(&prov).to_string();
+                    let used = non_empty(p, &["used_model", "model"]).unwrap_or(&req_m).to_string();
+                    rollup.record_call(role, prov, used, usage);
+                }
                 "model.error" | "session.abort" | "session.end" => {
                     if let Some((r, prov, m)) = pending_main.take() {
                         rollup.record_call(r, prov, m, TokenUsage::default());
