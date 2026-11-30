@@ -13,10 +13,11 @@ use crate::connections::{credential, API_PROVIDERS};
 use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult};
 use crate::session_lifecycle::is_turn_running;
 use crate::session_mode::session_mode;
+use crate::solve_projection::SolveViewProjection;
+use crate::solve_view::build_solve_view_from_projection;
 pub use crate::solve_view::{
     build_solve_approval_grants, probe_toolbox, LINUX_TOOLBOX_LINE, WORKER_RESTART_NOTE,
 };
-use crate::solve_view::build_solve_view_with_ledger;
 use crate::state::DesktopState;
 use agent::ProviderKeyStore;
 use ledger::Event;
@@ -48,6 +49,23 @@ pub fn handle_solve(
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
+    if method == "GET" && rest == ["view"] {
+        let ledger = state.open_ledger_readonly().map_err(internal)?;
+        let proj = crate::projection_cache::get_or_empty(
+            &state.projections.solve,
+            ledger.as_ref(),
+            session_id,
+        )
+        .map_err(internal)?;
+        if proj.mode != Mode::Solve {
+            return Err(bad("This endpoint is only available for Solve sessions."));
+        }
+        let running = is_turn_running(state, session_id);
+        return Ok((
+            200,
+            session_solve_view_from_projection(state, session_id, &proj, ledger.as_ref(), running),
+        ));
+    }
     let ledger = if method == "GET" {
         state.open_ledger_readonly().map_err(internal)?
     } else {
@@ -64,7 +82,6 @@ pub fn handle_solve(
     match (method, rest) {
         ("POST", ["prefill"]) => handle_prefill(state, session_id, body),
         ("POST", ["setup"]) => handle_setup(state, session_id, body),
-        ("GET", ["view"]) => handle_view(state, session_id, &events),
         ("POST", ["attach-source"]) => crate::solve_routes_ext::handle_attach_source(state, session_id, body),
         ("POST", ["ack"]) => crate::solve_routes_ext::handle_ack(state, session_id, body),
         ("POST", ["check"]) => crate::solve_check_routes::handle_check(state, session_id, body),
@@ -74,30 +91,46 @@ pub fn handle_solve(
     }
 }
 
-/// Build the Solve view payload for `GET /api/sessions/{id}` and `GET /api/sessions/{id}/solve/view`.
-pub fn session_solve_view(
+/// Build the Solve view payload using cached [`SolveViewProjection`] (`H3`).
+pub fn session_solve_view_cached(
     state: &DesktopState,
     session_id: &str,
-    events: &[Event],
+    ledger: Option<&ledger::Ledger>,
+    running: bool,
+) -> Result<Value, String> {
+    let proj = crate::projection_cache::get_or_empty(
+        &state.projections.solve,
+        ledger,
+        session_id,
+    )?;
+    Ok(session_solve_view_from_projection(
+        state, session_id, &proj, ledger, running,
+    ))
+}
+
+/// Build the Solve view payload from a pre-folded [`SolveViewProjection`].
+pub fn session_solve_view_from_projection(
+    state: &DesktopState,
+    session_id: &str,
+    proj: &SolveViewProjection,
+    ledger: Option<&ledger::Ledger>,
     running: bool,
 ) -> Value {
     let toolbox = probe_toolbox(state);
     let approval_grants = build_solve_approval_grants(state, session_id);
     let model_connected = has_connected_model(state);
-    let ledger = state.open_ledger_readonly().ok().flatten();
-    let mut view = build_solve_view_with_ledger(
-        events,
-        ledger.as_ref(),
+    let mut view = build_solve_view_from_projection(
+        proj,
+        ledger,
         running,
         toolbox,
         approval_grants,
         model_connected,
     );
-    let folded = SolveState::from_events(events);
     let cli_review = crate::cli_turn_solve::resolve_cli_verifier_status(
         state,
         session_id,
-        folded.setup.as_ref(),
+        proj.solve.setup.as_ref(),
         None,
         None,
     );
@@ -114,9 +147,16 @@ pub fn session_solve_view(
     view
 }
 
-fn handle_view(state: &DesktopState, session_id: &str, events: &[Event]) -> ApiResult {
-    let running = is_turn_running(state, session_id);
-    Ok((200, session_solve_view(state, session_id, events, running)))
+/// Build the Solve view payload for `GET /api/sessions/{id}` and `GET /api/sessions/{id}/solve/view`.
+pub fn session_solve_view(
+    state: &DesktopState,
+    session_id: &str,
+    events: &[Event],
+    running: bool,
+) -> Value {
+    let ledger = state.open_ledger_readonly().ok().flatten();
+    let proj = ledger::fold_events::<SolveViewProjection>(events);
+    session_solve_view_from_projection(state, session_id, &proj, ledger.as_ref(), running)
 }
 
 fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResult {

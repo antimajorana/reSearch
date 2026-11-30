@@ -5,12 +5,11 @@
 //! approval_grants }` with badges computed solely by S2's `badge_for_step` and run state mapped
 //! through F9's `run_budget`.
 
+use crate::solve_projection::SolveViewProjection;
 use ledger::Event;
 use research_tools::proof_closure::topological_order;
-use research_tools::run_budget::{count_model_calls, RunScope, RunState};
-use research_tools::solve_model::{
-    event_kinds, SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin,
-};
+use research_tools::run_budget::RunState;
+use research_tools::solve_model::{SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
     badge_for_step, compute_all_badges, rests_on_summary, wording, BorderStyle, DisplayGrade,
@@ -84,29 +83,17 @@ fn run_state_key(state: RunState) -> &'static str {
     }
 }
 
-fn last_leg_stop_reason(events: &[Event]) -> Option<Option<&str>> {
-    if let Some(idx) = events.iter().rposition(|ev| matches!(ev.kind.as_str(), "session.start" | "session.resume")) {
-        let end = events[idx + 1..].iter().rev().find(|ev| ev.kind == "session.end");
-        return Some(end.map(|ev| ev.payload.get("stop_reason").and_then(Value::as_str).unwrap_or("end_turn")));
-    }
-    let has_orphan = events.iter().any(|ev| {
-        ev.kind == "model.request"
-            || (ev.kind == "tool.request"
-                && !matches!(ev.payload.get("caller").and_then(Value::as_str), Some("user" | "host:check")))
-    });
-    has_orphan.then_some(None)
-}
-
 fn build_run_state_json(
-    state: &SolveState,
-    events: &[Event],
+    proj: &SolveViewProjection,
     running: bool,
     pending_approvals_count: usize,
     live_done: Option<&crate::cli_turn_solve::LiveDoneProjection>,
 ) -> Value {
-    let model_calls_used = count_model_calls(events, RunScope::All);
+    let state = &proj.solve;
+    let breakdown = proj.model_calls.breakdown();
+    let model_calls_used = breakdown.total();
     let model_calls_max = state.setup.as_ref().map(|s| s.budgets.max_model_calls).unwrap_or(24);
-    let model_calls_breakdown = helpers::run_calls_breakdown_json(events);
+    let model_calls_breakdown = helpers::run_calls_breakdown_json_from_breakdown(breakdown);
 
     let (state_key, label, reason, open_items) = if pending_approvals_count > 0 {
         (
@@ -139,7 +126,7 @@ fn build_run_state_json(
                     .unwrap_or_else(|| json!([]));
                 (run_state_key(mapped), mapped.label(), Some(r.as_str().to_string()), open_items)
             }
-            SolveRunStatus::Running => match last_leg_stop_reason(events) {
+            SolveRunStatus::Running => match proj.last_leg_stop_reason() {
                 Some(Some(stop)) => (run_state_key(RunState::Paused), RunState::Paused.label(), Some(stop.to_string()), json!([])),
                 Some(None) => (run_state_key(RunState::Interrupted), RunState::Interrupted.label(), Some("interrupted".to_string()), json!([])),
                 None => (RUN_STATE_READY, RUN_STATE_READY_LABEL, None, json!([])),
@@ -160,16 +147,6 @@ fn build_run_state_json(
         "model_calls_breakdown": model_calls_breakdown,
         "open_items": open_items,
     })
-}
-
-fn latest_ask_before_running(events: &[Event]) -> bool {
-    events
-        .iter()
-        .rev()
-        .find(|ev| ev.kind == event_kinds::SOLVE_SETUP)
-        .and_then(|ev| ev.payload.get("ask_before_running"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
 }
 
 fn clip_label(s: &str, max_chars: usize) -> String {
@@ -419,8 +396,29 @@ pub fn build_solve_view_with_ledger(
     approval_grants: Value,
     model_connected: bool,
 ) -> Value {
-    let state = SolveState::from_events(events);
-    let badges = compute_all_badges(&state);
+    let proj = ledger::fold_events::<SolveViewProjection>(events);
+    build_solve_view_from_projection(
+        &proj,
+        ledger,
+        running,
+        toolbox,
+        approval_grants,
+        model_connected,
+    )
+}
+
+/// Build the Solve view payload directly from a cached [`SolveViewProjection`], resolving only
+/// blob-stored `sympy_eval` code on demand without re-scanning ledger events (`H3`).
+pub fn build_solve_view_from_projection(
+    proj: &SolveViewProjection,
+    ledger: Option<&ledger::Ledger>,
+    running: bool,
+    toolbox: Value,
+    approval_grants: Value,
+    model_connected: bool,
+) -> Value {
+    let state = &proj.solve;
+    let badges = compute_all_badges(state);
     let current_math_sha = state.setup.as_ref().map(|s| s.math_sha256.as_str());
 
     let ordered_ids = topological_order(&state.entries).unwrap_or_else(|e| e);
@@ -442,20 +440,20 @@ pub fn build_solve_view_with_ledger(
     let steps: Vec<Value> = ordered_entries
         .iter()
         .map(|entry| {
-            let badge = badge_for_step(&state, &entry.entry_id);
-            build_step_json(&state, entry, badge.as_ref(), current_math_sha)
+            let badge = badge_for_step(state, &entry.entry_id);
+            build_step_json(state, entry, badge.as_ref(), current_math_sha)
         })
         .collect();
 
-    let graph = build_graph_view(&state, &ordered_entries, &badges);
-    let handles = helpers::build_handles_json(&state);
-    let receipts = helpers::build_receipts_json(&state, events, ledger);
+    let graph = build_graph_view(state, &ordered_entries, &badges);
+    let handles = helpers::build_handles_json(state);
+    let receipts = helpers::build_receipts_json_from_sources(state, &proj.sympy_code_sources, ledger);
 
     let setup_json = match &state.setup {
         Some(s) => {
             let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
             if let Some(obj) = v.as_object_mut() {
-                obj.insert("ask_before_running".into(), json!(latest_ask_before_running(events)));
+                obj.insert("ask_before_running".into(), json!(proj.ask_before_running));
             }
             v
         }
@@ -466,14 +464,13 @@ pub fn build_solve_view_with_ledger(
         .get("pending_approvals")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let supplied_records =
-        research_tools::lessons_prompt::read_supplied_lessons(events, None, None);
+    let supplied_records = &proj.supplied_records;
     let supplied_count =
-        research_tools::lessons_prompt::count_distinct_supplied_notes(&supplied_records);
+        research_tools::lessons_prompt::count_distinct_supplied_notes(supplied_records);
     let supplied_disclosure =
         research_tools::lessons_prompt::supplied_notes_disclosure(supplied_count);
 
-    let live_done = crate::cli_turn_solve::project_live_done(&state);
+    let live_done = crate::cli_turn_solve::project_live_done(state);
     let mut done_json = serde_json::to_value(&state.done).unwrap_or(Value::Null);
     if let (Some(obj), Some(live)) = (done_json.as_object_mut(), live_done.as_ref()) {
         obj.insert("status".into(), json!(live.effective_status));
@@ -482,11 +479,11 @@ pub fn build_solve_view_with_ledger(
         obj.insert("criteria".into(), live.criteria.clone());
         obj.insert("rests_on".into(), live.rests_on.clone());
     }
-    let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(&state, live_done.as_ref());
+    let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(state, live_done.as_ref());
 
     json!({
         "setup": setup_json,
-        "run_state": build_run_state_json(&state, events, running, pending_count, live_done.as_ref()),
+        "run_state": build_run_state_json(proj, running, pending_count, live_done.as_ref()),
         "steps": steps,
         "graph": graph,
         "handles": handles,

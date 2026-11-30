@@ -2,66 +2,12 @@
 //!
 //! Extracted from `solve_view.rs` to keep every source module <= 600 lines.
 
-use ledger::{Event, Ledger};
+use ledger::Ledger;
 use research_tools::proof_closure::closure_for_target;
 use research_tools::solve_done::unacked_solver_assumptions_outside_closure;
-use research_tools::solve_model::event_kinds;
 use research_tools::solve_state::SolveState;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Extract `sympy_eval` Python `code` strings from `tool.request` ledger events,
-/// keyed by `call_id` (handling direct `args.code`, inline JSON `args.inline`, and `args.blob`).
-pub fn extract_sympy_request_code(
-    events: &[Event],
-    ledger: Option<&Ledger>,
-) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for ev in events {
-        if ev.kind != event_kinds::TOOL_REQUEST {
-            continue;
-        }
-        let p = &ev.payload;
-        if p.get("tool").and_then(Value::as_str) != Some("sympy_eval") {
-            continue;
-        }
-        let Some(call_id) = p.get("call_id").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(args) = p.get("args") else {
-            continue;
-        };
-        if let Some(code) = extract_code_from_args(args, ledger) {
-            if !code.trim().is_empty() {
-                map.insert(call_id.to_string(), code);
-            }
-        }
-    }
-    map
-}
-
-fn extract_code_from_args(args: &Value, ledger: Option<&Ledger>) -> Option<String> {
-    if let Some(code) = args.get("code").and_then(Value::as_str) {
-        return Some(code.to_string());
-    }
-    if let Some(inline) = args.get("inline").and_then(Value::as_str) {
-        if let Ok(parsed) = serde_json::from_str::<Value>(inline) {
-            if let Some(code) = parsed.get("code").and_then(Value::as_str) {
-                return Some(code.to_string());
-            }
-        }
-    }
-    if let Some(blob) = args.get("blob").and_then(Value::as_str) {
-        if let Ok(bytes) = ledger?.get_blob(blob) {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) {
-                if let Some(code) = parsed.get("code").and_then(Value::as_str) {
-                    return Some(code.to_string());
-                }
-            }
-        }
-    }
-    None
-}
 
 /// Build `view.handles` JSON enriched with `"source_expr"`.
 pub fn build_handles_json(state: &SolveState) -> Vec<Value> {
@@ -87,13 +33,36 @@ pub fn build_handles_json(state: &SolveState) -> Vec<Value> {
         .collect()
 }
 
-/// Build `view.receipts` JSON enriched with `"code"` from `tool.request` when available.
-pub fn build_receipts_json(
+/// Build `view.receipts` JSON using cached [`crate::solve_projection::SympyCodeSource`] descriptors,
+/// resolving only content-addressed blob hashes from `ledger` without scanning ledger events.
+pub fn build_receipts_json_from_sources(
     state: &SolveState,
-    events: &[Event],
+    sources: &BTreeMap<String, crate::solve_projection::SympyCodeSource>,
     ledger: Option<&Ledger>,
 ) -> Vec<Value> {
-    let code_by_call = extract_sympy_request_code(events, ledger);
+    let mut code_by_call = BTreeMap::new();
+    for (call_id, src) in sources {
+        let resolved = match src {
+            crate::solve_projection::SympyCodeSource::Inline(code) => Some(code.clone()),
+            crate::solve_projection::SympyCodeSource::Blob(blob) => ledger.and_then(|l| {
+                l.get_blob(blob).ok().and_then(|bytes| {
+                    serde_json::from_slice::<Value>(&bytes)
+                        .ok()
+                        .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string))
+                })
+            }),
+        };
+        if let Some(code) = resolved.filter(|c| !c.trim().is_empty()) {
+            code_by_call.insert(call_id.clone(), code);
+        }
+    }
+    build_receipts_with_code_map(state, &code_by_call)
+}
+
+fn build_receipts_with_code_map(
+    state: &SolveState,
+    code_by_call: &BTreeMap<String, String>,
+) -> Vec<Value> {
     state
         .receipts
         .values()
@@ -145,12 +114,10 @@ pub fn done_open_items(state: &SolveState) -> Value {
     Value::Array(items)
 }
 
-/// Serialize `count_model_calls_breakdown` for the Solve run bar (`solver`, `verifier`, `delegated`).
-pub fn run_calls_breakdown_json(events: &[Event]) -> Value {
-    let b = research_tools::run_budget::count_model_calls_breakdown(
-        events,
-        research_tools::run_budget::RunScope::All,
-    );
+/// Serialize [`research_tools::run_budget::ModelCallBreakdown`] for the Solve run bar.
+pub fn run_calls_breakdown_json_from_breakdown(
+    b: research_tools::run_budget::ModelCallBreakdown,
+) -> Value {
     json!({
         "solver": b.main_loop,
         "verifier": b.verifier,

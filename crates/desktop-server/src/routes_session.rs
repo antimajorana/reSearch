@@ -84,49 +84,7 @@ pub(crate) fn solve_setup_title(events: &[ledger::Event]) -> Option<String> {
         .filter_map(|event| event.payload["statement"].as_str())
         .map(str::trim)
         .find(|s| !s.is_empty())?;
-    let clipped = clip_title(stmt, 52);
-    // Avoid leaving an unclosed `$` or `$$` delimiter when `clip_title` cuts mid-formula.
-    if stmt.split_whitespace().collect::<Vec<_>>().join(" ").chars().count() > 52 {
-        let trimmed = clipped.strip_suffix("...").unwrap_or(&clipped);
-        let mut open_delim = 0usize;
-        let mut last_open = None;
-        let mut escaped = false;
-        let mut chars = trimmed.char_indices().peekable();
-        while let Some((idx, ch)) = chars.next() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' {
-                escaped = true;
-                continue;
-            }
-            if ch == '$' {
-                let delim = if chars.peek().is_some_and(|(_, next)| *next == '$') {
-                    chars.next();
-                    2
-                } else {
-                    1
-                };
-                if open_delim == 0 {
-                    open_delim = delim;
-                    last_open = Some(idx);
-                } else if open_delim == delim {
-                    open_delim = 0;
-                    last_open = None;
-                }
-            }
-        }
-        if open_delim != 0 {
-            if let Some(open_idx) = last_open {
-                let prefix = trimmed[..open_idx].trim_end();
-                if !prefix.is_empty() {
-                    return Some(format!("{prefix}..."));
-                }
-            }
-        }
-    }
-    Some(clipped)
+    Some(crate::usage_projection::clip_solve_setup_statement(stmt))
 }
 
 pub(crate) fn session_title(meta: Option<&SessionMeta>, events: &[ledger::Event], id: &str) -> String {
@@ -425,15 +383,17 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         "project_id": project.map(|p| p.id),
         "events": events_json,
         "mode": crate::session_mode::api_mode_name(mode),
-        "investigation": crate::investigation::view(&events, running),
+        "investigation": crate::investigation::view_cached(state, ledger.as_ref(), session_id, running).map_err(internal)?,
         "solve": (mode == research_tools::paper_key::Mode::Solve)
-            .then(|| crate::solve::session_solve_view(state, session_id, &events, running)),
+            .then(|| crate::solve::session_solve_view_cached(state, session_id, ledger.as_ref(), running))
+            .transpose()
+            .map_err(internal)?,
         "messages": messages,
         "traces": traces,
         "sources": sources,
         "linked_sources": linked_sources,
         "stats": stats,
-        "usage": crate::usage_stats::summarize_session_usage(session_id, meta.as_ref(), &events),
+        "usage": crate::usage_stats::summarize_session_usage_cached(state, ledger.as_ref(), session_id, meta.as_ref()).map_err(internal)?,
         "archived": meta.as_ref().is_some_and(|m| m.archived),
         "running": running,
         "session_grants": list_session_grants(state, session_id),
@@ -441,7 +401,7 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         "pending_checkpoints": state.hitl.list_pending(session_id),
     });
     if mode == research_tools::paper_key::Mode::Explore {
-        body["idea"] = crate::idea_view::view(&events, running);
+        body["idea"] = crate::idea_view::view_cached(state, ledger.as_ref(), session_id, running).map_err(internal)?;
     }
     Ok((200, body))
 }

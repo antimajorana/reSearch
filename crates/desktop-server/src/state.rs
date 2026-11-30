@@ -134,6 +134,8 @@ pub struct DesktopState {
     pub agy_models: Mutex<(u64, Option<crate::antigravity::AgyModelCache>)>,
     /// Stage 15 Human-in-the-Loop steer queue and pending checkpoint slots.
     pub hitl: crate::hitl::HitlHub,
+    /// H3 bounded per-session incremental projection caches for view/poll paths.
+    pub projections: crate::projection_cache::DesktopProjections,
 }
 
 impl DesktopState {
@@ -156,6 +158,7 @@ impl DesktopState {
             agy_version: std::sync::OnceLock::new(),
             agy_models: Mutex::new((0, None)),
             hitl: crate::hitl::HitlHub::default(),
+            projections: crate::projection_cache::DesktopProjections::default(),
         }
     }
 

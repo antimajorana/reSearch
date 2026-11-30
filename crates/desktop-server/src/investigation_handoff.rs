@@ -12,7 +12,8 @@ mod status;
 
 pub use extract::parse_skeleton_from_event;
 pub use status::{
-    attach_child_statuses_to_mapview, child_handoff_statuses, sanitize_f12_status_label,
+    attach_child_statuses_to_mapview, attach_child_statuses_to_mapview_cached,
+    child_handoff_statuses, child_handoff_statuses_cached, sanitize_f12_status_label,
     ChildHandoffStatusView,
 };
 

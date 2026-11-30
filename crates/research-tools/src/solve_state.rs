@@ -552,6 +552,16 @@ fn parse_solve_done(seq: u64, p: &Value) -> Option<SolveDone> {
     })
 }
 
+impl ledger::SessionProjection for SolveState {
+    fn empty() -> Self {
+        Self::new()
+    }
+
+    fn apply(&mut self, event: &Event) {
+        SolveState::apply(self, event);
+    }
+}
+
 #[cfg(test)]
 #[path = "solve_state_tests.rs"]
 mod tests;
