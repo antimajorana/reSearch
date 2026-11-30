@@ -173,36 +173,58 @@ export function syncModeChrome(mode, opts = {}) {
   return norm;
 }
 
-export function closeTopbarSessionMenu(menuEl) {
-  if (menuEl) menuEl.open = false;
+function syncMenuExpanded(menuEl, triggerEl) {
+  const trigger = triggerEl || menuEl?.querySelector?.('summary')
+    || (typeof document !== 'undefined' ? document.getElementById('topbar-session-menu-btn') : null);
+  trigger?.setAttribute?.('aria-expanded', menuEl?.open ? 'true' : 'false');
+}
+
+export function closeTopbarSessionMenu(menuEl, triggerEl = null) {
+  if (!menuEl) return;
+  menuEl.open = false;
+  syncMenuExpanded(menuEl, triggerEl);
 }
 
 export function renderTopbarSessionTitle(titleEl, rawTitle, opts = {}) {
   if (!titleEl) return '';
-  const text = String(rawTitle ?? '').trim() || 'New research';
+  const raw = String(rawTitle ?? '').trim();
+  const text = raw || 'New research';
+  if (titleEl.dataset) titleEl.dataset.rawTitle = raw;
   return renderRichInline(titleEl, text, opts);
 }
 
 export function syncTopbarSessionMenu(els, sess) {
-  const { menuEl, archiveBtn, deleteBtn, titleEl, renderOpts } = els || {};
+  const { menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts, skipTitle } = els || {};
   const headerEl = titleEl || (typeof document !== 'undefined'
     ? (document.getElementById('active-session-title') || document.getElementById('session-title'))
     : null);
   if (headerEl) {
-    renderTopbarSessionTitle(headerEl, sess ? (sess.title || sess.id) : 'New research', renderOpts);
+    if (!skipTitle) renderTopbarSessionTitle(headerEl, sess ? (sess.title || sess.id) : 'New research', renderOpts);
+    headerEl.title = sess ? 'Double-click to rename chat' : '';
   }
   if (!sess) {
     if (menuEl) {
       menuEl.hidden = true;
-      menuEl.open = false;
+      closeTopbarSessionMenu(menuEl, triggerEl);
     }
+    if (renameBtn) renameBtn.hidden = true;
+    if (titleRenameBtn) titleRenameBtn.hidden = true;
     if (archiveBtn) archiveBtn.hidden = true;
     if (deleteBtn) deleteBtn.hidden = true;
     return;
   }
   if (menuEl) {
     menuEl.hidden = false;
-    menuEl.open = false;
+    closeTopbarSessionMenu(menuEl, triggerEl);
+  }
+  if (renameBtn) {
+    renameBtn.hidden = false;
+    renameBtn.textContent = 'Rename chat';
+    renameBtn.title = 'Rename this chat';
+    renameBtn.setAttribute('aria-label', 'Rename this chat');
+  }
+  if (titleRenameBtn) {
+    titleRenameBtn.hidden = false;
   }
   if (archiveBtn) {
     archiveBtn.hidden = false;
@@ -219,13 +241,19 @@ export function syncTopbarSessionMenu(els, sess) {
   }
 }
 
-export function initTopbarSessionMenu({ menuEl, triggerEl, archiveBtn, deleteBtn, onArchive, onDelete }) {
+export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn, deleteBtn, onRename, onArchive, onDelete }) {
   const close = (restoreFocus = false) => {
     if (!menuEl || !menuEl.open) return;
-    menuEl.open = false;
+    closeTopbarSessionMenu(menuEl, triggerEl);
     if (restoreFocus) triggerEl?.focus();
   };
 
+  if (renameBtn) {
+    renameBtn.addEventListener('click', () => {
+      close(false);
+      onRename?.();
+    });
+  }
   if (archiveBtn) {
     archiveBtn.addEventListener('click', () => {
       close(false);
@@ -240,7 +268,10 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, archiveBtn, deleteBtn
   }
   if (!menuEl) return;
 
-  const menuItems = () => [archiveBtn, deleteBtn].filter((btn) => btn && !btn.hidden);
+  syncMenuExpanded(menuEl, triggerEl);
+  menuEl.addEventListener('toggle', () => syncMenuExpanded(menuEl, triggerEl));
+
+  const menuItems = () => [renameBtn, archiveBtn, deleteBtn].filter((btn) => btn && !btn.hidden);
 
   menuEl.addEventListener('keydown', (ev) => {
     if (!menuEl.open) return;
@@ -274,12 +305,99 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, archiveBtn, deleteBtn
     }
   });
 
-  document.addEventListener('pointerdown', (ev) => {
+  const outside = (ev) => {
     if (menuEl.open && !menuEl.contains(ev.target)) close(false);
+  };
+  for (const t of ['pointerdown', 'click', 'focusin']) {
+    document.addEventListener(t, outside, true);
+  }
+}
+
+let activeRenameHandler = null;
+const wiredRenameDialogs = new WeakSet();
+
+export function openRenameSessionModal({ currentTitle = '', onSave }) {
+  closeTopbarSessionMenu(document.getElementById('topbar-session-menu'));
+  const dlg = document.getElementById('rename-session-dialog');
+  const form = document.getElementById('rename-session-form');
+  const input = document.getElementById('rename-session-input');
+  const status = document.getElementById('rename-dialog-status');
+  const saveBtn = document.getElementById('rename-save-btn');
+  const closeBtn = document.getElementById('rename-close-btn');
+  const cancelBtn = document.getElementById('rename-cancel-btn');
+
+  if (!dlg || typeof dlg.showModal !== 'function' || !form || !input) {
+    const raw = typeof window !== 'undefined' ? window.prompt?.('Rename chat', currentTitle) : null;
+    if (raw === null || raw === undefined) return;
+    const next = String(raw).replace(/\s+/g, ' ').trim();
+    if (!next || [...next].length > 120 || next === String(currentTitle).trim()) return;
+    void Promise.resolve(onSave?.(next)).catch((err) => { window.alert?.(err?.message || 'Could not rename chat.'); });
+    return;
+  }
+
+  activeRenameHandler = async (nextTitle) => {
+    const clean = String(nextTitle ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      if (status) status.textContent = 'Enter a non-empty title.';
+      input.focus();
+      return;
+    }
+    if ([...clean].length > 120) {
+      if (status) status.textContent = 'Title must be 120 characters or fewer.';
+      input.focus();
+      return;
+    }
+    if (saveBtn) saveBtn.disabled = true;
+    if (status) status.textContent = '';
+    try {
+      await onSave?.(clean);
+      dlg.close();
+    } catch (err) {
+      if (status) status.textContent = err?.message || 'Could not rename chat.';
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  };
+
+  if (!wiredRenameDialogs.has(dlg)) {
+    wiredRenameDialogs.add(dlg);
+    const closeDlg = () => { if (dlg.open) dlg.close(); };
+    closeBtn?.addEventListener('click', closeDlg);
+    cancelBtn?.addEventListener('click', closeDlg);
+    dlg.addEventListener('click', (ev) => { if (ev.target === dlg) closeDlg(); });
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      void activeRenameHandler?.(input.value);
+    });
+  }
+
+  if (status) status.textContent = '';
+  input.value = String(currentTitle ?? '');
+  if (!dlg.open) dlg.showModal();
+  input.focus();
+  input.select?.();
+}
+
+export function runRenameSessionAction({ api, sess, titleEl, bumpTitleRevision, renderMathTextInto, refreshSessionList, showToast }) {
+  if (!sess?.id) return;
+  const rawTitle = (titleEl?.dataset?.rawTitle || '').trim() || sess.title || sess.id;
+  openRenameSessionModal({
+    currentTitle: rawTitle,
+    onSave: async (nextTitle) => {
+      const res = await api.renameSession(sess.id, nextTitle);
+      const savedTitle = res?.title || nextTitle;
+      sess.title = savedTitle;
+      bumpTitleRevision?.();
+      if (titleEl?.dataset) titleEl.dataset.rawTitle = savedTitle;
+      renderMathTextInto?.(titleEl, savedTitle);
+      if (titleEl) titleEl.title = 'Double-click to rename chat';
+      await refreshSessionList?.();
+      showToast?.(`Renamed chat to "${savedTitle}"`);
+    },
   });
 }
 
-export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch, onArchive, onDelete, onRevokeGrants }) {
+export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch, onRename, onArchive, onDelete, onRevokeGrants }) {
   el.railToggle?.addEventListener('click', () => {
     const open = el.shell.getAttribute('data-rail-open') === 'false';
     setDrawerOpen('rail', open);
@@ -296,11 +414,17 @@ export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch,
     el.wsPill.style.cursor = 'pointer';
     el.wsPill.addEventListener('click', () => el.wsBtn?.click());
   }
+  el.topbarTitleRenameBtn?.addEventListener('click', () => onRename?.());
+  el.sessionTitle?.addEventListener('dblclick', () => {
+    if (state?.activeSessionId) onRename?.();
+  });
   initTopbarSessionMenu({
     menuEl: el.topbarSessionMenu,
     triggerEl: el.topbarSessionMenuBtn,
+    renameBtn: el.topbarRenameBtn,
     archiveBtn: el.topbarArchiveBtn,
     deleteBtn: el.topbarDeleteBtn,
+    onRename,
     onArchive,
     onDelete,
   });

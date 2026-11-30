@@ -249,29 +249,46 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
 
   const menuEl = makeEl('details', 'topbar-session-menu');
   const triggerEl = makeEl('summary', 'topbar-session-menu-btn');
+  const renameBtn = makeEl('button', 'topbar-rename-btn');
+  const titleRenameBtn = makeEl('button', 'topbar-title-rename-btn');
   const archiveBtn = makeEl('button', 'topbar-archive-btn');
   const deleteBtn = makeEl('button', 'topbar-delete-btn');
-  menuEl.append(triggerEl, archiveBtn, deleteBtn);
+  const outsideBtn = makeEl('button', 'outside-btn');
+  menuEl.append(triggerEl, renameBtn, archiveBtn, deleteBtn);
 
+  let renamed = 0;
   let archived = 0;
   let deleted = 0;
   initTopbarSessionMenu({
     menuEl,
     triggerEl,
+    renameBtn,
+    titleRenameBtn,
     archiveBtn,
     deleteBtn,
+    onRename: () => { renamed += 1; },
     onArchive: () => { archived += 1; },
     onDelete: () => { deleted += 1; },
   });
 
-  // Blank state hides menu
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, null);
+  // Blank state hides menu and disables title rename button
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, null);
   assert.equal(menuEl.hidden, true);
+  assert.equal(titleRenameBtn.hidden, true);
 
-  // Active session shows menu with Archive/Delete items
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: false });
+  // Active session shows menu with Rename/Archive/Delete items
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: false });
   assert.equal(menuEl.hidden, false);
+  assert.equal(titleRenameBtn.hidden, false);
   assert.equal(archiveBtn.textContent, 'Archive chat');
+
+  // #19: toggle syncs aria-expanded on trigger
+  menuEl.open = true;
+  menuEl.dispatch('toggle');
+  assert.equal(triggerEl.getAttribute('aria-expanded'), 'true');
+  menuEl.open = false;
+  menuEl.dispatch('toggle');
+  assert.equal(triggerEl.getAttribute('aria-expanded'), 'false');
 
   // Escape closes open menu and returns focus to trigger
   menuEl.open = true;
@@ -282,7 +299,23 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   assert.equal(menuEl.open, false);
   assert.equal(doc.activeElement, triggerEl);
 
-  // Clicking Archive/Delete closes menu and invokes handlers
+  // #16: inside pointerdown keeps open; outside focusin and synthetic click without pointerdown close menu
+  menuEl.open = true;
+  doc.dispatchDoc('pointerdown', { target: archiveBtn });
+  assert.equal(menuEl.open, true);
+  doc.dispatchDoc('focusin', { target: outsideBtn });
+  assert.equal(menuEl.open, false);
+
+  menuEl.open = true;
+  doc.dispatchDoc('click', { target: outsideBtn });
+  assert.equal(menuEl.open, false);
+
+  // Clicking Rename/Archive/Delete closes menu and invokes handlers
+  menuEl.open = true;
+  renameBtn.dispatch('click');
+  assert.equal(menuEl.open, false);
+  assert.equal(renamed, 1);
+
   menuEl.open = true;
   archiveBtn.dispatch('click');
   assert.equal(menuEl.open, false);
@@ -294,7 +327,7 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   assert.equal(deleted, 1);
 
   // Archived session shows Restore label
-  syncTopbarSessionMenu({ menuEl, archiveBtn, deleteBtn }, { id: 's1', archived: true });
+  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: true });
   assert.equal(archiveBtn.textContent, 'Restore chat');
 });
 
@@ -417,4 +450,114 @@ test('V3 investigation hides #investigation-map / #investigation-legacy and supp
   capturedHooks.onOrientRunBarChange(true);
   assert.equal(byId.get('investigation-status').hidden, true);
   assert.equal(byId.get('investigation-status').textContent, '');
+});
+
+test('#14 topbar rawTitle survives KaTeX rendering, skipTitle respects revisions, and rename modal re-wires fresh dialogs', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const mkNode = () => {
+    const attrs = new Map();
+    const listeners = new Map();
+    return {
+      dataset: {},
+      children: [],
+      hidden: false,
+      disabled: false,
+      open: false,
+      value: '',
+      textContent: '',
+      title: '',
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatchEvent(ev) { for (const fn of listeners.get(ev.type) || []) fn(ev); },
+      focus() {},
+      select() {},
+      replaceChildren(...nodes) { this.children = nodes; },
+      append(...nodes) { this.children.push(...nodes); },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+  };
+  let dom = new Map();
+  const setupDom = () => {
+    dom = new Map([
+      ['topbar-session-menu', mkNode()],
+      ['topbar-session-menu-btn', mkNode()],
+      ['active-session-title', mkNode()],
+      ['rename-session-dialog', mkNode()],
+      ['rename-session-form', mkNode()],
+      ['rename-session-input', mkNode()],
+      ['rename-dialog-status', mkNode()],
+      ['rename-save-btn', mkNode()],
+      ['rename-close-btn', mkNode()],
+      ['rename-cancel-btn', mkNode()],
+    ]);
+    dom.get('topbar-session-menu').open = true;
+    dom.get('topbar-session-menu-btn').setAttribute('aria-expanded', 'true');
+  };
+  setupDom();
+  globalThis.document = {
+    getElementById: (id) => dom.get(id) || null,
+    createElement: () => mkNode(),
+    createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt ?? '') }),
+  };
+  globalThis.window = { katex: { renderToString: (tex) => `<span class="katex">${tex}</span>` } };
+  t.after(() => { globalThis.document = prevDoc; globalThis.window = prevWin; });
+
+  const { renderTopbarSessionTitle, syncTopbarSessionMenu, runRenameSessionAction } = await import(
+    pathToFileURL(path.join(assetsDir, 'app_topbar.js')).href
+  );
+  const { renderSessionTitleSafe } = await import(
+    pathToFileURL(path.join(assetsDir, 'solve_handoff_seed.js')).href
+  );
+
+  const titleEl = dom.get('active-session-title');
+  renderSessionTitleSafe(titleEl, 'Compute $H(\\mathbf{k})$');
+  assert.equal(titleEl.dataset.rawTitle, 'Compute $H(\\mathbf{k})$');
+  // Simulate KaTeX MathML/HTML textContent without delimiters + stale sess object
+  titleEl.textContent = 'Compute H(k)H(k)';
+  const staleSess = { id: 's-1', title: 'Research Session' };
+  syncTopbarSessionMenu({
+    menuEl: dom.get('topbar-session-menu'),
+    triggerEl: dom.get('topbar-session-menu-btn'),
+    titleEl,
+    skipTitle: true,
+  }, staleSess);
+  assert.equal(titleEl.dataset.rawTitle, 'Compute $H(\\mathbf{k})$');
+
+  let savedTo = null;
+  runRenameSessionAction({
+    api: { renameSession: async (_id, next) => ({ title: next }) },
+    sess: staleSess,
+    titleEl,
+    bumpTitleRevision: () => {},
+    renderMathTextInto: (el, txt) => { savedTo = txt; el.textContent = txt; },
+    refreshSessionList: async () => {},
+    showToast: () => {},
+  });
+  assert.equal(dom.get('rename-session-menu')?.open, undefined);
+  assert.equal(dom.get('topbar-session-menu').open, false);
+  assert.equal(dom.get('topbar-session-menu-btn').getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.get('rename-session-input').value, 'Compute $H(\\mathbf{k})$');
+  dom.get('rename-session-input').value = 'Compute $H(\\mathbf{k}) + \\Delta$';
+  dom.get('rename-session-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(savedTo, 'Compute $H(\\mathbf{k}) + \\Delta$');
+
+  // Fresh second dialog DOM must ALSO wire submit handler via WeakSet!
+  setupDom();
+  const titleEl2 = dom.get('active-session-title');
+  renderTopbarSessionTitle(titleEl2, 'Second $x^2$');
+  let savedSecond = null;
+  runRenameSessionAction({
+    api: { renameSession: async (_id, next) => ({ title: next }) },
+    sess: { id: 's-2', title: 'Second $x^2$' },
+    titleEl: titleEl2,
+    renderMathTextInto: (_el, txt) => { savedSecond = txt; },
+  });
+  dom.get('rename-session-input').value = 'Renamed second';
+  dom.get('rename-session-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(savedSecond, 'Renamed second');
 });

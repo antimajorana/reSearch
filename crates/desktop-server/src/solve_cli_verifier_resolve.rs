@@ -132,6 +132,11 @@ fn build_assigned_cli_target(
 ) -> Result<SolveVerifierRoute, (u16, String)> {
     let model = validate_cli_verifier_model(model_raw, default_cli_model(kind), allow_empty_model)?;
     check_cli_verifier_connected(state, kind)?;
+    let model = if kind == CliRouteKind::Antigravity {
+        crate::antigravity::resolve_model_for_effort(Some(state), &model, None)
+    } else {
+        model
+    };
     let verifier_role = RoleModel {
         provider: kind.provider_id().to_string(),
         model,

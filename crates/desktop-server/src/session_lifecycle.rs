@@ -154,6 +154,46 @@ pub fn handle_archive_session(state: &DesktopState, session_id: &str, body: &[u8
     ))
 }
 
+pub const MAX_SESSION_TITLE_CHARS: usize = 120;
+
+pub fn handle_rename_session(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResult {
+    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    if !state.session_exists(session_id).map_err(internal)? {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    let val = parse_json_body(body)?;
+    let raw = val
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("`title` must be a string"))?;
+    let title: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let len = title.chars().count();
+    if len == 0 || len > MAX_SESSION_TITLE_CHARS {
+        return Err(bad(format!(
+            "`title` must be 1..={MAX_SESSION_TITLE_CHARS} characters"
+        )));
+    }
+
+    let mut meta = state.load_meta(session_id).unwrap_or_else(|| SessionMeta {
+        id: session_id.to_string(),
+        title: title.clone(),
+        created_ms: now_ms(),
+        ..SessionMeta::default()
+    });
+    meta.title = title.clone();
+    meta.allow_model_title = Some(false);
+    state.save_meta(&meta).map_err(internal)?;
+
+    Ok((
+        200,
+        json!({
+            "ok": true,
+            "id": session_id,
+            "title": title,
+        }),
+    ))
+}
+
 pub fn handle_delete_session(state: &DesktopState, session_id: &str) -> ApiResult {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
     if !state.session_exists(session_id).map_err(internal)? {

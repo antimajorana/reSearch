@@ -50,6 +50,7 @@ function makePickerEl(tag) {
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = [...nodes]; },
     addEventListener(evt, fn) { (listeners.get(evt) || listeners.set(evt, []).get(evt)).push(fn); },
+    dispatch(evt, ev = {}) { for (const fn of listeners.get(evt) || []) fn({ target: this, ...ev }); },
   };
 }
 
@@ -303,4 +304,149 @@ test('loadModels notifies already-mounted auto-subscribed 3-step pickers (Explor
   assert.equal(explorePicker.providerSelect.children.some((o) => o.value === 'claude-cli'), true);
   assert.equal(explorePicker.providerSelect.disabled, false);
   explorePicker.destroy();
+});
+
+test('#22 hides route-locked unusable optgroups in single-select fallback while keeping gi:mi indices valid', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const store = new Map();
+  const selectEl = makePickerEl('select');
+  globalThis.window = {
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    getElementById: (id) => (id === 'composer-model' ? selectEl : null),
+    createElement: makePickerEl,
+    addEventListener() {},
+    dispatchEvent() {},
+  };
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.modelPickerLockHideFixture = async () => ({
+    providers: [
+      { id: 'claude-cli', label: 'Claude Code CLI', route: 'claude-cli', models: [{ id: 'claude-sonnet-5', label: 'Sonnet 5' }] },
+      { id: 'antigravity', label: 'Antigravity (Google)', route: 'antigravity', models: [{ id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon' }] },
+      { id: 'openai', label: 'OpenAI', route: 'api', models: [{ id: 'gpt-5-nano', label: 'GPT 5 Nano' }, { id: 'gpt-5', label: 'GPT 5', default: true }] },
+    ],
+  });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerLockHideFixture;
+  });
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerLockHideFixture };');
+  const mp = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  mp.initModelPicker();
+  await mp.loadModels(true);
+  mp.applySession('s-api', { route: 'api', events: [{ kind: 'session.start' }], messages: [{ role: 'user', text: 'hi' }] });
+
+  const labels = selectEl.children.filter((c) => c.tagName === 'OPTGROUP').map((og) => og.label);
+  assert.deepEqual(labels, ['OpenAI', 'More']);
+  assert.equal(labels.some((l) => l.includes('not available in this session')), false);
+  const openaiGroup = selectEl.children.find((c) => c.tagName === 'OPTGROUP' && c.label === 'OpenAI');
+  assert.equal(openaiGroup.children[0].value, '2:0');
+  selectEl.value = '2:0';
+  selectEl.dispatch('change');
+  assert.deepEqual(mp.getModelChoice(), { provider: 'openai', model: 'gpt-5-nano' });
+});
+
+test('#20 legacy Antigravity slug gemini-4-neon-high with empty effort preserves high effort', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const store = new Map();
+  store.set('re-search-model-choice', JSON.stringify({ provider: 'antigravity', model: 'gemini-4-neon-high', effort: '' }));
+
+  const providerEl = makePickerEl('select');
+  const modelEl = makePickerEl('select');
+  const effortEl = makePickerEl('select');
+  globalThis.window = {
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    addEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    getElementById: (id) => (
+      id === 'composer-provider' ? providerEl
+        : id === 'composer-model' ? modelEl
+          : id === 'composer-effort' ? effortEl
+            : null
+    ),
+    createElement: makePickerEl,
+    addEventListener() {},
+    dispatchEvent() {},
+  };
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.modelPickerLegacyAgyFixture = async () => ({
+    providers: [{
+      id: 'antigravity',
+      label: 'Antigravity (Google)',
+      short_label: 'Antigravity',
+      route: 'antigravity',
+      connected: true,
+      catalog: [{
+        id: 'gemini-4-neon-medium',
+        base_id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        is_latest: true,
+        default: true,
+        default_effort: 'medium',
+        efforts: ['low', 'medium', 'high'],
+        effort_models: {
+          low: 'gemini-4-neon-low',
+          medium: 'gemini-4-neon-medium',
+          high: 'gemini-4-neon-high',
+        },
+      }],
+    }],
+  });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerLegacyAgyFixture;
+  });
+  const code = rewritePickerImports(source, 'const api = { getModels: globalThis.modelPickerLegacyAgyFixture };');
+  const mp = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  mp.initModelPicker();
+  await mp.loadModels(true);
+
+  assert.deepEqual(mp.getModelChoice(), { provider: 'antigravity', model: 'gemini-4-neon-high' });
+  assert.equal(effortEl.value, 'high');
+
+  mp.applySession('s-legacy-agy', {
+    id: 's-legacy-agy',
+    route: 'antigravity',
+    meta: { route: 'antigravity', default_provider: 'antigravity', default_model: 'gemini-4-neon-high' },
+    messages: [],
+  });
+  assert.deepEqual(mp.getModelChoice(), { provider: 'antigravity', model: 'gemini-4-neon-high' });
+  assert.equal(effortEl.value, 'high');
+});
+
+test('matchCatalogEntry maps retired Antigravity effort suffix back to family entry (#20)', async () => {
+  const { matchCatalogEntry } = await import(new URL('../assets/model_catalog_client.js', import.meta.url).href);
+  const agyGroup = {
+    provider: 'antigravity',
+    catalog: [{
+      id: 'gemini-4-neon',
+      base_id: 'gemini-4-neon',
+      efforts: ['low', 'medium'],
+      default_effort: 'medium',
+      effort_models: {
+        low: 'gemini-4-neon-low',
+        medium: 'gemini-4-neon-medium',
+      },
+    }],
+  };
+  const retired = matchCatalogEntry(agyGroup, 'gemini-4-neon-high');
+  assert.equal(retired?.entry?.id, 'gemini-4-neon');
+  assert.equal(retired?.effort, 'medium');
+  const exact = matchCatalogEntry(agyGroup, 'gemini-4-neon-low');
+  assert.equal(exact?.effort, 'low');
 });

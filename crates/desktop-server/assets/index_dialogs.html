@@ -37,6 +37,26 @@
     </div>
   </dialog>
 
+  <dialog id="rename-session-dialog" class="workbench-dialog" aria-labelledby="rename-dialog-heading">
+    <div class="modal-card" style="width:min(440px, 94vw);">
+      <div class="modal-header">
+        <h2 id="rename-dialog-heading">Rename chat</h2>
+        <button id="rename-close-btn" type="button" class="icon-btn" aria-label="Close rename dialog">✕</button>
+      </div>
+      <form id="rename-session-form" class="form-grid" autocomplete="off">
+        <div class="form-row">
+          <label for="rename-session-input">Chat title</label>
+          <input id="rename-session-input" class="text-input" type="text" maxlength="120" required autofocus>
+        </div>
+        <p id="rename-dialog-status" role="status"></p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button id="rename-cancel-btn" type="button" class="pill-btn">Cancel</button>
+          <button id="rename-save-btn" type="submit" class="pill-btn primary">Save title</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
   <dialog id="worked-example" class="workbench-dialog" aria-labelledby="example-heading">
     <div class="modal-card">
       <div class="modal-header">

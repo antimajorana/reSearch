@@ -490,5 +490,93 @@ fn solve_antigravity_setup_and_continue_dispatches_agy_cli_turn() {
     let argv = fake.argv().expect("fake agy argv recorded");
     assert!(argv.windows(2).any(|w| w == ["--model", "gemini-4-neon-low"]), "expected --model gemini-4-neon-low in {argv:?}");
 
+    // `#20`: saved legacy Antigravity variant slug keeps exact effort when unset and re-resolves when effort changes;
+    // bare family IDs also resolve cleanly for assigned CLI verifiers once the catalog is warm.
+    let (st_m, _, raw_m) = raw_http(port, "GET", "/api/models", &hdrs, b"");
+    assert_eq!(st_m, 200, "{}", String::from_utf8_lossy(&raw_m));
+    let (_, _, raw_pf) = raw_http(
+        port,
+        "POST",
+        &format!("/api/sessions/{sid}/solve/prefill"),
+        &hdrs,
+        serde_json::to_vec(&json!({
+            "statement": "Compute $2+2$",
+            "solver": { "provider": "antigravity", "model": "gemini-4-neon-low" },
+            "verifier": { "provider": "antigravity", "model": "gemini-4-neon" }
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+    let pf_val = parse_body(&raw_pf);
+    assert_ne!(pf_val["cli_review"]["verifier"]["model"], "gemini-4-neon", "bare family must resolve to effort variant: {pf_val}");
+    assert!(
+        pf_val["cli_review"]["verifier"]["model"].as_str().is_some_and(|m| m.starts_with("gemini-4-neon-")),
+        "expected resolved gemini-4-neon-<effort> verifier model: {pf_val}"
+    );
+
+    let mut research_tools = vec!["run_command".to_string(), "view_file".to_string(), "call_mcp_tool".to_string()];
+    research_tools.extend(cli_support::agy_expected_tools(&data));
+    for (req_suffix, req_effort, expected_model) in [
+        ("unset", None, "gemini-4-neon-high"),
+        ("override", Some("low"), "gemini-4-neon-low"),
+    ] {
+        let sid_msg = format!("s-agy-legacy-{req_suffix}");
+        let (st_c, _, raw_c) = raw_http(
+            port,
+            "POST",
+            "/api/sessions",
+            &hdrs,
+            serde_json::to_vec(&json!({
+                "id": sid_msg,
+                "provider": "antigravity",
+                "model": "gemini-4-neon-high"
+            }))
+            .unwrap()
+            .as_slice(),
+        );
+        assert_eq!(st_c, 200, "{}", String::from_utf8_lossy(&raw_c));
+        fake.script(&[
+            agy_init(&research_tools, "request-review"),
+            agy_step(1, "DONE", "agent_response", json!({ "text_delta": "Done." })),
+            agy_result("SUCCESS", "Done."),
+        ]);
+        let mut msg_body = json!({
+            "prompt": "Check $x^2$",
+            "provider": "antigravity",
+            "model": "gemini-4-neon-high"
+        });
+        if let Some(eff) = req_effort {
+            msg_body["reasoning_effort"] = json!(eff);
+        }
+        let (st_send, _, raw_send) = raw_http(
+            port,
+            "POST",
+            &format!("/api/sessions/{sid_msg}/messages"),
+            &hdrs,
+            serde_json::to_vec(&msg_body).unwrap().as_slice(),
+        );
+        assert_eq!(st_send, 202, "{}", String::from_utf8_lossy(&raw_send));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if ledger.read_session(&sid_msg).unwrap().iter().any(|e| e.kind == "session.end" || e.kind == "session.abort") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let evs_msg = ledger.read_session(&sid_msg).unwrap();
+        assert!(evs_msg.iter().any(|e| e.kind == "session.end"), "{req_suffix}: expected session.end in {evs_msg:#?}");
+        let argv_msg = fake.argv().expect("fake agy argv for message turn");
+        assert!(
+            argv_msg.windows(2).any(|w| w == ["--model", expected_model]),
+            "expected --model {expected_model} for {req_suffix} in {argv_msg:?}"
+        );
+        if let Some(eff) = req_effort {
+            assert!(
+                argv_msg.windows(2).any(|w| w == ["--effort", eff]),
+                "expected --effort {eff} for {req_suffix} in {argv_msg:?}"
+            );
+        }
+    }
+
     srv.shutdown();
 }

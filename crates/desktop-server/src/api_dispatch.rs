@@ -166,6 +166,12 @@ pub(crate) fn dispatch_api(
                 crate::session_lifecycle::handle_archive_session(state, id, &req.body),
             );
         }
+        ("POST", ["api", "sessions", id, "title"]) => {
+            write_api_res(
+                &mut stream,
+                crate::session_lifecycle::handle_rename_session(state, id, &req.body),
+            );
+        }
         ("DELETE", ["api", "sessions", id, "grants"]) => {
             write_api_res(
                 &mut stream,

@@ -302,4 +302,63 @@ mod tests {
             Some("arxiv_paper.pdf")
         );
     }
+
+    #[test]
+    fn solve_setup_clips_newest_statement_and_respects_explicit_titles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger = Ledger::open(tmp.path()).unwrap();
+        let sid = "s-solve-title";
+        let meta = default_meta();
+
+        ledger
+            .append(
+                sid,
+                research_tools::solve_model::event_kinds::SOLVE_SETUP,
+                1,
+                &json!({ "statement": "Old problem statement" }),
+            )
+            .unwrap();
+        ledger
+            .append(
+                sid,
+                research_tools::solve_model::event_kinds::SOLVE_SETUP,
+                2,
+                &json!({
+                    "statement": "Evaluate exact spectral gap of the transverse field Ising chain for arbitrary coupling"
+                }),
+            )
+            .unwrap();
+        let events = ledger.read_session(sid).unwrap();
+        let titled = session_title(Some(&meta), &events, sid);
+        assert!(titled.starts_with("Evaluate exact spectral gap"));
+        assert!(titled.ends_with("..."));
+        assert_eq!(titled.chars().count(), 55);
+
+        // Unclosed inline math delimiter `$` is avoided when clipping mid-formula.
+        ledger
+            .append(
+                sid,
+                research_tools::solve_model::event_kinds::SOLVE_SETUP,
+                3,
+                &json!({
+                    "statement": "Compute ground-state energy $E_0 = -J \\sum_{i=1}^N \\sigma_i^z \\sigma_{i+1}^z$ carefully"
+                }),
+            )
+            .unwrap();
+        let ev_math = ledger.read_session(sid).unwrap();
+        let math_titled = session_title(Some(&meta), &ev_math, sid);
+        assert_eq!(math_titled.matches('$').count() % 2, 0);
+        assert!(math_titled.ends_with("..."));
+
+        // Explicit user titles (including explicit DEFAULT_SESSION_TITLE) are never overridden.
+        let explicit_default = SessionMeta {
+            title: DEFAULT_SESSION_TITLE.into(),
+            allow_model_title: Some(false),
+            ..default_meta()
+        };
+        assert_eq!(
+            session_title(Some(&explicit_default), &ev_math, sid),
+            DEFAULT_SESSION_TITLE
+        );
+    }
 }

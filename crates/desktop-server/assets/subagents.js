@@ -2,6 +2,16 @@
 // and user Custom Subagents manager + composer active-subagent selector.
 import * as api from '/assets/api.js';
 import { escapeHtml } from '/assets/math.js';
+import {
+  getCatalogSnapshot,
+  getPickerSettings,
+  getVisibleCatalogForProvider,
+  matchCatalogEntry,
+  normalizeProviderGroups,
+  setCatalogSnapshot,
+  setPickerSettings,
+  subscribeCatalog,
+} from '/assets/model_catalog_client.js';
 
 const CLI_PROVIDERS = new Set(['claude-cli', 'antigravity']);
 const WORKER_ROLE_KEYS = new Set(['compute_worker', 'literature_worker', 'lean_worker', 'explorer_worker']);
@@ -15,6 +25,9 @@ let paperReadersEnabled = null;
 let paperReaderMaxParallel = null;
 let activeSubagentId = null;
 let callbacks = {};
+let unsubCatalog = null;
+let loadSeq = 0;
+let catalogSeq = 0;
 
 export function initSubagents(opts = {}) {
   callbacks = opts;
@@ -23,6 +36,16 @@ export function initSubagents(opts = {}) {
   } catch {
     activeSubagentId = null;
   }
+  if (unsubCatalog) { unsubCatalog(); unsubCatalog = null; }
+  unsubCatalog = subscribeCatalog((snap) => {
+    catalogSeq += 1;
+    if (Array.isArray(snap?.providers) && snap.providers.length > 0) {
+      providerGroups = snap.providers;
+    }
+    if (builtinList.length > 0 || customList.length > 0 || providerGroups.length > 0) {
+      renderSubagentsPanel();
+    }
+  });
 
   const draftForm = document.getElementById('subagent-draft-form');
   const saveForm = document.getElementById('subagent-save-form');
@@ -41,11 +64,14 @@ export function initSubagents(opts = {}) {
 }
 
 export async function loadSubagents() {
+  const seq = ++loadSeq;
+  const startCatalogSeq = catalogSeq;
   const [subRes, setRes, modRes] = await Promise.allSettled([
     api.listSubagents(),
     api.getProviderSettings(),
     api.getModels(false),
   ]);
+  if (seq !== loadSeq) return;
   if (subRes.status === 'fulfilled' && subRes.value) {
     const data = subRes.value;
     builtinList = Array.isArray(data.builtin) ? data.builtin : [];
@@ -55,10 +81,14 @@ export async function loadSubagents() {
       persistActive(null);
     }
   }
+  const catalogStale = catalogSeq !== startCatalogSeq;
   if (setRes.status === 'fulfilled' && setRes.value) {
     agentModels = (setRes.value.agent_models && typeof setRes.value.agent_models === 'object')
       ? setRes.value.agent_models
       : {};
+    if (!catalogStale && setRes.value.model_picker && typeof setRes.value.model_picker === 'object') {
+      setPickerSettings(setRes.value.model_picker, { notify: false });
+    }
     paperReadersEnabled = typeof setRes.value.paper_readers_enabled === 'boolean'
       ? setRes.value.paper_readers_enabled
       : null;
@@ -66,8 +96,14 @@ export async function loadSubagents() {
       ? setRes.value.paper_reader_max_parallel
       : null;
   }
-  if (modRes.status === 'fulfilled' && modRes.value) {
-    providerGroups = Array.isArray(modRes.value.providers) ? modRes.value.providers : [];
+  if (!catalogStale && modRes.status === 'fulfilled' && modRes.value) {
+    const snap = setCatalogSnapshot(modRes.value, { notify: false });
+    providerGroups = snap.providers;
+  } else {
+    const cached = getCatalogSnapshot();
+    if (Array.isArray(cached?.providers) && cached.providers.length > 0) {
+      providerGroups = cached.providers;
+    }
   }
   renderSubagentsPanel();
   syncComposerBadge();
@@ -164,34 +200,45 @@ function populateModelSelect(selectEl, { allowCli = false, defaultLabel = 'Defau
   if (!selectEl) return;
   selectEl.replaceChildren();
   selectEl.append(new Option(defaultLabel, ''));
-  const targetVal = selected && selected.provider && selected.model
-    ? encodeModelValue(selected.provider, selected.model)
-    : '';
+  const settings = getPickerSettings();
+  const selProvider = selected && selected.provider ? String(selected.provider) : '';
+  const selModel = selected && selected.model ? String(selected.model) : '';
+  const targetVal = selProvider && selModel ? encodeModelValue(selProvider, selModel) : '';
   let matched = false;
-  for (const g of providerGroups) {
+  let matchedVal = '';
+  for (const rawGroup of providerGroups) {
+    const g = Array.isArray(rawGroup?.catalog) ? rawGroup : (normalizeProviderGroups([rawGroup])[0] || rawGroup);
     if (!allowCli && isCliGroup(g)) continue;
-    const models = Array.isArray(g.models) ? g.models : [];
-    if (models.length === 0) continue;
+    const savedForGroup = selProvider === g.id ? selModel : null;
+    const entries = getVisibleCatalogForProvider(g, settings, savedForGroup);
+    if (entries.length === 0) continue;
+    const matchedSaved = savedForGroup ? matchCatalogEntry(g, savedForGroup) : null;
     const og = document.createElement('optgroup');
     og.label = String(g.label || g.id);
-    for (const m of models) {
-      const val = encodeModelValue(g.id, m.id);
-      const opt = new Option(String(m.label || m.id), val);
-      opt.title = String(m.id);
-      if (targetVal && val === targetVal) {
+    for (const entry of entries) {
+      const val = encodeModelValue(g.id, entry.id);
+      const opt = new Option(String(entry.label || entry.base_id || entry.id), val);
+      opt.title = String(entry.base_id || entry.id);
+      const isMatch = selProvider === g.id && (
+        val === targetVal
+        || (matchedSaved && matchedSaved.entry && (matchedSaved.entry.id === entry.id || matchedSaved.entry.base_id === entry.base_id))
+      );
+      if (isMatch && !matched) {
         opt.selected = true;
         matched = true;
+        matchedVal = val;
       }
       og.append(opt);
     }
     selectEl.append(og);
   }
   if (targetVal && !matched) {
-    const fallback = new Option(`${selected.provider}: ${selected.model} (saved)`, targetVal);
+    const fallback = new Option(`${selProvider}: ${selModel} (saved)`, targetVal);
     fallback.selected = true;
     selectEl.append(fallback);
+    matchedVal = targetVal;
   }
-  if (!targetVal) selectEl.value = '';
+  selectEl.value = targetVal ? (matchedVal || targetVal) : '';
 }
 
 function fillForm(d) {

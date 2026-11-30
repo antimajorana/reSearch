@@ -16,7 +16,7 @@ import {
 import { createSolveSetupView } from './solve_setup.js';
 import {
   defaultFetchJson,
-  renderSessionTitleSafe,
+  renderSessionTitleSafe, syncSessionTitleInUi,
   renderSolveLoadingPlaceholder,
   resolveAuthToken,
   solveInitialFromHandoff,
@@ -338,6 +338,7 @@ export function createModeStagesController(deps = {}) {
           showStageBanner('');
           const hadSetup = Boolean(currentView?.setup);
           const res = await fetchJson('POST', `/api/sessions/${encSid}/solve/setup`, body);
+          if (res?.title) syncSessionTitleInUi(getEl('active-session-title'), sessionId, res.title);
           if (res?.view || res?.artifacts) applyUpdatedView(res.view || res, { updateSetup: false });
           const hasModel = Boolean(
             connectedModels.length > 0 || body?.roles?.solver?.provider
@@ -431,12 +432,10 @@ export function createModeStagesController(deps = {}) {
           if (forkId) {
             modeBySession.set(forkId, 'solve');
             const titleEl = getEl('active-session-title');
-            const forkTitle = `Fork of ${titleEl?.textContent || sessionId}`;
-            if (titleEl) titleEl.textContent = forkTitle;
+            const forkTitle = `Fork of ${titleEl?.dataset?.rawTitle || titleEl?.textContent || sessionId}`;
+            if (titleEl) renderSessionTitleSafe(titleEl, forkTitle);
             const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
-            const handled = rail
-              ? await rail.upsertSession?.({ id: forkId, title: forkTitle, mode: 'solve', archived: false }, { select: true })
-              : false;
+            const handled = rail ? await rail.upsertSession?.({ id: forkId, title: forkTitle, mode: 'solve', archived: false }, { select: true }) : false;
             if (!handled && mountedSessionId !== forkId) {
               await mountSolveStage(forkId, ++syncSeq);
             }

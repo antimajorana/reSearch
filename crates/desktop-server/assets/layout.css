@@ -229,6 +229,15 @@ body {
   flex-shrink: 0;
   max-width: 55%;
 }
+.topbar-title-rename-btn {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.topbar-title-rename-btn:hover, .topbar-title-rename-btn:focus-visible { opacity: 1; }
 
 #active-workspace-pill {
   display: inline-block;

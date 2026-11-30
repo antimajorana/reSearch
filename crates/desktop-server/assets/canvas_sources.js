@@ -453,7 +453,7 @@ async function openSourceReader(sessionId, source, files, links, anchor, opener 
     }));
     fileSelect.value = path;
   }
-  applyReaderMode();
+  applyReaderMode(); const menu = document?.getElementById?.('topbar-session-menu'); if (menu) { menu.open = false; document?.getElementById?.('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
   if (!dialog.open) dialog.showModal();
   document.getElementById('source-reader-close')?.focus?.({ preventScroll: true });
   return await loadSourceReaderFile(path);

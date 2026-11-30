@@ -2,7 +2,7 @@
 // composer actions, Projects handoff, and resizable Canvas tabs.
 import * as api from '/assets/api.js';
 import { showInvestigationSession } from '/assets/investigation.js';
-import { fileNewSession, initFolders, openFolderDialog, sessionFolderName, sessionsInFolder } from '/assets/session_folders.js';
+import { fileNewSession, initFolders, isFolderFiltered, openFolderDialog, sessionFolderName, sessionsInFolder } from '/assets/session_folders.js';
 import { renderMathTextInto, resetMathMacros } from '/assets/math.js';
 import { attachAnswerTrace } from '/assets/claim_trace.js';
 import {
@@ -32,7 +32,7 @@ import {
 import { initSessionRail, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
 import {
   activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isPipelineAllowedForMode,
-  normalizeSessionMode, renderMissingLaunchTokenError, restoreTheme, syncModeChrome,
+  normalizeSessionMode, renderMissingLaunchTokenError, restoreTheme, runRenameSessionAction, syncModeChrome,
   syncTopbarSessionMenu, wireCanvasTabs, wirePostMessageBridge, wireSecondaryShellControls,
 } from '/assets/app_topbar.js';
 import {
@@ -204,6 +204,7 @@ function cacheElements() {
     sessionTitle: 'active-session-title', wsPill: 'active-workspace-pill',
     wsBtn: 'workspace-attach-btn', grantsPill: 'session-grants-pill',
     topbarSessionMenu: 'topbar-session-menu', topbarSessionMenuBtn: 'topbar-session-menu-btn',
+    topbarRenameBtn: 'topbar-rename-btn', topbarTitleRenameBtn: 'topbar-title-rename-btn',
     topbarArchiveBtn: 'topbar-archive-btn', topbarDeleteBtn: 'topbar-delete-btn',
     healthBadge: 'health-badge', themeToggle: 'theme-toggle',
   };
@@ -237,18 +238,24 @@ function wireShellControls() {
   wireSecondaryShellControls({
     el, state, setDrawerOpen: (drawer, open) => { if (drawer === 'canvas') canvasManuallySet = true; setDrawerOpen(drawer, open); },
     onSearch: renderSessionList,
+    onRename: () => {
+      const sess = state.sessions.find((s) => s.id === state.activeSessionId) || (state.activeSessionId ? { id: state.activeSessionId, title: el.sessionTitle?.dataset?.rawTitle || el.sessionTitle?.textContent } : null);
+      runRenameSessionAction({ api, sess, titleEl: el.sessionTitle, bumpTitleRevision: () => { sessionTitleRevision += 1; }, renderMathTextInto, refreshSessionList, showToast });
+    },
     onArchive: () => {
       const cur = state.sessions.find((s) => s.id === state.activeSessionId);
       if (cur) handleArchiveSession(cur, !cur.archived);
     },
     onDelete: () => {
       const cur = state.sessions.find((s) => s.id === state.activeSessionId) ||
-        (state.activeSessionId ? { id: state.activeSessionId, title: el.sessionTitle?.textContent } : null);
+        (state.activeSessionId ? { id: state.activeSessionId, title: el.sessionTitle?.dataset?.rawTitle || el.sessionTitle?.textContent } : null);
       if (cur) handleDeleteSession(cur);
     },
     onRevokeGrants: () => handleRevokeGrantsAction(runtimeCtx()),
   });
 }
+
+function setActiveTitle(t) { if (el.sessionTitle?.dataset) el.sessionTitle.dataset.rawTitle = String(t ?? '').trim(); renderMathTextInto(el.sessionTitle, t); }
 
 async function refreshSessionList() {
   const request = ++sessionListRequest;
@@ -259,7 +266,7 @@ async function refreshSessionList() {
     const active = state.sessions.find((session) => session.id === state.activeSessionId);
     if (active) {
       syncProjectMembership(active.project_id);
-      renderMathTextInto(el.sessionTitle, active.title || active.id);
+      setActiveTitle(active.title || active.id);
     }
   } catch {
     if (request !== sessionListRequest) return;
@@ -278,6 +285,7 @@ function renderSessionList() {
     sessions: sessionsInFolder(state.sessions),
     activeSessionId: state.activeSessionId,
     query: state.sessionQuery,
+    folderFiltered: isFolderFiltered(),
     filterMode: state.railFilterMode,
     onSelect: (id) => selectSession(id, { focus: true }),
     onArchive: handleArchiveSession,
@@ -307,8 +315,8 @@ function resetToBlankState() {
   refreshWorkspaceFiles(null);
   refreshDag(null);
   refreshSourcesAndSidetalk(null);
-  if (el.sessionTitle) el.sessionTitle.textContent = 'New research';
-  syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, null);
+  if (el.sessionTitle) { if (el.sessionTitle.dataset) el.sessionTitle.dataset.rawTitle = ''; el.sessionTitle.textContent = 'New research'; }
+  syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn, titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, null);
   renderSessionGrantsPill(el.grantsPill, []);
   syncWorkspaceIndicators('');
   finishLivePipeline();
@@ -397,7 +405,7 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     resetLiveTurnState();
     const selected = state.sessions.find((s) => s.id === id);
     applyModeChrome(selected?.mode);
-    renderMathTextInto(el.sessionTitle, selected?.title || id);
+    setActiveTitle(selected?.title || id);
     syncProjectMembership(selected?.project_id);
     renderSessionStream(id, { messages: [] });
     syncWorkspaceIndicators('');
@@ -426,8 +434,8 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     showInvestigationSession(id, sess);
     setComposerLoading(false);
     syncProjectMembership(sess.project_id);
-    if (titleRevision === sessionTitleRevision) renderMathTextInto(el.sessionTitle, sess.title || id);
-    syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, sess);
+    if (titleRevision === sessionTitleRevision) setActiveTitle(sess.title || id);
+    syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn, titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn, skipTitle: true }, sess);
     syncWorkspaceIndicators(sess.workspace_root || '');
     renderSessionGrantsPill(el.grantsPill, sess.session_grants || []);
     renderSessionStream(id, sess);

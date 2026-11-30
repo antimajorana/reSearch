@@ -526,6 +526,8 @@ function wireWorkspaceModal() {
 
   const closeModal = () => wsDialogEl?.close();
   const openManualModal = () => {
+    const menu = document?.getElementById?.('topbar-session-menu');
+    if (menu) { menu.open = false; document?.getElementById?.('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
     if (!wsDialogEl || wsDialogEl.open) return;
     wsDialogEl.showModal();
     wsInputEl?.focus();

@@ -27,6 +27,10 @@ export function sessionsInFolder(sessions) {
   return filter === '*' ? sessions : sessions.filter(s => (catalog.members[s.id] || '') === filter);
 }
 
+export function isFolderFiltered() {
+  return filter !== '*';
+}
+
 export function sessionFolderName(session) {
   return catalog.folders.find(f => f.id === catalog.members[session])?.name;
 }
@@ -61,6 +65,8 @@ function populate(editing) {
 }
 
 export async function openFolderDialog(session = null) {
+  const menu = el('topbar-session-menu');
+  if (menu) { menu.open = false; el('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
   movingSession = session;
   const dlg = el('session-folder-dialog');
   el('folder-dialog-heading').textContent = session ? `Move “${session.title || session.id}”` : 'Session folders';
@@ -88,11 +94,7 @@ export function initFolders(onChange, onError) {
     if (busy) return;
     busy = true;
     try {
-      const result = await apply(fields);
-      if (result.created) {
-        filter = result.created;
-        accept(result.catalog);
-      }
+      await apply(fields);
       dlg.close();
       el('session-folder-filter').focus();
     } catch (error) {

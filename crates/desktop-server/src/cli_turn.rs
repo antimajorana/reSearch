@@ -15,7 +15,7 @@ use crate::cli_relay::UiRelay;
 pub use crate::cli_turn_setup::{session_route, CliRouteKind, DEFAULT_CLI_MODEL};
 pub(crate) use crate::cli_turn_setup::wants_cli_route;
 use crate::cli_turn_setup::{
-    build_cli_prompt, check_sandbox_id, core_env_for_profile, path_str, pick_model,
+    build_cli_prompt, check_sandbox_id, core_env_for_profile, path_str, pick_model_for_turn,
     resolve_cli_turn_profile, resolve_core_exe, route_of_first_start,
 };
 use crate::routes_session::ApiResult;
@@ -106,12 +106,12 @@ pub(crate) fn run_cli_turn(
     let meta = state.load_meta(session_id);
     let allow_model_title = meta.as_ref().is_some_and(SessionMeta::allows_model_title);
     let ui = state.load_ui_settings();
-    let model = pick_model(req, meta.as_ref(), &ui, kind)?;
+    let (reasoning_effort, subagent) =
+        crate::subagents::resolve_turn_options(state, session_id, req, meta.clone());
+    let model = pick_model_for_turn(Some(state), req, meta.as_ref(), &ui, kind, reasoning_effort.as_deref())?;
     let conventions = req["pinned_conventions"].as_str()
         .or_else(|| meta.as_ref().and_then(|session| session.pinned_conventions.as_deref()))
         .or(ui.pinned_conventions.as_deref()).map(str::to_owned);
-    let (reasoning_effort, subagent) =
-        crate::subagents::resolve_turn_options(state, session_id, req, meta);
     let research = Arc::new(state.research_env_for_session(session_id)?);
     let project_context = crate::investigation::turn_context(crate::project_context::brief(state, session_id)?, req);
 

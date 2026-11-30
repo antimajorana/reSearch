@@ -185,9 +185,15 @@ export function setupProjectActionsMenu(byId) {
   const summary = document.createElement('summary');
   summary.id = 'project-more-trigger';
   summary.className = 'pill-btn sm project-more-trigger';
-  summary.textContent = '⋯';
+  summary.setAttribute?.('role', 'button');
+  summary.setAttribute?.('aria-expanded', 'false');
+  summary.setAttribute?.('aria-haspopup', 'menu');
   summary.setAttribute?.('aria-label', 'Project actions');
   summary.title = 'Backup and restore';
+  const glyph = document.createElement('span');
+  glyph.setAttribute?.('aria-hidden', 'true');
+  glyph.textContent = '⋯';
+  summary.append(glyph);
 
   const popover = document.createElement('div');
   popover.className = 'project-more-popover';
@@ -201,30 +207,42 @@ export function setupProjectActionsMenu(byId) {
     parent.append(menu);
   }
 
+  const syncExpanded = () => {
+    summary.setAttribute?.('aria-expanded', menu.open ? 'true' : 'false');
+  };
+  const closeMenu = () => {
+    menu.open = false;
+    syncExpanded();
+  };
+  menu.addEventListener('toggle', syncExpanded);
+
   for (const btn of [backupBtn, restoreBtn]) {
     if (!btn) continue;
     btn.classList?.add('project-more-item');
     popover.append(btn);
-    btn.addEventListener('click', () => { menu.open = false; });
+    btn.addEventListener('click', closeMenu);
   }
   menu.append(summary, popover);
 
   menu.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu.open) {
       event.preventDefault?.();
-      menu.open = false;
+      closeMenu();
       summary.focus?.();
     }
   });
   if (typeof document.addEventListener === 'function') {
-    document.addEventListener('click', (event) => {
+    const outside = (event) => {
       if (menu.open && typeof menu.contains === 'function' && !menu.contains(event.target)) {
-        menu.open = false;
+        closeMenu();
       }
-    });
+    };
+    for (const type of ['pointerdown', 'click', 'focusin']) {
+      document.addEventListener(type, outside, true);
+    }
   }
 
-  return { menu, summary, close() { menu.open = false; } };
+  return { menu, summary, close: closeMenu };
 }
 
 export function renderProjectNotesList(list, project, questions, handlers) {

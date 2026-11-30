@@ -225,7 +225,22 @@ pub fn model_group(state: &DesktopState, refresh: bool) -> Option<Value> {
     let saved = ui.default_provider.as_deref().filter(|p| *p == ANTIGRAVITY_ROUTE).and(ui.default_model.clone());
     let has = |id: &str| models.iter().any(|m| m.id == id);
     let default = saved
-        .filter(|id| has(id))
+        .and_then(|id| {
+            if has(&id) {
+                Some(id)
+            } else {
+                models
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(&format!("{id}-medium")))
+                    .or_else(|| {
+                        models.iter().find(|m| {
+                            crate::model_catalog_rules::split_effort_suffix(&m.id)
+                                .is_some_and(|(base, _)| base.eq_ignore_ascii_case(&id))
+                        })
+                    })
+                    .map(|m| m.id.clone())
+            }
+        })
         .or_else(|| has(DEFAULT_AGY_MODEL).then(|| DEFAULT_AGY_MODEL.to_string()))
         .or_else(|| models.first().map(|m| m.id.clone()));
     let list: Vec<Value> = models.iter().map(|m| model_json(&m.id, &m.label, default.as_deref() == Some(m.id.as_str()))).collect();
@@ -248,4 +263,137 @@ pub fn model_group(state: &DesktopState, refresh: bool) -> Option<Value> {
         "error": entry.error,
         "fetched_ms": entry.ok_ms,
     }))
+}
+
+fn known_agy_model_ids(state: Option<&DesktopState>) -> Vec<String> {
+    if let Some(s) = state {
+        if let Ok(guard) = s.agy_models.lock() {
+            if let Some(cache) = guard.1.as_ref() {
+                if !cache.models.is_empty() {
+                    return cache.models.iter().map(|m| m.id.clone()).collect();
+                }
+            }
+        }
+    }
+    FALLBACK_MODELS.iter().map(|(id, _)| (*id).to_string()).collect()
+}
+
+/// Resolve a raw Antigravity slug (including legacy saved slugs like `gemini-4-neon-high`
+/// or bare family ids like `gemini-4-neon`) + optional `reasoning_effort` into the matching
+/// `<family>-<effort>` slug from the cached/fallback Antigravity list.
+pub(crate) fn resolve_model_for_effort(
+    state: Option<&DesktopState>,
+    raw_model: &str,
+    effort: Option<&str>,
+) -> String {
+    let trimmed = raw_model.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_AGY_MODEL.to_string();
+    }
+    let known = known_agy_model_ids(state);
+    let base = crate::model_catalog_rules::split_effort_suffix(trimmed)
+        .map(|(b, _)| b)
+        .unwrap_or(trimmed);
+    if let Some(eff) = agent::normalize_reasoning_effort(effort) {
+        let candidate = format!("{base}-{eff}");
+        if let Some(found) = known.iter().find(|id| id.eq_ignore_ascii_case(&candidate)) {
+            return found.clone();
+        }
+    }
+    if let Some(exact) = known.iter().find(|id| id.eq_ignore_ascii_case(trimmed)) {
+        return exact.clone();
+    }
+    let med = format!("{base}-medium");
+    if let Some(found) = known.iter().find(|id| id.eq_ignore_ascii_case(&med)) {
+        return found.clone();
+    }
+    if let Some(found) = known.iter().find(|id| {
+        crate::model_catalog_rules::split_effort_suffix(id)
+            .is_some_and(|(b, _)| b.eq_ignore_ascii_case(base))
+    }) {
+        return found.clone();
+    }
+    trimmed.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::AuthGuard;
+    use crate::sse::SseHub;
+    use crate::DesktopConfig;
+
+    fn test_cfg(dir: &std::path::Path) -> DesktopConfig {
+        DesktopConfig {
+            port: 0,
+            data_dir: dir.to_path_buf(),
+            workspace_root: None,
+            python: None,
+            worker_script: None,
+            api_base_override: None,
+            literature_endpoints: research_tools::LiteratureEndpoints::default(),
+            open_window: false,
+            print_url_json: false,
+            eval_timeout_s: 30,
+            core_exe: None,
+            claude_exe: None,
+            agy_exe: None,
+            connection_env: Some(std::collections::BTreeMap::new()),
+            chatgpt_test: None,
+        }
+    }
+
+    fn test_state(dir: &std::path::Path) -> DesktopState {
+        let cfg = test_cfg(dir);
+        let chatgpt = crate::chatgpt::ChatGptHub::new(&cfg).unwrap();
+        DesktopState::new(cfg, AuthGuard::new(1).unwrap(), std::sync::Arc::new(SseHub::new()), chatgpt)
+    }
+
+    #[test]
+    fn resolve_agy_saved_slug_and_effort_mapping() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        // Legacy saved slug preserved when effort is unset, updated when effort is explicit.
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-4-neon-high", None), "gemini-4-neon-high");
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-4-neon-high", Some("xhigh")), "gemini-4-neon-xhigh");
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-4-neon", None), "gemini-4-neon-medium");
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-4-carbon-medium", Some("xhigh")), "gemini-4-carbon-medium");
+
+        // Live cached list overrides fallback when populated.
+        if let Ok(mut guard) = state.agy_models.lock() {
+            guard.1 = Some(AgyModelCache {
+                models: vec![
+                    AgyModel { id: "gemini-5-nova-low".into(), label: "Gemini 5 Nova (Low)".into() },
+                    AgyModel { id: "gemini-5-nova-xhigh".into(), label: "Gemini 5 Nova (Extra High)".into() },
+                    AgyModel { id: "gemini-pro-orchestrator".into(), label: "Orchestrator (Carbon)".into() },
+                ],
+                ok_ms: Some(1),
+                error: None,
+                checked: Instant::now(),
+            });
+        }
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-5-nova-low", Some("xhigh")), "gemini-5-nova-xhigh");
+        assert_eq!(resolve_model_for_effort(Some(&state), "gemini-pro-orchestrator", Some("high")), "gemini-pro-orchestrator");
+    }
+
+    #[test]
+    fn model_group_marks_saved_legacy_agy_slug_as_default_family() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = cli_route::testkit::FakeCli::new_agy(tmp.path(), "agy");
+        fake.write("version.txt", "1.5.14");
+        fake.write("models.txt", include_str!("../../cli-route/fixtures/agy_models_1_5_13.txt"));
+        let mut cfg = test_cfg(tmp.path());
+        cfg.agy_exe = Some(fake.exe);
+        let chatgpt = crate::chatgpt::ChatGptHub::new(&cfg).unwrap();
+        let state = DesktopState::new(cfg, AuthGuard::new(1).unwrap(), std::sync::Arc::new(SseHub::new()), chatgpt);
+        state.update_ui_settings(|ui| {
+            ui.default_provider = Some(ANTIGRAVITY_ROUTE.to_string());
+            ui.default_model = Some("gemini-4-neon-high".to_string());
+        }).unwrap();
+        let grp = model_group(&state, true).expect("antigravity group");
+        let neon = grp["catalog"].as_array().unwrap().iter().find(|e| e["base_id"] == "gemini-4-neon").unwrap();
+        assert_eq!(neon["default"], true);
+        assert_eq!(neon["default_effort"], "high");
+        assert_eq!(neon["id"], "gemini-4-neon-high");
+    }
 }

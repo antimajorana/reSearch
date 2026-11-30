@@ -81,15 +81,21 @@
           </button>
           <img class="topbar-brand-mark" src="/assets/re-search-icon.png" width="24" height="24" alt="reSearch">
           <h1 id="active-session-title" class="session-heading">New research</h1>
-          <button id="active-workspace-pill" type="button" class="badge" hidden></button>
+          <button id="topbar-title-rename-btn" type="button" class="icon-btn topbar-title-rename-btn" title="Rename chat" aria-label="Rename chat" hidden>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+            </svg>
+          </button>
+          <button id="active-workspace-pill" type="button" class="badge" aria-label="Active workspace folder" hidden></button>
           <span id="session-usage-line" class="session-usage-line" hidden></span>
         </div>
         <div class="topbar-right">
-          <button id="session-grants-pill" type="button" class="badge ok" title="Click to revoke session-wide tool approvals for this chat" hidden></button>
+          <button id="session-grants-pill" type="button" class="badge ok" title="Click to revoke session-wide tool approvals for this chat" aria-label="Session tool approvals" hidden></button>
           <span id="stream-status-pill" class="badge" role="status">Ready</span>
           <details id="topbar-session-menu" class="topbar-session-menu" hidden>
-            <summary id="topbar-session-menu-btn" class="icon-btn" title="Session actions" aria-label="Session actions" aria-haspopup="menu">⋯</summary>
+            <summary id="topbar-session-menu-btn" class="icon-btn" role="button" aria-expanded="false" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span aria-hidden="true">⋯</span></summary>
             <div class="topbar-session-menu-pop" role="menu" aria-label="Session actions">
+              <button id="topbar-rename-btn" type="button" class="topbar-menu-item" role="menuitem" title="Rename this chat" aria-label="Rename this chat" hidden>Rename chat</button>
               <button id="topbar-archive-btn" type="button" class="topbar-menu-item" role="menuitem" title="Archive this chat" aria-label="Archive this chat" hidden>Archive chat</button>
               <button id="topbar-delete-btn" type="button" class="topbar-menu-item danger-hover" role="menuitem" title="Delete this chat" aria-label="Delete this chat" hidden>Delete chat</button>
             </div>

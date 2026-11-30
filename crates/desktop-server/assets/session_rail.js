@@ -135,7 +135,7 @@ export function renderSessionRailList(containerEl, opts = {}) {
     empty.style.cssText = 'padding:10px 12px;font-size:12px;color:var(--ink-muted);';
     empty.textContent = query
       ? 'No chats match filter.'
-      : (showArchived ? 'No archived chats.' : 'No active chats yet.');
+      : (showArchived ? 'No archived chats.' : (opts.folderFiltered ? 'No chats in this folder.' : 'No active chats yet.'));
     containerEl.appendChild(empty);
     return;
   }
@@ -182,9 +182,8 @@ export function renderSessionRailList(containerEl, opts = {}) {
     btn.innerHTML = `
       <div class="session-title-row">
         <span class="session-item-title">${richInlineToHtml(titleText, { katex: opts.katex })}</span>
-        <span class="session-badges">${badges.join('')}</span>
       </div>
-      <div class="session-item-meta"><span>${escapeHtml(metaParts.join(' · '))}</span></div>
+      <div class="session-item-meta"><span class="session-badges">${badges.join('')}</span><span class="session-meta-text">${escapeHtml(metaParts.join(' · '))}</span></div>
     `;
     const titleSpan = typeof btn.querySelector === 'function' ? btn.querySelector('.session-item-title') : null;
     if (titleSpan) renderRichInline(titleSpan, titleText, { katex: opts.katex });
@@ -236,6 +235,7 @@ export function renderSessionGrantsPill(pillEl, grants) {
   if (arr.length === 0) {
     pillEl.hidden = true;
     pillEl.textContent = '';
+    pillEl.setAttribute('aria-label', 'Session tool approvals');
     return;
   }
   const names = arr.map((g) => (
@@ -243,6 +243,7 @@ export function renderSessionGrantsPill(pillEl, grants) {
   ));
   pillEl.hidden = false;
   pillEl.textContent = `Session allowed: ${names.join(', ')} ×`;
+  pillEl.setAttribute('aria-label', `Revoke session-wide tool approvals: ${names.join(', ')}`);
 }
 
 export function updateWorkspaceBadges(wsPill, wsBtn, wsRoot) {
@@ -251,9 +252,11 @@ export function updateWorkspaceBadges(wsPill, wsBtn, wsRoot) {
       wsPill.hidden = false;
       wsPill.textContent = wsRoot;
       wsPill.title = `${wsRoot} (click to switch workspace folder)`;
+      wsPill.setAttribute('aria-label', `Active workspace: ${wsRoot} (click to switch)`);
     } else {
       wsPill.hidden = true;
       wsPill.title = '';
+      wsPill.setAttribute('aria-label', 'Active workspace folder');
     }
   }
   if (wsBtn) {

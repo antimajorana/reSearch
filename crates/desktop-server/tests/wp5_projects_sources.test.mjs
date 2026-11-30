@@ -12,6 +12,7 @@ function moduleUrl(code) {
 }
 
 function makeNode(tag = 'div', id = '') {
+  let text = '';
   const classes = new Set();
   const attrs = new Map();
   const listeners = new Map();
@@ -22,7 +23,13 @@ function makeNode(tag = 'div', id = '') {
     parentNode: null,
     dataset: {},
     value: '',
-    textContent: '',
+    get textContent() {
+      return text + this.children.map((c) => (typeof c === 'string' ? c : (c?.textContent ?? ''))).join('');
+    },
+    set textContent(val) {
+      this.children = [];
+      text = String(val ?? '');
+    },
     hidden: false,
     disabled: false,
     open: false,
