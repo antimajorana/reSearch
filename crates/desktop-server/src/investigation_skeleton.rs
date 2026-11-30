@@ -157,7 +157,20 @@ pub fn ensure_skeleton_on_open(
     let Some(receipt) = find_source_receipt(&events, source_id, None).filter(|r| is_skeleton_receipt(r))
     else { return Ok(None); };
     if let Some(ev) = latest_skeleton_for_source(&events, source_id, receipt.seq) {
-        return load_or_repair_skeleton(state, &ledger, session_id, ev, Some(receipt)).map(Some);
+        let blob_ok = ev.payload["blob"]
+            .as_str()
+            .and_then(|h| ledger.get_blob(h).ok().map(|b| ledger::sha256_hex(&b) == h))
+            .unwrap_or(false);
+        if blob_ok {
+            return crate::investigation_skeleton_ro::load_skeleton_with_mode(
+                state, &ledger, session_id, ev, Some(receipt), false,
+            )
+            .map(Some);
+        }
+        drop(ledger);
+        let rw_ledger = state.open_ledger_readwrite().map_err(internal)?;
+        return load_or_repair_skeleton(state, &rw_ledger, session_id, ev, Some(receipt))
+            .map(Some);
     }
     drop(ledger);
     build_and_append_new_lazily(state, session_id, receipt, None, None, true)
@@ -178,7 +191,11 @@ pub fn handle_with_etag(
 ) -> Result<(u16, Option<String>, Value), (u16, String)> {
     match (method, op) {
         ("GET", "skeleton") => {
-            let rec = load_skeleton_for_query(state, session_id, parse_opt_u64(query, "seq")?)?
+            let rec = crate::investigation_skeleton_ro::load_skeleton_for_query_readonly(
+                state,
+                session_id,
+                parse_opt_u64(query, "seq")?,
+            )?
                 .ok_or_else(|| not_found("no skeleton available for this session"))?;
             if etag_matches(if_none_match, &rec.blob_hash) { return Ok((304, Some(rec.blob_hash), Value::Null)); }
             let etag = rec.blob_hash.clone();
@@ -204,12 +221,22 @@ pub fn handle_with_etag(
             })))
         }
         ("GET", "mapview") => {
-            let mut rec = ensure_skeleton_on_open(state, session_id)?;
+            let mut rec = crate::investigation_skeleton_ro::ensure_skeleton_on_open_readonly(
+                state,
+                session_id,
+            )?;
             let (ledger, events) = open_and_read(state, session_id)?;
             if let Some(ev) = latest(&events, EVENT_INVESTIGATION_SKELETON)
                 .filter(|_| rec.is_none() && latest(&events, EVENT_INVESTIGATION_PAPER).is_none())
             {
-                rec = Some(load_or_repair_skeleton(state, &ledger, session_id, ev, receipt_for_skeleton_event(&events, ev))?);
+                rec = Some(crate::investigation_skeleton_ro::load_skeleton_with_mode(
+                    state,
+                    &ledger,
+                    session_id,
+                    ev,
+                    receipt_for_skeleton_event(&events, ev),
+                    false,
+                )?);
             }
             let head = events.last().map_or_else(String::new, |e| e.event_hash.clone());
             if etag_matches(if_none_match, &head) { return Ok((304, Some(head), Value::Null)); }
@@ -268,7 +295,11 @@ pub fn handle_with_etag(
         ("GET", "node-text") => {
             let tag = query.get("tag").map(String::as_str).map(str::trim).filter(|s| !s.is_empty())
                 .ok_or_else(|| bad("Provide `tag` query parameter."))?;
-            let rec = load_skeleton_for_query(state, session_id, parse_opt_u64(query, "seq")?)?
+            let rec = crate::investigation_skeleton_ro::load_skeleton_for_query_readonly(
+                state,
+                session_id,
+                parse_opt_u64(query, "seq")?,
+            )?
                 .ok_or_else(|| not_found("no skeleton available for this session"))?;
             let (_, events) = open_and_read(state, session_id)?;
             let receipt = find_source_receipt(&events, &rec.skeleton.source_id, Some(rec.skeleton.source_seq))
@@ -282,25 +313,6 @@ pub fn handle_with_etag(
         _ => Err(not_found(format!(
             "unknown investigation skeleton endpoint: {method} /api/sessions/{session_id}/investigation/{op}"
         ))),
-    }
-}
-
-fn load_skeleton_for_query(
-    state: &DesktopState, session_id: &str, requested_seq: Option<u64>,
-) -> Result<Option<SkeletonRecord>, (u16, String)> {
-    let (ledger, events) = open_and_read(state, session_id)?;
-    if let Some(seq) = requested_seq {
-        let ev = events.iter().find(|e| e.seq == seq && e.kind == EVENT_INVESTIGATION_SKELETON)
-            .ok_or_else(|| not_found(format!("no skeleton at seq {seq}")))?;
-        return load_or_repair_skeleton(state, &ledger, session_id, ev, receipt_for_skeleton_event(&events, ev)).map(Some);
-    }
-    if latest(&events, EVENT_INVESTIGATION_PAPER).is_some() {
-        drop(ledger);
-        return ensure_skeleton_on_open(state, session_id);
-    }
-    match latest(&events, EVENT_INVESTIGATION_SKELETON) {
-        Some(ev) => load_or_repair_skeleton(state, &ledger, session_id, ev, receipt_for_skeleton_event(&events, ev)).map(Some),
-        None => Ok(None),
     }
 }
 
@@ -371,46 +383,9 @@ fn build_and_append_new(
 fn load_or_repair_skeleton(
     state: &DesktopState, ledger: &Ledger, session_id: &str, ev: &Event, receipt: Option<&Event>,
 ) -> Result<SkeletonRecord, (u16, String)> {
-    let blob_hash = ev.payload["blob"].as_str()
-        .ok_or_else(|| internal("stored investigation.skeleton missing `blob` hash"))?;
-    // Rule 6.13: keep stored skeleton unchanged when its blob matches the recorded digest.
-    if let Some(bytes) = ledger.get_blob(blob_hash).ok().filter(|b| ledger::sha256_hex(b) == blob_hash) {
-        let skeleton: PaperSkeleton = serde_json::from_slice(&bytes).map_err(storage)?;
-        return Ok(SkeletonRecord {
-            event_seq: ev.seq, blob_hash: blob_hash.to_string(), skeleton, timing: None, rebuilt: false,
-        });
-    }
-    // Rule 6.2: missing or corrupt blob triggers a deterministic rebuild from hash-pinned files.
-    let receipt = receipt.ok_or_else(|| {
-        internal("skeleton blob mismatch: source.ingested receipt missing for rebuild")
-    })?;
-    let (paper_key, version) = match ev.payload["paper_key"].as_str().and_then(|s| PaperKey::parse(s).ok()) {
-        Some(k) => (k, ev.payload["version"].as_str().map(str::to_string)),
-        None => derive_paper_identity(receipt, None, None).map_err(internal)?,
-    };
-    let env = state.research_env_for_session(session_id).map_err(internal)?;
-    let (rebuilt_skel, timing) =
-        build_skeleton_from_receipt(&env.sandbox(), session_id, receipt, paper_key, version)
-            .map_err(|e| internal(format!("skeleton blob mismatch and rebuild failed: {e}")))?;
-    let rebuilt_bytes = serde_json::to_vec(&rebuilt_skel).map_err(storage)?;
-    if ledger::sha256_hex(&rebuilt_bytes) != blob_hash {
-        return Err(internal(
-            "skeleton blob mismatch: rebuild from hash-pinned source produced a different digest",
-        ));
-    }
-    if blob_hash.len() == 64 && is_lower_hex_prefix(blob_hash, 64) {
-        let _ = std::fs::remove_file(state.cfg.data_dir.join("blobs").join(&blob_hash[..2]).join(blob_hash));
-    }
-    let rw_ledger = if ledger.is_read_only() {
-        Some(state.open_ledger_readwrite().map_err(internal)?)
-    } else {
-        None
-    };
-    rw_ledger.as_ref().unwrap_or(ledger).put_blob(&rebuilt_bytes).map_err(storage)?;
-    Ok(SkeletonRecord {
-        event_seq: ev.seq, blob_hash: blob_hash.to_string(),
-        skeleton: rebuilt_skel, timing: Some(timing), rebuilt: true,
-    })
+    crate::investigation_skeleton_ro::load_skeleton_with_mode(
+        state, ledger, session_id, ev, receipt, true,
+    )
 }
 
 pub(crate) fn open_and_read(state: &DesktopState, session_id: &str) -> Result<(Ledger, Vec<Event>), (u16, String)> {
@@ -434,7 +409,7 @@ fn open_and_read_readwrite(state: &DesktopState, session_id: &str) -> Result<(Le
 }
 fn storage(err: impl ToString) -> (u16, String) { internal(err.to_string()) }
 fn non_empty(v: &Value) -> Option<&str> { v.as_str().map(str::trim).filter(|s| !s.is_empty()) }
-fn is_lower_hex_prefix(s: &str, n: usize) -> bool {
+pub(crate) fn is_lower_hex_prefix(s: &str, n: usize) -> bool {
     s.len() >= n && s.as_bytes()[..n].iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 pub(crate) fn find_source_receipt<'a>(events: &'a [Event], source_id: &str, seq: Option<u64>) -> Option<&'a Event> {
@@ -442,13 +417,13 @@ pub(crate) fn find_source_receipt<'a>(events: &'a [Event], source_id: &str, seq:
         e.kind == EVENT_SOURCE_INGESTED && e.payload["source_id"].as_str() == Some(source_id) && seq.is_none_or(|s| e.seq == s)
     })
 }
-fn receipt_for_skeleton_event<'a>(events: &'a [Event], ev: &Event) -> Option<&'a Event> {
+pub(crate) fn receipt_for_skeleton_event<'a>(events: &'a [Event], ev: &Event) -> Option<&'a Event> {
     let sid = ev.payload["source_id"].as_str()?;
     ev.payload["source_seq"].as_u64()
         .and_then(|seq| find_source_receipt(events, sid, Some(seq)))
         .or_else(|| find_source_receipt(events, sid, None))
 }
-fn latest_skeleton_for_source<'a>(events: &'a [Event], source_id: &str, seq: u64) -> Option<&'a Event> {
+pub(crate) fn latest_skeleton_for_source<'a>(events: &'a [Event], source_id: &str, seq: u64) -> Option<&'a Event> {
     events.iter().rev().find(|e| {
         e.kind == EVENT_INVESTIGATION_SKELETON
             && e.payload["source_id"].as_str() == Some(source_id)

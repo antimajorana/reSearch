@@ -23,9 +23,19 @@ fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
 fn sqlite_ro_immutable_uri(db_path: &Path) -> Result<String> {
     let abs = std::path::absolute(db_path)?;
     let raw = abs.to_string_lossy();
-    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-    let norm = stripped.replace('\\', "/");
-    let lead = if norm.starts_with('/') { "" } else { "/" };
+    let unc_rest = raw.strip_prefix(r"\\?\UNC\");
+    let stripped = unc_rest.or_else(|| raw.strip_prefix(r"\\?\")).unwrap_or(&raw);
+    let mut norm = stripped.replace('\\', "/");
+    if unc_rest.is_some() {
+        norm = format!("//{norm}");
+    }
+    let prefix = if norm.starts_with("//") {
+        "file:"
+    } else if norm.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
     let mut enc = String::with_capacity(norm.len());
     for b in norm.bytes() {
         if matches!(b, b'?' | b'#' | b'%' | b' ' | b'&' | b'=') || b < 0x20 || b >= 0x7F {
@@ -34,7 +44,16 @@ fn sqlite_ro_immutable_uri(db_path: &Path) -> Result<String> {
             enc.push(b as char);
         }
     }
-    Ok(format!("file://{lead}{enc}?mode=ro&immutable=1"))
+    Ok(format!("{prefix}{enc}?mode=ro&immutable=1"))
+}
+
+fn is_wal_mode_db(db_path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(db_path) else {
+        return false;
+    };
+    let mut hdr = [0u8; 20];
+    f.read_exact(&mut hdr).is_ok() && hdr[18] == 2 && hdr[19] == 2
 }
 
 /// Open an existing SQLite database strictly read-only without creating files,
@@ -47,7 +66,7 @@ pub(crate) fn open_readonly_sqlite(db_path: &Path) -> Result<Option<Connection>>
     let wal_exists = sidecar_path(db_path, "-wal").is_file();
     let shm_exists = sidecar_path(db_path, "-shm").is_file();
 
-    let conn = if !wal_exists && !shm_exists {
+    let conn = if is_wal_mode_db(db_path) && !wal_exists && !shm_exists {
         let uri = sqlite_ro_immutable_uri(db_path)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_NO_MUTEX

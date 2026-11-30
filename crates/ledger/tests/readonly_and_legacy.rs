@@ -288,3 +288,78 @@ fn open_readonly_translates_legacy_v0_and_schema_v0_without_mutation_or_weakenin
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
 }
+
+#[test]
+fn f3_fulltext_only_library_db_and_write_guards_and_delete_journal_ro() {
+    let dir = fresh_dir("f3-lib");
+    {
+        let cache = FulltextCache::open_readwrite(&dir).unwrap();
+        cache.put_bytes("arxiv:2401.00001", Some("v1"), "pdf", "arxiv", b"%PDF-1.4\n").unwrap();
+    }
+    let before = tree_snapshot(&dir);
+    let mut lib_ro = LibraryDb::open_readonly(&dir).unwrap().expect("F3 library.db exists");
+    assert!(lib_ro.list_all_source_items().unwrap().is_empty());
+    assert!(lib_ro.list_source_items_for_paper("arxiv:2401.00001").unwrap().is_empty());
+    assert!(lib_ro.list_source_items_for_source("z1").unwrap().is_empty());
+    assert!(lib_ro.list_aliases_for_paper("arxiv:2401.00001").unwrap().is_empty());
+    assert!(lib_ro.get_skeleton("arxiv:2401.00001", None, "tex-1").unwrap().is_none());
+    assert!(lib_ro.list_findings_for_paper("arxiv:2401.00001").unwrap().is_empty());
+    assert!(lib_ro.list_paper_text_for_paper("arxiv:2401.00001").unwrap().is_empty());
+    assert!(lib_ro.get_search_cache("arxiv", &"0".repeat(64)).unwrap().is_none());
+    assert!(lib_ro.search_papers(&LibrarySearchParams::default()).unwrap().is_empty());
+    assert!(lib_ro.list_sources().unwrap().is_empty());
+    assert_eq!(lib_ro.list_fulltext_for_paper("arxiv:2401.00001").unwrap().len(), 1);
+    assert!(matches!(lib_ro.put_alias("a", "k"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.delete_paper_index_rows("k"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.delete_user_mark("k"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.delete_source("s"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.delete_source_item("s", "e"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.delete_user_library_fulltext_for_paths(&[]), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.prune_search_cache(0), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.refresh_fts_for_paper("k"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lib_ro.rebuild_all_fts(), Err(Error::ReadOnly(_))));
+    drop(lib_ro);
+    assert_eq!(tree_snapshot(&dir), before);
+
+    {
+        let lessons = LessonsDb::open_readwrite(&dir).unwrap();
+        lessons.upsert_term_alias(&TermAliasRow {
+            term_a: "a".into(), term_b: "b".into(), decision: "confirmed".into(),
+            origin_session: "s".into(), origin_node_json: "{}".into(), updated_ms: 1,
+        }).unwrap();
+    }
+    let lessons_ro = LessonsDb::open_readonly(&dir).unwrap().expect("lessons.db exists");
+    assert!(matches!(lessons_ro.delete_term_alias("a", "b"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lessons_ro.delete_symbol_default("x", "d"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lessons_ro.delete_convention_default("k", "d"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lessons_ro.delete_skeleton_override("t"), Err(Error::ReadOnly(_))));
+    assert!(matches!(lessons_ro.delete_ocr_overlay(&"a".repeat(64), 1), Err(Error::ReadOnly(_))));
+    assert!(matches!(lessons_ro.set_ingested_cursor("s", 1, 1), Err(Error::ReadOnly(_))));
+    drop(lessons_ro);
+
+    let dir_del = fresh_dir("delete-journal");
+    {
+        let rw = Ledger::open_readwrite(&dir_del).unwrap();
+        drop(rw);
+        let c = Connection::open(dir_del.join("ledger.db")).unwrap();
+        c.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+    }
+    let ro_del = Ledger::open_readonly(&dir_del).unwrap().expect("delete-mode ledger");
+    {
+        let rw_c = Connection::open(dir_del.join("ledger.db")).unwrap();
+        let canon = canonical_json(&json!({"title":"Live"}));
+        let h = compute_event_hash("s-live", 1, 100, "session.created", 1, &canon, GENESIS_HASH);
+        rw_c.execute(
+            "INSERT INTO event (session, seq, ts_ms, kind, schema_version, payload, prev_hash, event_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params!["s-live", 1_i64, 100_i64, "session.created", 1_i64, canon, GENESIS_HASH, h],
+        ).unwrap();
+    }
+    assert_eq!(ro_del.read_session("s-live").unwrap().len(), 1);
+    assert!(!dir_del.join("ledger.db-wal").exists());
+    assert!(!dir_del.join("ledger.db-shm").exists());
+    drop(ro_del);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_del);
+}

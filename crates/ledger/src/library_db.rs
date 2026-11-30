@@ -164,6 +164,7 @@ impl LibraryDb {
     }
 
     pub fn put_alias(&self, identifier: &str, paper_key: &str) -> Result<()> {
+        self.ensure_writable("put alias")?;
         validate_non_empty("identifier", identifier)?;
         validate_non_empty("paper_key", paper_key)?;
         self.conn.execute(
@@ -190,6 +191,7 @@ impl LibraryDb {
     }
 
     pub fn list_aliases_for_paper(&self, paper_key: &str) -> Result<Vec<String>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "alias")? { return Ok(Vec::new()); }
         let mut stmt = self
             .conn
             .prepare("SELECT identifier FROM alias WHERE paper_key = ?1 ORDER BY identifier ASC")?;
@@ -200,6 +202,7 @@ impl LibraryDb {
     /// Delete a paper from rebuildable index tables (`paper`, `alias`, `fulltext`, `seen`,
     /// `skeleton`, `finding`, `paper_text`, `paper_fts`). Leaves `user_mark` and `ledger.db` untouched.
     pub fn delete_paper_index_rows(&mut self, paper_key: &str) -> Result<bool> {
+        self.ensure_writable("delete paper index rows")?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n_paper = tx.execute("DELETE FROM paper WHERE paper_key = ?1", params![paper_key])?;
         let n_ft = tx.execute("DELETE FROM fulltext WHERE paper_key = ?1", params![paper_key])?;
@@ -213,6 +216,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_fulltext(&self, row: &LibraryFulltextRow) -> Result<()> {
+        self.ensure_writable("upsert fulltext")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         validate_non_empty("format", &row.format)?;
         validate_non_empty("origin", &row.origin)?;
@@ -297,6 +301,7 @@ impl LibraryDb {
     }
 
     pub fn record_seen(&self, row: &LibrarySeenRow) -> Result<()> {
+        self.ensure_writable("record seen")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         validate_non_empty("session_id", &row.session_id)?;
         self.conn.execute(
@@ -330,6 +335,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_skeleton(&self, row: &LibrarySkeletonRow) -> Result<()> {
+        self.ensure_writable("upsert skeleton")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         validate_non_empty("builder", &row.builder)?;
         if !is_sha256_hex(&row.blob_sha256) {
@@ -353,6 +359,7 @@ impl LibraryDb {
         version: Option<&str>,
         builder: &str,
     ) -> Result<Option<LibrarySkeletonRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "skeleton")? { return Ok(None); }
         let ver = version.map(str::trim).unwrap_or("");
         let row = self
             .conn
@@ -380,6 +387,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_finding(&self, row: &LibraryFindingRow) -> Result<()> {
+        self.ensure_writable("upsert finding")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         validate_non_empty("session_id", &row.session_id)?;
         let seq = i64::try_from(row.evidence_seq)
@@ -412,6 +420,7 @@ impl LibraryDb {
     }
 
     pub fn list_findings_for_paper(&self, paper_key: &str) -> Result<Vec<LibraryFindingRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "finding")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT paper_key, session_id, evidence_seq, role, gist, quote,
                     cited_start, cited_end, recorded_ms
@@ -470,6 +479,7 @@ impl LibraryDb {
     }
 
     pub fn delete_user_mark(&self, paper_key: &str) -> Result<bool> {
+        self.ensure_writable("delete user mark")?;
         let n = self.conn.execute("DELETE FROM user_mark WHERE paper_key = ?1", params![paper_key])?;
         Ok(n > 0)
     }

@@ -13,6 +13,7 @@ use std::io;
 
 impl LibraryDb {
     pub fn upsert_source(&self, row: &LibrarySourceRow) -> Result<()> {
+        self.ensure_writable("upsert source")?;
         validate_non_empty("id", &row.id)?;
         validate_non_empty("root", &row.root)?;
         self.conn.execute(
@@ -60,6 +61,7 @@ impl LibraryDb {
     }
 
     pub fn delete_source(&self, source_id: &str) -> Result<bool> {
+        self.ensure_writable("delete source")?;
         let n = self
             .conn
             .execute("DELETE FROM source WHERE id = ?1", params![source_id])?;
@@ -67,6 +69,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_source_item(&self, row: &LibrarySourceItemRow) -> Result<()> {
+        self.ensure_writable("upsert source item")?;
         validate_non_empty("source_id", &row.source_id)?;
         validate_non_empty("external_id", &row.external_id)?;
         self.conn.execute(
@@ -111,6 +114,7 @@ impl LibraryDb {
     }
 
     pub fn list_source_items_for_paper(&self, paper_key: &str) -> Result<Vec<LibrarySourceItemRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "source_item")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT source_id, external_id, paper_key, citekey, ids_json, version,
                     title, authors_json, year, item_kind, collections_json, tags_json,
@@ -123,6 +127,7 @@ impl LibraryDb {
     }
 
     pub fn list_source_items_for_source(&self, source_id: &str) -> Result<Vec<LibrarySourceItemRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "source_item")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT source_id, external_id, paper_key, citekey, ids_json, version,
                     title, authors_json, year, item_kind, collections_json, tags_json,
@@ -135,6 +140,7 @@ impl LibraryDb {
     }
 
     pub fn list_all_source_items(&self) -> Result<Vec<LibrarySourceItemRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "source_item")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT source_id, external_id, paper_key, citekey, ids_json, version,
                     title, authors_json, year, item_kind, collections_json, tags_json,
@@ -147,6 +153,7 @@ impl LibraryDb {
     }
 
     pub fn delete_source_item(&self, source_id: &str, external_id: &str) -> Result<bool> {
+        self.ensure_writable("delete source item")?;
         let n = self.conn.execute(
             "DELETE FROM source_item WHERE source_id = ?1 AND external_id = ?2",
             params![source_id, external_id],
@@ -155,10 +162,12 @@ impl LibraryDb {
     }
 
     pub fn delete_user_library_fulltext_for_paths(&self, paths: &[String]) -> Result<usize> {
+        self.ensure_writable("delete user library fulltext")?;
         self.prune_unreferenced_user_fulltext_atomic(paths)
     }
 
     pub fn upsert_paper_text(&self, row: &LibraryPaperTextRow) -> Result<()> {
+        self.ensure_writable("upsert paper text")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         validate_non_empty("extractor", &row.extractor)?;
         if !is_sha256_hex(&row.file_sha256) {
@@ -190,6 +199,7 @@ impl LibraryDb {
     }
 
     pub fn list_paper_text_for_paper(&self, paper_key: &str) -> Result<Vec<LibraryPaperTextRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "paper_text")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT paper_key, version, file_sha256, extractor, text_blob, page_basis_json, extracted_ms
              FROM paper_text WHERE paper_key = ?1
@@ -211,6 +221,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_search_cache(&self, row: &LibrarySearchCacheRow) -> Result<()> {
+        self.ensure_writable("upsert search cache")?;
         validate_non_empty("service", &row.service)?;
         if !is_sha256_hex(&row.url_sha256) {
             return Err(Error::BadHash(row.url_sha256.clone()));
@@ -234,6 +245,7 @@ impl LibraryDb {
         service: &str,
         url_sha256: &str,
     ) -> Result<Option<LibrarySearchCacheRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "search_cache")? { return Ok(None); }
         let row = self
             .conn
             .query_row(
@@ -254,6 +266,7 @@ impl LibraryDb {
     }
 
     pub fn prune_search_cache(&self, older_than_ms: i64) -> Result<usize> {
+        self.ensure_writable("prune search cache")?;
         let n = self.conn.execute(
             "DELETE FROM search_cache WHERE fetched_ms < ?1",
             params![older_than_ms],
@@ -264,6 +277,7 @@ impl LibraryDb {
     /// Replace all rebuildable ledger-derived tables inside one transaction, leaving
     /// `user_mark`, `source`, `source_item`, `search_cache`, and `user_library` fulltext rows intact.
     pub fn apply_rebuild_batch(&mut self, batch: &RebuildBatch) -> Result<()> {
+        self.ensure_writable("apply rebuild batch")?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM paper_fts", [])?;
         tx.execute("DELETE FROM finding", [])?;

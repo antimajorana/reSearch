@@ -10,12 +10,17 @@ pub fn export_explain_conversation(
     session_id: &str,
     format: &str,
 ) -> Result<(String, &'static str, Vec<u8>), (u16, String)> {
-    let ledger = state
-        .open_ledger_readonly()
-        .map_err(internal)?
-        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))?;
-    let turns = agent::read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
-    let events = ledger.read_session(session_id).map_err(|error| internal(error.to_string()))?;
+    if !state.session_exists(session_id).map_err(internal)? {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    let (turns, events) = match state.open_ledger_readonly().map_err(internal)? {
+        Some(ledger) => {
+            let turns = agent::read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
+            let events = ledger.read_session(session_id).map_err(|error| internal(error.to_string()))?;
+            (turns, events)
+        }
+        None => (Vec::new(), Vec::new()),
+    };
     let title = session_title(state.load_meta(session_id).as_ref(), &events, session_id);
 
     match format {

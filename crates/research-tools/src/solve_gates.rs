@@ -88,7 +88,9 @@ impl SolveGate {
 
     /// Inspect G5 -> G6 -> G4 pause triggers against the current session ledger.
     pub fn check_pause_trigger(&self, session: &str) -> Result<Option<PauseTrigger>, String> {
-        let ledger = Ledger::open(&self.env.data_dir).map_err(|e| e.to_string())?;
+        let Some(ledger) = Ledger::open_readonly(&self.env.data_dir).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
         let events = ledger.read_session(session).map_err(|e| e.to_string())?;
         let state = SolveState::from_events(&events);
         Ok(inspect_pause_triggers(
@@ -130,17 +132,23 @@ impl Gate for SolveGate {
         if req.caller == SOLVE_CHECK_CALLER {
             return GateDecision::Allow;
         }
-        let Ok(ledger) = Ledger::open(&self.env.data_dir) else {
-            return GateDecision::Block(GateRefusal::new(
-                "G0",
-                "failed to open ledger for Solve gate inspection",
-            ));
-        };
-        let Ok(events) = ledger.read_session(req.session) else {
-            return GateDecision::Block(GateRefusal::new(
-                "G0",
-                "failed to read session ledger for Solve gate inspection",
-            ));
+        let events = match Ledger::open_readonly(&self.env.data_dir) {
+            Ok(Some(ledger)) => match ledger.read_session(req.session) {
+                Ok(events) => events,
+                Err(_) => {
+                    return GateDecision::Block(GateRefusal::new(
+                        "G0",
+                        "failed to read session ledger for Solve gate inspection",
+                    ));
+                }
+            },
+            Ok(None) => Vec::new(),
+            Err(_) => {
+                return GateDecision::Block(GateRefusal::new(
+                    "G0",
+                    "failed to open ledger for Solve gate inspection",
+                ));
+            }
         };
         let state = SolveState::from_events(&events);
 

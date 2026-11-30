@@ -23,6 +23,7 @@ mod investigation_scope;
 pub mod investigation_settings;
 mod investigation_share;
 pub mod investigation_skeleton;
+mod investigation_skeleton_ro;
 mod investigation_system_prompt;
 pub mod investigation_task_context;
 pub mod investigation_task_prompts;

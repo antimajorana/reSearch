@@ -14,11 +14,13 @@ impl LibraryDb {
     /// Re-index one paper in `paper_fts` (title, authors, abstract, finding gists, and
     /// extracted full text where `paper_text` has a readable verified blob).
     pub fn refresh_fts_for_paper(&self, paper_key: &str) -> Result<()> {
+        self.ensure_writable("refresh library FTS")?;
         refresh_fts_with_conn(&self.conn, self, paper_key)
     }
 
     /// Rebuild `paper_fts` for every row currently in `paper`.
     pub fn rebuild_all_fts(&mut self) -> Result<()> {
+        self.ensure_writable("rebuild library FTS")?;
         let keys: Vec<String> = {
             let mut stmt = self
                 .conn

@@ -143,6 +143,7 @@ impl LessonsDb {
     }
 
     pub fn upsert_term_alias(&self, row: &TermAliasRow) -> Result<()> {
+        self.ensure_writable("upsert term alias")?;
         validate_non_empty("term_a", &row.term_a)?;
         validate_non_empty("term_b", &row.term_b)?;
         self.conn.execute(
@@ -166,6 +167,7 @@ impl LessonsDb {
     }
 
     pub fn list_term_aliases(&self) -> Result<Vec<TermAliasRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "term_alias")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT term_a, term_b, decision, origin_session, origin_node_json, updated_ms
              FROM term_alias ORDER BY term_a ASC, term_b ASC",
@@ -184,6 +186,7 @@ impl LessonsDb {
     }
 
     pub fn delete_term_alias(&self, term_a: &str, term_b: &str) -> Result<bool> {
+        self.ensure_writable("delete term alias")?;
         let n = self.conn.execute(
             "DELETE FROM term_alias WHERE term_a = ?1 AND term_b = ?2",
             params![term_a, term_b],
@@ -192,6 +195,7 @@ impl LessonsDb {
     }
 
     pub fn upsert_symbol_default(&self, row: &SymbolDefaultRow) -> Result<()> {
+        self.ensure_writable("upsert symbol default")?;
         validate_non_empty("symbol", &row.symbol)?;
         self.conn.execute(
             "INSERT INTO symbol_default (
@@ -217,6 +221,7 @@ impl LessonsDb {
     }
 
     pub fn list_symbol_defaults(&self) -> Result<Vec<SymbolDefaultRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "symbol_default")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT symbol, domain, assumptions_json, dimensions, convention_note, origin_session, updated_ms
              FROM symbol_default ORDER BY symbol ASC, domain ASC",
@@ -236,6 +241,7 @@ impl LessonsDb {
     }
 
     pub fn delete_symbol_default(&self, symbol: &str, domain: &str) -> Result<bool> {
+        self.ensure_writable("delete symbol default")?;
         let n = self.conn.execute(
             "DELETE FROM symbol_default WHERE symbol = ?1 AND domain = ?2",
             params![symbol, domain],
@@ -244,6 +250,7 @@ impl LessonsDb {
     }
 
     pub fn upsert_convention_default(&self, row: &ConventionDefaultRow) -> Result<()> {
+        self.ensure_writable("upsert convention default")?;
         validate_non_empty("conv_key", &row.conv_key)?;
         self.conn.execute(
             "INSERT INTO convention_default (conv_key, conv_value, domain, origin_session, updated_ms)
@@ -264,6 +271,7 @@ impl LessonsDb {
     }
 
     pub fn list_convention_defaults(&self) -> Result<Vec<ConventionDefaultRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "convention_default")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT conv_key, conv_value, domain, origin_session, updated_ms
              FROM convention_default ORDER BY conv_key ASC, domain ASC",
@@ -281,6 +289,7 @@ impl LessonsDb {
     }
 
     pub fn delete_convention_default(&self, conv_key: &str, domain: &str) -> Result<bool> {
+        self.ensure_writable("delete convention default")?;
         let n = self.conn.execute(
             "DELETE FROM convention_default WHERE conv_key = ?1 AND domain = ?2",
             params![conv_key, domain],
@@ -289,6 +298,7 @@ impl LessonsDb {
     }
 
     pub fn upsert_skeleton_override(&self, row: &SkeletonOverrideRow) -> Result<()> {
+        self.ensure_writable("upsert skeleton override")?;
         validate_non_empty("node_tag", &row.node_tag)?;
         self.conn.execute(
             "INSERT INTO skeleton_override (
@@ -315,6 +325,7 @@ impl LessonsDb {
     }
 
     pub fn get_skeleton_override(&self, node_tag: &str) -> Result<Option<SkeletonOverrideRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "skeleton_override")? { return Ok(None); }
         let row = self
             .conn
             .query_row(
@@ -338,6 +349,7 @@ impl LessonsDb {
     }
 
     pub fn list_skeleton_overrides(&self) -> Result<Vec<SkeletonOverrideRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "skeleton_override")? { return Ok(Vec::new()); }
         let mut stmt = self.conn.prepare(
             "SELECT node_tag, paper_key, kind_override, end_line_override, note, origin_session, updated_ms
              FROM skeleton_override ORDER BY node_tag ASC",
@@ -357,6 +369,7 @@ impl LessonsDb {
     }
 
     pub fn delete_skeleton_override(&self, node_tag: &str) -> Result<bool> {
+        self.ensure_writable("delete skeleton override")?;
         let n = self.conn.execute(
             "DELETE FROM skeleton_override WHERE node_tag = ?1",
             params![node_tag],
@@ -365,6 +378,7 @@ impl LessonsDb {
     }
 
     pub fn upsert_ocr_overlay(&self, row: &OcrOverlayRow) -> Result<()> {
+        self.ensure_writable("upsert ocr overlay")?;
         if !is_sha256_hex(&row.file_sha256) {
             return Err(Error::BadHash(row.file_sha256.clone()));
         }
@@ -395,6 +409,7 @@ impl LessonsDb {
     }
 
     pub fn list_ocr_overlays(&self, file_sha256: Option<&str>) -> Result<Vec<OcrOverlayRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "ocr_overlay")? { return Ok(Vec::new()); }
         let mut out = Vec::new();
         if let Some(sha) = file_sha256 {
             let mut stmt = self.conn.prepare(
@@ -419,6 +434,7 @@ impl LessonsDb {
     }
 
     pub fn delete_ocr_overlay(&self, file_sha256: &str, line_no: i64) -> Result<bool> {
+        self.ensure_writable("delete ocr overlay")?;
         let n = self.conn.execute(
             "DELETE FROM ocr_overlay WHERE file_sha256 = ?1 AND line_no = ?2",
             params![file_sha256, line_no],
@@ -427,6 +443,7 @@ impl LessonsDb {
     }
 
     pub fn get_ingested_cursor(&self, session_id: &str) -> Result<u64> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "ingested_cursor")? { return Ok(0); }
         let seq: Option<i64> = self
             .conn
             .query_row(
@@ -439,6 +456,7 @@ impl LessonsDb {
     }
 
     pub fn set_ingested_cursor(&self, session_id: &str, last_seq: u64, updated_ms: i64) -> Result<()> {
+        self.ensure_writable("set ingested cursor")?;
         validate_non_empty("session_id", session_id)?;
         self.conn.execute(
             "INSERT INTO ingested_cursor (session_id, last_seq, updated_ms)

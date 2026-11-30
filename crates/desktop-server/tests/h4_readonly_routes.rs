@@ -5,7 +5,7 @@ mod common;
 
 use common::{raw_http, test_cfg};
 use desktop_server::start_desktop_server;
-use ledger::{sha256_hex, Ledger};
+use ledger::{sha256_hex, FulltextCache, Ledger};
 use research_tools::library::{Library, LibraryIds, PaperRecord};
 use research_tools::paper_key::PaperKey;
 use research_tools::solve_artifacts::harvest_scratch_artifacts;
@@ -403,4 +403,79 @@ fn startup_reconciles_interrupted_solve_session_explicitly() {
     assert_eq!(paused.payload["reason"], json!("interrupted"));
     let clean = ro.read_session("s-clean").unwrap();
     assert!(!clean.iter().any(|e| e.kind == "solve.paused"));
+}
+
+#[test]
+fn investigation_unpinned_skeleton_corrupt_blob_f3_library_and_fresh_session_gets_do_not_write() {
+    // 1. Pinned Investigation without skeleton event + Investigation with corrupt skeleton blob:
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_desktop_server(test_cfg(dir.path(), None, None, None)).unwrap();
+    let (port, tok) = (srv.addr.port(), srv.info.token.clone());
+    let (s_pinned, s_corrupt) = (
+        post_json(port, &tok, "/api/sessions", json!({"mode":"investigate","title":"PinnedNoSkel"}), 200)["id"].as_str().unwrap().to_string(),
+        post_json(port, &tok, "/api/sessions", json!({"mode":"investigate","title":"CorruptBlob"}), 200)["id"].as_str().unwrap().to_string(),
+    );
+    {
+        let env = ResearchEnv::new(dir.path().to_path_buf());
+        let mutex = Mutex::new(Ledger::open_readwrite(dir.path()).unwrap());
+        let ing1 = ingest_bytes(&env.sandbox(), &mutex, &IngestRequest {
+            session_id: &s_pinned, file_name: "paper.tex", origin: "https://arxiv.org/e-print/2402.00002v1",
+            raw_bytes: SAMPLE_TEX, source_id_hint: None, section_filter: None, title: Some("Pinned"),
+        }).unwrap();
+        mutex.lock().unwrap().append_with_hash(&s_pinned, "investigation.paper", 1, &json!({"source_id": ing1.source_id})).unwrap();
+
+        let ing2 = ingest_bytes(&env.sandbox(), &mutex, &IngestRequest {
+            session_id: &s_corrupt, file_name: "paper.tex", origin: "https://arxiv.org/e-print/2402.00003v1",
+            raw_bytes: SAMPLE_TEX, source_id_hint: None, section_filter: None, title: Some("Corrupt"),
+        }).unwrap();
+        drop(mutex);
+        let skel2 = post_json(port, &tok, &format!("/api/sessions/{s_corrupt}/investigation/skeleton"), json!({"source_id": ing2.source_id, "pin": true}), 200);
+        let blob_hash = skel2["blob"].as_str().unwrap();
+        let blob_path = dir.path().join("blobs").join(&blob_hash[..2]).join(blob_hash);
+        fs::write(&blob_path, b"corrupted-skeleton-bytes").unwrap();
+    }
+    srv.shutdown();
+
+    let before = snapshot_tree(dir.path());
+    let ro = start_desktop_server(test_cfg(dir.path(), None, None, None)).unwrap();
+    let (rp, rt) = (ro.addr.port(), ro.info.token.clone());
+    for sid in [&s_pinned, &s_corrupt] {
+        let sk = get_json(rp, &rt, &format!("/api/sessions/{sid}/investigation/skeleton"), 200);
+        let tag = sk["skeleton"]["nodes"][0]["tag"].as_str().unwrap();
+        let mv = get_json(rp, &rt, &format!("/api/sessions/{sid}/investigation/mapview"), 200);
+        assert!(!mv["nodes"].as_array().unwrap().is_empty());
+        assert_eq!(get(rp, &rt, &format!("/api/sessions/{sid}/investigation/node-text?tag={tag}")).0, 200);
+        assert_eq!(get(rp, &rt, &format!("/api/sessions/{sid}/investigation/legacy")).0, 200);
+    }
+    ro.shutdown();
+    assert_eq!(snapshot_tree(dir.path()), before, "investigation GET repaired or wrote files to disk");
+
+    // 2. FulltextCache-only (F3) library.db without source_item table:
+    let f3_dir = tempfile::tempdir().unwrap();
+    FulltextCache::open_readwrite(f3_dir.path()).unwrap();
+    let f3_before = snapshot_tree(f3_dir.path());
+    let f3_srv = start_desktop_server(test_cfg(f3_dir.path(), None, None, None)).unwrap();
+    let (fp, ft) = (f3_srv.addr.port(), f3_srv.info.token.clone());
+    assert_eq!(get_json(fp, &ft, "/api/sources/duplicates", 200)["duplicates"]["exact_groups"], json!([]));
+    assert_eq!(get_json(fp, &ft, "/api/sources", 200)["sources"], json!([]));
+    assert_eq!(get_json(fp, &ft, "/api/library", 200)["papers"], json!([]));
+    f3_srv.shutdown();
+    assert_eq!(snapshot_tree(f3_dir.path()), f3_before);
+
+    // 3. Fresh Research session (meta.json exists, ledger.db absent) returns 200 empty usage & explain export:
+    let no_ledger_dir = tempfile::tempdir().unwrap();
+    let nl_srv = start_desktop_server(test_cfg(no_ledger_dir.path(), None, None, None)).unwrap();
+    let (np, nt) = (nl_srv.addr.port(), nl_srv.info.token.clone());
+    let fresh_sid = post_json(np, &nt, "/api/sessions", json!({"title":"NoLedgerYet"}), 200)["id"].as_str().unwrap().to_string();
+    assert!(!no_ledger_dir.path().join("ledger.db").exists());
+    let nl_before = snapshot_tree(no_ledger_dir.path());
+    let u = get_json(np, &nt, &format!("/api/usage?session_id={fresh_sid}"), 200);
+    assert_eq!(u["session"]["session_id"], json!(fresh_sid));
+    assert_eq!(u["totals"]["all_time"]["calls"], json!(0));
+    assert_eq!(get(np, &nt, &format!("/api/sessions/{fresh_sid}/export?format=explain_md")).0, 200);
+    assert_eq!(get(np, &nt, &format!("/api/sessions/{fresh_sid}/export?format=explain_html")).0, 200);
+    assert_eq!(get(np, &nt, &format!("/api/sessions/{fresh_sid}/evidence")).0, 200);
+    assert_eq!(get(np, &nt, &format!("/api/sessions/{fresh_sid}/dag")).0, 200);
+    nl_srv.shutdown();
+    assert_eq!(snapshot_tree(no_ledger_dir.path()), nl_before);
 }

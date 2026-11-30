@@ -68,8 +68,8 @@ pub(crate) fn lookup_library_cache(
         }
     }
 
-    if let Ok(lib) = Library::open(data_dir) {
-        if let Ok(db) = LibraryDb::open(data_dir) {
+    if let Ok(Some(lib)) = Library::open_readonly(data_dir) {
+        if let Ok(Some(db)) = LibraryDb::open_readonly(data_dir) {
             for k in &keys_to_try {
                 if let Ok(Some(detail)) = lib.get_paper(k) {
                     let title =
@@ -97,7 +97,7 @@ pub(crate) fn lookup_library_cache(
         }
     }
 
-    if let Ok(cache) = FulltextCache::open(data_dir) {
+    if let Ok(Some(cache)) = FulltextCache::open_readonly(data_dir) {
         for k in &keys_to_try {
             if let Ok(Some((entry, bytes))) = cache.get_bytes(k.as_str(), wanted_ver) {
                 return Ok(Some(CachedLibraryPaper {
@@ -121,7 +121,7 @@ pub(crate) fn lookup_user_library_file(
     key: &PaperKey,
     version: Option<&str>,
 ) -> Result<Option<UserLibraryFile>, String> {
-    let Ok(lib) = Library::open(data_dir) else { return Ok(None) };
+    let Ok(Some(lib)) = Library::open_readonly(data_dir) else { return Ok(None) };
     let Ok(Some(detail)) = lib.get_paper(key) else { return Ok(None) };
     let sources = lib.list_sources().unwrap_or_default();
     let allowed_roots = collect_allowed_roots(&sources);
@@ -301,8 +301,8 @@ pub fn lookup_cached_pdf_pages(
     raw_bytes: &[u8],
     file_sha256: &str,
 ) -> Result<Option<PdfDocumentPages>, String> {
-    let Ok(lib) = Library::open(data_dir) else { return Ok(None) };
-    let Ok(db) = LibraryDb::open(data_dir) else { return Ok(None) };
+    let Ok(Some(lib)) = Library::open_readonly(data_dir) else { return Ok(None) };
+    let Ok(Some(db)) = LibraryDb::open_readonly(data_dir) else { return Ok(None) };
     let file_key = PaperKey::from_file_bytes(raw_bytes);
     let ocr_prefix = format!("{DEFAULT_PDF_EXTRACTOR_ID}+");
 
