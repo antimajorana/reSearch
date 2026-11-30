@@ -340,6 +340,12 @@ fn wants_cli_route_allows_antigravity_directly_on_solve_session_and_check_sandbo
 #[test]
 fn h2_pre_stopped_and_empty_cli_turns_write_zero_ledger_events() {
     let tmp = tempfile::TempDir::new().unwrap();
+    let bin_dir = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let fake_claude = bin_dir.join(if cfg!(windows) { "fake_claude.exe" } else { "fake_claude" });
+    let fake_core = bin_dir.join(if cfg!(windows) { "fake_core.exe" } else { "fake_core" });
+    std::fs::write(&fake_claude, b"stub").unwrap();
+    std::fs::write(&fake_core, b"stub").unwrap();
     let cfg = DesktopConfig {
         port: 0,
         data_dir: tmp.path().to_path_buf(),
@@ -351,8 +357,8 @@ fn h2_pre_stopped_and_empty_cli_turns_write_zero_ledger_events() {
         open_window: false,
         print_url_json: false,
         eval_timeout_s: 30,
-        core_exe: None,
-        claude_exe: Some(std::path::PathBuf::from("nonexistent-claude")),
+        core_exe: Some(fake_core),
+        claude_exe: Some(fake_claude),
         agy_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
@@ -371,16 +377,18 @@ fn h2_pre_stopped_and_empty_cli_turns_write_zero_ledger_events() {
     assert!(err.contains("stopped"), "{err}");
     assert!(!tmp.path().join("ledger.db").exists(), "pre-stopped CLI turn must not create ledger.db");
 
-    // Empty prompt on research CLI turn must also fail before opening/writing anything into ledger.
+    // Empty prompt on research CLI turn (with valid stub CLI & core executables) must also fail
+    // at admission BEFORE opening/creating ledger.db or session directories.
     let err_empty = run_cli_turn(
         &state,
         "s-empty-cli",
-        &json!({ "claude_exe": "fake" }),
+        &json!({}),
         "   \n\t ",
         &StopHandle::new(),
         CliRouteKind::Claude,
     )
     .unwrap_err();
-    assert!(!err_empty.is_empty());
+    assert!(err_empty.contains("prompt must not be empty"), "{err_empty}");
+    assert!(!tmp.path().join("ledger.db").exists(), "empty CLI turn must not create ledger.db");
     assert!(!tmp.path().join("sessions").join("s-empty-cli").exists());
 }

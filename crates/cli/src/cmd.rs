@@ -266,7 +266,11 @@ fn run_command(mut flags: HashMap<String, String>, data_dir: PathBuf) -> Result<
                     return Err(format!("--{disallowed} is only supported with --route api\n{USAGE}"));
                 }
             }
-            let model = flags.remove("model").unwrap_or_else(|| "haiku".to_string());
+            let model = match flags.remove("model") {
+                Some(m) if m.trim().is_empty() => return Err("model name is empty".to_string()),
+                Some(m) => m.trim().to_string(),
+                None => "haiku".to_string(),
+            };
             let python_flag = flags.remove("python");
             let claude_flag = flags.remove("claude");
             let core_exe_flag = flags.remove("core-exe");
@@ -302,9 +306,11 @@ fn run_command(mut flags: HashMap<String, String>, data_dir: PathBuf) -> Result<
                 }
             }
             let provider = resolve_provider(flags.remove("provider"))?;
-            let model_requested = flags
-                .remove("model")
-                .unwrap_or_else(|| provider.default_model().to_string());
+            let model_requested = match flags.remove("model") {
+                Some(m) if m.trim().is_empty() => return Err("model name is empty".to_string()),
+                Some(m) => m.trim().to_string(),
+                None => provider.default_model().to_string(),
+            };
             let api_base = flags
                 .remove("api-base")
                 .or_else(|| env_str_any(&["RE_SEARCH_API_BASE", "RESEARCH_CORE_API_BASE"]))
@@ -363,7 +369,11 @@ fn resume_command(
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| format!("resume needs non-empty --prompt\n{USAGE}"))?;
     let provider_override = resolve_optional_provider(flags.remove("provider"))?;
-    let model_override = flags.remove("model").filter(|s| !s.trim().is_empty());
+    let model_override = match flags.remove("model") {
+        Some(m) if m.trim().is_empty() => return Err("model name is empty".to_string()),
+        Some(m) => Some(m.trim().to_string()),
+        None => None,
+    };
     let api_base_override = flags
         .remove("api-base")
         .or_else(|| env_str_any(&["RE_SEARCH_API_BASE", "RESEARCH_CORE_API_BASE"]));

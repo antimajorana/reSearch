@@ -130,6 +130,9 @@ pub fn run_solve_verifier_loop(
     ctx: &SolveVerifierRunCtx<'_>,
     target_entry_ids: &[String],
 ) -> Result<SolveReviewOutcome, String> {
+    if crate::admission::is_cancelled_before_admission(ctx.cancel) {
+        return Err("Solve review cancelled before admission.".into());
+    }
     if ctx.config.verifier_role.model.trim().is_empty() {
         return Err("verifier model name must not be empty".into());
     }

@@ -104,8 +104,6 @@ pub(crate) fn run_cli_turn(
     if stop.is_stopped() {
         return Err("turn stopped by the user".to_string());
     }
-    let cli_exe = vendor.locate(explicit_exe, &env_lookup)?;
-    let core_exe = resolve_core_exe(&state.cfg)?;
     let meta = state.load_meta(session_id);
     let allow_model_title = meta.as_ref().is_some_and(SessionMeta::allows_model_title);
     let ui = state.load_ui_settings();
@@ -119,9 +117,21 @@ pub(crate) fn run_cli_turn(
     if model.is_empty() {
         return Err("model name is empty".to_string());
     }
+    if message.trim().is_empty() {
+        let is_solve = state.cfg.data_dir.join("ledger.db").exists()
+            && ledger::Ledger::open_existing(&state.cfg.data_dir)
+                .ok()
+                .and_then(|l| l.read_session(session_id).ok())
+                .is_some_and(|evs| research_tools::tool_profile::session_mode_from_events(&evs) == Mode::Solve);
+        if !is_solve {
+            return Err("prompt must not be empty".to_string());
+        }
+    }
     if stop.is_stopped() {
         return Err("turn stopped by the user".to_string());
     }
+    let cli_exe = vendor.locate(explicit_exe, &env_lookup)?;
+    let core_exe = resolve_core_exe(&state.cfg)?;
     let research = Arc::new(state.research_env_for_session(session_id)?);
     let project_context = crate::investigation::turn_context(crate::project_context::brief(state, session_id)?, req);
 

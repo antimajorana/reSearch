@@ -420,8 +420,13 @@ pub(crate) fn rehydrate_history(
                 } else if validate_turn(&resp).is_some() {
                     continue;
                 } else if matches!(resp.stop_reason, StopReason::EndTurn | StopReason::StopSequence) {
-                    if !resp.content.is_empty() {
-                        history.push(TaggedMessage { role: Role::Assistant, source_provider: Some(leg_provider), content: resp.content });
+                    let content: Vec<ContentBlock> = resp
+                        .content
+                        .into_iter()
+                        .filter(|b| !matches!(b, ContentBlock::Text { text } if text.trim().is_empty()))
+                        .collect();
+                    if !content.is_empty() {
+                        history.push(TaggedMessage { role: Role::Assistant, source_provider: Some(leg_provider), content });
                     }
                 } else if resp.stop_reason == StopReason::ToolUse {
                     if let Some(tool_results) = collect_committed_tool_results(ledger, events, idx, &resp)? {
@@ -443,7 +448,7 @@ pub(crate) fn rehydrate_history(
                     .content
                     .into_iter()
                     .filter(|b| {
-                        matches!(b, ContentBlock::Text { text } if !text.is_empty())
+                        matches!(b, ContentBlock::Text { text } if !text.trim().is_empty())
                             || matches!(b, ContentBlock::ToolUse { .. })
                     })
                     .collect();
@@ -452,7 +457,15 @@ pub(crate) fn rehydrate_history(
                 }
                 kept
             } else {
-                tm.content
+                let mut kept: Vec<ContentBlock> = tm
+                    .content
+                    .into_iter()
+                    .filter(|b| !matches!(b, ContentBlock::Text { text } if text.trim().is_empty()))
+                    .collect();
+                if kept.is_empty() && tm.role == Role::Assistant {
+                    kept.push(ContentBlock::Text { text: "[prior reasoning omitted]".to_string() });
+                }
+                kept
             };
             Message { role: tm.role, content }
         })

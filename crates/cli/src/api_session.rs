@@ -169,9 +169,29 @@ fn map_outcome(outcome: SessionOutcome) -> i32 {
     }
 }
 
+fn admit_run_model(opts: &ApiRunOpts) -> Result<String, String> {
+    if opts.model_requested.trim().is_empty() {
+        return Err("model name is empty".to_string());
+    }
+    agent::admit_turn_inputs(
+        &opts.provider.resolve_model(&opts.model_requested),
+        opts.max_turns,
+        opts.max_tokens,
+        &opts.prompt,
+    )
+}
+
+fn admit_resume_precheck(opts: &ApiResumeOpts) -> Result<(), String> {
+    if opts.model_override.as_deref().is_some_and(|m| m.trim().is_empty()) {
+        return Err("model name is empty".to_string());
+    }
+    agent::admit_turn_inputs("pending", opts.max_turns, opts.max_tokens, &opts.prompt)?;
+    Ok(())
+}
+
 pub fn run(opts: &ApiRunOpts) -> Result<i32, String> {
-    // Validate and prepare transport before creating session directories or emitting session.start.
-    let model = opts.provider.resolve_model(&opts.model_requested);
+    // Validate and normalize turn inputs BEFORE building transport, creating session directories, or opening ledger.db.
+    let model = admit_run_model(opts)?;
     let transport = build_transport(opts.provider, &opts.api_base, &model)?;
     let info = transport.info();
 
@@ -223,6 +243,7 @@ pub fn run(opts: &ApiRunOpts) -> Result<i32, String> {
 }
 
 pub fn resume(opts: &ApiResumeOpts) -> Result<i32, String> {
+    admit_resume_precheck(opts)?;
     let ledger = match Ledger::open_existing(&opts.data_dir) {
         Ok(l) => l,
         Err(e @ ledger::Error::LegacyUnchainedSchema) => {
@@ -264,7 +285,12 @@ pub fn resume(opts: &ApiResumeOpts) -> Result<i32, String> {
             provider.default_model().to_string()
         }
     });
-    let model = provider.resolve_model(&model_requested);
+    let model = agent::admit_turn_inputs(
+        &provider.resolve_model(&model_requested),
+        opts.max_turns,
+        opts.max_tokens,
+        &opts.prompt,
+    )?;
     let api_base = opts
         .api_base_override
         .clone()
@@ -344,7 +370,7 @@ pub fn run_with_research(opts: &ApiRunOpts, res: &ResearchOpts) -> Result<i32, S
             return Err(format!("workspace `{}` does not exist or is not a directory", ws.display()));
         }
     }
-    let model = opts.provider.resolve_model(&opts.model_requested);
+    let model = admit_run_model(opts)?;
     let transport = build_transport(opts.provider, &opts.api_base, &model)?;
     let info = transport.info();
 
@@ -429,6 +455,7 @@ pub fn run_with_research(opts: &ApiRunOpts, res: &ResearchOpts) -> Result<i32, S
 }
 
 pub fn resume_with_research(opts: &ApiResumeOpts, res: &ResearchOpts) -> Result<i32, String> {
+    admit_resume_precheck(opts)?;
     if !res.enable_research_tools && res.workspace_root.is_none() {
         return resume(opts);
     }
@@ -506,7 +533,12 @@ pub fn resume_with_research(opts: &ApiResumeOpts, res: &ResearchOpts) -> Result<
             provider.default_model().to_string()
         }
     });
-    let model = provider.resolve_model(&model_requested);
+    let model = agent::admit_turn_inputs(
+        &provider.resolve_model(&model_requested),
+        opts.max_turns,
+        opts.max_tokens,
+        &opts.prompt,
+    )?;
     let api_base = opts
         .api_base_override
         .clone()

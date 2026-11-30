@@ -59,6 +59,9 @@ pub fn consult_strategist_cancellable(
     if model.trim().is_empty() {
         return Err("strategist model name must not be empty".into());
     }
+    if crate::admission::is_cancelled_before_admission(cancel) {
+        return Err("Strategist consultation cancelled before admission.".into());
+    }
     let existing = count_strategist_consultations(ledger, session)?;
     if existing >= MAX_STRATEGIST_CONSULTATIONS {
         return Err(format!(
@@ -111,6 +114,9 @@ pub fn consult_strategist_cancellable(
         reasoning_effort: None,
     };
     let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| e.to_string())?;
+    if crate::admission::is_cancelled_before_admission(cancel) {
+        return Err("Strategist consultation cancelled before admission.".into());
+    }
     let req_blob = ledger
         .put_blob(&prepared.body)
         .map_err(|e| format!("strategist request put_blob failed: {e}"))?;

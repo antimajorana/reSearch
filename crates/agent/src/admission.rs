@@ -104,7 +104,16 @@ pub fn admit_and_normalize_messages(messages: &mut Vec<Message>) -> Result<(), T
         msg.content.retain(|block| {
             !matches!(block, ContentBlock::Text { text } if text.trim().is_empty())
         });
-        if msg.content.is_empty() {
+        let has_user_payload = msg.content.iter().any(|b| {
+            matches!(
+                b,
+                ContentBlock::Text { .. }
+                    | ContentBlock::Image { .. }
+                    | ContentBlock::ToolResult { .. }
+                    | ContentBlock::ToolUse { .. }
+            )
+        });
+        if msg.content.is_empty() || (msg.role == Role::User && !has_user_payload) {
             let reason = if msg.role == Role::User && idx == last_idx {
                 "request has no input messages"
             } else if msg.role == Role::User {

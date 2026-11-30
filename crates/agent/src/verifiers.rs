@@ -75,6 +75,9 @@ fn execute_verifier(
     if model.trim().is_empty() {
         return Err("verifier model name must not be empty".into());
     }
+    if crate::admission::is_cancelled_before_admission(params.cancel) {
+        return Err("Review cancelled before admission.".into());
+    }
     let selected_claim = params.claim.map(|claim| claim.context_xml()).transpose()?.unwrap_or_default();
     // Durable pre-call attempt barrier BEFORE contacting transport.
     let attempt_seq = ledger
