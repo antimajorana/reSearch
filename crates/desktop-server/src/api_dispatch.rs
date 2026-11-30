@@ -36,6 +36,12 @@ pub(crate) fn dispatch_api(
         .collect();
     let method = req.method.as_str();
 
+    if crate::mode_driver::dispatch_mode_top_route(&mut stream, state, method, segs.as_slice(), req)
+        == crate::mode_driver::RouteDispatch::Handled
+    {
+        return;
+    }
+
     match (method, segs.as_slice()) {
         ("GET", ["api", "sessions", sid, "sources", source, "original-pdf"]) => {
             let path = req.query.get("path").map(String::as_str);
@@ -268,118 +274,14 @@ pub(crate) fn dispatch_api(
         ("POST", ["api", "sessions", id, "claim-review"]) => {
             write_api_res(&mut stream, crate::claim_review::handle_review(state, id, &req.body));
         }
-        (
-            method,
-            [
-                "api",
-                "sessions",
-                id,
-                "investigation",
-                op @ ("skeleton" | "mapview" | "node-text"),
-            ],
-        ) => {
-            let inm = req.header("if-none-match");
-            match crate::investigation_skeleton::handle_with_etag(
-                state, method, id, op, &req.query, &req.body, inm,
-            ) {
-                Ok((304, Some(etag), _)) => {
-                    let quoted = format!("\"{etag}\"");
-                    write_bytes(
-                        &mut stream,
-                        304,
-                        "application/json; charset=utf-8",
-                        b"",
-                        &[("ETag", quoted.as_str())],
-                    );
-                }
-                Ok((st, Some(etag), val)) => {
-                    let quoted = format!("\"{etag}\"");
-                    write_json(&mut stream, st, val, &[("ETag", quoted.as_str())]);
-                }
-                Ok((st, None, val)) => write_json(&mut stream, st, val, &[]),
-                Err((st, msg)) => write_json(&mut stream, st, json!({ "error": msg }), &[]),
-            }
-        }
-        (method, ["api", "sessions", id, "investigation", op @ ("open" | "open-status")]) => {
-            write_api_res(
-                &mut stream,
-                crate::investigation_open::handle(state, method, id, op, &req.query, &req.body),
-            );
-        }
-        ("GET", ["api", "sessions", id, "investigation", "legacy"]) => {
-            write_api_res(&mut stream, crate::investigation_legacy_view::handle_get_legacy(state, id));
-        }
-        ("POST", ["api", "sessions", id, "investigation", "tasks"]) => {
-            write_api_res(&mut stream, crate::investigation_tasks::handle(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "investigation", "notes"]) => {
-            write_api_res(&mut stream, crate::investigation_notes::handle(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "investigation", "cited"]) => {
-            write_api_res(&mut stream, crate::investigation_cited::handle(state, id, &req.body));
-        }
-        ("GET", ["api", "sessions", id, "investigation", "export"]) => {
-            match crate::investigation_share::handle_export(state, id, &req.query) {
-                Ok((filename, ct, bytes)) => {
-                    let disp = format!("attachment; filename=\"{filename}\"");
-                    let csp = if ct.starts_with("text/html") {
-                        "default-src 'none'; style-src 'unsafe-inline'"
-                    } else {
-                        "sandbox"
-                    };
-                    write_bytes(
-                        &mut stream,
-                        200,
-                        ct,
-                        &bytes,
-                        &[
-                            ("Content-Disposition", disp.as_str()),
-                            ("Cache-Control", "no-store"),
-                            ("Content-Security-Policy", csp),
-                        ],
-                    );
-                }
-                Err((st, msg)) => write_json(&mut stream, st, json!({ "error": msg }), &[]),
-            }
-        }
-        ("POST", ["api", "sessions", id, "investigation", "import"]) => {
-            write_api_res(&mut stream, crate::investigation_share::handle_import(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "investigation", "handoff-packet"]) => {
-            write_api_res(
-                &mut stream,
-                crate::investigation_handoff::handle_build_handoff_packet(state, id, &req.body),
-            );
-        }
-        ("POST", ["api", "sessions", id, "investigation", operation]) => {
-            write_api_res(&mut stream, crate::investigation::handle(state, id, operation, &req.body));
-        }
         ("POST", ["api", "sessions", id, "fork"]) => {
             write_api_res(&mut stream, handle_fork(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "open-in-solve"]) => {
-            write_api_res(&mut stream, crate::solve_migrate::handle_open_in_solve(state, id, &req.body));
         }
         ("POST", ["api", "sessions", id, "handoff"]) => {
             write_api_res(&mut stream, crate::handoff::handle_create_handoff(state, id, &req.body));
         }
         ("GET", ["api", "sessions", id, "handoffs"]) => {
             write_api_res(&mut stream, crate::handoff::handle_get_handoffs(state, id));
-        }
-        ("GET", ["api", "sessions", id, "solve", "artifacts", artifact_id]) => {
-            crate::solve_artifacts_route::serve_solve_artifact(&mut stream, state, id, artifact_id);
-        }
-        ("POST", ["api", "sessions", id, "solve", "continue"]) => {
-            write_api_res(&mut stream, crate::solve_turn_routes::handle_continue(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "solve", "reconcile"]) => {
-            write_api_res(&mut stream, crate::solve_turn_routes::handle_reconcile(state, id, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "solve", "review"]) => {
-            write_api_res(&mut stream, crate::solve_workers::handle_solve_review(state, id, &req.body));
-        }
-        (method, ["api", "sessions", id, "solve", rest @ ..]) => {
-            write_api_res(&mut stream, crate::solve::handle_solve(state, method, id, rest, &req.body));
         }
         ("GET", ["api", "sessions", id, "diff", other_id]) => {
             write_api_res(&mut stream, handle_diff(state, id, other_id));
@@ -505,18 +407,6 @@ pub(crate) fn dispatch_api(
             &mut stream,
             crate::routes_lessons::handle_lessons(state, method, rest, &req.query, &req.body),
         ),
-        ("POST", ["api", "idea", "preview"]) => {
-            write_api_res(&mut stream, crate::routes_idea::handle_idea_preview(state, &req.body));
-        }
-        ("GET", ["api", "sessions", id, "idea", "export"]) => {
-            crate::routes_idea_export::serve_idea_export(&mut stream, state, id, &req.query);
-        }
-        ("POST", ["api", "sessions", id, "idea", op @ ("cited-since" | "more" | "round2")]) => {
-            write_api_res(&mut stream, crate::routes_idea_net::handle_idea_net_op(state, id, op, &req.body));
-        }
-        ("POST", ["api", "sessions", id, "idea", op]) => {
-            write_api_res(&mut stream, crate::routes_idea::handle_idea_op(state, id, op, &req.body));
-        }
         ("GET", ["api", "sessions", id, "workers"]) => {
             write_api_res(&mut stream, crate::routes_worker_activity::handle_list_workers(state, id));
         }
@@ -526,6 +416,15 @@ pub(crate) fn dispatch_api(
         ("POST", ["api", "sessions", id, "run-control"]) => {
             write_api_res(&mut stream, crate::routes_worker_activity::handle_post_run_control(state, id, &req.body));
         }
+        (_, ["api", "sessions", id, rest @ ..])
+            if crate::mode_driver::dispatch_mode_session_route(
+                &mut stream,
+                state,
+                method,
+                id,
+                rest,
+                req,
+            ) == crate::mode_driver::RouteDispatch::Handled => {}
         _ => write_json(
             &mut stream,
             404,

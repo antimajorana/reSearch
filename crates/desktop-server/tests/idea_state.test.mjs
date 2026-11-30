@@ -508,8 +508,10 @@ test('XSS payloads inject zero elements, assets.rs registers X4, and idea.css us
   }
 
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
+  const exploreDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_explore.rs'), 'utf8');
+  assert.ok(assetsRs.includes('lookup_mode_asset'), 'assets.rs must dispatch per-mode assets');
   for (const p of ['/assets/api_idea.js', '/assets/idea_state.js', '/assets/idea_setup.js', '/assets/idea_search.js', '/assets/idea.js', '/assets/idea.css']) {
-    assert.ok(assetsRs.includes(`"${p}"`), `assets.rs must register ${p}`);
+    assert.ok(exploreDriverRs.includes(`"${p}"`), `mode_driver_explore.rs must register ${p}`);
   }
   const ideaCss = fs.readFileSync(path.join(crateRoot, 'assets', 'idea.css'), 'utf8');
   const tokensCss = fs.readFileSync(path.join(crateRoot, 'assets', 'tokens.css'), 'utf8');

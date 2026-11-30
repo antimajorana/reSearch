@@ -564,6 +564,8 @@ test('idea_map.js & idea_verdict_ui.js have zero layout code, zero innerHTML, XS
     assert.equal(src.includes('createElementNS'), false, `${fname} must delegate SVG drawing to F6`);
   }
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
-  assert.ok(assetsRs.includes('"/assets/idea_map.js"'), 'assets.rs must register /assets/idea_map.js');
-  assert.ok(assetsRs.includes('"/assets/idea_verdict_ui.js"'), 'assets.rs must register /assets/idea_verdict_ui.js');
+  const exploreDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_explore.rs'), 'utf8');
+  assert.ok(assetsRs.includes('lookup_mode_asset'), 'assets.rs must dispatch per-mode assets');
+  assert.ok(exploreDriverRs.includes('"/assets/idea_map.js"'), 'mode_driver_explore.rs must register /assets/idea_map.js');
+  assert.ok(exploreDriverRs.includes('"/assets/idea_verdict_ui.js"'), 'mode_driver_explore.rs must register /assets/idea_verdict_ui.js');
 });

@@ -144,9 +144,11 @@ function makeFakeDom() {
   };
 }
 
-test('assets.rs registers /assets/solve_result_sheet.js and solve_result_sheet.js has zero innerHTML', () => {
+test('assets.rs delegates to mode_driver_solve.rs for /assets/solve_result_sheet.js and solve_result_sheet.js has zero innerHTML', () => {
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
-  assert.ok(assetsRs.includes('"/assets/solve_result_sheet.js"'));
+  const solveDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_solve.rs'), 'utf8');
+  assert.ok(assetsRs.includes('lookup_mode_asset'));
+  assert.ok(solveDriverRs.includes('"/assets/solve_result_sheet.js"'));
   const raw = fs.readFileSync(path.join(assetsDir, 'solve_result_sheet.js'), 'utf8');
   const codeOnly = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.ok(!/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/.test(codeOnly));

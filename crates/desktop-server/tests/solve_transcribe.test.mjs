@@ -320,7 +320,9 @@ test('S17b registerSolveTab integration, R22 zero-verified sweep, and zero-inner
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     assert.ok(!/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/.test(src));
     const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
-    assert.ok(assetsRs.includes('"/assets/solve_transcribe.js"'));
+    const solveDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_solve.rs'), 'utf8');
+    assert.ok(assetsRs.includes('lookup_mode_asset'));
+    assert.ok(solveDriverRs.includes('"/assets/solve_transcribe.js"'));
   } finally {
     dom.restore();
   }

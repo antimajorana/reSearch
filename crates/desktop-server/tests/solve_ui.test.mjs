@@ -483,13 +483,13 @@ test('S13b solve_exprs table, new_menu Solve helper, R22 zero-verified sweep, an
     });
     wsXss.destroy();
 
-    // Static check: zero innerHTML/outerHTML/insertAdjacentHTML in executable code and registered in assets.rs.
     const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
+    const solveDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_solve.rs'), 'utf8');
+    assert.ok(fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8').includes('lookup_mode_asset'));
     for (const file of ['solve_badges.js', 'solve_steps.js', 'solve_why.js', 'solve_exprs.js']) {
       const codeOnly = stripComments(fs.readFileSync(path.join(assetsDir, file), 'utf8'));
       assert.ok(!/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/.test(codeOnly), `${file} must not reference raw HTML APIs`);
-      assert.ok(assetsRs.includes(`"/assets/${file}"`), `assets.rs must register /assets/${file}`);
+      assert.ok(solveDriverRs.includes(`"/assets/${file}"`), `mode_driver_solve.rs must register /assets/${file}`);
     }
   } finally {
     dom.restore();

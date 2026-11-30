@@ -15,9 +15,10 @@ use crate::cli_relay::UiRelay;
 pub use crate::cli_turn_setup::{session_route, CliRouteKind, DEFAULT_CLI_MODEL};
 pub(crate) use crate::cli_turn_setup::wants_cli_route;
 use crate::cli_turn_setup::{
-    build_cli_prompt, check_sandbox_id, core_env_for_profile, path_str, pick_model_for_turn,
-    resolve_cli_turn_profile, resolve_core_exe, route_of_first_start,
+    core_env_for_profile, path_str, pick_model_for_turn, resolve_cli_turn_profile,
+    resolve_core_exe, route_of_first_start,
 };
+use crate::mode_driver::{driver_for, CliPromptRequest};
 use crate::routes_session::ApiResult;
 use crate::state::{DesktopState, SessionMeta};
 use crate::turn_runner::SseEventSink;
@@ -25,8 +26,6 @@ use cli_route::antigravity::Antigravity;
 use cli_route::claude::ClaudeCode;
 use cli_route::core_tools::core_tool_set_for_profile;
 use cli_route::{run_turn, CoreLaunch, Recorder, SessionGuard, StopHandle, TurnEnd, TurnSpec, VendorCli};
-use research_tools::paper_key::Mode;
-use research_tools::policy_preset::SOLVE_CHECK_CALLER;
 use research_tools::tool_profile::TOOL_PROFILE_FIELD;
 use research_tools::{strip_verbatim_prefix, validate_session_id};
 use serde_json::{json, Value};
@@ -118,12 +117,15 @@ pub(crate) fn run_cli_turn(
         return Err("model name is empty".to_string());
     }
     if message.trim().is_empty() {
-        let is_solve = ledger::Ledger::open_readonly(&state.cfg.data_dir)
+        let allows_empty = ledger::Ledger::open_readonly(&state.cfg.data_dir)
             .ok()
             .flatten()
             .and_then(|l| l.read_session(session_id).ok())
-            .is_some_and(|evs| research_tools::tool_profile::session_mode_from_events(&evs) == Mode::Solve);
-        if !is_solve {
+            .is_some_and(|evs| {
+                driver_for(research_tools::tool_profile::session_mode_from_events(&evs))
+                    .allows_empty_cli_prompt()
+            });
+        if !allows_empty {
             return Err("prompt must not be empty".to_string());
         }
     }
@@ -144,45 +146,32 @@ pub(crate) fn run_cli_turn(
         ledger.verify_session(session_id).map_err(|e| format!("cannot continue session `{session_id}`: {e}"))?;
     }
     let (mode, profile) = resolve_cli_turn_profile(&existing)?;
-    if message.trim().is_empty() && mode != Mode::Solve {
+    let driver = driver_for(mode);
+    if message.trim().is_empty() && !driver.allows_empty_cli_prompt() {
         return Err("prompt must not be empty".to_string());
     }
     let turn_start_seq = existing.last().map_or(0, |e| e.seq);
-    let eff_msg = if mode == Mode::Explore {
-        message.to_string()
-    } else {
+    let eff_msg = if driver.apply_subagent_to_cli_message() {
         match &subagent {
             Some(sa) => crate::subagents::apply_subagent_to_turn_prompt(sa, message),
             None => message.to_string(),
         }
+    } else {
+        message.to_string()
     };
     let needs_title = allow_model_title
         && crate::routes_session::model_session_title(&existing).is_none()
-        && !matches!(mode, Mode::Investigate | Mode::Explore);
-    let prompt_build = if mode == Mode::Explore {
-        let focus_node = req["focus_node_id"]
-            .as_str()
-            .or_else(|| req["node_id"].as_str());
-        crate::cli_turn_explore::build_explore_cli_prompt(
-            &existing,
-            Some(&ledger),
-            &eff_msg,
-            conventions.as_deref(),
-            None,
-            focus_node,
-        )
-    } else {
-        build_cli_prompt(
-            mode,
-            &existing,
-            Some(&ledger),
-            &eff_msg,
-            conventions.as_deref(),
-            project_context.as_deref(),
-            needs_title,
-            state.cfg.python.is_some(),
-        )
-    };
+        && driver.allow_cli_model_title();
+    let prompt_build = driver.build_cli_prompt(&CliPromptRequest {
+        existing: &existing,
+        ledger: Some(&ledger),
+        eff_msg: &eff_msg,
+        conventions: conventions.as_deref(),
+        project_context: project_context.as_deref(),
+        needs_title,
+        has_python: state.cfg.python.is_some(),
+        req: Some(req),
+    });
 
     if prompt_build.prompt.trim().is_empty() {
         return Err("prompt must not be empty".to_string());
@@ -203,26 +192,21 @@ pub(crate) fn run_cli_turn(
     for d in [&work, &scratch, &pycache] {
         std::fs::create_dir_all(d).map_err(|e| format!("could not create {}: {e}", d.display()))?;
     }
-    let check_sdir = state.cfg.data_dir.join("sessions").join(check_sandbox_id(session_id));
-    let (check_scratch, check_pycache) = (check_sdir.join("scratch"), check_sdir.join("pycache"));
-    let check_dirs = if mode == Mode::Solve {
-        for d in [&check_scratch, &check_pycache] {
-            std::fs::create_dir_all(d).map_err(|e| format!("could not create {}: {e}", d.display()))?;
-        }
-        Some((check_scratch.as_path(), check_pycache.as_path()))
-    } else {
-        None
-    };
+    let check_dirs = driver.cli_check_dirs(state, session_id)?;
+    let check_dir_refs = check_dirs
+        .as_ref()
+        .map(|(check_scratch, check_pycache)| (check_scratch.as_path(), check_pycache.as_path()));
     let session_guard = SessionGuard::create(&state.cfg.data_dir, &sdir, session_id)?;
 
     let token = random_hex(32);
     let relay_decider = Arc::new(UiRelay { state: Arc::clone(state) });
-    let relay = if mode == Mode::Solve {
+    let relay_callers = driver.cli_relay_callers(vendor.caller(session_id));
+    let relay = if relay_callers.len() > 1 {
         cli_route::relay::start_for_callers(
             state.open_ledger()?,
             session_id.to_string(),
             token.clone(),
-            vec![vendor.caller(session_id), SOLVE_CHECK_CALLER.to_string()],
+            relay_callers,
             relay_decider,
         )
     } else {
@@ -230,7 +214,7 @@ pub(crate) fn run_cli_turn(
             state.open_ledger()?,
             session_id.to_string(),
             token.clone(),
-            vendor.caller(session_id),
+            relay_callers.into_iter().next().unwrap_or_else(|| vendor.caller(session_id)),
             relay_decider,
         )
     }
@@ -248,7 +232,7 @@ pub(crate) fn run_cli_turn(
             workspace.as_deref(),
             mode,
             profile.name,
-            check_dirs,
+            check_dir_refs,
         ),
     };
     core.env.insert("CORE_CALLER_ROUTE".into(), kind.ledger_route().into());
@@ -273,10 +257,7 @@ pub(crate) fn run_cli_turn(
         "project_context": project_context,
         TOOL_PROFILE_FIELD: profile.name,
     });
-    if mode == Mode::Solve && start_kind == "session.resume" {
-        start_fields["resume_mode"] = json!("brief");
-        start_fields["brief_sha256"] = json!(ledger::sha256_hex(prompt_build.prompt.as_bytes()));
-    }
+    driver.enrich_cli_start_fields(start_kind, &prompt_build.prompt, &mut start_fields);
     if kind == CliRouteKind::Antigravity {
         start_fields["route_label"] = json!(crate::antigravity::AGY_LABEL);
         start_fields["vendor_builtin_tools"] =
@@ -314,26 +295,18 @@ pub(crate) fn run_cli_turn(
     match report.end {
         TurnEnd::Completed { exit_code: Some(0), init_verified: true } => {
             drop(session_guard);
-            if mode == Mode::Solve {
-                crate::cli_turn_solve::maybe_run_post_cli_solve_review(
-                    state,
-                    &research,
-                    session_id,
-                    stop,
-                )?;
-            }
             let text = sink.final_text().to_string();
             let final_text = if text.is_empty() { report.final_text } else { text };
-            if mode == Mode::Explore {
-                let caller = vendor.caller(session_id);
-                crate::cli_turn_explore::record_explore_cli_citations(
-                    state,
-                    session_id,
-                    turn_start_seq,
-                    &caller,
-                    &final_text,
-                )?;
-            }
+            let caller = vendor.caller(session_id);
+            driver.after_cli_turn_success(
+                state,
+                &research,
+                session_id,
+                turn_start_seq,
+                &caller,
+                &final_text,
+                stop,
+            )?;
             Ok(final_text)
         }
         TurnEnd::Completed { init_verified: false, .. } => match kind {

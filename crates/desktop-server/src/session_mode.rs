@@ -50,12 +50,7 @@ pub fn session_mode(events: &[Event]) -> Mode {
 
 /// Wire string returned in `"mode"` on `/api/sessions` and `/api/sessions/{id}`.
 pub fn api_mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Research => MODE_API_RESEARCH,
-        Mode::Investigate => MODE_API_INVESTIGATE,
-        Mode::Explore => MODE_API_EXPLORE,
-        Mode::Solve => MODE_API_SOLVE,
-    }
+    crate::mode_driver::driver_for(mode).api_name()
 }
 
 /// Human-readable on-screen mode label (`00-overview.md` 5.2).
