@@ -394,9 +394,11 @@ test('X13 Directions UI passes XSS safety, Rule S8 sweep, zero lean references, 
       assert.equal(RULE_S8_RE.test(s), false, `Rule S8 forbidden word in Explore DOM string: ${JSON.stringify(s)}`);
     }
 
-    // Source checks: assets.rs serves /assets/idea_directions.js; idea_directions.js has zero innerHTML and zero lean.
+    // Source checks: assets.rs delegates per-mode assets to mode_driver_explore.rs; idea_directions.js has zero innerHTML and zero lean.
     const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
-    assert.ok(assetsRs.includes('"/assets/idea_directions.js"'));
+    const exploreDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_explore.rs'), 'utf8');
+    assert.ok(assetsRs.includes('lookup_mode_asset'));
+    assert.ok(exploreDriverRs.includes('"/assets/idea_directions.js"'));
     const dirJs = fs.readFileSync(path.join(crateRoot, 'assets', 'idea_directions.js'), 'utf8');
     assert.equal(/\.innerHTML\b|outerHTML\b|insertAdjacentHTML\b/.test(dirJs), false);
     assert.equal(/\blean\b/i.test(dirJs), false, 'idea_directions.js must never offer lean');

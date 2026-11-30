@@ -183,23 +183,9 @@ pub fn handle_create_session(state: &Arc<DesktopState>, body: &[u8]) -> ApiResul
     let val = parse_json_body(body)?;
     let raw_mode = val.get("mode").map(|v| v.as_str().unwrap_or("")).unwrap_or(crate::session_mode::MODE_API_RESEARCH);
     let mode = crate::session_mode::parse_requested_mode(raw_mode).map_err(bad)?;
-    if mode == research_tools::paper_key::Mode::Explore {
-        if val.get("text").is_some() {
-            return crate::routes_idea::create_explore_session(state, &val);
-        }
-        return Err(bad(
-            "Explore sessions require an idea `text` at creation; bare Explore sessions (tool profile `explore/1`) are not built yet.",
-        ));
-    }
-    if mode != research_tools::paper_key::Mode::Solve {
-        crate::session_mode::profile_for_mode(mode).map_err(bad)?;
-    } else if val.get("prompt").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty()) {
-        return Err(bad("Create the Solve session and confirm its setup before starting a run."));
-    }
-    if mode == research_tools::paper_key::Mode::Investigate
-        && val.get("prompt").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty())
-    {
-        return Err(bad("Create the Investigation and upload its primary paper before starting a turn."));
+    let driver = crate::mode_driver::driver_for(mode);
+    if let Some(early) = driver.validate_create_session(state, &val)? {
+        return early;
     }
     let id = match val.get("id").and_then(Value::as_str) {
         Some(raw) if !raw.trim().is_empty() => {
@@ -310,7 +296,7 @@ pub fn handle_create_session(state: &Arc<DesktopState>, body: &[u8]) -> ApiResul
             "title": title,
             "workspace_root": workspace_root,
             "created_ms": meta.created_ms,
-            "mode": crate::session_mode::api_mode_name(mode),
+            "mode": driver.api_name(),
             "route": meta.route,
             "project_id": project_id,
         }),
@@ -371,6 +357,7 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         .collect();
 
     let mode = crate::session_mode::session_mode(&events);
+    let driver = crate::mode_driver::driver_for(mode);
     let mut body = json!({
         "id": session_id,
         "title": title,
@@ -382,12 +369,9 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         "fork_info": fork_info,
         "project_id": project.map(|p| p.id),
         "events": events_json,
-        "mode": crate::session_mode::api_mode_name(mode),
-        "investigation": crate::investigation::view_cached(state, ledger.as_ref(), session_id, running).map_err(internal)?,
-        "solve": (mode == research_tools::paper_key::Mode::Solve)
-            .then(|| crate::solve::session_solve_view_cached(state, session_id, ledger.as_ref(), running))
-            .transpose()
-            .map_err(internal)?,
+        "mode": driver.api_name(),
+        "investigation": Value::Null,
+        "solve": Value::Null,
         "messages": messages,
         "traces": traces,
         "sources": sources,
@@ -400,9 +384,7 @@ pub fn handle_get_session(state: &DesktopState, session_id: &str) -> ApiResult {
         "pending_approvals": pending,
         "pending_checkpoints": state.hitl.list_pending(session_id),
     });
-    if mode == research_tools::paper_key::Mode::Explore {
-        body["idea"] = crate::idea_view::view_cached(state, ledger.as_ref(), session_id, running).map_err(internal)?;
-    }
+    driver.apply_session_view(state, session_id, ledger.as_ref(), &events, &mut body)?;
     Ok((200, body))
 }
 

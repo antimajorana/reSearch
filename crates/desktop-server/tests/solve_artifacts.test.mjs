@@ -254,6 +254,10 @@ test('solve_artifacts static XSS and banned-wordliness audit', () => {
     path.join(REPO_ROOT, 'crates', 'desktop-server', 'src', 'assets.rs'),
     'utf8',
   );
+  const solveDriverRs = fs.readFileSync(
+    path.join(REPO_ROOT, 'crates', 'desktop-server', 'src', 'mode_driver_solve.rs'),
+    'utf8',
+  );
 
   const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const [label, src] of [
@@ -267,7 +271,8 @@ test('solve_artifacts static XSS and banned-wordliness audit', () => {
     assert.equal(/<svg\b/i.test(src), false, `${label} must have zero inline <svg>`);
     assert.equal(/\bverified\b/i.test(src), false, `${label} must never say Verified`);
   }
-  assert.ok(assetsRs.includes('"/assets/solve_artifacts.js"'));
+  assert.ok(assetsRs.includes('lookup_mode_asset'));
+  assert.ok(solveDriverRs.includes('"/assets/solve_artifacts.js"'));
 });
 
 test('registerSolveTab registers artifacts tab in Map, Array, function, and plain object', () => {

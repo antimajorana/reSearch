@@ -13,6 +13,24 @@ use agent::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// Strip internal paper/reader control keys from caller request bodies before mode dispatch.
+pub(crate) fn strip_internal_paper_fields(req: &mut Value) {
+    if let Some(obj) = req.as_object_mut() {
+        for field in [
+            "_paper_context",
+            "_paper_request",
+            "_paper_map_request",
+            "_paper_branch_request",
+            "_paper_conventions_request",
+            "_paper_question_request",
+            "_paper_scope",
+            "paper_readers_enabled",
+        ] {
+            obj.remove(field);
+        }
+    }
+}
+
 pub(crate) fn spawn_turn_thread(
     state: Arc<DesktopState>,
     session_id: String,
@@ -32,6 +50,52 @@ pub(crate) fn spawn_task_turn_thread(
     spawn_turn_thread_inner(state, session_id, req_json, prompt, true)
 }
 
+struct ActiveTurnReservation {
+    state: Arc<DesktopState>,
+    session_id: String,
+    armed: bool,
+}
+
+impl ActiveTurnReservation {
+    fn acquire(state: &Arc<DesktopState>, session_id: &str) -> Result<Self, (u16, String)> {
+        let mut active = state
+            .active_turns
+            .lock()
+            .map_err(|_| (500, "active turn lock poisoned".to_string()))?;
+        if !active.insert(session_id.to_string()) {
+            return Err((409, format!("a turn is already running for `{session_id}`")));
+        }
+        Ok(Self {
+            state: Arc::clone(state),
+            session_id: session_id.to_string(),
+            armed: true,
+        })
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ActiveTurnReservation {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Ok(mut active) = self.state.active_turns.lock() {
+                active.remove(&self.session_id);
+            }
+        }
+    }
+}
+
+pub(crate) struct AutonomousTurnPolicy {
+    pub(crate) base_system_prompt: &'static str,
+    pub(crate) is_investigation: bool,
+    pub(crate) paper_reading_turn: bool,
+    pub(crate) final_turn_tools: Vec<String>,
+    pub(crate) check_pinned_paper_for_title: bool,
+    pub(crate) record_supplied_context: bool,
+}
+
 fn spawn_turn_thread_inner(
     state: Arc<DesktopState>,
     session_id: String,
@@ -39,9 +103,8 @@ fn spawn_turn_thread_inner(
     prompt: String,
     allow_task_spec: bool,
 ) -> Result<(), (u16, String)> {
-    let ledger = state
-        .open_ledger()
-        .map_err(|e| (500, e))?;
+    strip_internal_paper_fields(&mut req_json);
+    let ledger = state.open_ledger().map_err(|e| (500, e))?;
     let pre_events = ledger
         .read_session(&session_id)
         .map_err(|e| (500, e.to_string()))?;
@@ -49,127 +112,42 @@ fn spawn_turn_thread_inner(
         return Err((400, err));
     }
     let pre_mode = crate::session_mode::session_mode(&pre_events);
-    let is_solve = pre_mode == research_tools::paper_key::Mode::Solve;
-    let is_explore = pre_mode == research_tools::paper_key::Mode::Explore;
-    if is_solve
-        && research_tools::solve_state::SolveState::from_events(&pre_events)
-            .setup
-            .is_none()
-    {
-        return Err((400, "Solve session requires setup before running a turn".to_string()));
-    }
-    if is_explore {
-        crate::idea_chat::validate_explore_turn_preconditions(&state, &session_id, &pre_events, &req_json)?;
-    }
+    let driver = crate::mode_driver::driver_for(pre_mode);
+    driver.validate_turn_preconditions(&state, &session_id, &pre_events, &req_json, allow_task_spec)?;
 
     let activity = crate::session_lifecycle::reserve_turn(&state, &session_id)?;
-    {
-        let mut active = state
-            .active_turns
-            .lock()
-            .map_err(|_| (500, "active turn lock poisoned".to_string()))?;
-        if !active.insert(session_id.clone()) {
-            return Err((409, format!("a turn is already running for `{session_id}`")));
-        }
-    }
+    let mut active_reservation = ActiveTurnReservation::acquire(&state, &session_id)?;
     // `provider: "claude-cli"` / `"antigravity"` (or a session bound to one) runs on that
     // subscription-CLI route; anything else on the in-core API route. A session never mixes
     // routes.
-    if allow_task_spec {
-        let req_prov = req_json.get("provider").and_then(Value::as_str).map(str::trim);
-        let bound_route = state.load_meta(&session_id).and_then(|m| m.route);
-        if matches!(req_prov, Some("claude-cli" | "antigravity"))
-            || matches!(bound_route.as_deref(), Some("claude-cli" | "antigravity"))
-        {
-            if let Ok(mut active) = state.active_turns.lock() {
-                active.remove(&session_id);
-            }
-            return Err((
-                400,
-                "Investigate v2 tasks require an API or ChatGPT provider until `cli_turn.rs` passes `CORE_TOOL_PROFILE`.".to_string(),
-            ));
-        }
-    }
-    let on_cli_route = match crate::cli_turn::wants_cli_route(&state, &session_id, &req_json) {
-        Ok(v) => v,
-        Err(e) => {
-            if let Ok(mut active) = state.active_turns.lock() {
-                active.remove(&session_id);
-            }
-            return Err(e);
-        }
-    };
-    if is_explore
-        && on_cli_route.is_some()
-        && !crate::session_mode::DESKTOP_MODE_EXPLORE_CLI_ENABLED
-    {
-        if let Ok(mut active) = state.active_turns.lock() {
-            active.remove(&session_id);
-        }
-        return Err((400, crate::idea_chat::EXPLORE_CHAT_CLI_UNSUPPORTED_MSG.to_string()));
-    }
-    if allow_task_spec && on_cli_route.is_some() {
-        if let Ok(mut active) = state.active_turns.lock() {
-            active.remove(&session_id);
-        }
-        return Err((
-            400,
-            "Investigate v2 tasks require an API or ChatGPT provider until `cli_turn.rs` passes `CORE_TOOL_PROFILE`.".to_string(),
-        ));
+    let on_cli_route = crate::cli_turn::wants_cli_route(&state, &session_id, &req_json)?;
+    if on_cli_route.is_some() {
+        driver.validate_cli_route(allow_task_spec)?;
     }
 
     // Register stop handles before spawning the worker thread so an immediate `POST .../stop`
     // after `202 Accepted` reaches both CLI and in-core API/ChatGPT turns.
     let (registered_cli, registered_api) = if let Some(kind) = on_cli_route {
-        match crate::cli_turn::Registered::new(&state, &session_id, kind) {
-            Ok(r) => (Some((r, kind)), None),
-            Err(e) => {
-                if let Ok(mut active) = state.active_turns.lock() {
-                    active.remove(&session_id);
-                }
-                return Err((500, e));
-            }
-        }
+        let r = crate::cli_turn::Registered::new(&state, &session_id, kind)
+            .map_err(|e| (500, e))?;
+        (Some((r, kind)), None)
     } else {
-        match ApiTurnGuard::new(&state, &session_id) {
-            Ok(g) => (None, Some(g)),
-            Err(e) => {
-                if let Ok(mut active) = state.active_turns.lock() {
-                    active.remove(&session_id);
-                }
-                return Err((500, e));
-            }
-        }
+        let g = ApiTurnGuard::new(&state, &session_id).map_err(|e| (500, e))?;
+        (None, Some(g))
     };
 
-    let paper_route = if on_cli_route.is_some() {
-        crate::investigation::PaperRoute::Cli
-    } else {
-        crate::investigation::PaperRoute::InCore
-    };
-    let is_v6_task = if allow_task_spec {
-        match crate::investigation_tasks::prepare_task(&state, &session_id, &mut req_json) {
-            Ok(v) => v,
-            Err(error) => {
-                if let Ok(mut active) = state.active_turns.lock() { active.remove(&session_id); }
-                return Err(error);
-            }
-        }
-    } else {
-        false
-    };
-    if !is_v6_task && !is_solve && !is_explore {
-        if let Err(error) =
-            crate::investigation::prepare(&state, &session_id, &mut req_json, &prompt, paper_route)
-        {
-            if let Ok(mut active) = state.active_turns.lock() { active.remove(&session_id); }
-            return Err(error);
-        }
-    }
+    driver.prepare_turn(
+        &state,
+        &session_id,
+        &mut req_json,
+        &prompt,
+        on_cli_route.is_some(),
+        allow_task_spec,
+    )?;
 
-    let spawn_fail_req = is_v6_task.then(|| req_json.clone());
     let thread_state = Arc::clone(&state);
     let thread_session = session_id.clone();
+    let spawn_req = req_json.clone();
     std::thread::Builder::new()
         .name(format!("turn-{session_id}"))
         .spawn(move || {
@@ -177,26 +155,39 @@ fn spawn_turn_thread_inner(
             let (outcome, cancelled) = match (&registered_cli, &registered_api) {
                 (Some((reg, kind)), _) => {
                     let caller = format!("{}:{}", kind.ledger_route(), thread_session);
-                    let res = crate::investigation_tasks::record_supplied_for_caller(
-                        &thread_state, &thread_session, &req_json, &caller,
-                    ).and_then(|()| {
-                        crate::cli_turn::run_cli_turn(&thread_state, &thread_session, &req_json, &prompt, &reg.stop, *kind)
-                    });
+                    let res = driver
+                        .before_cli_turn(&thread_state, &thread_session, &req_json, &caller)
+                        .and_then(|()| {
+                            crate::cli_turn::run_cli_turn(
+                                &thread_state,
+                                &thread_session,
+                                &req_json,
+                                &prompt,
+                                &reg.stop,
+                                *kind,
+                            )
+                        });
                     (res, reg.stop.is_stopped())
                 }
                 (_, Some(api_guard)) => {
-                    let res = run_session_turn(&thread_state, &thread_session, &req_json, &prompt, &api_guard.cancel);
+                    let res = run_session_turn(
+                        &thread_state,
+                        &thread_session,
+                        &req_json,
+                        &prompt,
+                        &api_guard.cancel,
+                    );
                     (res, api_guard.cancel.is_cancelled())
                 }
                 (None, None) => (Err("missing turn registration".into()), false),
             };
-            let outcome = if is_explore {
-                outcome
-            } else {
-                crate::investigation_finish::finish_with_cancel(
-                    &thread_state, &thread_session, &req_json, outcome, cancelled,
-                )
-            };
+            let outcome = driver.finish_turn(
+                &thread_state,
+                &thread_session,
+                &req_json,
+                outcome,
+                cancelled,
+            );
             drop(registered_cli);
             drop(registered_api);
             if let Ok(mut active) = thread_state.active_turns.lock() {
@@ -221,14 +212,10 @@ fn spawn_turn_thread_inner(
         })
         .map_err(|e| {
             let err = format!("failed to spawn solver thread: {e}");
-            if let Some(req_meta) = &spawn_fail_req {
-                crate::investigation_tasks::fail_task_on_spawn_error(&state, &session_id, req_meta, &err);
-            }
-            if let Ok(mut active) = state.active_turns.lock() {
-                active.remove(&session_id);
-            }
+            driver.on_spawn_error(&state, &session_id, &spawn_req, &err);
             (500, err)
         })?;
+    active_reservation.disarm();
     Ok(())
 }
 
@@ -244,14 +231,21 @@ fn run_session_turn(
     }
     let pre_ledger = state.open_ledger()?;
     let pre_events = pre_ledger.read_session(session_id).map_err(|e| e.to_string())?;
-    match crate::session_mode::session_mode(&pre_events) {
-        research_tools::paper_key::Mode::Solve => {
-            return crate::solve_turn_routes::run_desktop_solve_turn(state, session_id, req, prompt, cancel);
-        }
-        research_tools::paper_key::Mode::Explore => {
-            return crate::idea_chat::run_desktop_explore_turn(state, session_id, req, prompt, cancel);
-        }
-        _ => {}
+    let pre_mode = crate::session_mode::session_mode(&pre_events);
+    crate::mode_driver::driver_for(pre_mode)
+        .run_desktop_turn(state, session_id, req, prompt, cancel)
+}
+
+pub(crate) fn run_autonomous_desktop_turn(
+    state: &Arc<DesktopState>,
+    session_id: &str,
+    req: &Value,
+    prompt: &str,
+    cancel: &CancelToken,
+    policy: AutonomousTurnPolicy,
+) -> Result<String, String> {
+    if cancel.is_cancelled() {
+        return Err("stopped by user".into());
     }
     let meta = state.load_meta(session_id);
     let ui = state.load_ui_settings();
@@ -286,8 +280,15 @@ fn run_session_turn(
         prepared_paper_reader.is_some(),
     );
     let transport = state.build_transport(provider, &model)?;
-    let in_core_caller = format!("agent:{}:{}", transport.info().provider, session_id);
-    crate::investigation_tasks::record_supplied_for_caller(state, session_id, req, &in_core_caller)?;
+    if policy.record_supplied_context {
+        let in_core_caller = format!("agent:{}:{}", transport.info().provider, session_id);
+        crate::investigation_tasks::record_supplied_for_caller(
+            state,
+            session_id,
+            req,
+            &in_core_caller,
+        )?;
+    }
     let v_built = crate::agent_models::resolve_optional_role_transport(
         state,
         &ui,
@@ -348,9 +349,7 @@ fn run_session_turn(
             .collect();
     let ledger = state.open_ledger()?;
     let existing = ledger.read_session(session_id).map_err(|e| e.to_string())?;
-    let mode = crate::session_mode::session_mode(&existing);
     let profile = crate::session_mode::profile_for_session(&existing)?;
-    let is_investigation = mode == research_tools::paper_key::Mode::Investigate;
     let lean_router = Some(build_lean_router(Arc::clone(state), Arc::clone(&env), session_id)?);
 
     let (router, containment, contained) = crate::routers::build_desktop_router_for_profile(
@@ -379,10 +378,6 @@ fn run_session_turn(
             .or(ui.pinned_conventions),
         ..GuardrailConfig::default()
     };
-    let paper_reading_turn = req.get("_paper_map_request").is_some()
-        || req.get("_paper_branch_request").is_some()
-        || req.get("_paper_conventions_request").is_some()
-        || crate::investigation_tasks::is_task_turn(req);
     let delegation_cfg = crate::turn_delegation::build_delegation_config(
         crate::turn_delegation::WorkerTransportSet {
             compute: compute_built.as_ref(),
@@ -393,8 +388,8 @@ fn run_session_turn(
             paper_reader: prepared_paper_reader.as_ref(),
             custom_subagents: &custom_built,
             pinned_conventions: guardrails.pinned_conventions.clone(),
-            is_investigation,
-            paper_reading_turn,
+            is_investigation: policy.is_investigation,
+            paper_reading_turn: policy.paper_reading_turn,
         },
     );
     let interactive_plan_mode = req.get("interactive_plan_mode").and_then(Value::as_bool).unwrap_or(false);
@@ -406,25 +401,17 @@ fn run_session_turn(
         delegation: Some(delegation_cfg),
         human: Some(&human_channel),
     };
-    let final_turn_tools = if crate::investigation_tasks::is_task_turn(req) {
-        vec![
-            research_tools::map_defs::RECORD_MAP_READING.to_string(),
-            research_tools::map_defs::RECORD_CONTEXT_CARDS.to_string(),
-        ]
-    } else {
-        Vec::new()
-    };
     let auto_cfg = AutonomousConfig {
         guardrails,
         project_context,
         use_strategist: req.get("use_strategist").and_then(Value::as_bool).unwrap_or(false),
         interactive_plan_mode,
         pause_after_explore,
-        final_turn_tools,
+        final_turn_tools: policy.final_turn_tools,
         ..AutonomousConfig::default()
     };
 
-    let has_pinned_paper = is_investigation
+    let has_pinned_paper = policy.check_pinned_paper_for_title
         && crate::investigation::latest(&existing, crate::investigation_skeleton::EVENT_INVESTIGATION_PAPER)
             .is_some();
     let mut sink = SseEventSink::new(Arc::clone(&state.sse), session_id).with_model_title(
@@ -435,7 +422,7 @@ fn run_session_turn(
 
     let has_started = existing.iter().any(|e| e.kind == "session.start");
     let outcome = if !has_started {
-        let base_prompt = crate::investigation_system_prompt::base_system_prompt(&existing);
+        let base_prompt = policy.base_system_prompt;
         let system_prompt = match &subagent {
             Some(sa) => crate::subagents::apply_subagent_to_system_prompt(base_prompt, sa),
             None => base_prompt.to_string(),

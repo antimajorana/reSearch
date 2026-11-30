@@ -429,17 +429,20 @@ test('XSS payloads in statement, conventions, symbols, and approval labels produ
   }
 });
 
-test('assets.rs registers approval_card.js, dom_focus.js, solve_state.js, solve_setup.js, solve_setup_fields.js, and solve.css', () => {
+test('assets.rs and mode_driver_solve.rs register approval_card.js, dom_focus.js, solve_state.js, solve_setup.js, solve_setup_fields.js, and solve.css', () => {
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
+  const solveDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_solve.rs'), 'utf8');
+  assert.ok(assetsRs.includes('lookup_mode_asset'), 'assets.rs must dispatch per-mode assets');
+  for (const asset of ['/assets/approval_card.js', '/assets/dom_focus.js']) {
+    assert.ok(assetsRs.includes(`"${asset}"`), `assets.rs must register ${asset}`);
+  }
   for (const asset of [
-    '/assets/approval_card.js',
-    '/assets/dom_focus.js',
     '/assets/solve_state.js',
     '/assets/solve_setup.js',
     '/assets/solve_setup_fields.js',
     '/assets/solve.css',
   ]) {
-    assert.ok(assetsRs.includes(`"${asset}"`), `assets.rs must register ${asset}`);
+    assert.ok(solveDriverRs.includes(`"${asset}"`), `mode_driver_solve.rs must register ${asset}`);
   }
 });
 

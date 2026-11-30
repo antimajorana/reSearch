@@ -101,9 +101,11 @@ function makeFakeDom() {
   };
 }
 
-test('assets_table.rs registers solve_why_helpers.js and files have zero innerHTML', () => {
-  const tableRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets_table.rs'), 'utf8');
-  assert.ok(tableRs.includes('"/assets/solve_why_helpers.js"'));
+test('mode_driver_solve.rs registers solve_why_helpers.js via assets.rs and files have zero innerHTML', () => {
+  const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
+  const solveDriverRs = fs.readFileSync(path.join(crateRoot, 'src', 'mode_driver_solve.rs'), 'utf8');
+  assert.ok(assetsRs.includes('lookup_mode_asset'));
+  assert.ok(solveDriverRs.includes('"/assets/solve_why_helpers.js"'));
   for (const fname of ['solve_why.js', 'solve_why_helpers.js']) {
     const raw = fs.readFileSync(path.join(assetsDir, fname), 'utf8');
     const codeOnly = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

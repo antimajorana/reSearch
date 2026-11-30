@@ -1,4 +1,5 @@
 //! System prompt selection for Investigation sessions.
+#[cfg(test)]
 use ledger::Event;
 
 /// Base system prompt for new Investigation sessions (reading assistant for one paper).
@@ -23,6 +24,7 @@ single dollar delimiters do not render in the Paper view.\n\
 6. Delegation: If worker delegation is available, use workers only to locate candidate passages, \
 then read the cited lines yourself before quoting or explaining them.";
 
+#[cfg(test)]
 pub(crate) fn base_system_prompt(events: &[Event]) -> &'static str {
     if crate::investigation::is_investigation(events) {
         INVESTIGATION_SYSTEM_PROMPT

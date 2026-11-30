@@ -19,7 +19,7 @@ const MAX_BODY_BYTES: usize = 60 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const ACCEPT_POLL_MS: Duration = Duration::from_millis(100);
 
-pub(crate) struct ParsedRequest {
+pub struct ParsedRequest {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) raw_query: Option<String>,
