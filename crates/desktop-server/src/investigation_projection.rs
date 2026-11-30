@@ -78,6 +78,7 @@ fn is_investigation_domain_event(kind: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChildStatusProjection {
     pub has_events: bool,
+    pub saw_packet: bool,
     pub packet_kind: Option<String>,
     pub solve_done: Option<(String, String, u64)>,
     pub solve_paused: Option<(String, String, u64)>,
@@ -94,7 +95,8 @@ impl SessionProjection for ChildStatusProjection {
     fn apply(&mut self, ev: &Event) {
         self.has_events = true;
         match ev.kind.as_str() {
-            HANDOFF_PACKET_EVENT if self.packet_kind.is_none() => {
+            HANDOFF_PACKET_EVENT if !self.saw_packet => {
+                self.saw_packet = true;
                 if let Ok(pkt) = serde_json::from_value::<HandoffPacket>(ev.payload.clone()) {
                     let kind = match pkt.ask {
                         HandoffAsk::Solve(_) => "derive_solve",

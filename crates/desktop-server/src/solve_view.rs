@@ -12,8 +12,7 @@ use research_tools::run_budget::RunState;
 use research_tools::solve_model::{SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
-    badge_for_step, compute_all_badges, rests_on_summary, wording, BorderStyle, DisplayGrade,
-    StepBadge, Tier,
+    compute_all_badges, rests_on_summary, wording, BorderStyle, DisplayGrade, StepBadge, Tier,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -440,8 +439,8 @@ pub fn build_solve_view_from_projection(
     let steps: Vec<Value> = ordered_entries
         .iter()
         .map(|entry| {
-            let badge = badge_for_step(state, &entry.entry_id);
-            build_step_json(state, entry, badge.as_ref(), current_math_sha)
+            let badge = badges.get(&entry.entry_id);
+            build_step_json(state, entry, badge, current_math_sha)
         })
         .collect();
 

@@ -293,3 +293,97 @@ fn projection_cache_respects_lru_capacity_and_concurrent_readers() {
         h.join().unwrap();
     }
 }
+
+#[test]
+fn projection_cache_rebuilds_on_sparse_seq_gap() {
+    let dir = TempDirGuard::new("sparse-seq-gap");
+    let ledger = Ledger::open_readwrite(&dir.path).unwrap();
+    ledger.append("s1", "note", 1, &json!({ "n": 1 })).unwrap();
+    ledger.append("s1", "note", 1, &json!({ "n": 2 })).unwrap();
+    let (_, head_hash_2) = ledger.session_head("s1").unwrap().unwrap();
+
+    let cache: ProjectionCache<TraceProjection> = ProjectionCache::new();
+    let p1 = cache.get_or_update(&ledger, "s1").unwrap();
+    assert_eq!(p1.applied_seqs, vec![1, 2]);
+    assert_eq!(cache.stats().rebuilds, 1);
+
+    // Simulate a sparse-seq DB where a triggerless DB jumped seq 2 -> seq 4.
+    drop(ledger);
+    {
+        let conn = rusqlite::Connection::open(dir.path.join("ledger.db")).unwrap();
+        conn.execute("DROP TRIGGER IF EXISTS event_insert_guard", [])
+            .unwrap();
+        let fake_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        conn.execute(
+            "INSERT INTO event (session, seq, ts_ms, kind, schema_version, payload, prev_hash, event_hash)
+             VALUES ('s1', 4, 3000, 'note', 1, '{\"n\":4}', ?1, ?2)",
+            rusqlite::params![head_hash_2, fake_hash],
+        )
+        .unwrap();
+    }
+
+    let ro = Ledger::open_readonly(&dir.path).unwrap().unwrap();
+    let rebuilt = cache.get_or_update(&ro, "s1").unwrap();
+    assert_eq!(rebuilt.applied_seqs, vec![1, 2, 4]);
+    assert_eq!(rebuilt.last_seq, 4);
+    assert_eq!(cache.stats().rebuilds, 2);
+    assert_eq!(cache.stats().incremental_updates, 0);
+}
+
+#[test]
+fn projection_cache_concurrent_writer_never_returns_torn_prefix() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = TempDirGuard::new("concurrent-writer");
+    let writer_ledger = Ledger::open_readwrite(&dir.path).unwrap();
+    writer_ledger
+        .append("s1", "note", 1, &json!({ "n": 1 }))
+        .unwrap();
+
+    let shared = Arc::new(ProjectionCache::<TraceProjection>::new());
+    let done = Arc::new(AtomicBool::new(false));
+    let reader_path = dir.path.clone();
+
+    let readers: Vec<_> = (0..3)
+        .map(|_| {
+            let p = reader_path.clone();
+            let cache = Arc::clone(&shared);
+            let done_flag = Arc::clone(&done);
+            thread::spawn(move || {
+                let ro = Ledger::open_readonly(&p).unwrap().unwrap();
+                let mut prev_len = 0usize;
+                while !done_flag.load(Ordering::Acquire) {
+                    let got = cache.get_or_update(&ro, "s1").unwrap();
+                    let expected_seqs: Vec<u64> = (1..=got.applied_seqs.len() as u64).collect();
+                    assert_eq!(got.applied_seqs, expected_seqs, "torn prefix observed!");
+                    assert!(
+                        got.applied_seqs.len() >= prev_len,
+                        "cache regressed from {prev_len} to {}",
+                        got.applied_seqs.len()
+                    );
+                    prev_len = got.applied_seqs.len();
+                    thread::yield_now();
+                }
+                cache.get_or_update(&ro, "s1").unwrap()
+            })
+        })
+        .collect();
+
+    for step in 1..=20i64 {
+        writer_ledger
+            .append("s1", "note", 1, &json!({ "n": step * 2 }))
+            .unwrap();
+        writer_ledger
+            .append("s1", "note", 1, &json!({ "n": step * 2 + 1 }))
+            .unwrap();
+        thread::yield_now();
+    }
+    done.store(true, Ordering::Release);
+
+    let full = fold_events::<TraceProjection>(&writer_ledger.read_session("s1").unwrap());
+    assert_eq!(full.applied_seqs.len(), 41);
+    for h in readers {
+        let final_proj = h.join().unwrap();
+        assert_eq!(final_proj, full);
+    }
+}

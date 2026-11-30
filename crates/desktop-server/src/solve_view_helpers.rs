@@ -41,16 +41,22 @@ pub fn build_receipts_json_from_sources(
     ledger: Option<&Ledger>,
 ) -> Vec<Value> {
     let mut code_by_call = BTreeMap::new();
+    let mut blob_cache: BTreeMap<&str, Option<String>> = BTreeMap::new();
     for (call_id, src) in sources {
         let resolved = match src {
             crate::solve_projection::SympyCodeSource::Inline(code) => Some(code.clone()),
-            crate::solve_projection::SympyCodeSource::Blob(blob) => ledger.and_then(|l| {
-                l.get_blob(blob).ok().and_then(|bytes| {
-                    serde_json::from_slice::<Value>(&bytes)
-                        .ok()
-                        .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string))
+            crate::solve_projection::SympyCodeSource::Blob(blob) => blob_cache
+                .entry(blob.as_str())
+                .or_insert_with(|| {
+                    ledger.and_then(|l| {
+                        l.get_blob(blob).ok().and_then(|bytes| {
+                            serde_json::from_slice::<Value>(&bytes)
+                                .ok()
+                                .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string))
+                        })
+                    })
                 })
-            }),
+                .clone(),
         };
         if let Some(code) = resolved.filter(|c| !c.trim().is_empty()) {
             code_by_call.insert(call_id.clone(), code);

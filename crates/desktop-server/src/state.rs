@@ -304,7 +304,7 @@ impl DesktopState {
         let Some(ledger) = self.open_ledger_readonly()? else {
             return Ok(false);
         };
-        Ok(!ledger.read_session(session_id).map_err(|e| e.to_string())?.is_empty())
+        Ok(ledger.session_head(session_id).map_err(|e| e.to_string())?.is_some())
     }
 
     pub(crate) fn workspace_for(&self, meta: Option<&SessionMeta>) -> Option<PathBuf> {
