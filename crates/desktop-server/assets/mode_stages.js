@@ -432,7 +432,7 @@ export function createModeStagesController(deps = {}) {
           if (forkId) {
             modeBySession.set(forkId, 'solve');
             const titleEl = getEl('active-session-title');
-            const forkTitle = `Fork of ${titleEl?.textContent || sessionId}`;
+            const forkTitle = `Fork of ${titleEl?.dataset?.rawTitle || titleEl?.textContent || sessionId}`;
             if (titleEl) renderSessionTitleSafe(titleEl, forkTitle);
             const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
             const handled = rail ? await rail.upsertSession?.({ id: forkId, title: forkTitle, mode: 'solve', archived: false }, { select: true }) : false;

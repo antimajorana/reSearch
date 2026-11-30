@@ -94,7 +94,7 @@ export async function openOriginalPdf({ sessionId, sourceId, path, startLine, la
   zoom.onchange = () => show(active);
   current = dialog;
   const menu = document?.getElementById?.('topbar-session-menu');
-  if (menu) menu.open = false;
+  if (menu) { menu.open = false; document?.getElementById?.('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
   document.body.appendChild(dialog);
   dialog.showModal();
   resize.observe(sheet);

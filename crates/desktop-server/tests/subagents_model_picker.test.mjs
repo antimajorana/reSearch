@@ -214,4 +214,25 @@ test('#21 Settings > Agents & Models shows newest-per-family by default, collaps
   catalogMod.setPickerSettings({ show_older: true, enabled: { 'openai::o4-mini': false } });
   assert.equal(collectOptionValues(byId.get('agent-model-compute_worker')).includes('openai::gpt-4.1'), true);
   assert.equal(collectOptionValues(subSel).includes('openai::gpt-4.1'), true);
+
+  // Concurrent Settings > Models change while loadSubagents() is in-flight is never overwritten by stale response.
+  let resolveModels;
+  const origGetModels = globalThis.__subagentsTestApi.getModels;
+  globalThis.__subagentsTestApi.getModels = () => new Promise((res) => { resolveModels = res; });
+  const inFlight = subMod.loadSubagents();
+  catalogMod.setPickerSettings({ show_older: true, enabled: { 'openai::o4-mini': false } });
+  const fetched = await origGetModels();
+  // Remove `high` from effort_models to prove retired variant fallback keeps antigravity::gemini-4-neon-medium selected!
+  fetched.providers[1].catalog[0].efforts = ['low', 'medium'];
+  fetched.providers[1].catalog[0].effort_models = { low: 'gemini-4-neon-low', medium: 'gemini-4-neon-medium' };
+  resolveModels(fetched);
+  await inFlight;
+  assert.equal(catalogMod.getPickerSettings().show_older, true, 'in-flight loadSubagents must not clobber live show_older=true');
+  assert.equal(collectOptionValues(byId.get('agent-model-compute_worker')).includes('openai::gpt-4.1'), true);
+
+  // Fresh reload still maps retired `gemini-4-neon-high` cleanly without `(saved)` orphan option.
+  globalThis.__subagentsTestApi.getModels = async () => fetched;
+  await subMod.loadSubagents();
+  assert.equal(byId.get('agent-model-orchestrator').value, 'antigravity::gemini-4-neon-medium');
+  assert.equal(collectOptionLabels(byId.get('agent-model-orchestrator')).some((l) => l.includes('(saved)')), false);
 });

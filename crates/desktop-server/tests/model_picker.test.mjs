@@ -428,3 +428,25 @@ test('#20 legacy Antigravity slug gemini-4-neon-high with empty effort preserves
   assert.deepEqual(mp.getModelChoice(), { provider: 'antigravity', model: 'gemini-4-neon-high' });
   assert.equal(effortEl.value, 'high');
 });
+
+test('matchCatalogEntry maps retired Antigravity effort suffix back to family entry (#20)', async () => {
+  const { matchCatalogEntry } = await import(new URL('../assets/model_catalog_client.js', import.meta.url).href);
+  const agyGroup = {
+    provider: 'antigravity',
+    catalog: [{
+      id: 'gemini-4-neon',
+      base_id: 'gemini-4-neon',
+      efforts: ['low', 'medium'],
+      default_effort: 'medium',
+      effort_models: {
+        low: 'gemini-4-neon-low',
+        medium: 'gemini-4-neon-medium',
+      },
+    }],
+  };
+  const retired = matchCatalogEntry(agyGroup, 'gemini-4-neon-high');
+  assert.equal(retired?.entry?.id, 'gemini-4-neon');
+  assert.equal(retired?.effort, 'medium');
+  const exact = matchCatalogEntry(agyGroup, 'gemini-4-neon-low');
+  assert.equal(exact?.effort, 'low');
+});

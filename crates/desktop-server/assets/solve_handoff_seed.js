@@ -6,6 +6,7 @@ import { renderRichInline } from './rich_render.js';
 export function renderSessionTitleSafe(el, title) {
   if (!el) return;
   const text = String(title ?? '');
+  if (el.dataset) el.dataset.rawTitle = text.trim();
   const kx = typeof globalThis !== 'undefined' ? globalThis.window?.katex : null;
   if (typeof kx?.renderToString === 'function') renderRichInline(el, text, { katex: kx });
   else el.textContent = text;
@@ -15,6 +16,9 @@ export function syncSessionTitleInUi(titleEl, sessionId, title) {
   const clean = String(title ?? '').trim();
   if (!clean) return;
   if (titleEl) renderSessionTitleSafe(titleEl, clean);
+  if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('research:session-title', { detail: { id: sessionId, title: clean } }));
+  }
   const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
   if (rail && typeof rail.upsertSession === 'function' && sessionId) {
     void rail.upsertSession({ id: sessionId, title: clean }, { select: false });

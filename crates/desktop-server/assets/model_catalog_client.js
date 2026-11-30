@@ -311,13 +311,26 @@ export function isCatalogModelVisible(providerId, entry, pickerSettings) {
 export function matchCatalogEntry(group, wireModelId) {
   const target = String(wireModelId || '').trim();
   if (!group || !target) return null;
-  for (const entry of group.catalog || []) {
+  const catalog = group.catalog || [];
+  for (const entry of catalog) {
     if (entry.effort_models && typeof entry.effort_models === 'object') {
       for (const [eff, slug] of Object.entries(entry.effort_models)) {
         if (String(slug) === target) return { entry, effort: normalizeEffortId(eff) };
       }
     }
     if (entry.id === target || entry.base_id === target) return { entry, effort: normalizeEffortId(entry.default_effort) };
+  }
+  const m = target.match(EFFORT_SUFFIX_RE);
+  if (m) {
+    const base = target.slice(0, m.index);
+    const suffixEff = normalizeEffortId(m[1]);
+    for (const entry of catalog) {
+      if (entry.id === base || entry.base_id === base) {
+        const supported = Array.isArray(entry.efforts) ? entry.efforts.map(normalizeEffortId) : [];
+        const hasVariant = Boolean(entry.effort_models?.[suffixEff]) || supported.includes(suffixEff);
+        return { entry, effort: hasVariant ? suffixEff : (normalizeEffortId(entry.default_effort) || suffixEff) };
+      }
+    }
   }
   return null;
 }

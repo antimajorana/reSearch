@@ -485,5 +485,36 @@ fn workbench_assets_and_session_verification_telemetry_served_accurately() {
     assert_eq!(row["stats"]["verified_status"], "verified");
     assert_eq!(row["stats"]["proof_entries"], 1);
 
+    // Solve setup auto-title clips balanced `$$...$$` display math cleanly and handles extra whitespace.
+    let (_, _, raw_disp) = raw_http(port, "POST", "/api/sessions", &hdr, br#"{"mode":"solve"}"#);
+    let sid_disp = serde_json::from_slice::<Value>(&raw_disp).unwrap()["id"].as_str().unwrap().to_string();
+    let (_, _, raw_ws) = raw_http(port, "POST", "/api/sessions", &hdr, br#"{"mode":"solve"}"#);
+    let sid_ws = serde_json::from_slice::<Value>(&raw_ws).unwrap()["id"].as_str().unwrap().to_string();
+    {
+        let ledger = Ledger::open(&data_dir).unwrap();
+        ledger
+            .append_with_hash(
+                &sid_disp,
+                research_tools::solve_model::event_kinds::SOLVE_SETUP,
+                1,
+                &json!({ "statement": "Evaluate $$\\int_0^{\\infty} e^{-x^2} \\cos(\\alpha x) + \\sin(\\beta x)\\,dx$$" }),
+            )
+            .unwrap();
+        ledger
+            .append_with_hash(
+                &sid_ws,
+                research_tools::solve_model::event_kinds::SOLVE_SETUP,
+                1,
+                &json!({ "statement": "Show    simple    bound    on    x                             for    real    x" }),
+            )
+            .unwrap();
+    }
+    let (_, _, d_raw) = raw_http(port, "GET", &format!("/api/sessions/{sid_disp}"), &hdr, b"");
+    let d_title = serde_json::from_slice::<Value>(&d_raw).unwrap()["title"].as_str().unwrap().to_string();
+    assert_eq!(d_title, "Evaluate...", "mid-display-math clip must close cleanly: {d_title}");
+    let (_, _, w_raw) = raw_http(port, "GET", &format!("/api/sessions/{sid_ws}"), &hdr, b"");
+    let w_title = serde_json::from_slice::<Value>(&w_raw).unwrap()["title"].as_str().unwrap().to_string();
+    assert_eq!(w_title, "Show simple bound on x for real x");
+
     srv.shutdown();
 }

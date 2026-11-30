@@ -26,6 +26,8 @@ let paperReaderMaxParallel = null;
 let activeSubagentId = null;
 let callbacks = {};
 let unsubCatalog = null;
+let loadSeq = 0;
+let catalogSeq = 0;
 
 export function initSubagents(opts = {}) {
   callbacks = opts;
@@ -36,6 +38,7 @@ export function initSubagents(opts = {}) {
   }
   if (unsubCatalog) { unsubCatalog(); unsubCatalog = null; }
   unsubCatalog = subscribeCatalog((snap) => {
+    catalogSeq += 1;
     if (Array.isArray(snap?.providers) && snap.providers.length > 0) {
       providerGroups = snap.providers;
     }
@@ -61,11 +64,14 @@ export function initSubagents(opts = {}) {
 }
 
 export async function loadSubagents() {
+  const seq = ++loadSeq;
+  const startCatalogSeq = catalogSeq;
   const [subRes, setRes, modRes] = await Promise.allSettled([
     api.listSubagents(),
     api.getProviderSettings(),
     api.getModels(false),
   ]);
+  if (seq !== loadSeq) return;
   if (subRes.status === 'fulfilled' && subRes.value) {
     const data = subRes.value;
     builtinList = Array.isArray(data.builtin) ? data.builtin : [];
@@ -75,11 +81,12 @@ export async function loadSubagents() {
       persistActive(null);
     }
   }
+  const catalogStale = catalogSeq !== startCatalogSeq;
   if (setRes.status === 'fulfilled' && setRes.value) {
     agentModels = (setRes.value.agent_models && typeof setRes.value.agent_models === 'object')
       ? setRes.value.agent_models
       : {};
-    if (setRes.value.model_picker && typeof setRes.value.model_picker === 'object') {
+    if (!catalogStale && setRes.value.model_picker && typeof setRes.value.model_picker === 'object') {
       setPickerSettings(setRes.value.model_picker, { notify: false });
     }
     paperReadersEnabled = typeof setRes.value.paper_readers_enabled === 'boolean'
@@ -89,9 +96,9 @@ export async function loadSubagents() {
       ? setRes.value.paper_reader_max_parallel
       : null;
   }
-  if (modRes.status === 'fulfilled' && modRes.value) {
-    providerGroups = normalizeProviderGroups(modRes.value);
-    setCatalogSnapshot({ providers: providerGroups }, { notify: false });
+  if (!catalogStale && modRes.status === 'fulfilled' && modRes.value) {
+    const snap = setCatalogSnapshot(modRes.value, { notify: false });
+    providerGroups = snap.providers;
   } else {
     const cached = getCatalogSnapshot();
     if (Array.isArray(cached?.providers) && cached.providers.length > 0) {

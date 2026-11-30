@@ -85,13 +85,14 @@ pub(crate) fn solve_setup_title(events: &[ledger::Event]) -> Option<String> {
         .map(str::trim)
         .find(|s| !s.is_empty())?;
     let clipped = clip_title(stmt, 52);
-    // Avoid leaving an unclosed `$` inline-math delimiter when clipping mid-formula.
-    if stmt.chars().count() > 52 {
+    // Avoid leaving an unclosed `$` or `$$` delimiter when `clip_title` cuts mid-formula.
+    if stmt.split_whitespace().collect::<Vec<_>>().join(" ").chars().count() > 52 {
         let trimmed = clipped.strip_suffix("...").unwrap_or(&clipped);
-        let mut in_math = false;
+        let mut open_delim = 0usize;
         let mut last_open = None;
         let mut escaped = false;
-        for (idx, ch) in trimmed.char_indices() {
+        let mut chars = trimmed.char_indices().peekable();
+        while let Some((idx, ch)) = chars.next() {
             if escaped {
                 escaped = false;
                 continue;
@@ -101,16 +102,22 @@ pub(crate) fn solve_setup_title(events: &[ledger::Event]) -> Option<String> {
                 continue;
             }
             if ch == '$' {
-                if !in_math {
-                    in_math = true;
-                    last_open = Some(idx);
+                let delim = if chars.peek().is_some_and(|(_, next)| *next == '$') {
+                    chars.next();
+                    2
                 } else {
-                    in_math = false;
+                    1
+                };
+                if open_delim == 0 {
+                    open_delim = delim;
+                    last_open = Some(idx);
+                } else if open_delim == delim {
+                    open_delim = 0;
                     last_open = None;
                 }
             }
         }
-        if in_math {
+        if open_delim != 0 {
             if let Some(open_idx) = last_open {
                 let prefix = trimmed[..open_idx].trim_end();
                 if !prefix.is_empty() {

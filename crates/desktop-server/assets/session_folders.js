@@ -66,7 +66,7 @@ function populate(editing) {
 
 export async function openFolderDialog(session = null) {
   const menu = el('topbar-session-menu');
-  if (menu) menu.open = false;
+  if (menu) { menu.open = false; el('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
   movingSession = session;
   const dlg = el('session-folder-dialog');
   el('folder-dialog-heading').textContent = session ? `Move “${session.title || session.id}”` : 'Session folders';

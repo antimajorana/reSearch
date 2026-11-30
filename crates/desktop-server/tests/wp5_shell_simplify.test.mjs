@@ -451,3 +451,113 @@ test('V3 investigation hides #investigation-map / #investigation-legacy and supp
   assert.equal(byId.get('investigation-status').hidden, true);
   assert.equal(byId.get('investigation-status').textContent, '');
 });
+
+test('#14 topbar rawTitle survives KaTeX rendering, skipTitle respects revisions, and rename modal re-wires fresh dialogs', async (t) => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const mkNode = () => {
+    const attrs = new Map();
+    const listeners = new Map();
+    return {
+      dataset: {},
+      children: [],
+      hidden: false,
+      disabled: false,
+      open: false,
+      value: '',
+      textContent: '',
+      title: '',
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatchEvent(ev) { for (const fn of listeners.get(ev.type) || []) fn(ev); },
+      focus() {},
+      select() {},
+      replaceChildren(...nodes) { this.children = nodes; },
+      append(...nodes) { this.children.push(...nodes); },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+    };
+  };
+  let dom = new Map();
+  const setupDom = () => {
+    dom = new Map([
+      ['topbar-session-menu', mkNode()],
+      ['topbar-session-menu-btn', mkNode()],
+      ['active-session-title', mkNode()],
+      ['rename-session-dialog', mkNode()],
+      ['rename-session-form', mkNode()],
+      ['rename-session-input', mkNode()],
+      ['rename-dialog-status', mkNode()],
+      ['rename-save-btn', mkNode()],
+      ['rename-close-btn', mkNode()],
+      ['rename-cancel-btn', mkNode()],
+    ]);
+    dom.get('topbar-session-menu').open = true;
+    dom.get('topbar-session-menu-btn').setAttribute('aria-expanded', 'true');
+  };
+  setupDom();
+  globalThis.document = {
+    getElementById: (id) => dom.get(id) || null,
+    createElement: () => mkNode(),
+    createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt ?? '') }),
+  };
+  globalThis.window = { katex: { renderToString: (tex) => `<span class="katex">${tex}</span>` } };
+  t.after(() => { globalThis.document = prevDoc; globalThis.window = prevWin; });
+
+  const { renderTopbarSessionTitle, syncTopbarSessionMenu, runRenameSessionAction } = await import(
+    pathToFileURL(path.join(assetsDir, 'app_topbar.js')).href
+  );
+  const { renderSessionTitleSafe } = await import(
+    pathToFileURL(path.join(assetsDir, 'solve_handoff_seed.js')).href
+  );
+
+  const titleEl = dom.get('active-session-title');
+  renderSessionTitleSafe(titleEl, 'Compute $H(\\mathbf{k})$');
+  assert.equal(titleEl.dataset.rawTitle, 'Compute $H(\\mathbf{k})$');
+  // Simulate KaTeX MathML/HTML textContent without delimiters + stale sess object
+  titleEl.textContent = 'Compute H(k)H(k)';
+  const staleSess = { id: 's-1', title: 'Research Session' };
+  syncTopbarSessionMenu({
+    menuEl: dom.get('topbar-session-menu'),
+    triggerEl: dom.get('topbar-session-menu-btn'),
+    titleEl,
+    skipTitle: true,
+  }, staleSess);
+  assert.equal(titleEl.dataset.rawTitle, 'Compute $H(\\mathbf{k})$');
+
+  let savedTo = null;
+  runRenameSessionAction({
+    api: { renameSession: async (_id, next) => ({ title: next }) },
+    sess: staleSess,
+    titleEl,
+    bumpTitleRevision: () => {},
+    renderMathTextInto: (el, txt) => { savedTo = txt; el.textContent = txt; },
+    refreshSessionList: async () => {},
+    showToast: () => {},
+  });
+  assert.equal(dom.get('rename-session-menu')?.open, undefined);
+  assert.equal(dom.get('topbar-session-menu').open, false);
+  assert.equal(dom.get('topbar-session-menu-btn').getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.get('rename-session-input').value, 'Compute $H(\\mathbf{k})$');
+  dom.get('rename-session-input').value = 'Compute $H(\\mathbf{k}) + \\Delta$';
+  dom.get('rename-session-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(savedTo, 'Compute $H(\\mathbf{k}) + \\Delta$');
+
+  // Fresh second dialog DOM must ALSO wire submit handler via WeakSet!
+  setupDom();
+  const titleEl2 = dom.get('active-session-title');
+  renderTopbarSessionTitle(titleEl2, 'Second $x^2$');
+  let savedSecond = null;
+  runRenameSessionAction({
+    api: { renameSession: async (_id, next) => ({ title: next }) },
+    sess: { id: 's-2', title: 'Second $x^2$' },
+    titleEl: titleEl2,
+    renderMathTextInto: (_el, txt) => { savedSecond = txt; },
+  });
+  dom.get('rename-session-input').value = 'Renamed second';
+  dom.get('rename-session-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(savedSecond, 'Renamed second');
+});

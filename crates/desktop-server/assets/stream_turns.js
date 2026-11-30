@@ -101,7 +101,7 @@ export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigatio
   exampleBtn.type = 'button';
   exampleBtn.addEventListener('click', () => {
     const menu = document?.getElementById?.('topbar-session-menu');
-    if (menu) menu.open = false;
+    if (menu) { menu.open = false; document?.getElementById?.('topbar-session-menu-btn')?.setAttribute?.('aria-expanded', 'false'); }
     const dialog = document.getElementById('worked-example');
     dialog.showModal();
     renderMathInContainer(dialog);

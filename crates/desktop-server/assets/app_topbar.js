@@ -187,17 +187,19 @@ export function closeTopbarSessionMenu(menuEl, triggerEl = null) {
 
 export function renderTopbarSessionTitle(titleEl, rawTitle, opts = {}) {
   if (!titleEl) return '';
-  const text = String(rawTitle ?? '').trim() || 'New research';
+  const raw = String(rawTitle ?? '').trim();
+  const text = raw || 'New research';
+  if (titleEl.dataset) titleEl.dataset.rawTitle = raw;
   return renderRichInline(titleEl, text, opts);
 }
 
 export function syncTopbarSessionMenu(els, sess) {
-  const { menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts } = els || {};
+  const { menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts, skipTitle } = els || {};
   const headerEl = titleEl || (typeof document !== 'undefined'
     ? (document.getElementById('active-session-title') || document.getElementById('session-title'))
     : null);
   if (headerEl) {
-    renderTopbarSessionTitle(headerEl, sess ? (sess.title || sess.id) : 'New research', renderOpts);
+    if (!skipTitle) renderTopbarSessionTitle(headerEl, sess ? (sess.title || sess.id) : 'New research', renderOpts);
     headerEl.title = sess ? 'Double-click to rename chat' : '';
   }
   if (!sess) {
@@ -312,7 +314,7 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn
 }
 
 let activeRenameHandler = null;
-let renameDialogWired = false;
+const wiredRenameDialogs = new WeakSet();
 
 export function openRenameSessionModal({ currentTitle = '', onSave }) {
   closeTopbarSessionMenu(document.getElementById('topbar-session-menu'));
@@ -328,8 +330,8 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
     const raw = typeof window !== 'undefined' ? window.prompt?.('Rename chat', currentTitle) : null;
     if (raw === null || raw === undefined) return;
     const next = String(raw).replace(/\s+/g, ' ').trim();
-    if (!next || next.length > 120 || next === String(currentTitle).trim()) return;
-    void Promise.resolve(onSave?.(next));
+    if (!next || [...next].length > 120 || next === String(currentTitle).trim()) return;
+    void Promise.resolve(onSave?.(next)).catch((err) => { window.alert?.(err?.message || 'Could not rename chat.'); });
     return;
   }
 
@@ -357,8 +359,8 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
     }
   };
 
-  if (!renameDialogWired) {
-    renameDialogWired = true;
+  if (!wiredRenameDialogs.has(dlg)) {
+    wiredRenameDialogs.add(dlg);
     const closeDlg = () => { if (dlg.open) dlg.close(); };
     closeBtn?.addEventListener('click', closeDlg);
     cancelBtn?.addEventListener('click', closeDlg);
@@ -378,7 +380,7 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
 
 export function runRenameSessionAction({ api, sess, titleEl, bumpTitleRevision, renderMathTextInto, refreshSessionList, showToast }) {
   if (!sess?.id) return;
-  const rawTitle = sess.title || sess.id;
+  const rawTitle = (titleEl?.dataset?.rawTitle || '').trim() || sess.title || sess.id;
   openRenameSessionModal({
     currentTitle: rawTitle,
     onSave: async (nextTitle) => {
@@ -386,6 +388,7 @@ export function runRenameSessionAction({ api, sess, titleEl, bumpTitleRevision, 
       const savedTitle = res?.title || nextTitle;
       sess.title = savedTitle;
       bumpTitleRevision?.();
+      if (titleEl?.dataset) titleEl.dataset.rawTitle = savedTitle;
       renderMathTextInto?.(titleEl, savedTitle);
       if (titleEl) titleEl.title = 'Double-click to rename chat';
       await refreshSessionList?.();

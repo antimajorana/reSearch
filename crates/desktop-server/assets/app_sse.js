@@ -276,7 +276,11 @@ export function connectSessionSse(ctx, id) {
         if (!isAct() || interrupted || revision !== ctx.getTurnRevision()) return;
         ctx.applyModeChrome(sess.mode);
         showInvestigationSession(id, sess);
-        if (titleRevision === ctx.getTitleRevision()) renderMathTextInto(ctx.el.sessionTitle, sess.title || id);
+        if (titleRevision === ctx.getTitleRevision()) {
+          const nextTitle = sess.title || id;
+          if (ctx.el.sessionTitle?.dataset) ctx.el.sessionTitle.dataset.rawTitle = String(nextTitle).trim();
+          renderMathTextInto(ctx.el.sessionTitle, nextTitle);
+        }
         if (sess.running || sess.pending_approvals?.length || sess.pending_checkpoints?.length) {
           const approvals = sess.pending_approvals || [];
           const checkpoints = sess.pending_checkpoints || [];
@@ -373,6 +377,7 @@ export function connectSessionSse(ctx, id) {
         ctx.bumpTitleRevision();
         const session = ctx.getSessions().find((candidate) => candidate.id === id);
         if (session) session.title = d.data.title;
+        if (ctx.el.sessionTitle?.dataset) ctx.el.sessionTitle.dataset.rawTitle = String(d.data.title).trim();
         renderMathTextInto(ctx.el.sessionTitle, d.data.title);
         ctx.renderSessionList();
         ctx.refreshSessionList();
