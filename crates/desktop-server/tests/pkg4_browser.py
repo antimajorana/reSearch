@@ -101,16 +101,16 @@ def check_pkg4(browser, binary):
             menu = page.locator("#topbar-session-menu")
             menu_btn = page.get_by_role("button", name="Session actions")
             expect(menu_btn).to_be_visible()
-            assert menu_btn.get_attribute("aria-expanded") == "false"
+            expect(menu_btn).to_have_attribute("aria-expanded", "false")
 
             menu_btn.click()
             expect(menu).to_have_attribute("open", "")
-            assert menu_btn.get_attribute("aria-expanded") == "true"
+            expect(menu_btn).to_have_attribute("aria-expanded", "true")
 
             # Outside click closes menu
             page.locator("#session-search").click()
             expect(menu).not_to_have_attribute("open", "")
-            assert menu_btn.get_attribute("aria-expanded") == "false"
+            expect(menu_btn).to_have_attribute("aria-expanded", "false")
 
             # Escape closes open menu
             menu_btn.click()
@@ -138,7 +138,7 @@ def check_pkg4(browser, binary):
             expect(menu).to_have_attribute("open", "")
             page.evaluate("() => document.getElementById('settings-btn').click()")
             expect(menu).not_to_have_attribute("open", "")
-            assert menu_btn.get_attribute("aria-expanded") == "false"
+            expect(menu_btn).to_have_attribute("aria-expanded", "false")
             expect(page.locator("#settings-dialog")).to_be_visible()
             page.locator("#settings-close-btn").click()
 
@@ -220,10 +220,10 @@ def check_pkg4(browser, binary):
             proj_more = page.locator("#project-more-menu")
             proj_btn = page.get_by_role("button", name="Project actions")
             expect(proj_btn).to_be_visible()
-            assert proj_btn.get_attribute("aria-expanded") == "false"
+            expect(proj_btn).to_have_attribute("aria-expanded", "false")
             proj_btn.click()
             expect(proj_more).to_have_attribute("open", "")
-            assert proj_btn.get_attribute("aria-expanded") == "true"
+            expect(proj_btn).to_have_attribute("aria-expanded", "true")
             _assert_all_visible_buttons_named(page, "projects menu open")
             page.keyboard.press("Escape")
             expect(proj_more).not_to_have_attribute("open", "")
