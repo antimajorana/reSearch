@@ -71,7 +71,8 @@ test('Stage 11 Workbench UI: pipeline stepper, rigor presets, conventions popove
   const workbenchSrc = fs
     .readFileSync(path.join(assetsDir, 'workbench.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl)
-    .replace("'/assets/api.js'", JSON.stringify(pathToFileURL(path.join(assetsDir, 'api.js')).href));
+    .replace("'/assets/api.js'", JSON.stringify(pathToFileURL(path.join(assetsDir, 'api.js')).href))
+    .replace("'/assets/workbench_canvas.js'", JSON.stringify(pathToFileURL(path.join(assetsDir, 'workbench_canvas.js')).href));
   const workbenchMod = await import(`data:text/javascript;base64,${Buffer.from(workbenchSrc, 'utf8').toString('base64')}`);
 
   const prevDoc = globalThis.document;
