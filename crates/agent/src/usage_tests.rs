@@ -135,3 +135,25 @@ fn rollup_serializes_purely_unknown_tokens_as_null_and_mixes_honestly() {
     assert_eq!(json_val["totals"]["output_tokens"], 80);
     assert_eq!(json_val["totals"]["unknown_usage_calls"], 3);
 }
+
+#[test]
+fn rollup_counts_retried_failed_and_cancelled_model_attempts_without_double_counting() {
+    let events = vec![
+        ev(1, "session.start", json!({ "provider": "chatgpt-responses", "model": "gpt-5.4" })),
+        ev(2, "model.request", json!({ "turn": 1, "model": "gpt-5.4" })),
+        ev(3, "model.attempt", json!({ "turn": 1, "provider": "chatgpt-responses", "model": "gpt-5.4", "attempt": 1, "outcome": "retried", "error_kind": "auth", "status": 401, "duration_ms": 12 })),
+        ev(4, "model.response", json!({ "turn": 1, "model": "gpt-5.4", "usage": { "input_tokens": 100, "output_tokens": 20 } })),
+        ev(5, "model.request", json!({ "turn": 2, "model": "gpt-5.4" })),
+        ev(6, "model.attempt", json!({ "turn": 2, "provider": "chatgpt-responses", "model": "gpt-5.4", "attempt": 1, "outcome": "failed", "error_kind": "http_status", "status": 500, "duration_ms": 20 })),
+        ev(7, "model.error", json!({ "turn": 2, "kind": "http_status", "status": 500 })),
+        ev(8, "model.request", json!({ "turn": 3, "model": "gpt-5.4" })),
+        ev(9, "model.attempt", json!({ "turn": 3, "provider": "chatgpt-responses", "model": "gpt-5.4", "attempt": 1, "outcome": "cancelled", "duration_ms": 50, "usage": { "input_tokens": 30, "output_tokens": 5 } })),
+        ev(10, "session.abort", json!({ "reason": "stopped by user", "stopped": true })),
+    ];
+    let rollup = RoleUsageRollup::from_events(&events);
+    let json_val = rollup.to_json();
+    assert_eq!(json_val["totals"]["calls"], 4);
+    assert_eq!(json_val["totals"]["input_tokens"], 130);
+    assert_eq!(json_val["totals"]["output_tokens"], 25);
+    assert_eq!(json_val["totals"]["unknown_usage_calls"], 2);
+}

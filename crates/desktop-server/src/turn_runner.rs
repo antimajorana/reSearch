@@ -264,18 +264,12 @@ fn run_session_turn(
         &ui,
     )?;
 
-    let max_turns = req
-        .get("max_turns")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|&n| n >= 1)
-        .unwrap_or(DEFAULT_MAX_TURNS);
-    let max_tokens = req
-        .get("max_tokens")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|&n| n >= 1)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
+    let max_turns = parse_positive_limit(&req, "max_turns", DEFAULT_MAX_TURNS)?;
+    let max_tokens = parse_positive_limit(&req, "max_tokens", DEFAULT_MAX_TOKENS)?;
+    let model = agent::admit_turn_inputs(&model, max_turns, max_tokens, prompt)?;
+    if cancel.is_cancelled() {
+        return Err("stopped by user".into());
+    }
 
     let env = Arc::new(state.research_env_for_session(session_id)?);
     let prepared_paper_reader = crate::paper_reader::prepare_for_turn(
@@ -512,5 +506,31 @@ fn run_session_turn(
         SessionOutcome::Completed { .. }
         | SessionOutcome::Refusal { .. }
         | SessionOutcome::Paused { .. } => Ok(sink.final_text().to_string()),
+    }
+}
+
+fn parse_positive_limit(req: &Value, field: &str, default: u32) -> Result<u32, String> {
+    match req.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(n) if n >= 1 => Ok(n),
+            _ => Err(format!("{field} must be >= 1")),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_positive_limit;
+    use serde_json::json;
+
+    #[test]
+    fn explicit_zero_limits_fail_closed_while_missing_or_null_default() {
+        assert_eq!(parse_positive_limit(&json!({}), "max_turns", 16).unwrap(), 16);
+        assert_eq!(parse_positive_limit(&json!({ "max_turns": null }), "max_turns", 16).unwrap(), 16);
+        assert_eq!(parse_positive_limit(&json!({ "max_turns": 3 }), "max_turns", 16).unwrap(), 3);
+        assert!(parse_positive_limit(&json!({ "max_turns": 0 }), "max_turns", 16).is_err());
+        assert!(parse_positive_limit(&json!({ "max_tokens": 0 }), "max_tokens", 8192).is_err());
+        assert!(parse_positive_limit(&json!({ "max_turns": -1 }), "max_turns", 16).is_err());
     }
 }

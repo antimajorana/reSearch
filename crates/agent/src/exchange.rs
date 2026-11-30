@@ -244,7 +244,7 @@ where
             max_tokens: spec.max_tokens.max(256),
             reasoning_effort: spec.reasoning_effort.clone(),
         };
-        let prepared = transport.prepare_request(&req).map_err(|e| ExchangeError::Transport {
+        let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| ExchangeError::Transport {
             attempts: attempt - 1,
             message: e.to_string(),
         })?;
@@ -482,20 +482,17 @@ where
     })
 }
 
-fn push_assistant_content(messages: &mut Vec<Message>, content: Vec<ContentBlock>) {
+fn push_assistant_content(messages: &mut Vec<Message>, mut content: Vec<ContentBlock>) {
+    content.retain(|b| !matches!(b, ContentBlock::Text { text } if text.trim().is_empty()));
     if content.is_empty() {
-        messages.push(Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::Text {
-                text: String::new(),
-            }],
-        });
-    } else {
-        messages.push(Message {
-            role: Role::Assistant,
-            content,
+        content.push(ContentBlock::Text {
+            text: "(no assistant response)".to_string(),
         });
     }
+    messages.push(Message {
+        role: Role::Assistant,
+        content,
+    });
 }
 
 fn format_repair_feedback(tool_name: &str, faults: &[String]) -> String {

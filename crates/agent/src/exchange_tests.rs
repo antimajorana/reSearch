@@ -299,3 +299,45 @@ fn exchange_exhausts_after_initial_plus_two_repairs_and_honors_cancel() {
     .unwrap_err();
     assert_eq!(err2, ExchangeError::Cancelled { attempts: 0 });
 }
+
+#[test]
+fn exchange_repairs_cleanly_after_empty_or_blank_assistant_response() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let sid = "s-ex-empty-assistant";
+    ledger.append_new_session(sid, &[("idea.started", 1, &json!({}))]).unwrap();
+
+    let empty_end_turn = ModelResponse {
+        raw_body: b"{}".to_vec(),
+        id: Some("msg-empty".into()),
+        model: "scripted-model-v1".into(),
+        stop_reason: StopReason::EndTurn,
+        content: vec![ContentBlock::Text { text: "   \n ".into() }],
+        usage: json!({ "input_tokens": 10, "output_tokens": 1 }),
+    };
+    let transport = ScriptedTransport::new(vec![
+        Ok(empty_end_turn),
+        Ok(tool_use_response("tu-ok", "record_idea_brief", json!({ "ok": true }), 20, 5)),
+    ]);
+
+    let outcome = run_exchange(
+        &transport,
+        &ledger,
+        sid,
+        &sample_spec(),
+        None,
+        || Ok(()),
+        |v| {
+            if v.get("ok").and_then(Value::as_bool) == Some(true) {
+                Ok("repaired".to_string())
+            } else {
+                Err(vec!["bad".into()])
+            }
+        },
+    )
+    .expect("repair attempt after blank assistant turn should pass admission");
+
+    assert_eq!(outcome.value, "repaired");
+    assert_eq!(outcome.attempts, 2);
+    assert_eq!(transport.seen_requests().len(), 2);
+}

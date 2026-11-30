@@ -116,12 +116,14 @@ pub(crate) fn run_desktop_solve_turn(
         meta.as_ref(),
         &ui,
     )?;
-    let max_tokens = req
-        .get("max_tokens")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|&n| n >= 1)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
+    let max_tokens = match req.get("max_tokens") {
+        None | Some(Value::Null) => DEFAULT_MAX_TOKENS,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| "max_tokens must be >= 1".to_string())?,
+    };
+    let model = agent::admit_turn_limits_and_model(&model, 1, max_tokens)?;
     let env = Arc::new(state.research_env_for_session(session_id)?);
     let solver_fallback = research_tools::solve_model::RoleModel {
         provider: provider.cli_name().to_string(),

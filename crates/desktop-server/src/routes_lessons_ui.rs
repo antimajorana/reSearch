@@ -221,8 +221,7 @@ pub fn draft_summary_with_transport(
         max_tokens: 180,
         reasoning_effort: None,
     };
-    let prepared = transport
-        .prepare_request(&req)
+    let prepared = agent::admit_and_prepare(&*transport, &req)
         .map_err(|e| (502, e.to_string()))?;
     let resp = transport
         .send_prepared(&prepared)

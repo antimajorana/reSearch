@@ -141,9 +141,6 @@ fn serialize_gemini_request(expected_model: &str, req: &ModelRequest) -> Result<
             contents.push(encoded);
         }
     }
-    if contents.is_empty() {
-        return Err(config_err("request has no input messages"));
-    }
 
     let mut obj = serde_json::Map::new();
     if let Some(sys) = &req.system {

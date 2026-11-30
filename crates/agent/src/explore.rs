@@ -121,7 +121,7 @@ fn run_branch(
             max_tokens: worker.max_tokens,
             reasoning_effort: worker.reasoning_effort.clone(),
         };
-        let prepared = match worker.transport.prepare_request(&req) {
+        let prepared = match crate::admission::admit_and_prepare(worker.transport, &req) {
             Ok(p) => p,
             Err(e) => {
                 err_msg = Some(e.to_string());

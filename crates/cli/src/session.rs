@@ -56,6 +56,12 @@ impl EventSink for ConsoleSink {
 }
 
 pub fn run(opts: &RunOpts) -> Result<i32, String> {
+    if opts.model.trim().is_empty() {
+        return Err("model name is empty".to_string());
+    }
+    if opts.prompt.trim().is_empty() {
+        return Err("prompt must not be empty".to_string());
+    }
     let vendor = ClaudeCode;
     // Billing safety: environment credentials would take precedence over the subscription.
     let allowed_env = cli_route::env_auth::check(vendor.env_auth_vars(), &|n| std::env::var_os(n))?;

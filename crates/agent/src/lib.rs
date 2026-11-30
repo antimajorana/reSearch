@@ -6,7 +6,9 @@
 //! not depend on `worker`: every tool call is dispatched exclusively through
 //! [`tools::Router::try_call`], failing closed if the ledger cannot record.
 
+pub mod admission;
 pub mod anthropic;
+pub(crate) mod attempts;
 pub mod autonomous;
 pub(crate) mod autonomous_prompts;
 pub mod delegate;
@@ -49,6 +51,11 @@ pub mod verifiers;
 pub mod vision;
 pub(crate) mod wire;
 
+pub use admission::{
+    admit_and_normalize_messages, admit_and_prepare, admit_initial_turn, admit_model_request,
+    admit_model_request_in_place, admit_turn_inputs, admit_turn_limits_and_model,
+    is_cancelled_before_admission,
+};
 pub use anthropic::{
     resolve_api_model, AnthropicConfig, AnthropicTransport, SecretKey, ANTHROPIC_VERSION, DEFAULT_API_BASE,
     DEFAULT_API_MODEL,
@@ -108,11 +115,12 @@ pub use strategist::{
     StrategistAdvice, MAX_STRATEGIST_CONSULTATIONS,
 };
 pub use transport::{
-    normalize_reasoning_effort, sends_output_cap, CancelToken, ContentBlock, Message, ModelRequest, ModelResponse,
-    NoopStreamObserver, PreparedRequest, ProviderKind, Role, StopReason, StreamObserver, ToolSpec,
-    Transport, TransportError, TransportErrorKind, TransportInfo, DEFAULT_CHATGPT_BASE,
-    DEFAULT_CHATGPT_MODEL, DEFAULT_GEMINI_BASE, DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_BASE,
-    DEFAULT_OLLAMA_MODEL, DEFAULT_OPENAI_BASE, DEFAULT_OPENAI_MODEL,
+    normalize_reasoning_effort, sends_output_cap, AttemptOutcome, CancelToken, ContentBlock, Message,
+    ModelRequest, ModelResponse, NoopStreamObserver, PreparedRequest, ProviderKind, Role, StopReason,
+    StreamObserver, ToolSpec, Transport, TransportAttempt, TransportError, TransportErrorKind,
+    TransportInfo, DEFAULT_CHATGPT_BASE, DEFAULT_CHATGPT_MODEL, DEFAULT_GEMINI_BASE,
+    DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_BASE, DEFAULT_OLLAMA_MODEL, DEFAULT_OPENAI_BASE,
+    DEFAULT_OPENAI_MODEL,
 };
 pub use verifiers::{
     verify_full_solution, verify_full_solution_cancellable, verify_step, VerificationIssue, VerificationReport,

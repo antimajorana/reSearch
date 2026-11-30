@@ -75,6 +75,9 @@ fn execute_verifier(
     if model.trim().is_empty() {
         return Err("verifier model name must not be empty".into());
     }
+    if crate::admission::is_cancelled_before_admission(params.cancel) {
+        return Err("Review cancelled before admission.".into());
+    }
     let selected_claim = params.claim.map(|claim| claim.context_xml()).transpose()?.unwrap_or_default();
     // Durable pre-call attempt barrier BEFORE contacting transport.
     let attempt_seq = ledger
@@ -121,7 +124,7 @@ fn execute_verifier(
         max_tokens: VERIFIER_MAX_TOKENS,
         reasoning_effort: None,
     };
-    let prepared = transport.prepare_request(&req).map_err(|e| e.to_string())?;
+    let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| e.to_string())?;
     let req_blob = ledger
         .put_blob(&prepared.body)
         .map_err(|e| format!("verifier request put_blob failed: {e}"))?;

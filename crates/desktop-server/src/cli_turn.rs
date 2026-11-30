@@ -71,6 +71,9 @@ pub(crate) fn run_cli_turn(
     stop: &StopHandle,
     kind: CliRouteKind,
 ) -> Result<String, String> {
+    if stop.is_stopped() {
+        return Err("turn stopped by the user".to_string());
+    }
     // Locating the CLI follows the configured environment (tests point it at a fake).
     let env_lookup = |n: &str| state.env_var(n);
     // Billing safety checks credential vars against both the real process environment and
@@ -101,8 +104,6 @@ pub(crate) fn run_cli_turn(
     if stop.is_stopped() {
         return Err("turn stopped by the user".to_string());
     }
-    let cli_exe = vendor.locate(explicit_exe, &env_lookup)?;
-    let core_exe = resolve_core_exe(&state.cfg)?;
     let meta = state.load_meta(session_id);
     let allow_model_title = meta.as_ref().is_some_and(SessionMeta::allows_model_title);
     let ui = state.load_ui_settings();
@@ -112,6 +113,25 @@ pub(crate) fn run_cli_turn(
     let conventions = req["pinned_conventions"].as_str()
         .or_else(|| meta.as_ref().and_then(|session| session.pinned_conventions.as_deref()))
         .or(ui.pinned_conventions.as_deref()).map(str::to_owned);
+    let model = model.trim().to_string();
+    if model.is_empty() {
+        return Err("model name is empty".to_string());
+    }
+    if message.trim().is_empty() {
+        let is_solve = state.cfg.data_dir.join("ledger.db").exists()
+            && ledger::Ledger::open_existing(&state.cfg.data_dir)
+                .ok()
+                .and_then(|l| l.read_session(session_id).ok())
+                .is_some_and(|evs| research_tools::tool_profile::session_mode_from_events(&evs) == Mode::Solve);
+        if !is_solve {
+            return Err("prompt must not be empty".to_string());
+        }
+    }
+    if stop.is_stopped() {
+        return Err("turn stopped by the user".to_string());
+    }
+    let cli_exe = vendor.locate(explicit_exe, &env_lookup)?;
+    let core_exe = resolve_core_exe(&state.cfg)?;
     let research = Arc::new(state.research_env_for_session(session_id)?);
     let project_context = crate::investigation::turn_context(crate::project_context::brief(state, session_id)?, req);
 
@@ -124,6 +144,9 @@ pub(crate) fn run_cli_turn(
         ledger.verify_session(session_id).map_err(|e| format!("cannot continue session `{session_id}`: {e}"))?;
     }
     let (mode, profile) = resolve_cli_turn_profile(&existing)?;
+    if message.trim().is_empty() && mode != Mode::Solve {
+        return Err("prompt must not be empty".to_string());
+    }
     let turn_start_seq = existing.last().map_or(0, |e| e.seq);
     let eff_msg = if mode == Mode::Explore {
         message.to_string()
@@ -160,6 +183,13 @@ pub(crate) fn run_cli_turn(
             state.cfg.python.is_some(),
         )
     };
+
+    if prompt_build.prompt.trim().is_empty() {
+        return Err("prompt must not be empty".to_string());
+    }
+    if stop.is_stopped() {
+        return Err("turn stopped by the user".to_string());
+    }
 
     validate_session_id(session_id).map_err(|e| e.to_string())?;
     let sdir = state.session_dir(session_id)?;

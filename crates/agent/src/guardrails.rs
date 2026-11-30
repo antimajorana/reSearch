@@ -362,15 +362,17 @@ pub fn run_research_loop(
     guardrails: &GuardrailConfig,
     sink: &mut dyn EventSink,
 ) -> Result<SessionOutcome, String> {
-    if cfg.max_turns == 0 {
-        return Err("max_turns must be >= 1".into());
-    }
-    if cfg.max_tokens == 0 {
-        return Err("max_tokens must be >= 1".into());
-    }
-    if cfg.model.trim().is_empty() {
-        return Err("model name must not be empty".into());
-    }
+    let mut initial_messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text { text: cfg.prompt.clone() }],
+    }];
+    let model = crate::admission::admit_initial_turn(
+        &cfg.model,
+        cfg.max_turns,
+        cfg.max_tokens,
+        &cfg.prompt,
+        &mut initial_messages,
+    )?;
     let system_prompt = build_research_system_prompt(&cfg.system_prompt, guardrails)?;
     let session = router.session();
     let info = transport.info();
@@ -384,7 +386,7 @@ pub fn run_research_loop(
         "endpoint": info.endpoint,
         "api_key_env": info.api_key_env,
         "model_requested": cfg.model_requested,
-        "model": cfg.model,
+        "model": model,
         "prompt": cfg.prompt,
         "system_prompt": system_prompt,
         "max_turns": cfg.max_turns,
@@ -401,17 +403,13 @@ pub fn run_research_loop(
     crate::resume_profile::insert_tool_profile(&mut start_payload, router, &existing);
     audit.emit("session.start", start_payload)?;
 
-    let initial_messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text { text: cfg.prompt.clone() }],
-    }];
     let started = Instant::now();
     let leg = run_turn_leg(
         transport,
         router,
         &mut audit,
         LoopParams {
-            model: &cfg.model,
+            model: &model,
             system_prompt: &system_prompt,
             max_turns: cfg.max_turns,
             max_tokens: cfg.max_tokens,

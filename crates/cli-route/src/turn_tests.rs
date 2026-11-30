@@ -319,3 +319,63 @@ fn turn_spec_forwards_reasoning_effort_into_claude_and_antigravity_args() {
     assert!(!agy_none.iter().any(|a| a == "--effort"));
     assert!(agy_eff.windows(2).any(|w| w == ["--effort", "medium"]), "{agy_eff:?}");
 }
+
+#[test]
+fn h2_cli_route_admission_rejects_empty_inputs_and_pre_stop_writes_zero_ledger_events() {
+    struct CountingVendor(AtomicUsize);
+    impl VendorCli for CountingVendor {
+        fn route(&self) -> &'static str { "stub" }
+        fn caller(&self, session: &str) -> String { format!("stub:{session}") }
+        fn locate(&self, explicit: Option<&Path>, _env: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+            Ok(explicit.unwrap_or_else(|| Path::new("stub")).to_path_buf())
+        }
+        fn version(&self, _exe: &Path) -> Result<VersionInfo, String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(VersionInfo { raw: "1.0".into(), detected: "1.0".into(), tested: "1.0".into() })
+        }
+        fn env_auth_vars(&self) -> &'static [&'static str] { &[] }
+        fn tool_name(&self, tool_id: &str) -> String { tool_id.to_string() }
+        fn write_tool_config(&self, _path: &Path, _core: &CoreLaunch) -> Result<(), String> { Ok(()) }
+        fn args(&self, _model: &str, _tool_config: &Path) -> Vec<String> { Vec::new() }
+        fn prepare(&self, _cmd: &mut Command) {}
+        fn is_handshake(&self, _line: &Value) -> bool { false }
+        fn check_handshake(&self, _line: &Value, _expected_tools: &[String]) -> Result<(), String> { Ok(()) }
+        fn check_auth(&self, _line: &Value, _allow_env_auth: bool) -> Result<(), String> { Ok(()) }
+        fn handshake_version(&self, _line: &Value) -> Option<String> { None }
+        fn is_model_activity(&self, _line: &Value) -> bool { false }
+        fn map_line(&self, line: &Value) -> Vec<(String, Value)> { vec![("cli.other".into(), line.clone())] }
+    }
+
+    let dir = std::env::temp_dir().join(format!("cli-route-h2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = Recorder { ledger: Ledger::open(&dir).unwrap(), session: "s-cli-h2".into() };
+    let mut sink = NoopSink;
+    let exe = PathBuf::from("fake-cli");
+    let tool_cfg = dir.join("tools.json");
+    let core = CoreLaunch { exe: PathBuf::from("fake-core"), env: BTreeMap::new() };
+
+    // Empty / whitespace-only prompt & model fail before vendor.version and write 0 ledger events.
+    for (bad_model, bad_prompt) in [("m", ""), ("m", "  \n\t "), ("   ", "hi")] {
+        let vendor = CountingVendor(AtomicUsize::new(0));
+        let stop = StopHandle::new();
+        let mut spec = make_spec("s-cli-h2", &exe, &dir, &tool_cfg, &core);
+        spec.model = bad_model;
+        spec.prompt = bad_prompt;
+        let err = run_turn(&vendor, &rec, &mut sink, &spec, &stop).unwrap_err();
+        assert!(!err.is_empty());
+        assert_eq!(vendor.0.load(Ordering::SeqCst), 0, "vendor.version must not run on bad input");
+        assert!(rec.ledger.read_session("s-cli-h2").unwrap().is_empty(), "must write 0 events");
+    }
+
+    // Pre-stopped StopHandle returns Stopped BEFORE vendor.version and writes 0 ledger events.
+    let vendor = CountingVendor(AtomicUsize::new(0));
+    let stop = StopHandle::new();
+    stop.stop();
+    let spec = make_spec("s-cli-h2", &exe, &dir, &tool_cfg, &core);
+    let report = run_turn(&vendor, &rec, &mut sink, &spec, &stop).unwrap();
+    assert_eq!(report.end, TurnEnd::Stopped);
+    assert_eq!(vendor.0.load(Ordering::SeqCst), 0, "vendor.version must not run when stopped");
+    assert!(rec.ledger.read_session("s-cli-h2").unwrap().is_empty(), "pre-stopped CLI turn must write 0 ledger events");
+    let _ = std::fs::remove_dir_all(&dir);
+}

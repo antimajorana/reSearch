@@ -437,7 +437,7 @@ pub(crate) fn run_delegation_call(
             model: worker.model.clone(), system: Some(sys_prompt.clone()), messages: messages.clone(),
             tools: worker_tools.clone(), max_tokens: worker.max_tokens, reasoning_effort: worker.reasoning_effort.clone(),
         };
-        let prepared = match worker.transport.prepare_request(&req) { Ok(p) => p, Err(e) => { err_msg = Some(e.to_string()); break; } };
+        let prepared = match crate::admission::admit_and_prepare(worker.transport, &req) { Ok(p) => p, Err(e) => { err_msg = Some(e.to_string()); break; } };
         let mut obs = CancelOnlyObserver(cancel);
         let resp = match worker.transport.send_prepared_streaming(&prepared, &mut obs) {
             Ok(r) => r,

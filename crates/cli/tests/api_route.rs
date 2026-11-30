@@ -286,3 +286,39 @@ fn api_route_exits_5_on_model_refusal_and_3_on_http_error() {
     assert_eq!(nokey_out.status.code(), Some(2));
     assert!(!nokey_dir.0.join("ledger.db").exists());
 }
+
+#[test]
+fn cli_rejects_empty_prompt_blank_model_and_zero_limits_without_creating_ledger() {
+    let cases: &[(&str, &[&str])] = &[
+        ("api-empty-prompt", &["run", "--route", "api", "--prompt", "   \n\t "]),
+        ("api-blank-model", &["run", "--route", "api", "--prompt", "hi", "--model", "   "]),
+        ("api-zero-turns", &["run", "--route", "api", "--prompt", "hi", "--max-turns", "0"]),
+        ("api-zero-tokens", &["run", "--route", "api", "--prompt", "hi", "--max-tokens", "0"]),
+        ("cli-empty-prompt", &["run", "--route", "cli", "--prompt", "   \n "]),
+        ("cli-blank-model", &["run", "--route", "cli", "--prompt", "hi", "--model", "  "]),
+    ];
+    for (tag, args) in cases {
+        let dir = TempDir::new(tag);
+        let data_arg = dir.0.to_string_lossy().into_owned();
+        let out = base_cmd()
+            .env("RE_SEARCH_API_KEY", TEST_API_KEY)
+            .args(*args)
+            .args(["--data-dir", &data_arg])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "{tag}: expected failure, got {:?}\nstderr: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !dir.0.join("ledger.db").exists(),
+            "{tag}: invalid CLI admission must not create ledger.db"
+        );
+        assert!(
+            !dir.0.join("sessions").exists(),
+            "{tag}: invalid CLI admission must not create sessions/"
+        );
+    }
+}

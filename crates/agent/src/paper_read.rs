@@ -174,7 +174,7 @@ fn run_single_reader(
             messages: messages.clone(), tools: if is_last { wrapup_tools } else { all_tools }.to_vec(),
             max_tokens: pr.worker.max_tokens, reasoning_effort: pr.worker.reasoning_effort.clone(),
         };
-        let prepared = match pr.worker.transport.prepare_request(&req) {
+        let prepared = match crate::admission::admit_and_prepare(pr.worker.transport, &req) {
             Ok(p) => p, Err(e) => { err_msg = Some(e.to_string()); break; }
         };
         let mut obs = CancelOnlyObserver(cancel);
