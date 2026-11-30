@@ -1,25 +1,19 @@
-// Secondary smaller floating window for selecting reasoning effort after picking a model
-// (and anytime via the compact "Effort: ..." pill next to the model selector).
-// Zero hardcoded model IDs; zero innerHTML writes.
+// Per-session and global reasoning-effort persistence backing the 3-step picker's
+// `#composer-effort` control (duplicate `#composer-effort-btn` and `#effort-popover` removed).
 
 const EFFORT_OPTIONS = [
-  { id: '', label: 'Default', badge: 'Default', desc: 'Use provider & model default behavior' },
-  { id: 'low', label: 'Low', badge: 'Low', desc: 'Fast replies & quick sanity checks' },
-  { id: 'medium', label: 'Medium', badge: 'Medium', desc: 'Balanced derivation depth & speed' },
-  { id: 'high', label: 'High', badge: 'High', desc: 'Deep multi-step reasoning & proofs' },
-  { id: 'xhigh', label: 'Extra High', badge: 'X-High', desc: 'Extended thinking budget' },
-  { id: 'max', label: 'Max', badge: 'Max', desc: 'Maximum reasoning depth supported' },
+  { id: '', label: 'Default' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'Extra High' },
+  { id: 'max', label: 'Max' },
 ];
 
 const GLOBAL_EFFORT_KEY = 're-search-effort-choice';
 const SESSION_EFFORT_KEY = 're-search-effort-by-session';
 const MAX_SESSIONS = 200;
 
-let popoverEl = null;
-let triggerBtn = null;
-let returnFocus = null;
-let gridEl = null;
-let modelLabelEl = null;
 let currentEffort = '';
 let allowedEfforts = null;
 let activeSessionId = null;
@@ -53,84 +47,30 @@ function visibleEffortOptions() {
   return allowedEfforts.map((item) => {
     const id = normalizeEffort(typeof item === 'string' ? item : item?.id);
     const meta = EFFORT_OPTIONS.find((o) => o.id === id) || EFFORT_OPTIONS[0];
-    const label = (typeof item === 'object' && item?.label) ? String(item.label) : meta.label;
-    return { ...meta, id, label };
+    return { ...meta, id, label: (typeof item === 'object' && item?.label) ? String(item.label) : meta.label };
   });
 }
 
 export function setAllowedEfforts(efforts) {
   if (!Array.isArray(efforts) || efforts.length === 0) {
     allowedEfforts = null;
-  } else {
-    allowedEfforts = efforts.map((e) => (typeof e === 'string'
-      ? { id: normalizeEffort(e), label: '' }
-      : { id: normalizeEffort(e?.id), label: String(e?.label || '') }));
-    if (!allowedEfforts.some((e) => e.id === currentEffort)) {
-      currentEffort = allowedEfforts[0].id;
-    }
+    return;
   }
-  renderGrid();
-  syncTrigger();
+  allowedEfforts = efforts.map((e) => (typeof e === 'string'
+    ? { id: normalizeEffort(e), label: '' }
+    : { id: normalizeEffort(e?.id), label: String(e?.label || '') }));
+  if (!allowedEfforts.some((e) => e.id === currentEffort)) {
+    currentEffort = allowedEfforts[0].id;
+  }
 }
 
 export function initEffortPicker(opts = {}) {
   callbacks = opts;
-  popoverEl = document.getElementById('effort-popover');
-  triggerBtn = document.getElementById('composer-effort-btn');
-  gridEl = document.getElementById('effort-options-grid');
-  modelLabelEl = document.getElementById('effort-model-label');
-  const closeBtn = document.getElementById('effort-close-btn');
-
   currentEffort = normalizeEffort(readJsonStore(GLOBAL_EFFORT_KEY, ''));
-
-  if (triggerBtn) {
-    triggerBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      if (popoverEl && !popoverEl.hidden) closeEffortWindow();
-      else openEffortWindow(null);
-    });
-  }
-  if (closeBtn) closeBtn.addEventListener('click', () => closeEffortWindow());
-
-  document.addEventListener('click', (ev) => {
-    if (!popoverEl || popoverEl.hidden) return;
-    if (popoverEl.contains(ev.target) || (triggerBtn && triggerBtn.contains(ev.target))) return;
-    if (ev.target && ev.target.id === 'composer-model') return;
-    closeEffortWindow(false);
-  });
-
-  renderGrid();
-  syncTrigger();
 }
 
-export function openEffortWindow(choice = null) {
-  if (!popoverEl) return;
-  if (popoverEl.hidden) {
-    returnFocus = choice ? document.getElementById('composer-model') : document.querySelector('#research-options summary');
-  }
-  const effective = choice && choice.model
-    ? choice
-    : (typeof callbacks.getModelChoice === 'function' ? callbacks.getModelChoice() : null);
-  if (Array.isArray(effective?.efforts) && effective.efforts.length > 0) {
-    setAllowedEfforts(effective.efforts);
-  }
-  if (modelLabelEl) {
-    const label = effective && effective.model
-      ? `${effective.provider} · ${effective.label || effective.model}`
-      : 'No model selected';
-    modelLabelEl.textContent = label;
-  }
-  renderGrid();
-  popoverEl.hidden = false;
-  const active = popoverEl.querySelector('.effort-option.is-active') || popoverEl.querySelector('.effort-option');
-  if (active) active.focus();
-}
-
-export function closeEffortWindow(restoreFocus = true) {
-  if (!popoverEl || popoverEl.hidden) return;
-  popoverEl.hidden = true;
-  if (restoreFocus) returnFocus?.focus();
-  returnFocus = null;
+export function closeEffortWindow() {
+  // Popover removed; retained as no-op for caller compatibility.
 }
 
 export function getReasoningEffort() {
@@ -141,10 +81,10 @@ export function setReasoningEffort(rawEffort, opts = {}) {
   const norm = normalizeEffort(rawEffort);
   const options = visibleEffortOptions();
   currentEffort = options.some((o) => o.id === norm) ? norm : (options[0]?.id ?? '');
-  writeJsonStore(GLOBAL_EFFORT_KEY, currentEffort);
-  if (activeSessionId) rememberEffortForSession(activeSessionId, currentEffort);
-  renderGrid();
-  syncTrigger();
+  if (opts.persist !== false) {
+    writeJsonStore(GLOBAL_EFFORT_KEY, currentEffort);
+    if (activeSessionId) rememberEffortForSession(activeSessionId, currentEffort);
+  }
   if (!opts.silent && typeof callbacks.onEffortChanged === 'function') {
     callbacks.onEffortChanged(currentEffort);
   }
@@ -166,8 +106,6 @@ export function applySessionEffort(sessionId, sess) {
   } else if (!options.some((o) => o.id === currentEffort)) {
     currentEffort = options[0]?.id ?? '';
   }
-  renderGrid();
-  syncTrigger();
   if (typeof callbacks.onEffortChanged === 'function') {
     callbacks.onEffortChanged(currentEffort);
   }
@@ -183,36 +121,4 @@ export function rememberEffortForSession(sessionId, effort) {
   for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SESSIONS))) delete map[k];
   writeJsonStore(SESSION_EFFORT_KEY, map);
   writeJsonStore(GLOBAL_EFFORT_KEY, norm);
-}
-
-function renderGrid() {
-  if (!gridEl) return;
-  gridEl.replaceChildren();
-  for (const opt of visibleEffortOptions()) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `effort-option${currentEffort === opt.id ? ' is-active' : ''}`;
-    btn.setAttribute('data-effort', opt.id || 'default');
-    btn.setAttribute('aria-pressed', currentEffort === opt.id ? 'true' : 'false');
-    const nameEl = document.createElement('span');
-    nameEl.className = 'effort-opt-name';
-    nameEl.textContent = opt.label;
-    const descEl = document.createElement('span');
-    descEl.className = 'effort-opt-desc';
-    descEl.textContent = opt.desc;
-    btn.append(nameEl, descEl);
-    btn.addEventListener('click', () => {
-      setReasoningEffort(opt.id);
-      closeEffortWindow();
-    });
-    gridEl.appendChild(btn);
-  }
-}
-
-function syncTrigger() {
-  if (!triggerBtn) return;
-  const options = visibleEffortOptions();
-  const meta = options.find((o) => o.id === currentEffort) || options[0] || EFFORT_OPTIONS[0];
-  triggerBtn.textContent = `Effort: ${meta.badge || meta.label}`;
-  triggerBtn.setAttribute('data-active', currentEffort ? 'true' : 'false');
 }

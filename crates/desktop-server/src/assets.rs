@@ -488,7 +488,7 @@ mod tests {
             "settings-tab-usage",
             "settings-panel-usage",
             "session-usage-line",
-            "home-explore-card",
+            "new-explore-btn",
             "explore-session-stage",
         ] {
             assert!(

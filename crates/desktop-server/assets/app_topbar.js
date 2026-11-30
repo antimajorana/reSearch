@@ -17,9 +17,12 @@ export function normalizeSessionMode(raw) {
   return 'research';
 }
 
+export function isCanvasAllowedForMode(mode) {
+  return normalizeSessionMode(mode) === 'research';
+}
+
 export function isPipelineAllowedForMode(mode) {
-  const norm = normalizeSessionMode(mode);
-  return norm !== 'solve' && norm !== 'investigate';
+  return normalizeSessionMode(mode) === 'research';
 }
 
 export function applyTheme(theme, themeToggleEl, state) {
@@ -87,17 +90,8 @@ function resolveAvailableTabId(requestedId) {
   return fallback ? fallback.id : 'tab-latex';
 }
 
-export function activateCanvasTab(activeTabId, opts = {}) {
+function setActiveCanvasTabState(activeTabId) {
   const targetId = resolveAvailableTabId(activeTabId);
-  const shell = opts.shell || document.getElementById('app-shell');
-  const openDrawer = opts.openDrawer !== false;
-  const openingOverlay = openDrawer
-    && typeof window !== 'undefined'
-    && window.innerWidth <= 1120
-    && shell?.getAttribute('data-canvas-open') === 'false';
-  if (openDrawer && typeof opts.setDrawerOpen === 'function') {
-    opts.setDrawerOpen('canvas', true);
-  }
   for (const [tId, pId] of CANVAS_TABS) {
     const tEl = document.getElementById(tId);
     const pEl = document.getElementById(pId);
@@ -108,6 +102,22 @@ export function activateCanvasTab(activeTabId, opts = {}) {
       tEl.tabIndex = active ? 0 : -1;
     }
     pEl?.classList.toggle('is-active', active);
+  }
+  return targetId;
+}
+
+export function activateCanvasTab(activeTabId, opts = {}) {
+  const shell = opts.shell || document.getElementById('app-shell');
+  const currentMode = normalizeSessionMode(opts.mode ?? shell?.getAttribute?.('data-session-mode') ?? 'research');
+  if (!isCanvasAllowedForMode(currentMode)) return null;
+  const targetId = setActiveCanvasTabState(activeTabId);
+  const openDrawer = opts.openDrawer !== false;
+  const openingOverlay = openDrawer
+    && typeof window !== 'undefined'
+    && window.innerWidth <= 1120
+    && shell?.getAttribute('data-canvas-open') === 'false';
+  if (openDrawer && typeof opts.setDrawerOpen === 'function') {
+    opts.setDrawerOpen('canvas', true);
   }
   if (openingOverlay) document.getElementById(targetId)?.focus();
   if (targetId === 'tab-dag' && typeof opts.onDagShown === 'function') opts.onDagShown();
@@ -137,7 +147,29 @@ export function wireCanvasTabs(opts = {}) {
 }
 
 export function syncCanvasForMode(mode, opts = {}) {
-  const hideDag = ['solve', 'investigate'].includes(normalizeSessionMode(mode));
+  const norm = normalizeSessionMode(mode);
+  const allowCanvas = isCanvasAllowedForMode(norm);
+  const shell = opts.shell || document.getElementById('app-shell');
+  const canvasToggle = document.getElementById('canvas-toggle');
+  const canvasDrawer = document.getElementById('canvas-drawer');
+  const canvasResizer = document.getElementById('canvas-resizer');
+
+  if (canvasToggle) {
+    canvasToggle.hidden = !allowCanvas;
+    if (!allowCanvas) canvasToggle.setAttribute('aria-hidden', 'true');
+    else canvasToggle.removeAttribute('aria-hidden');
+  }
+  if (canvasDrawer) {
+    canvasDrawer.hidden = !allowCanvas;
+    if (!allowCanvas) canvasDrawer.inert = true;
+    else canvasDrawer.inert = shell?.getAttribute('data-canvas-open') !== 'true';
+  }
+  if (canvasResizer) canvasResizer.hidden = !allowCanvas;
+  if (!allowCanvas) {
+    opts.setDrawerOpen?.('canvas', false);
+  }
+
+  const hideDag = !allowCanvas;
   const dagTab = document.getElementById('tab-dag');
   const dagPanel = document.getElementById('panel-dag');
   if (dagTab) {
@@ -151,7 +183,7 @@ export function syncCanvasForMode(mode, opts = {}) {
     || dagPanel?.classList?.contains('is-active'),
   );
   if (hideDag && dagWasActive) {
-    activateCanvasTab('tab-latex', { ...opts, openDrawer: false });
+    setActiveCanvasTabState('tab-latex');
   }
 }
 
@@ -165,8 +197,7 @@ export function syncModeChrome(mode, opts = {}) {
   const pipelineBar = document.getElementById('pipeline-bar');
   if (pipelineBar && hidePipeline) pipelineBar.hidden = true;
 
-  // Solve and Investigate surface run state inside their own RunBars; hide the top-bar
-  // stream pill in those modes so users never see conflicting status pills.
+  // Solve, Investigate, and Explore own status via RunBar; keep topbar pill/pipeline in Research only.
   const statusPill = document.getElementById('stream-status-pill');
   if (statusPill) statusPill.hidden = hidePipeline;
 
@@ -436,7 +467,10 @@ export function wirePostMessageBridge({ onSelectTab, onSetPrompt, onSetTheme }) 
     if (ev.origin && ev.origin !== window.location.origin && ev.origin !== 'null') return;
     const msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 're-search:select-tab' && msg.tab) onSelectTab?.(msg.tab);
+    if (msg.type === 're-search:select-tab' && msg.tab) {
+      const mode = document.getElementById('app-shell')?.getAttribute('data-session-mode') || 'research';
+      if (isCanvasAllowedForMode(mode)) onSelectTab?.(msg.tab);
+    }
     else if (msg.type === 're-search:set-prompt' && typeof msg.prompt === 'string') onSetPrompt?.(msg.prompt);
     else if (msg.type === 're-search:set-theme' && (msg.theme === 'light' || msg.theme === 'dark')) onSetTheme?.(msg.theme);
   });

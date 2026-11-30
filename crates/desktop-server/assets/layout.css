@@ -9,9 +9,9 @@
   display: none !important;
 }
 
-/* Mode-specific chrome deduplication */
-#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) #tab-dag,
-#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) :is(#pipeline-bar, #stream-status-pill),
+/* Mode-specific chrome deduplication: Canvas and Research status stay Research-only */
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-session-mode="explore"], [data-mode-stage="solve"], [data-mode-stage="explore"]) #tab-dag,
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-session-mode="explore"], [data-mode-stage="solve"], [data-mode-stage="explore"]) :is(#canvas-toggle, #canvas-drawer, #canvas-resizer, #pipeline-bar, #stream-status-pill),
 #app-shell[data-investigation-v3="true"] :is(#investigation-map, #investigation-legacy) {
   display: none;
 }

@@ -140,6 +140,7 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
   font-size: 13px;
   cursor: pointer;
 }
+.project-shortcut + .project-shortcut { margin-left: 18px; }
 .project-shortcut:hover { text-decoration: underline; }
 
 @media (max-width: 560px) {

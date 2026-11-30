@@ -15,7 +15,7 @@ import {
 } from '/assets/composer.js';
 import { applySession, getModelChoice, loadModels, noModelReason, rememberForSession } from '/assets/model_picker.js';
 import { openConnect } from '/assets/connect.js';
-import { applySessionEffort, closeEffortWindow, rememberEffortForSession } from '/assets/effort_picker.js';
+import { applySessionEffort, rememberEffortForSession } from '/assets/effort_picker.js';
 import { loadSubagents } from '/assets/subagents.js';
 import { refreshWorkspaceFiles } from '/assets/canvas_latex.js';
 import { onDagTabShown, refreshDag, selectNodeById } from '/assets/canvas_dag.js';
@@ -31,9 +31,10 @@ import {
 } from '/assets/workbench.js';
 import { initSessionRail, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
 import {
-  activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isPipelineAllowedForMode,
-  normalizeSessionMode, renderMissingLaunchTokenError, restoreTheme, runRenameSessionAction, syncModeChrome,
-  syncTopbarSessionMenu, wireCanvasTabs, wirePostMessageBridge, wireSecondaryShellControls,
+  activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isCanvasAllowedForMode,
+  isPipelineAllowedForMode, normalizeSessionMode, renderMissingLaunchTokenError, restoreTheme,
+  runRenameSessionAction, syncModeChrome, syncTopbarSessionMenu, wireCanvasTabs,
+  wirePostMessageBridge, wireSecondaryShellControls,
 } from '/assets/app_topbar.js';
 import {
   checkpointOpts, connectSessionSse, handleArchiveSessionAction, handleRevokeGrantsAction,
@@ -67,6 +68,7 @@ let canvasManuallySet = false;
 
 const canvasTabOpts = () => ({ onDagShown: onDagTabShown, shell: el.shell, setDrawerOpen });
 const inspectStepInCanvas = (stepId) => {
+  if (!isCanvasAllowedForMode(state.activeSessionMode)) return false;
   if (!selectNodeById(stepId, false)) { showToast('This proof step is not in the proof ledger.'); return false; }
   activateCanvasTab('tab-dag', canvasTabOpts());
   selectNodeById(stepId, true);
@@ -119,8 +121,10 @@ async function boot() {
     }),
     onRecoveryAction: (action, ctx) => {
       const prompt = buildRecoveryPrompt(action, ctx);
-      if (action === 'explain') { activateCanvasTab('tab-sidetalk', canvasTabOpts()); askInExplain(prompt); }
-      else submitComposerPrompt(prompt);
+      if (action === 'explain' && isCanvasAllowedForMode(state.activeSessionMode)) {
+        activateCanvasTab('tab-sidetalk', canvasTabOpts());
+        askInExplain(prompt);
+      } else submitComposerPrompt(prompt);
     },
     onOpenConnect: openConnect,
     onOpenProjects: () => openProjects(state.activeProjectId),
@@ -188,7 +192,7 @@ async function boot() {
   if (navigation === navigationRevision) {
     const firstActive = state.sessions.find((s) => !s.archived);
     if (!canvasManuallySet) {
-      setDrawerOpen('canvas', Boolean(firstActive) && window.innerWidth > 1120 && normalizeSessionMode(firstActive.mode) !== 'investigate');
+      setDrawerOpen('canvas', false);
     }
     if (firstActive) await selectSession(firstActive.id);
     else resetToBlankState();
@@ -217,17 +221,53 @@ function closeSse() {
 }
 
 function applyModeChrome(mode) {
-  state.activeSessionMode = normalizeSessionMode(mode);
-  syncModeChrome(state.activeSessionMode, canvasTabOpts());
-  if (!canvasManuallySet && state.activeSessionMode === 'investigate') setDrawerOpen('canvas', false);
+  const next = normalizeSessionMode(mode);
+  state.activeSessionMode = next;
+  if (next !== 'research') {
+    canvasManuallySet = false;
+    setDrawerOpen('canvas', false);
+  }
+  syncModeChrome(next, canvasTabOpts());
 }
 
 function wireShellControls() {
   el.canvasToggle?.addEventListener('click', () => {
+    if (!isCanvasAllowedForMode(state.activeSessionMode)) return;
     canvasManuallySet = true;
     const open = el.shell.getAttribute('data-canvas-open') === 'false';
     setDrawerOpen('canvas', open);
     if (open && window.innerWidth <= 1120) document.querySelector('.canvas-tabs [aria-selected="true"]')?.focus();
+  });
+  document.addEventListener('re-search:new-mode', (ev) => {
+    if (ev?.detail?.mode !== 'explore') return;
+    navigationRevision += 1;
+    sessionSelection += 1;
+    closeProjects();
+    closeSse();
+    state.activeSessionId = null;
+    applyModeChrome('explore');
+    showInvestigationSession(null, null);
+    setActiveTitle('Explore an idea');
+    syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn, titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn }, null);
+    renderSessionGrantsPill(el.grantsPill, []);
+    syncWorkspaceIndicators('', false);
+    finishLivePipeline();
+    renderSessionList();
+  });
+  document.addEventListener('re-search:session-activated', (ev) => {
+    const d = ev?.detail || {};
+    if (!d.id) return;
+    navigationRevision += 1;
+    sessionSelection += 1;
+    closeProjects();
+    state.activeSessionId = d.id;
+    applyModeChrome(d.mode || 'explore');
+    showInvestigationSession(null, null);
+    syncProjectMembership(d.session?.project_id || null);
+    setActiveTitle(d.session?.title || d.id);
+    syncWorkspaceIndicators(d.session?.workspace_root || '', Boolean(d.session?.meta?.workspace_root || d.session?.workspace_attached));
+    connectSessionSse(runtimeCtx(), d.id);
+    renderSessionList();
   });
   el.newBtn?.addEventListener('click', async () => {
     if (el.newBtn.disabled) return;
@@ -295,9 +335,9 @@ function renderSessionList() {
   });
 }
 
-function syncWorkspaceIndicators(wsRoot) {
+function syncWorkspaceIndicators(wsRoot, explicit = false) {
   state.activeWorkspaceRoot = wsRoot || '';
-  updateWorkspaceBadges(el.wsPill, el.wsBtn, state.activeWorkspaceRoot);
+  updateWorkspaceBadges(el.wsPill, el.wsBtn, state.activeWorkspaceRoot, { mode: state.activeSessionMode, explicit });
   setFormalLibraryWorkspace(state.activeSessionId, state.activeWorkspaceRoot);
 }
 
@@ -383,7 +423,6 @@ function projectsVisible() {
 }
 
 function closeSessionPopovers() {
-  closeEffortWindow(false);
   closeTopbarSessionMenu(el.topbarSessionMenu);
   const conventions = document.getElementById('conventions-popover');
   if (conventions) conventions.hidden = true;
@@ -436,18 +475,22 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     syncProjectMembership(sess.project_id);
     if (titleRevision === sessionTitleRevision) setActiveTitle(sess.title || id);
     syncTopbarSessionMenu({ menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn, titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn, skipTitle: true }, sess);
-    syncWorkspaceIndicators(sess.workspace_root || '');
+    syncWorkspaceIndicators(sess.workspace_root || '', Boolean(sess?.meta?.workspace_root || sess?.workspace_attached));
     renderSessionGrantsPill(el.grantsPill, sess.session_grants || []);
     renderSessionStream(id, sess);
     const pendingCps = Array.isArray(sess.pending_checkpoints) ? sess.pending_checkpoints : [];
     const messageStreamEl = document.getElementById('message-stream');
     pendingCps.forEach((cp) => renderCheckpointCard(messageStreamEl, id, cp, checkpointOpts(runtimeCtx(), id)));
+    applySessionEffort(id, sess);
     applySession(id, sess);
     setComposerRoute(sess.route || null);
-    applySessionEffort(id, sess);
     refreshConventionsState(typeof sess?.meta?.pinned_conventions === 'string' ? sess.meta.pinned_conventions : null);
     if (isPipelineAllowedForMode(sess.mode)) {
-      applySessionTelemetry(sess.stats, Array.isArray(sess.messages) && sess.messages.length > 0);
+      if (sess.running) startLivePipeline({});
+      else {
+        finishLivePipeline();
+        applySessionTelemetry(sess.stats, Array.isArray(sess.messages) && sess.messages.length > 0);
+      }
     } else {
       finishLivePipeline();
       applySessionTelemetry(null, false);
@@ -537,7 +580,7 @@ async function handleAttachWorkspace(workspaceRoot) {
       await refreshSessionList();
       return;
     }
-    syncWorkspaceIndicators((sess && sess.workspace_root) || workspaceRoot);
+    syncWorkspaceIndicators((sess && sess.workspace_root) || workspaceRoot, true);
     refreshEmptyHeroIfVisible();
     await Promise.all([refreshSessionList(), refreshWorkspaceFiles(id)]);
     showToast(`Attached workspace: ${(sess && sess.workspace_root) || workspaceRoot}`);

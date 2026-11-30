@@ -39,7 +39,7 @@
       </div>
       <div id="rail-new-menu" class="rail-new-wrap" aria-label="Start a new session">
         <button id="new-investigation-btn" type="button" class="pill-btn wide" data-mode="investigate" title="Read a paper and trace its argument">Investigate</button>
-        <button id="new-explore-btn" type="button" class="pill-btn wide mode-disabled" data-mode="explore" disabled aria-disabled="true" title="Explore an idea — not built yet"><span>Explore</span><span class="mini-pill mode-soon">not built yet</span></button>
+        <button id="new-explore-btn" type="button" class="pill-btn wide" data-mode="explore" title="Explore an idea"><span>Explore</span></button>
         <button id="new-solve-btn" type="button" class="pill-btn wide" data-mode="solve" title="Solve a problem"><span>Solve</span></button>
         <details id="rail-more-menu" class="rail-more-menu">
           <summary class="rail-more-summary">More</summary>
@@ -54,7 +54,7 @@
       </div>
       <div class="rail-folders">
         <select id="session-folder-filter" class="compact-select" aria-label="Filter sessions by folder" hidden><option value="*">All folders</option></select>
-        <button id="manage-session-folders" type="button" class="icon-btn rail-folders-btn" title="Manage session folders" aria-label="Folders…">+</button>
+        <button id="manage-session-folders" type="button" class="icon-btn rail-folders-btn" title="Manage folders" aria-label="Manage folders">+</button>
       </div>
       <div class="rail-filter-bar">
         <div class="segmented-group wide-seg" role="group" aria-label="Chat filter">
@@ -133,14 +133,12 @@
             <div class="project-notebook-main">
               <h2 id="project-title"></h2>
               <div id="project-tabs" class="project-tabs" role="tablist" aria-label="Project sections">
-                <button id="project-tab-question" data-project-tab="question" type="button" role="tab" aria-controls="project-question-panel" aria-selected="true">Question</button>
+                <button id="project-tab-overview" data-project-tab="overview" type="button" role="tab" aria-controls="project-question-panel" aria-selected="true">Overview</button>
                 <button id="project-tab-findings" data-project-tab="findings" type="button" role="tab" aria-controls="project-findings-panel" aria-selected="false" tabindex="-1">Findings</button>
-                <button id="project-tab-open-questions" data-project-tab="open-questions" type="button" role="tab" aria-controls="project-open-questions-panel" aria-selected="false" tabindex="-1">Open Questions</button>
-                <button id="project-tab-validation" data-project-tab="validation" type="button" role="tab" aria-controls="project-validation-panel" aria-selected="false" tabindex="-1">Validation</button>
                 <button id="project-tab-sources" data-project-tab="sources" type="button" role="tab" aria-controls="project-sources-panel" aria-selected="false" tabindex="-1">Sources</button>
                 <button id="project-tab-experiments" data-project-tab="experiments" type="button" role="tab" aria-controls="project-experiments-panel" aria-selected="false" tabindex="-1">Experiments</button>
               </div>
-              <section id="project-question-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-question" tabindex="0">
+              <section id="project-question-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-overview" tabindex="0">
                 <div id="project-question" class="rich-prose"></div>
                 <div class="project-conventions">
                   <h3>Pinned conventions</h3>
@@ -178,7 +176,7 @@
                   </div>
                 </form>
               </section>
-              <section id="project-open-questions-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-open-questions" hidden>
+              <section id="project-open-questions-panel" class="project-panel" role="tabpanel" hidden>
                 <ul id="project-open-question-list" class="project-notes"></ul>
                 <form id="project-open-question-form" class="project-note-form">
                   <label for="project-open-question-text">Add an open question</label>
@@ -186,7 +184,7 @@
                   <div class="project-actions"><button type="submit" class="pill-btn sm primary">Add question</button></div>
                 </form>
               </section>
-              <section id="project-validation-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-validation" hidden></section>
+              <section id="project-validation-panel" class="project-panel" role="tabpanel" hidden></section>
               <section id="project-sources-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-sources" hidden></section>
               <section id="project-experiments-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-experiments" hidden></section>
             </div>
@@ -235,7 +233,6 @@
       </div>
 
       <!-- INCLUDE:index_investigation.html -->
-      <div id="home-explore-card" hidden></div>
       <div id="explore-session-stage" hidden></div>
       <div id="solve-session-stage" hidden></div>
       <section id="message-stream" aria-live="polite" aria-label="Research conversation stream"></section>
@@ -266,18 +263,6 @@
           </div>
         </div>
 
-        <!-- Secondary Smaller Window for Choosing Model Reasoning Effort -->
-        <div id="effort-popover" role="dialog" aria-label="Select reasoning effort" hidden>
-          <div class="effort-pop-head">
-            <div>
-              <div class="effort-pop-title">Reasoning Effort</div>
-              <div id="effort-model-label" class="effort-pop-model">Current model</div>
-            </div>
-            <button id="effort-close-btn" type="button" class="icon-btn" aria-label="Close effort window">✕</button>
-          </div>
-          <div id="effort-options-grid" class="effort-grid"></div>
-        </div>
-
         <form id="composer-pill" autocomplete="off">
           <div id="composer-files" class="upload-chips" hidden></div>
           <textarea id="composer-input" rows="1" aria-label="Research question or follow-up" placeholder="Write a research question…"></textarea>
@@ -304,7 +289,6 @@
                       <button id="workspace-attach-btn" type="button" class="chip-toggle" title="Attach or switch local paper directory">Workspace</button>
                       <button id="conventions-btn" type="button" class="chip-toggle" aria-pressed="false" aria-controls="conventions-popover" title="Pin metric signature, units, or notation conventions">Conventions</button>
                       <button id="composer-subagent-btn" type="button" class="chip-toggle" aria-pressed="false" title="Choose the orchestrator or a specialist">Agent: Orchestrator</button>
-                      <button id="composer-effort-btn" type="button" class="effort-trigger-btn" title="Choose reasoning effort">Effort: Default</button>
                     </div>
                   </fieldset>
                 </div>
@@ -543,7 +527,7 @@
           <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Tool &amp; Computation Approvals</div>
           <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;"><input id="set-auto-approve-tools" type="checkbox" checked> <span><strong>Auto-approve SymPy, workspace writes &amp; literature lookups</strong><br><span style="font-size:11.5px;color:var(--ink-muted);">Sandboxed SymPy checks and workspace edits run without pausing for approval cards.</span></span></label>
         </div>
-        <details id="connect-advanced" class="connect-advanced" open>
+        <details id="connect-advanced" class="connect-advanced">
           <summary>Custom Endpoints &amp; Conventions</summary>
           <form id="settings-form" class="form-grid" autocomplete="off">
             <div id="advanced-base-urls" class="form-grid"></div>

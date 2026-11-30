@@ -1,94 +1,3 @@
-/* Secondary Reasoning Effort Mini-Window */
-
-/* Compact Reasoning Effort Selector Button beside Model Picker */
-.effort-trigger-btn {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-}
-.effort-trigger-btn:hover { background: var(--bg-hover); color: var(--ink-primary); }
-.effort-trigger-btn[data-active="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-soft-ink);
-  border-color: var(--accent);
-}
-.effort-trigger-btn[hidden] { display: none; }
-
-/* Secondary Smaller Window for Choosing Reasoning Effort */
-#effort-popover {
-  pointer-events: auto;
-  position: absolute;
-  right: 14px;
-  bottom: calc(100% + 10px);
-  width: min(360px, calc(100% - 24px));
-  max-height: 46dvh;
-  overflow-y: auto;
-  z-index: 45;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-#effort-popover[hidden] { display: none; }
-.effort-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.effort-pop-title { font-size: 13.5px; font-weight: 600; color: var(--ink-primary); }
-.effort-pop-model {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.effort-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.effort-option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--ink-primary);
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
-}
-.effort-option:hover { background: var(--bg-hover); border-color: var(--border-strong); }
-.effort-option.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-soft-ink);
-}
-.effort-opt-name { font-size: 12.5px; font-weight: 600; }
-.effort-opt-desc { font-size: 11px; color: var(--ink-muted); line-height: 1.3; }
-.effort-option.is-active .effort-opt-desc { color: var(--accent-soft-ink); opacity: 0.88; }
-
 /* Settings Modal 4-Tab Navigation */
 .workbench-dialog {
   max-width: calc(100vw - 24px);
@@ -209,6 +118,22 @@
 .builtin-card-role { font-size: 11.5px; font-weight: 600; color: var(--accent); }
 .builtin-card-desc { font-size: 12px; color: var(--ink-secondary); line-height: 1.4; }
 .form-row > .compact-select, .agent-model-select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.subagents-advanced-workers {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  padding: 10px 12px;
+}
+.subagents-advanced-workers > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+.subagents-advanced-workers > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.subagents-advanced-workers[open] > summary { margin-bottom: 10px; }
 
 /* In-App User Guide Cards */
 .guide-grid { display: flex; flex-direction: column; gap: 10px; }

@@ -24,6 +24,7 @@ let currentConventions = '';
 let conventionsRequest = 0;
 let connectedCount = 0;
 let sympyWorker = null;
+let livePipelineActive = false;
 let callbacks = {};
 
 export function initWorkbench(opts = {}) {
@@ -56,6 +57,7 @@ function setStageState(stageId, stateStr) {
 }
 
 export function startLivePipeline(opts = {}) {
+  livePipelineActive = true;
   const bar = document.getElementById('pipeline-bar');
   if (bar) bar.hidden = false;
   activeRound = 1;
@@ -93,7 +95,7 @@ function updatePipelineMeta(roundText, timerText) {
 
 export function updatePipelineFromEvent(kind, payload = {}) {
   const bar = document.getElementById('pipeline-bar');
-  if (bar && bar.hidden) bar.hidden = false;
+  if (bar && livePipelineActive && bar.hidden) bar.hidden = false;
   if (payload.verification_invalidated) setStageState('verifier', 'idle');
 
   if (kind === 'solver_stream' || kind === 'model.request') {
@@ -132,10 +134,13 @@ export function updatePipelineFromEvent(kind, payload = {}) {
 }
 
 export function finishLivePipeline(outcome = 'ok', stats = null) {
+  livePipelineActive = false;
   if (timerHandle) {
     clearInterval(timerHandle);
     timerHandle = null;
   }
+  const bar = document.getElementById('pipeline-bar');
+  if (bar) bar.hidden = true;
   const timerEl = document.getElementById('pipeline-timer');
   if (timerEl) timerEl.hidden = true;
 
@@ -153,9 +158,10 @@ export function finishLivePipeline(outcome = 'ok', stats = null) {
 }
 
 export function applySessionTelemetry(stats, hasMessages = false) {
-  if (timerHandle) return; // Don't overwrite live running state
+  if (timerHandle || livePipelineActive) return; // Don't overwrite live running state
   const bar = document.getElementById('pipeline-bar');
   if (!bar) return;
+  bar.hidden = true;
   const s = stats || {};
   const proofCount = Number(s.proof_entries) || 0;
   const rounds = Number(s.verification_rounds) || 0;
@@ -169,10 +175,8 @@ export function applySessionTelemetry(stats, hasMessages = false) {
   const allTok = tokTotal + workerTok;
 
   if (!hasMessages && proofCount === 0 && rounds === 0 && stepChecks === 0 && delegCount === 0 && honestyWarn === 0) {
-    bar.hidden = true;
     return;
   }
-  bar.hidden = false;
   setStageState('solver', hasMessages ? 'done' : 'idle');
   setStageState('ledger', proofCount > 0 ? 'done' : 'idle');
   setStageState(
@@ -473,7 +477,7 @@ function wireResponsiveDrawers() {
 function wireKeyboardShortcuts() {
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || ev.isComposing || ev.keyCode === 229) return;
-    if (document.querySelector('dialog[open], #conventions-popover:not([hidden]), #effort-popover:not([hidden])')) return;
+    if (document.querySelector('dialog[open], #conventions-popover:not([hidden])')) return;
     const shell = document.getElementById('app-shell');
     const drawers = [
       ['rail', 'left-rail', 780],
@@ -496,8 +500,10 @@ function wireKeyboardShortcuts() {
       const t = document.getElementById('rail-toggle');
       if (t) t.click();
     } else if (ev.key === '\\') {
+      const shell = document.getElementById('app-shell');
+      const mode = shell?.getAttribute('data-session-mode') || 'research';
       const t = document.getElementById('canvas-toggle');
-      if (t && document.getElementById('app-shell')?.getAttribute('data-project-overview') !== 'true') {
+      if (t && !t.hidden && mode === 'research' && shell?.getAttribute('data-project-overview') !== 'true') {
         ev.preventDefault();
         t.click();
       }
