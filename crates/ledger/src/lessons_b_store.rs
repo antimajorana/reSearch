@@ -132,6 +132,7 @@ fn row_from_sqlite(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserLessonRow> {
 impl LessonsDb {
     /// Insert a new F16b user-approved lesson row. Fails on duplicate `id`.
     pub fn insert_user_lesson(&self, row: &UserLessonRow) -> Result<()> {
+        self.ensure_writable("insert user lesson")?;
         let uses_i64 = validate_row_fields(
             &row.id,
             &row.text,
@@ -165,6 +166,9 @@ impl LessonsDb {
 
     /// Fetch a single F16b user lesson by `id`.
     pub fn get_user_lesson(&self, id: &str) -> Result<Option<UserLessonRow>> {
+        if self.is_read_only() && !crate::readonly::table_exists(self.conn(), "user_lesson")? {
+            return Ok(None);
+        }
         let row = self
             .conn()
             .query_row(
@@ -181,6 +185,9 @@ impl LessonsDb {
 
     /// List all F16b user lessons deterministically (`created_ms DESC, id ASC`).
     pub fn list_user_lessons(&self) -> Result<Vec<UserLessonRow>> {
+        if self.is_read_only() && !crate::readonly::table_exists(self.conn(), "user_lesson")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn().prepare(
             "SELECT id, text, scope_kind, scope_mode, scope_field, scope_paper_key,
                     from_node_json, source_kind, model_summary, created_ms, updated_ms, uses
@@ -206,6 +213,7 @@ impl LessonsDb {
         model_summary: Option<bool>,
         updated_ms: i64,
     ) -> Result<bool> {
+        self.ensure_writable("update user lesson")?;
         let _ = validate_row_fields(id, text, scope_kind, "{}", "edit", 0)?;
         let changed = match model_summary {
             Some(flag) => self.conn().execute(
@@ -245,6 +253,7 @@ impl LessonsDb {
 
     /// Delete an F16b lesson by `id`. Returns `true` if a row existed.
     pub fn delete_user_lesson(&self, id: &str) -> Result<bool> {
+        self.ensure_writable("delete user lesson")?;
         let changed = self
             .conn()
             .execute("DELETE FROM user_lesson WHERE id = ?1", params![id])?;
@@ -253,6 +262,7 @@ impl LessonsDb {
 
     /// Increment `uses` once per unique id in `ids` inside a savepoint transaction.
     pub fn increment_user_lesson_uses(&self, ids: &[String]) -> Result<usize> {
+        self.ensure_writable("increment user lesson uses")?;
         if ids.is_empty() {
             return Ok(0);
         }
@@ -273,6 +283,7 @@ impl LessonsDb {
 
     /// Restore F16b user lessons from backup (merging or replacing existing rows cleanly).
     pub fn restore_user_lessons(&self, rows: &[UserLessonRow], replace: bool) -> Result<usize> {
+        self.ensure_writable("restore user lessons")?;
         for r in rows {
             let _ = validate_row_fields(
                 &r.id,

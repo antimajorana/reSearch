@@ -467,7 +467,13 @@ pub fn handle_dag(state: &DesktopState, session_id: &str) -> ApiResult {
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        let dag = research_tools::proof_dag::ProofDag {
+            session: session_id.to_string(),
+            ..Default::default()
+        };
+        return Ok((200, serde_json::to_value(dag).map_err(|e| internal(e.to_string()))?));
+    };
     let mut dag = serde_json::to_value(read_proof_dag(&ledger, session_id).map_err(internal)?)
         .map_err(|e| internal(e.to_string()))?;
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
@@ -481,7 +487,9 @@ pub fn handle_verify(state: &DesktopState, session_id: &str) -> ApiResult {
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    };
     match ledger.verify_session(session_id) {
         Ok(rep) => Ok((
             200,
@@ -513,7 +521,7 @@ pub fn handle_narrate(state: &DesktopState, session_id: &str, body: &[u8]) -> Ap
     let transport = state
         .build_transport(provider, &model)
         .map_err(bad)?;
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let report = narrate_session(&*transport, &ledger, session_id, &model).map_err(bad)?;
     Ok((
         200,
@@ -533,7 +541,9 @@ pub fn handle_get_sidetalk(state: &DesktopState, session_id: &str) -> ApiResult 
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        return Ok((200, json!({ "session": session_id, "turns": [] })));
+    };
     let turns = read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
     Ok((200, json!({ "session": session_id, "turns": turns })))
 }

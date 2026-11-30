@@ -5,7 +5,7 @@
 //! empty `context_cards: []` (V12 ready), and optional statement bodies / private notes behind
 //! explicit copyright and privacy gates.
 
-use ledger::{sha256_hex, Event, Ledger};
+use ledger::{sha256_hex, Event};
 use research_tools::investigation_markers::EVENT_INVESTIGATION_SKELETON;
 use research_tools::library::Library;
 use research_tools::map_defs::{
@@ -464,7 +464,7 @@ fn build_folded_sections(skeleton: &PaperSkeleton, folded: &FoldedMap, include_n
 /// Build a complete `.rsmap` schema v1 document from a persisted Investigation session.
 pub fn build_paper_map_export(data_dir: &Path, session_id: &str, opts: PaperMapExportOptions) -> Result<PaperMapExport, PaperMapError> {
     validate_session_id(session_id).map_err(|e| PaperMapError::bad(e.to_string()))?;
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| PaperMapError::internal(e.to_string()))?;
+    let ledger = crate::open_ledger_readonly(data_dir).map_err(|e| PaperMapError::not_found(e))?;
     let events = ledger.read_session(session_id).map_err(|e| PaperMapError::not_found(format!("session `{session_id}` not found: {e}")))?;
     if session_mode_from_events(&events) != Mode::Investigate {
         return Err(PaperMapError::bad("Export is only supported for Investigate sessions."));
@@ -489,7 +489,7 @@ pub fn build_paper_map_export(data_dir: &Path, session_id: &str, opts: PaperMapE
     let receipt_title = receipt.and_then(|r| non_empty(r.payload["title"].as_str()));
     let receipt_licence = receipt.and_then(|r| non_empty(r.payload["license"].as_str()));
 
-    let lib_detail = Library::open(data_dir).ok().and_then(|lib| lib.get_paper(&skeleton.paper_key).ok().flatten());
+    let lib_detail = Library::open_readonly(data_dir).ok().flatten().and_then(|lib| lib.get_paper(&skeleton.paper_key).ok().flatten());
     let lib_licence = lib_detail.as_ref().and_then(|d| non_empty(d.paper.flags.license.as_deref()));
     let lib_title = lib_detail.as_ref().and_then(|d| non_empty(Some(d.paper.title.as_str())));
     let licence = lib_licence.or(receipt_licence);

@@ -16,7 +16,10 @@ pub(crate) fn read(
     if !state.session_exists(session).map_err(internal)? {
         return Err(not_found("Session not found."));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found("This session has no saved paper."))?;
     let (_, events) = ledger.read_verified_session(session).map_err(|err| match err {
         ledger::Error::UnknownSession(_) => not_found("This session has no saved paper."),
         _ => bad("The source record could not be verified."),

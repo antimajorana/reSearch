@@ -13,7 +13,9 @@ use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult
 use crate::state::DesktopState;
 use agent::transport::{ContentBlock, Message, ModelRequest, Role, Transport};
 use research_tools::lessons_backup::{
-    export_lessons_backup, restore_lessons_backup, OptInLessonsExport, MAX_LESSONS_B_BACKUP_BYTES,
+    compute_lessons_backup_checksum, export_lessons_backup, restore_lessons_backup,
+    OptInLessonsExport, UserLessonsBackup, LESSONS_B_BACKUP_SCHEMA_VERSION,
+    MAX_LESSONS_B_BACKUP_BYTES,
 };
 use research_tools::lessons_capture::{
     build_remember_draft, build_summary_prompt, finalize_model_summary_draft, parse_mode_str,
@@ -60,10 +62,20 @@ pub fn handle_lessons_ui(
 }
 
 fn handle_list_notes(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
-    let store = UserLessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let mode_filter = query
+        .get("mode")
+        .map(String::as_str)
+        .map(parse_mode_str)
+        .transpose()
+        .map_err(bad)?;
+    let Some(store) = UserLessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((
+            200,
+            json!({ "ok": true, "lessons": [], "max_chars": MAX_LESSON_CHARS }),
+        ));
+    };
     let mut lessons = store.list_lessons().map_err(internal)?;
-    if let Some(mode_filter) = query.get("mode").map(String::as_str) {
-        let mode = parse_mode_str(mode_filter).map_err(bad)?;
+    if let Some(mode) = mode_filter {
         lessons.retain(|l| l.scope.mode == Some(mode) || l.scope.kind == LessonScopeKind::Global);
     }
     Ok((
@@ -247,11 +259,24 @@ fn handle_export_notes_backup(
             "lessons backup export is opt-in: pass `?confirm=true` to export",
         ));
     }
-    let store = UserLessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
-    let bytes = export_lessons_backup(&store, OptInLessonsExport { include_lessons: true })
-        .map_err(internal)?
-        .ok_or_else(|| internal("opt-in backup returned empty output"))?;
-    let parsed: Value = serde_json::from_slice(&bytes).map_err(|e| internal(e.to_string()))?;
+    let parsed: Value = match UserLessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? {
+        Some(store) => {
+            let bytes = export_lessons_backup(&store, OptInLessonsExport { include_lessons: true })
+                .map_err(internal)?
+                .ok_or_else(|| internal("opt-in backup returned empty output"))?;
+            serde_json::from_slice(&bytes).map_err(|e| internal(e.to_string()))?
+        }
+        None => {
+            let checksum_sha256 = compute_lessons_backup_checksum(&[]).map_err(internal)?;
+            let empty = UserLessonsBackup {
+                schema_version: LESSONS_B_BACKUP_SCHEMA_VERSION,
+                exported_ms: research_tools::paper_sources::now_ms(),
+                checksum_sha256,
+                lessons: Vec::new(),
+            };
+            serde_json::to_value(&empty).map_err(|e| internal(e.to_string()))?
+        }
+    };
     Ok((200, json!({ "ok": true, "backup": parsed })))
 }
 
@@ -283,7 +308,20 @@ fn handle_supplied_for_session(
     query: &HashMap<String, String>,
 ) -> ApiResult {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
-    let ledger = state.open_ledger().map_err(|e| internal(e.to_string()))?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(|e| internal(e.to_string()))? else {
+        let records = read_supplied_lessons(&[], None, query.get("run_id").map(String::as_str));
+        let count = count_distinct_supplied_notes(&records);
+        return Ok((
+            200,
+            json!({
+                "ok": true,
+                "session_id": session_id,
+                "count": count,
+                "disclosure": supplied_notes_disclosure(count),
+                "records": records,
+            }),
+        ));
+    };
     let events = ledger
         .read_session(session_id)
         .map_err(|e| internal(e.to_string()))?;

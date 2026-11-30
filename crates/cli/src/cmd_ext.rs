@@ -247,7 +247,9 @@ pub(crate) fn diff_command(
     validate_session_id(target)?;
 
     let abs_data = std::path::absolute(&data_dir).map_err(|e| e.to_string())?;
-    let ledger = Ledger::open_existing(&abs_data).map_err(|e| e.to_string())?;
+    let ledger = Ledger::open_readonly(&abs_data)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("ledger database not found at `{}`", abs_data.join("ledger.db").display()))?;
     let report = compute_branch_diff(&ledger, base, target)?;
     println!(
         "{}",

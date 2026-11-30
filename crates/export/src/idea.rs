@@ -24,9 +24,9 @@ mod extract;
 
 use crate::writeup::BibEntry;
 use crate::writeup_bib::{render_bibtex, resolve_bib_entry};
-use ledger::{Event, Ledger};
+use ledger::Event;
 use research_tools::idea_verdict::{self, IdeaPresetLimits, IdeaVerdictPayload};
-use research_tools::library::{Library, LIBRARY_DB_NAME, LIBRARY_DIR_NAME};
+use research_tools::library::Library;
 use research_tools::paper_key::{Mode, PaperKey, PaperRef};
 use research_tools::prior_work::{PriorWorkVerdict, IDEA_VERDICT_EVENT};
 use research_tools::prior_work_wording::{
@@ -201,8 +201,7 @@ pub struct IdeaExportJson {
 /// Build the structured deterministic Explore export model from a hash-chain-checked session.
 pub fn build_idea_export(data_dir: &Path, session: &str) -> Result<IdeaExportJson, String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger =
-        Ledger::open_existing(data_dir).map_err(|e| format!("failed to open ledger: {e}"))?;
+    let ledger = crate::open_ledger_readonly(data_dir)?;
     let (report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("ledger integrity check failed for `{session}`: {e}"))?;
@@ -519,12 +518,7 @@ pub(crate) fn check_text_s8(field: &str, text: &str) -> Result<(), String> {
 }
 
 fn open_library_if_present(data_dir: &Path) -> Option<Library> {
-    data_dir
-        .join(LIBRARY_DIR_NAME)
-        .join(LIBRARY_DB_NAME)
-        .is_file()
-        .then(|| Library::open(data_dir).ok())
-        .flatten()
+    Library::open_readonly(data_dir).ok().flatten()
 }
 
 #[cfg(test)]

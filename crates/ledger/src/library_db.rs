@@ -24,11 +24,44 @@ pub struct LibraryDb {
     library_dir: PathBuf,
     pub(crate) ledger_blob_dir: PathBuf,
     pub(crate) cache_blob_dir: PathBuf,
+    pub(crate) read_only: bool,
 }
 
 impl LibraryDb {
+    pub(crate) fn from_parts(
+        conn: Connection,
+        data_dir: PathBuf,
+        library_dir: PathBuf,
+        read_only: bool,
+    ) -> Self {
+        Self {
+            conn,
+            ledger_blob_dir: data_dir.join("blobs"),
+            cache_blob_dir: library_dir.join("blobs"),
+            data_dir,
+            library_dir,
+            read_only,
+        }
+    }
+
+    pub(crate) fn read_only_flag(&self) -> bool {
+        self.read_only
+    }
+
+    pub(crate) fn ensure_writable(&self, op: &str) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly(format!("read-only library database cannot {op}")));
+        }
+        Ok(())
+    }
+
     /// Open or create `<data_dir>/library/library.db` and run forward-only migrations.
     pub fn open(data_dir: &Path) -> Result<Self> {
+        Self::open_readwrite(data_dir)
+    }
+
+    /// Explicitly open or create `<data_dir>/library/library.db` read-write.
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self> {
         let library_dir = data_dir.join(LIBRARY_DIR_NAME);
         std::fs::create_dir_all(&library_dir)?;
         let db_path = library_dir.join(LIBRARY_DB_NAME);
@@ -39,13 +72,7 @@ impl LibraryDb {
         let _ = conn.pragma_update(None, "trusted_schema", "OFF");
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrate_library_db(&mut conn)?;
-        Ok(Self {
-            conn,
-            data_dir: data_dir.to_path_buf(),
-            library_dir: library_dir.clone(),
-            ledger_blob_dir: data_dir.join("blobs"),
-            cache_blob_dir: library_dir.join("blobs"),
-        })
+        Ok(Self::from_parts(conn, data_dir.to_path_buf(), library_dir, false))
     }
 
     pub fn schema_version(&self) -> Result<u32> {
@@ -66,6 +93,7 @@ impl LibraryDb {
 
     /// Store `bytes` in `<data_dir>/library/blobs/` unless already present in `<data_dir>/blobs/`.
     pub fn put_cache_blob(&self, bytes: &[u8]) -> Result<String> {
+        self.ensure_writable("write cache blob")?;
         let hash = sha256_hex(bytes);
         if read_verified_blob(&self.ledger_blob_dir, &hash)?.is_none() {
             write_blob_atomic(&self.cache_blob_dir, &hash, bytes)?;
@@ -85,6 +113,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_paper(&self, row: &LibraryPaperRow) -> Result<()> {
+        self.ensure_writable("upsert paper")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         self.conn.execute(
             "INSERT INTO paper (
@@ -118,6 +147,9 @@ impl LibraryDb {
     }
 
     pub fn get_paper(&self, paper_key: &str) -> Result<Option<LibraryPaperRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "paper")? {
+            return Ok(None);
+        }
         let row = self
             .conn
             .query_row(
@@ -143,6 +175,9 @@ impl LibraryDb {
     }
 
     pub fn resolve_alias(&self, identifier: &str) -> Result<Option<String>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "alias")? {
+            return Ok(None);
+        }
         let key = self
             .conn
             .query_row(
@@ -234,15 +269,29 @@ impl LibraryDb {
     }
 
     pub fn list_fulltext_for_paper(&self, paper_key: &str) -> Result<Vec<LibraryFulltextRow>> {
-        let mut stmt = self.conn.prepare(
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "fulltext")? {
+            return Ok(Vec::new());
+        }
+        let sql = if !self.read_only
+            || crate::readonly::column_exists(&self.conn, "fulltext", "file_path")?
+        {
             "SELECT paper_key, version, raw_blob, format, bytes, origin, fetched_ms,
                     file_path, file_size, file_mtime_ms, file_sha256
              FROM fulltext
              WHERE paper_key = ?1
              ORDER BY (CASE WHEN raw_blob = '' THEN 1 ELSE 0 END) ASC,
                       (CASE WHEN format = 'pdf' THEN 1 ELSE 0 END) ASC,
-                      fetched_ms DESC, version DESC",
-        )?;
+                      fetched_ms DESC, version DESC"
+        } else {
+            "SELECT paper_key, version, raw_blob, format, bytes, origin, fetched_ms,
+                    NULL, NULL, NULL, NULL
+             FROM fulltext
+             WHERE paper_key = ?1
+             ORDER BY (CASE WHEN raw_blob = '' THEN 1 ELSE 0 END) ASC,
+                      (CASE WHEN format = 'pdf' THEN 1 ELSE 0 END) ASC,
+                      fetched_ms DESC, version DESC"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(params![paper_key], row_to_fulltext)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
@@ -261,6 +310,9 @@ impl LibraryDb {
     }
 
     pub fn list_seen_for_paper(&self, paper_key: &str) -> Result<Vec<LibrarySeenRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "seen")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn.prepare(
             "SELECT paper_key, session_id, role, seen_ms
              FROM seen WHERE paper_key = ?1
@@ -315,6 +367,9 @@ impl LibraryDb {
     }
 
     pub fn list_skeletons_for_paper(&self, paper_key: &str) -> Result<Vec<LibrarySkeletonRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "skeleton")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn.prepare(
             "SELECT paper_key, version, builder, blob_sha256, built_ms
              FROM skeleton WHERE paper_key = ?1
@@ -383,6 +438,7 @@ impl LibraryDb {
     }
 
     pub fn upsert_user_mark(&self, row: &LibraryUserMarkRow) -> Result<()> {
+        self.ensure_writable("upsert user mark")?;
         validate_non_empty("paper_key", &row.paper_key)?;
         self.conn.execute(
             "INSERT INTO user_mark (paper_key, status, tags_json, note, updated_ms)
@@ -398,6 +454,9 @@ impl LibraryDb {
     }
 
     pub fn get_user_mark(&self, paper_key: &str) -> Result<Option<LibraryUserMarkRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "user_mark")? {
+            return Ok(None);
+        }
         let row = self
             .conn
             .query_row(
@@ -416,6 +475,9 @@ impl LibraryDb {
     }
 
     pub fn list_user_marks(&self) -> Result<Vec<LibraryUserMarkRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "user_mark")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn.prepare(
             "SELECT paper_key, status, tags_json, note, updated_ms
              FROM user_mark ORDER BY paper_key ASC",
@@ -425,6 +487,7 @@ impl LibraryDb {
     }
 
     pub fn replace_all_user_marks(&mut self, marks: &[LibraryUserMarkRow]) -> Result<()> {
+        self.ensure_writable("replace user marks")?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM user_mark", [])?;
         for row in marks {

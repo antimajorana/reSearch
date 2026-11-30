@@ -16,7 +16,7 @@ use crate::writeup::{
     CheckTableRow, HowChecked, ProseBasis, Writeup, WriteupBlock, WriteupMode, WriteupSection,
 };
 use crate::writeup_solve_cite::SolveCiteResolver;
-use ledger::{Event, Ledger};
+use ledger::Event;
 use research_tools::library::Library;
 use research_tools::paper_key::Mode;
 use research_tools::proof_closure::{all_deps, closure_for_target, topological_order};
@@ -53,8 +53,7 @@ pub mod solve_writeup_wording {
 /// Build a deterministic [`Writeup`] for a verified Solve session on disk.
 pub fn build_solve_writeup(data_dir: &Path, session: &str) -> Result<Writeup, String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger =
-        Ledger::open_existing(data_dir).map_err(|e| format!("failed to open ledger: {e}"))?;
+    let ledger = crate::open_ledger_readonly(data_dir)?;
     let (_report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("ledger verification failed for `{session}`: {e}"))?;
@@ -89,12 +88,7 @@ pub fn build_solve_writeup_from_verified(
         .ok_or_else(|| format!("missing tier for final step `{target_id}`"))?;
 
     // Open F10/F13 library only when already present on disk so write-up stays read-only.
-    let lib = data_dir
-        .join("library")
-        .join("library.db")
-        .is_file()
-        .then(|| Library::open(data_dir).ok())
-        .flatten();
+    let lib = Library::open_readonly(data_dir).ok().flatten();
     let sandbox = WorkspaceSandbox::new(data_dir, None);
     let mut cite_resolver = SolveCiteResolver::new(session, events, &state, &sandbox, lib.as_ref());
 

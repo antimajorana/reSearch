@@ -82,7 +82,10 @@ pub fn read_solve_artifact(
         return Err(not_found(format!("session `{session_id}` not found")));
     }
 
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| bad("This endpoint is only available for Solve sessions."))?;
     let events = match ledger.read_verified_session(session_id) {
         Ok((_, ev)) => ev,
         Err(ledger::Error::UnknownSession(_)) => Vec::new(),

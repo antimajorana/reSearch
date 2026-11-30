@@ -53,7 +53,7 @@ pub fn export_solve_notebook_bytes(
     options: NotebookOptions,
 ) -> Result<Vec<u8>, String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger = Ledger::open_existing(data_dir).map_err(|e| e.to_string())?;
+    let ledger = crate::open_ledger_readonly(data_dir)?;
     let (report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("cannot export unverified session `{session}`: {e}"))?;

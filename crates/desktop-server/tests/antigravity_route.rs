@@ -55,6 +55,7 @@ fn route_is_available_directly_when_cli_is_found_and_ignores_legacy_files() {
         "key_env", "key_required", "key_source", "kind", "label", "route", "session_note",
         "status", "version",
     ];
+    std::fs::create_dir_all(&h.data).unwrap();
     for settings in [
         "{}",
         r#"{"antigravity_ack":{"ts":1,"notice_version":1}}"#,

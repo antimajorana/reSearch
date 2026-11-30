@@ -20,8 +20,9 @@ use research_tools::lessons::{
     ConventionDefault, LessonsStore, OcrOverlay, SkeletonOverride, SymbolDefault,
     TermAliasDecision, TermAliasRecord, LESSONS_SCHEMA_VERSION, OCR_OVERLAY_LABEL,
 };
+use research_tools::lessons_schema::normalize_term;
 use research_tools::lessons_select::{
-    expand_query_aliases, is_pair_rejected, suggest_solve_defaults,
+    expand_query_aliases, is_pair_rejected, suggest_solve_defaults, SuggestedSolveDefaults,
 };
 use research_tools::paper_key::PaperKey;
 use research_tools::paper_sources::now_ms;
@@ -68,7 +69,19 @@ pub fn handle_lessons(
 
 /// `GET /api/lessons`
 pub fn handle_overview(state: &DesktopState) -> ApiResult {
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(store) = LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((
+            200,
+            json!({
+                "schema_version": LESSONS_SCHEMA_VERSION,
+                "term_aliases": [],
+                "symbol_defaults": [],
+                "convention_defaults": [],
+                "skeleton_overrides": [],
+                "ocr_overlays": [],
+            }),
+        ));
+    };
     Ok((
         200,
         json!({
@@ -88,11 +101,13 @@ pub fn handle_ingest_session(state: &DesktopState, session_id: &str) -> ApiResul
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    };
     let events = ledger
         .read_session(session_id)
         .map_err(|e| internal(e.to_string()))?;
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let store = LessonsStore::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let report = store
         .ingest_session_events(session_id, &events)
         .map_err(internal)?;
@@ -101,7 +116,31 @@ pub fn handle_ingest_session(state: &DesktopState, session_id: &str) -> ApiResul
 
 /// `GET /api/lessons/aliases?expand=term1,term2` or `?check_a=...&check_b=...`
 pub fn handle_list_aliases(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(store) = LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        let expanded = query.get("expand").map(|raw| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut out = Vec::new();
+            for term in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let norm = normalize_term(term);
+                if !norm.is_empty() && seen.insert(norm.clone()) {
+                    out.push(norm);
+                }
+            }
+            out
+        });
+        let rejected = match (query.get("check_a"), query.get("check_b")) {
+            (Some(_), Some(_)) => Some(false),
+            _ => None,
+        };
+        return Ok((
+            200,
+            json!({
+                "aliases": [],
+                "expanded": expanded,
+                "pair_rejected": rejected,
+            }),
+        ));
+    };
     let aliases = store.list_term_aliases().map_err(internal)?;
     let expanded = query.get("expand").map(|raw| {
         let terms: Vec<&str> = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -158,7 +197,9 @@ pub fn handle_delete_alias(state: &DesktopState, body: &[u8]) -> ApiResult {
 
 /// `GET /api/lessons/defaults?symbols=m,g&domain=qft`
 pub fn handle_suggest_defaults(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(store) = LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((200, json!({ "defaults": SuggestedSolveDefaults::default() })));
+    };
     let domain = query
         .get("domain")
         .map(|s| s.trim())
@@ -251,7 +292,9 @@ pub fn handle_delete_convention_default(
 
 /// `GET /api/lessons/skeleton-overrides`
 pub fn handle_list_skeleton_overrides(state: &DesktopState) -> ApiResult {
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(store) = LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((200, json!({ "overrides": [] })));
+    };
     let overrides = store.list_skeleton_overrides().map_err(internal)?;
     Ok((200, json!({ "overrides": overrides })))
 }
@@ -294,7 +337,9 @@ pub fn handle_delete_skeleton_override(state: &DesktopState, node_tag: &str) -> 
 
 /// `GET /api/lessons/ocr-overlays?file_sha256=...`
 pub fn handle_list_ocr_overlays(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(store) = LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((200, json!({ "overlays": [] })));
+    };
     let sha = query
         .get("file_sha256")
         .map(String::as_str)
@@ -351,8 +396,10 @@ pub fn handle_export_backup(state: &DesktopState, query: &HashMap<String, String
             "lessons export is opt-in: pass `?confirm=true` to export user corrections",
         ));
     }
-    let store = LessonsStore::open(&state.cfg.data_dir).map_err(internal)?;
-    let backup = store.export_backup().map_err(internal)?;
+    let backup = match LessonsStore::open_readonly(&state.cfg.data_dir).map_err(internal)? {
+        Some(store) => store.export_backup().map_err(internal)?,
+        None => LessonsStore::empty_backup().map_err(internal)?,
+    };
     let body = serde_json::to_value(backup).map_err(|e| internal(e.to_string()))?;
     Ok((200, body))
 }

@@ -15,6 +15,7 @@
 //! `Error::LegacyUnchainedSchema` on `append*` / `verify*`.
 
 pub mod fulltext_cache;
+pub mod legacy_translate;
 pub mod lessons_b_store;
 pub mod lessons_db;
 mod lessons_rows;
@@ -25,6 +26,7 @@ mod library_db_sync;
 mod library_db_sync_ft;
 mod library_rows;
 pub mod library_schema;
+mod readonly;
 pub mod verify;
 #[doc(hidden)]
 pub mod zotero_fixture;
@@ -105,6 +107,7 @@ pub enum Error {
     UnknownSession(String),
     SessionChanged(String),
     Tamper(String),
+    ReadOnly(String),
 }
 
 impl fmt::Display for Error {
@@ -120,6 +123,7 @@ impl fmt::Display for Error {
             Error::UnknownSession(s) => write!(f, "unknown ledger session: {s}"),
             Error::SessionChanged(s) => write!(f, "session `{s}` changed while validating the record; retry using its latest state"),
             Error::Tamper(msg) => write!(f, "ledger tamper detected: {msg}"),
+            Error::ReadOnly(msg) => write!(f, "ledger is read-only: {msg}"),
         }
     }
 }
@@ -167,6 +171,7 @@ pub struct Ledger {
     conn: Connection,
     blob_dir: PathBuf,
     legacy_unchained: bool,
+    read_only: bool,
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -265,18 +270,23 @@ fn now_ms() -> i64 {
 }
 
 impl Ledger {
-    /// Open (creating if needed) the ledger in `dir`: `dir/ledger.db` and
-    /// `dir/blobs/`. Several processes may open the same directory.
+    /// Open (creating if needed) the ledger read-write in `dir`: `dir/ledger.db` and
+    /// `dir/blobs/`. Delegates to [`Ledger::open_readwrite`].
     pub fn open(dir: &Path) -> Result<Ledger> {
+        Self::open_readwrite(dir)
+    }
+
+    /// Explicitly open (creating if needed) the ledger read-write in `dir`:
+    /// `dir/ledger.db` and `dir/blobs/`.
+    pub fn open_readwrite(dir: &Path) -> Result<Ledger> {
         let blob_dir = dir.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
         let conn = Connection::open(dir.join("ledger.db"))?;
         Self::init_conn(conn, blob_dir)
     }
 
-    /// Open an existing ledger in `dir` for inspection/verification without
-    /// creating `dir`, `blobs/`, or `ledger.db` and without installing or
-    /// modifying tables, triggers, or `PRAGMA user_version`.
+    /// Open an existing ledger in `dir` without creating `dir`, `blobs/`, or `ledger.db`
+    /// and without installing or modifying tables, triggers, or `PRAGMA user_version`.
     pub fn open_existing(dir: &Path) -> Result<Ledger> {
         let db_path = dir.join("ledger.db");
         if !db_path.is_file() {
@@ -287,9 +297,15 @@ impl Ledger {
         }
         let rw_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = Connection::open_with_flags(&db_path, rw_flags)
-            .or_else(|_| Connection::open_with_flags(&db_path, ro_flags))?;
-        Self::init_existing_conn(conn, dir.join("blobs"))
+        let (conn, read_only) = match Connection::open_with_flags(&db_path, rw_flags) {
+            Ok(c) => (c, false),
+            Err(_) => {
+                let c = Connection::open_with_flags(&db_path, ro_flags)?;
+                let _ = c.pragma_update(None, "query_only", "ON");
+                (c, true)
+            }
+        };
+        Self::init_existing_conn(conn, dir.join("blobs"), read_only)
     }
 
     fn configure_conn(conn: &Connection) -> Result<Vec<String>> {
@@ -315,17 +331,17 @@ impl Ledger {
                 conn.pragma_update(None, "user_version", 3)?;
             }
         }
-        Ok(Ledger { conn, blob_dir, legacy_unchained })
+        Ok(Ledger { conn, blob_dir, legacy_unchained, read_only: false })
     }
 
-    fn init_existing_conn(conn: Connection, blob_dir: PathBuf) -> Result<Ledger> {
+    fn init_existing_conn(conn: Connection, blob_dir: PathBuf, read_only: bool) -> Result<Ledger> {
         let cols = Self::configure_conn(&conn)?;
         if cols.is_empty() {
             return Err(Error::Tamper("ledger database has no `event` table".into()));
         }
         let legacy_unchained =
             !cols.iter().any(|c| c == "prev_hash") || !cols.iter().any(|c| c == "event_hash");
-        Ok(Ledger { conn, blob_dir, legacy_unchained })
+        Ok(Ledger { conn, blob_dir, legacy_unchained, read_only })
     }
 
     /// Append one event inside an immediate write transaction, linking it into
@@ -371,6 +387,7 @@ impl Ledger {
         expected_head: Option<&str>,
         ts_ms: i64,
     ) -> Result<AppendedEvent> {
+        self.ensure_writable("append event")?;
         if self.legacy_unchained {
             return Err(Error::LegacyUnchainedSchema);
         }
@@ -396,6 +413,7 @@ impl Ledger {
 
     /// Create a fresh session with a nonempty sequence of events in one transaction.
     pub fn append_new_session(&self, session: &str, events: &[(&str, u32, &Value)]) -> Result<()> {
+        self.ensure_writable("create session")?;
         if self.legacy_unchained {
             return Err(Error::LegacyUnchainedSchema);
         }
@@ -455,8 +473,13 @@ impl Ledger {
         Ok(self.append_with_hash(session, kind, schema_version, payload)?.seq)
     }
 
-    /// All events of one session, in order.
+    /// All events of one session, in order, with in-memory historical schema translation.
     pub fn read_session(&self, session: &str) -> Result<Vec<Event>> {
+        let raw = self.read_raw_session(session)?;
+        Ok(legacy_translate::translate_legacy_events(raw, self.legacy_unchained))
+    }
+
+    pub(crate) fn read_raw_session(&self, session: &str) -> Result<Vec<Event>> {
         let sql = if self.legacy_unchained {
             "SELECT session, seq, ts_ms, kind, schema_version, payload, '', ''
              FROM event WHERE session = ?1 ORDER BY seq"
@@ -506,6 +529,7 @@ impl Ledger {
     /// Store bytes in the blob directory and return their SHA-256 (hex).
     /// Storing the same bytes twice is a no-op.
     pub fn put_blob(&self, bytes: &[u8]) -> Result<String> {
+        self.ensure_writable("write blob")?;
         let hash = sha256_hex(bytes);
         let path = self.blob_path(&hash)?;
         if !path.exists() {

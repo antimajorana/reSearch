@@ -154,7 +154,7 @@ fn find_local_candidate(
         }
     }
 
-    if let Ok(lib) = Library::open(data_dir) {
+    if let Some(lib) = Library::open_readonly(data_dir).ok().flatten() {
         if let Ok(Some((rec, bytes))) = lib.read_fulltext_bytes(&paper_key, map.version.as_deref()) {
             let slug: String = paper_key.as_str().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
             let ver_sfx = map.version.as_deref().unwrap_or("");

@@ -1,6 +1,6 @@
 //! Markdown and standalone HTML export for Explain (`sidetalk`) Q&A conversations.
 
-use crate::routes_session::{bad, internal, session_title};
+use crate::routes_session::{bad, internal, not_found, session_title};
 use crate::state::DesktopState;
 use agent::SideTalkTurn;
 use std::fmt::Write as _;
@@ -10,7 +10,10 @@ pub fn export_explain_conversation(
     session_id: &str,
     format: &str,
 ) -> Result<(String, &'static str, Vec<u8>), (u16, String)> {
-    let ledger = state.open_ledger().map_err(internal)?;
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))?;
     let turns = agent::read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
     let events = ledger.read_session(session_id).map_err(|error| internal(error.to_string()))?;
     let title = session_title(state.load_meta(session_id).as_ref(), &events, session_id);

@@ -29,13 +29,13 @@ pub struct Library {
 }
 
 impl Library {
-    /// Open or create `<data_dir>/library/library.db`, applying any forward-only migration
-    /// (including upgrading an F3 `FulltextCache` database in place).
-    ///
-    /// If `library.db` has no `user_mark` rows yet and a valid `user_marks.json` (or `.bak`)
-    /// sidecar exists, marks are restored into `library.db` automatically.
+    /// Open or create `<data_dir>/library/library.db` read-write (hydrating sidecar user marks).
     pub fn open(data_dir: &Path) -> Result<Self, String> {
-        let mut db = LibraryDb::open(data_dir)
+        Self::open_readwrite(data_dir)
+    }
+
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self, String> {
+        let mut db = LibraryDb::open_readwrite(data_dir)
             .map_err(|e| format!("failed to open library database: {e}"))?;
         let existing_marks = db
             .list_user_marks()
@@ -53,6 +53,13 @@ impl Library {
             }
         }
         Ok(Self { db })
+    }
+
+    /// Open `<data_dir>/library/library.db` strictly read-only (`Ok(None)` if absent).
+    pub fn open_readonly(data_dir: &Path) -> Result<Option<Self>, String> {
+        Ok(LibraryDb::open_readonly(data_dir)
+            .map_err(|e| format!("failed to open library database read-only: {e}"))?
+            .map(|db| Self { db }))
     }
 
     pub fn schema_version(&self) -> Result<u32, String> {

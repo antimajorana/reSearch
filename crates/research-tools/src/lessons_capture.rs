@@ -382,15 +382,35 @@ pub struct UserLessonsStore {
 
 impl UserLessonsStore {
     pub fn open(data_dir: &Path) -> Result<Self, String> {
-        let db =
-            LessonsDb::open(data_dir).map_err(|e| format!("Failed to open lessons.db: {e}"))?;
+        Self::open_readwrite(data_dir)
+    }
+
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self, String> {
+        let db = LessonsDb::open_readwrite(data_dir)
+            .map_err(|e| format!("Failed to open lessons.db: {e}"))?;
         Ok(Self { db })
     }
 
+    pub fn open_readonly(data_dir: &Path) -> Result<Option<Self>, String> {
+        Ok(LessonsDb::open_readonly(data_dir)
+            .map_err(|e| format!("Failed to open lessons.db read-only: {e}"))?
+            .map(|db| Self { db }))
+    }
+
     pub fn open_at(db_path: &Path) -> Result<Self, String> {
-        let db = LessonsDb::open_at(db_path)
+        Self::open_readwrite_at(db_path)
+    }
+
+    pub fn open_readwrite_at(db_path: &Path) -> Result<Self, String> {
+        let db = LessonsDb::open_readwrite_at(db_path)
             .map_err(|e| format!("Failed to open lessons.db: {e}"))?;
         Ok(Self { db })
+    }
+
+    pub fn open_readonly_at(db_path: &Path) -> Result<Option<Self>, String> {
+        Ok(LessonsDb::open_readonly_at(db_path)
+            .map_err(|e| format!("Failed to open lessons.db read-only: {e}"))?
+            .map(|db| Self { db }))
     }
 
     pub fn db(&self) -> &LessonsDb {

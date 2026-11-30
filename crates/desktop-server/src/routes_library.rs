@@ -123,7 +123,18 @@ pub fn handle_list_or_search(state: &DesktopState, query: &HashMap<String, Strin
         None => 0,
     };
 
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Ok((
+            200,
+            json!({
+                "papers": [],
+                "count": 0,
+                "limit": limit,
+                "offset": offset,
+                "schema_version": LIBRARY_SCHEMA_VERSION,
+            }),
+        ));
+    };
     let papers = lib
         .search(&LibraryQuery {
             q,
@@ -152,7 +163,9 @@ pub fn handle_list_or_search(state: &DesktopState, query: &HashMap<String, Strin
 /// `GET /api/library/{key}`
 pub fn handle_get_paper(state: &DesktopState, raw_key: &str) -> ApiResult {
     let key = PaperKey::parse(raw_key.trim()).map_err(bad)?;
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let Some(lib) = Library::open_readonly(&state.cfg.data_dir).map_err(internal)? else {
+        return Err(not_found(format!("paper `{key}` not found in library")));
+    };
     let Some(detail) = lib.get_paper(&key).map_err(internal)? else {
         return Err(not_found(format!("paper `{key}` not found in library")));
     };
@@ -191,7 +204,7 @@ pub fn handle_set_mark(state: &DesktopState, raw_key: &str, body: &[u8]) -> ApiR
         Some(_) => return Err(bad("`note` must be a string")),
     };
 
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let lib = Library::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let mark = lib
         .set_user_mark(&key, status, tags, note)
         .map_err(bad)?;
@@ -201,7 +214,7 @@ pub fn handle_set_mark(state: &DesktopState, raw_key: &str, body: &[u8]) -> ApiR
 /// `DELETE /api/library/{key}/mark`
 pub fn handle_delete_mark(state: &DesktopState, raw_key: &str) -> ApiResult {
     let key = PaperKey::parse(raw_key.trim()).map_err(bad)?;
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let lib = Library::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let deleted = lib.delete_user_mark(&key).map_err(internal)?;
     Ok((200, json!({ "ok": true, "deleted": deleted, "key": key })))
 }
@@ -233,8 +246,8 @@ pub fn handle_attach(state: &DesktopState, raw_key: &str, body: &[u8]) -> ApiRes
 
     let env = state.research_env_for_session(session_id).map_err(bad)?;
     let sandbox = WorkspaceSandbox::new(env.data_dir.clone(), env.workspace_root.clone());
-    let ledger = Mutex::new(state.open_ledger().map_err(internal)?);
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let ledger = Mutex::new(state.open_ledger_readwrite().map_err(internal)?);
+    let lib = Library::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let ingested = lib
         .attach_to_session(&sandbox, &ledger, session_id, &key, version, section_filter)
         .map_err(|e| {
@@ -250,7 +263,7 @@ pub fn handle_attach(state: &DesktopState, raw_key: &str, body: &[u8]) -> ApiRes
 /// `DELETE /api/library/{key}`
 pub fn handle_delete_paper(state: &DesktopState, raw_key: &str) -> ApiResult {
     let key = PaperKey::parse(raw_key.trim()).map_err(bad)?;
-    let mut lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let mut lib = Library::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let deleted = lib.delete_paper(&key).map_err(internal)?;
     if !deleted {
         return Err(not_found(format!("paper `{key}` not found in library")));
@@ -260,15 +273,17 @@ pub fn handle_delete_paper(state: &DesktopState, raw_key: &str) -> ApiResult {
 
 /// `POST /api/library/rebuild`
 pub fn handle_rebuild(state: &DesktopState) -> ApiResult {
-    let mut lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
+    let mut lib = Library::open_readwrite(&state.cfg.data_dir).map_err(internal)?;
     let report = lib.rebuild().map_err(internal)?;
     Ok((200, json!({ "ok": true, "report": report })))
 }
 
 /// `GET /api/library/marks/backup`
 pub fn handle_export_marks_backup(state: &DesktopState) -> ApiResult {
-    let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
-    let backup = lib.export_user_marks_backup().map_err(internal)?;
+    let backup = match Library::open_readonly(&state.cfg.data_dir).map_err(internal)? {
+        Some(lib) => lib.export_user_marks_backup().map_err(internal)?,
+        None => research_tools::library_marks::empty_user_marks_backup().map_err(internal)?,
+    };
     let body = serde_json::to_value(backup).map_err(|e| internal(e.to_string()))?;
     Ok((200, body))
 }

@@ -163,10 +163,23 @@ pub(crate) fn handle(state: &DesktopState, id: &str, body: Option<&[u8]>) -> Api
 }
 
 pub(crate) fn lock_writes(state: &DesktopState) -> Result<File, (u16, String)> {
+    fs::create_dir_all(&state.cfg.data_dir).map_err(io_error)?;
     let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
         .open(state.cfg.data_dir.join("manuscript-drafts.lock")).map_err(io_error)?;
     lock.lock().map_err(io_error)?;
     Ok(lock)
+}
+
+pub(crate) fn lock_writes_if_exists(state: &DesktopState) -> Result<Option<File>, (u16, String)> {
+    let path = state.cfg.data_dir.join("manuscript-drafts.lock");
+    match OpenOptions::new().read(true).write(true).open(&path) {
+        Ok(lock) => {
+            lock.lock().map_err(io_error)?;
+            Ok(Some(lock))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_error(e)),
+    }
 }
 
 #[cfg(test)]

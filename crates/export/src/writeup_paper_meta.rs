@@ -10,9 +10,7 @@ use crate::writeup_bib::resolve_bib_entry;
 use ledger::{sha256_hex, Event};
 use research_tools::investigation_markers::EVENT_INVESTIGATION_OVERRIDE;
 use research_tools::lessons::LessonsStore;
-use research_tools::lessons_schema::{
-    EVENT_INVESTIGATION_NODE_OVERRIDE, LESSONS_DB_NAME, OCR_OVERLAY_LABEL,
-};
+use research_tools::lessons_schema::{EVENT_INVESTIGATION_NODE_OVERRIDE, OCR_OVERLAY_LABEL};
 use research_tools::library::{Library, PaperDetail};
 use research_tools::paper_key::{PaperIds, PaperKey, PaperKeyKind, PaperRef};
 use research_tools::sandbox::{SandboxRoot, WorkspaceSandbox};
@@ -24,7 +22,6 @@ use std::path::Path;
 
 pub const EVENT_INVESTIGATION_PAPER: &str = "investigation.paper";
 pub const EVENT_SOURCE_INGESTED: &str = "source.ingested";
-pub const LIBRARY_DB_NAME: &str = "library.db";
 
 /// Display tag for F16a reader overrides (`00-overview.md` 2.14, `investigate.md` rule 6.22,
 /// owner scope decision 2026-11-25 in `00-overview.md` 8.1).
@@ -270,9 +267,8 @@ pub(crate) fn collect_reader_overrides(
         .collect();
     let mut out: BTreeMap<String, ReaderNodeOverride> = BTreeMap::new();
 
-    if data_dir.join("library").join(LESSONS_DB_NAME).is_file() {
-        if let Ok(store) = LessonsStore::open(data_dir) {
-            for ov in store.list_skeleton_overrides().unwrap_or_default() {
+    if let Some(store) = LessonsStore::open_readonly(data_dir).ok().flatten() {
+        for ov in store.list_skeleton_overrides().unwrap_or_default() {
                 if !fps_by_tag.contains_key(ov.node_tag.as_str())
                     || ov.paper_key.as_ref().is_some_and(|pk| pk != &skeleton.paper_key)
                 {
@@ -288,7 +284,6 @@ pub(crate) fn collect_reader_overrides(
                         note: (!ov.note.trim().is_empty()).then_some(ov.note),
                     },
                 );
-            }
         }
     }
 
@@ -511,7 +506,7 @@ pub(crate) fn neutralize_ocr_math_delimiters(text: &str) -> String {
 }
 
 pub(crate) fn open_existing_library(data_dir: &Path) -> Option<Library> {
-    data_dir.join("library").join(LIBRARY_DB_NAME).is_file().then(|| Library::open(data_dir).ok()).flatten()
+    Library::open_readonly(data_dir).ok().flatten()
 }
 
 pub(crate) fn resolve_primary_paper_ref(

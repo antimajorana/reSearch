@@ -106,7 +106,7 @@ pub fn build_and_record_skeleton(
 ) -> Result<SkeletonRecord, (u16, String)> {
     let source_id = source_id.trim();
     if source_id.is_empty() { return Err(bad("Provide source_id.")); }
-    let (ledger, events) = open_and_read(state, session_id)?;
+    let (ledger, events) = open_and_read_readwrite(state, session_id)?;
     let receipt = find_source_receipt(&events, source_id, None).ok_or_else(|| {
         not_found(format!("source `{source_id}` has not been ingested in session `{session_id}`"))
     })?;
@@ -124,7 +124,7 @@ pub fn pin_source_and_build_skeleton(
 ) -> Result<SkeletonRecord, (u16, String)> {
     let source_id = source_id.trim();
     if source_id.is_empty() { return Err(bad("Provide source_id.")); }
-    let (ledger, events) = open_and_read(state, session_id)?;
+    let (ledger, events) = open_and_read_readwrite(state, session_id)?;
     if !is_investigation(&events) {
         return Err(bad("Open an Investigation session before pinning a paper."));
     }
@@ -159,7 +159,8 @@ pub fn ensure_skeleton_on_open(
     if let Some(ev) = latest_skeleton_for_source(&events, source_id, receipt.seq) {
         return load_or_repair_skeleton(state, &ledger, session_id, ev, Some(receipt)).map(Some);
     }
-    build_and_append_new(state, &ledger, session_id, receipt, None, None, true)
+    drop(ledger);
+    build_and_append_new_lazily(state, session_id, receipt, None, None, true)
 }
 
 /// HTTP route dispatcher for `/api/sessions/{id}/investigation/{skeleton|mapview|node-text}`.
@@ -324,6 +325,14 @@ pub(crate) fn build_skeleton_from_receipt(
     }
 }
 
+fn build_and_append_new_lazily(
+    state: &DesktopState, session_id: &str, receipt: &Event,
+    key_override: Option<PaperKey>, version_override: Option<String>, swallow_source_err: bool,
+) -> Result<Option<SkeletonRecord>, (u16, String)> {
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
+    build_and_append_new(state, &ledger, session_id, receipt, key_override, version_override, swallow_source_err)
+}
+
 fn build_and_append_new(
     state: &DesktopState, ledger: &Ledger, session_id: &str, receipt: &Event,
     key_override: Option<PaperKey>, version_override: Option<String>, swallow_source_err: bool,
@@ -392,7 +401,12 @@ fn load_or_repair_skeleton(
     if blob_hash.len() == 64 && is_lower_hex_prefix(blob_hash, 64) {
         let _ = std::fs::remove_file(state.cfg.data_dir.join("blobs").join(&blob_hash[..2]).join(blob_hash));
     }
-    ledger.put_blob(&rebuilt_bytes).map_err(storage)?;
+    let rw_ledger = if ledger.is_read_only() {
+        Some(state.open_ledger_readwrite().map_err(internal)?)
+    } else {
+        None
+    };
+    rw_ledger.as_ref().unwrap_or(ledger).put_blob(&rebuilt_bytes).map_err(storage)?;
     Ok(SkeletonRecord {
         event_seq: ev.seq, blob_hash: blob_hash.to_string(),
         skeleton: rebuilt_skel, timing: Some(timing), rebuilt: true,
@@ -401,7 +415,20 @@ fn load_or_repair_skeleton(
 
 pub(crate) fn open_and_read(state: &DesktopState, session_id: &str) -> Result<(Ledger, Vec<Event>), (u16, String)> {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
-    let ledger = state.open_ledger().map_err(internal)?;
+    if !state.session_exists(session_id).map_err(internal)? {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    let ledger = state
+        .open_ledger_readonly()
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))?;
+    let events = ledger.read_session(session_id).map_err(storage)?;
+    Ok((ledger, events))
+}
+
+fn open_and_read_readwrite(state: &DesktopState, session_id: &str) -> Result<(Ledger, Vec<Event>), (u16, String)> {
+    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let events = ledger.read_session(session_id).map_err(storage)?;
     Ok((ledger, events))
 }

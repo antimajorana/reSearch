@@ -94,25 +94,26 @@ pub use crate::lessons_rows::{
 
 /// Handle to `<data_dir>/library/lessons.db`.
 pub struct LessonsDb {
-    conn: Connection,
-    db_path: PathBuf,
+    pub(crate) conn: Connection,
+    pub(crate) db_path: PathBuf,
+    pub(crate) read_only: bool,
 }
 
 impl LessonsDb {
-    pub(crate) fn conn(&self) -> &Connection {
-        &self.conn
-    }
-}
-
-impl LessonsDb {
-    /// Open or create `<data_dir>/library/lessons.db`, running forward-only schema migrations.
-    pub fn open(data_dir: &Path) -> Result<Self> {
-        let db_path = data_dir.join(LIBRARY_DIR_NAME).join(LESSONS_DB_NAME);
-        Self::open_at(&db_path)
+    pub(crate) fn conn(&self) -> &Connection { &self.conn }
+    pub(crate) fn from_parts(conn: Connection, db_path: PathBuf, read_only: bool) -> Self { Self { conn, db_path, read_only } }
+    pub(crate) fn read_only_flag(&self) -> bool { self.read_only }
+    pub(crate) fn ensure_writable(&self, op: &str) -> Result<()> {
+        if self.read_only { return Err(Error::ReadOnly(format!("read-only lessons database cannot {op}"))); }
+        Ok(())
     }
 
-    /// Open or create a `lessons.db` SQLite database at an explicit file path `db_path`.
-    pub fn open_at(db_path: &Path) -> Result<Self> {
+    pub fn open(data_dir: &Path) -> Result<Self> { Self::open_readwrite(data_dir) }
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self> {
+        Self::open_readwrite_at(&data_dir.join(LIBRARY_DIR_NAME).join(LESSONS_DB_NAME))
+    }
+    pub fn open_at(db_path: &Path) -> Result<Self> { Self::open_readwrite_at(db_path) }
+    pub fn open_readwrite_at(db_path: &Path) -> Result<Self> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
@@ -129,10 +130,7 @@ impl LessonsDb {
              PRAGMA trusted_schema = OFF;",
         )?;
         migrate_lessons_db(&mut conn)?;
-        Ok(Self {
-            conn,
-            db_path: db_path.to_path_buf(),
-        })
+        Ok(Self { conn, db_path: db_path.to_path_buf(), read_only: false })
     }
 
     pub fn db_path(&self) -> &Path {
@@ -465,6 +463,7 @@ impl LessonsDb {
 
     /// Atomically replace all F16a correction rows from a verified backup snapshot.
     pub fn replace_snapshot(&mut self, snap: &LessonsSnapshot) -> Result<()> {
+        self.ensure_writable("replace lessons snapshot")?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM term_alias", [])?;
         tx.execute("DELETE FROM symbol_default", [])?;

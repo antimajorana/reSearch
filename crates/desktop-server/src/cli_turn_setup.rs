@@ -133,8 +133,11 @@ pub(crate) fn wants_cli_route(
     let meta = state.load_meta(session_id);
     let bound = meta_kind(meta.as_ref());
     let events = state
-        .open_ledger()
-        .and_then(|l| l.read_session(session_id).map_err(|e| e.to_string()))
+        .open_ledger_readonly()
+        .and_then(|opt| match opt {
+            Some(l) => l.read_session(session_id).map_err(|e| e.to_string()),
+            None => Ok(Vec::new()),
+        })
         .map_err(|e| (500, e))?;
     let recorded = route_of_first_start(&events);
     let recorded_kind = recorded.as_deref().and_then(CliRouteKind::from_ledger_route);

@@ -6,7 +6,7 @@ use crate::lessons_capture::{
     LessonScope, LessonSourceKind, SaveLessonRequest, UserLessonsStore,
 };
 use crate::paper_key::{Mode, NodeRef, PaperKey};
-use ledger::Ledger;
+use ledger::{lessons_db::LESSONS_DB_NAME, Ledger};
 use tempfile::TempDir;
 
 fn node(mode: Mode, session: &str, id: &str) -> NodeRef {

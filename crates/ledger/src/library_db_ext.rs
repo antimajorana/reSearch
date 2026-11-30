@@ -38,6 +38,9 @@ impl LibraryDb {
     }
 
     pub fn list_sources(&self) -> Result<Vec<LibrarySourceRow>> {
+        if self.read_only && !crate::readonly::table_exists(&self.conn, "source")? {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, root, settings_json, added_ms, last_sync_ms, state
              FROM source ORDER BY added_ms ASC, id ASC",

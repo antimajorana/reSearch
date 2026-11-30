@@ -26,7 +26,7 @@ use crate::writeup::{
     WriteupBlock, WriteupMode, WriteupSection,
 };
 use cite::{open_existing_library, IdeaCiteResolver, VerifiedAbstractData, VerifiedFullTextData};
-use ledger::{Event, Ledger};
+use ledger::Event;
 use research_tools::idea_brief::{EVENT_IDEA_ANSWER, EVENT_IDEA_BRIEF, UI_SHARPENED_IDEA_LABEL};
 use research_tools::paper_key::{Mode, PaperKey};
 use research_tools::prior_work::{EvidenceId, PriorWorkVerdict};
@@ -109,8 +109,7 @@ pub struct ExploreWriteupBuild {
 /// Build a deterministic Explore cited-summary [`Writeup`] for a verified session on disk.
 pub fn build_explore_writeup(data_dir: &Path, session: &str) -> Result<Writeup, String> {
     validate_session_id(session).map_err(|e| e.to_string())?;
-    let ledger =
-        Ledger::open_existing(data_dir).map_err(|e| format!("failed to open ledger: {e}"))?;
+    let ledger = crate::open_ledger_readonly(data_dir)?;
     let (_report, events) = ledger
         .read_verified_session(session)
         .map_err(|e| format!("ledger verification failed for `{session}`: {e}"))?;

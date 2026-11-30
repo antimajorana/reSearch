@@ -22,9 +22,21 @@ pub struct LessonsStore {
 impl LessonsStore {
     /// Open or create `<data_dir>/library/lessons.db`.
     pub fn open(data_dir: &Path) -> Result<Self, String> {
-        let db = LessonsDb::open(data_dir)
+        Self::open_readwrite(data_dir)
+    }
+
+    /// Explicitly open or create `<data_dir>/library/lessons.db` read-write.
+    pub fn open_readwrite(data_dir: &Path) -> Result<Self, String> {
+        let db = LessonsDb::open_readwrite(data_dir)
             .map_err(|e| format!("failed to open lessons database: {e}"))?;
         Ok(Self { db })
+    }
+
+    /// Open `<data_dir>/library/lessons.db` strictly read-only (`Ok(None)` if absent).
+    pub fn open_readonly(data_dir: &Path) -> Result<Option<Self>, String> {
+        Ok(LessonsDb::open_readonly(data_dir)
+            .map_err(|e| format!("failed to open lessons database read-only: {e}"))?
+            .map(|db| Self { db }))
     }
 
     pub fn db_path(&self) -> PathBuf {
@@ -236,6 +248,20 @@ impl LessonsStore {
     }
 
     // --- Opt-in portable checksummed backup & restore ---
+
+    pub fn empty_backup() -> Result<LessonsBackup, String> {
+        let sha256 = backup_checksum(&[], &[], &[], &[], &[])?;
+        Ok(LessonsBackup {
+            schema_version: LESSONS_BACKUP_SCHEMA_VERSION,
+            exported_ms: now_ms(),
+            sha256,
+            term_aliases: Vec::new(),
+            symbol_defaults: Vec::new(),
+            convention_defaults: Vec::new(),
+            skeleton_overrides: Vec::new(),
+            ocr_overlays: Vec::new(),
+        })
+    }
 
     pub fn export_backup(&self) -> Result<LessonsBackup, String> {
         let term_aliases = self.list_term_aliases()?;

@@ -48,8 +48,15 @@ pub fn handle_solve(
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state.open_ledger().map_err(internal)?;
-    let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+    let ledger = if method == "GET" {
+        state.open_ledger_readonly().map_err(internal)?
+    } else {
+        Some(state.open_ledger_readwrite().map_err(internal)?)
+    };
+    let events = match ledger.as_ref() {
+        Some(l) => l.read_session(session_id).map_err(|e| internal(e.to_string()))?,
+        None => Vec::new(),
+    };
     if session_mode(&events) != Mode::Solve {
         return Err(bad("This endpoint is only available for Solve sessions."));
     }
@@ -77,7 +84,7 @@ pub fn session_solve_view(
     let toolbox = probe_toolbox(state);
     let approval_grants = build_solve_approval_grants(state, session_id);
     let model_connected = has_connected_model(state);
-    let ledger = state.open_ledger().ok();
+    let ledger = state.open_ledger_readonly().ok().flatten();
     let mut view = build_solve_view_with_ledger(
         events,
         ledger.as_ref(),
@@ -361,7 +368,7 @@ fn build_desired_given_steps(setup: &SolveSetup) -> Vec<(String, String)> {
 fn load_f16a_defaults(state: &DesktopState, statement: &str) -> Option<SetupDefaults> {
     let scanned = scan_statement_symbols(statement, None);
     let sym_refs: Vec<&str> = scanned.iter().map(|s| s.name.as_str()).collect();
-    let store = LessonsStore::open(&state.cfg.data_dir).ok()?;
+    let store = LessonsStore::open_readonly(&state.cfg.data_dir).ok()??;
     let suggested = suggest_solve_defaults(&store, &sym_refs, None).ok()?;
     if suggested.symbols.is_empty() && suggested.conventions.is_empty() {
         return None;

@@ -509,7 +509,7 @@ pub(crate) fn summarize_provider_states(
 }
 
 pub(crate) fn library_counts(data_dir: &std::path::Path) -> (usize, usize) {
-    let Ok(lib) = research_tools::library::Library::open(data_dir) else { return (0, 0); };
+    let Ok(Some(lib)) = research_tools::library::Library::open_readonly(data_dir) else { return (0, 0); };
     let Ok(all) = lib.search(&research_tools::library::LibraryQuery::default()) else { return (0, 0); };
     (all.len(), all.iter().filter(|p| p.has_fulltext).count())
 }

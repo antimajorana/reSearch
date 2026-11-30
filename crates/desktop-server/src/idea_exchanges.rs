@@ -51,7 +51,7 @@ fn non_empty_trimmed(opt: Option<&str>) -> Option<&str> {
 /// Inspect recorded `idea.exchange` / `session.start` events to see if this session already
 /// committed to a CLI route (`Some(Ok(kind))`) or an in-core API route (`Some(Err(provider))`).
 fn recorded_exchange_route(state: &DesktopState, session_id: &str) -> Option<Result<CliRouteKind, String>> {
-    let ledger = state.open_ledger().ok()?;
+    let ledger = state.open_ledger_readonly().ok().flatten()?;
     let events = ledger.read_session(session_id).ok()?;
     for ev in &events {
         if ev.kind == "session.start" || ev.kind == "session.resume" {
