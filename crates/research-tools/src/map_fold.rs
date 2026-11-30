@@ -117,7 +117,7 @@ pub struct FoldedNodeReading {
 }
 
 impl FoldedNodeReading {
-    fn new(tag: String) -> Self {
+    pub(crate) fn new(tag: String) -> Self {
         let is_model_node = is_model_node_tag(&tag);
         Self {
             tag,
@@ -139,7 +139,7 @@ impl FoldedNodeReading {
         }
     }
 
-    fn finalize(&mut self) {
+    pub(crate) fn finalize(&mut self) {
         self.effective_is_main_result = match self.pin {
             Some(ReaderPin::MainResult) => true,
             Some(ReaderPin::NotMainResult) => false,
@@ -217,17 +217,17 @@ pub struct FoldedMap {
 }
 
 #[derive(Default)]
-struct TaskCounts {
-    saved_items: usize,
-    saved_edges: usize,
-    rejected_items: usize,
-    rejected_edges: usize,
-    unresolved_by_tag: BTreeMap<(bool, String), usize>,
-    unattributed_rejected: usize,
+pub(crate) struct TaskCounts {
+    pub(crate) saved_items: usize,
+    pub(crate) saved_edges: usize,
+    pub(crate) rejected_items: usize,
+    pub(crate) rejected_edges: usize,
+    pub(crate) unresolved_by_tag: BTreeMap<(bool, String), usize>,
+    pub(crate) unattributed_rejected: usize,
 }
 
 impl TaskCounts {
-    fn unresolved_rejected_items(&self) -> usize {
+    pub(crate) fn unresolved_rejected_items(&self) -> usize {
         self.unresolved_by_tag
             .values()
             .copied()
@@ -236,13 +236,13 @@ impl TaskCounts {
 }
 
 #[derive(Default)]
-struct FoldAcc {
-    nodes: BTreeMap<String, FoldedNodeReading>,
-    edges_map: BTreeMap<(String, String, ModelEdgeRole), FoldedModelEdge>,
-    limitations: Vec<String>,
-    task_counts: BTreeMap<u64, TaskCounts>,
-    last_reading_call_tags: BTreeMap<u64, Vec<Option<String>>>,
-    child_links: Vec<(String, String)>,
+pub(crate) struct FoldAcc {
+    pub(crate) nodes: BTreeMap<String, FoldedNodeReading>,
+    pub(crate) edges_map: BTreeMap<(String, String, ModelEdgeRole), FoldedModelEdge>,
+    pub(crate) limitations: Vec<String>,
+    pub(crate) task_counts: BTreeMap<u64, TaskCounts>,
+    pub(crate) last_reading_call_tags: BTreeMap<u64, Vec<Option<String>>>,
+    pub(crate) child_links: Vec<(String, String)>,
 }
 
 fn versioned<T>(seq: u64, request_seq: u64, skeleton_seq: u64, node_fp: &str, stale: bool, value: T) -> VersionedValue<T> {
@@ -273,7 +273,7 @@ fn resolve_expected_fp<'a>(
     None
 }
 
-fn record_reading_tool_request(ev: &Event, skeleton: &PaperSkeleton, acc: &mut FoldAcc) {
+pub(crate) fn record_reading_tool_request(ev: &Event, skeleton: &PaperSkeleton, acc: &mut FoldAcc) {
     if ev.payload.get("tool").and_then(Value::as_str) != Some(crate::map_defs::RECORD_MAP_READING) { return; }
     let Some(raw_args) = ev.payload.get("args") else { return };
     let owned: Value;
@@ -302,7 +302,7 @@ fn extract_backticked_tag(msg: &str, nodes_by_tag: &BTreeMap<&str, &SkNode>, fol
     None
 }
 
-fn fold_reading_event(
+pub(crate) fn fold_reading_event(
     ev: &Event,
     skeleton: &PaperSkeleton,
     skeleton_seq: Option<u64>,
@@ -386,7 +386,7 @@ fn fold_reading_event(
     }
 }
 
-fn fold_context_event(
+pub(crate) fn fold_context_event(
     ev: &Event,
     skeleton: &PaperSkeleton,
     skeleton_seq: Option<u64>,
@@ -435,7 +435,7 @@ fn fold_context_event(
     }
 }
 
-fn fold_note_event(
+pub(crate) fn fold_note_event(
     ev: &Event,
     skeleton: &PaperSkeleton,
     nodes_by_tag: &BTreeMap<&str, &SkNode>,

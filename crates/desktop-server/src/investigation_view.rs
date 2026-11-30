@@ -1,9 +1,31 @@
 //! Investigation session view projection and branch history.
 use crate::investigation::{latest, list, marker};
-use ledger::Event;
+use crate::investigation_projection::DesktopInvestigationProjection;
+use crate::state::DesktopState;
+use ledger::{fold_events, Event, Ledger};
 use serde_json::{json, Value};
 
-pub(crate) fn view(events: &[Event], running: bool) -> Value {
+pub fn view(events: &[Event], running: bool) -> Value {
+    let proj = fold_events::<DesktopInvestigationProjection>(events);
+    view_from_projection(&proj, running)
+}
+
+pub(crate) fn view_cached(
+    state: &DesktopState,
+    ledger: Option<&Ledger>,
+    session_id: &str,
+    running: bool,
+) -> Result<Value, String> {
+    let proj = crate::projection_cache::get_or_empty(
+        &state.projections.investigation,
+        ledger,
+        session_id,
+    )?;
+    Ok(view_from_projection(&proj, running))
+}
+
+pub fn view_from_projection(proj: &DesktopInvestigationProjection, running: bool) -> Value {
+    let events = &proj.domain_events;
     let Some(start) = marker(events) else {
         return Value::Null;
     };

@@ -4,14 +4,14 @@
 //! `model.attempt` (failed/retried/cancelled) ledger events (joining
 //! session/request metadata for provider, model, title, and mode; falling back
 //! to `cli.result` only on subscription-CLI turns that emit no `model.response`
-//! events). Produces zero cost estimates.
+//! events). Uses cached [`SessionUsageProjection`] folds per session (`H3`).
 
-use crate::routes_session::{bad, internal, not_found, session_title, ApiResult};
-use crate::state::{now_ms, DesktopState, SessionMeta, ANTIGRAVITY_ROUTE, CLAUDE_CLI_ROUTE};
-use agent::usage::extract_usage;
+use crate::routes_session::{bad, internal, not_found, ApiResult};
+use crate::state::{now_ms, DesktopState, SessionMeta};
+use crate::usage_projection::{ResolvedCall, SessionUsageProjection};
+use ledger::{fold_events, Ledger, SessionProjection};
 use research_tools::validate_session_id;
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 const MS_PER_DAY: i64 = 86_400_000;
@@ -28,7 +28,7 @@ pub struct UsageTotalsBucket {
 }
 
 impl UsageTotalsBucket {
-    fn record(&mut self, call: &CallUsage) {
+    fn record(&mut self, call: &ResolvedCall) {
         self.calls = self.calls.saturating_add(call.calls);
         if call.has_tokens {
             self.any_reported = true;
@@ -90,20 +90,11 @@ pub struct UsageReport {
     pub session: Option<SessionUsageSummary>,
 }
 
-struct CallUsage {
-    ts_ms: i64,
-    provider: String,
-    model: String,
-    calls: u64,
-    input_tokens: u64,
-    output_tokens: u64,
-    cached_tokens: u64,
-    has_tokens: bool,
-    fully_reported: bool,
-}
-
 pub fn handle_get_usage(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
-    let session_filter = query.get("session_id").map(|s| s.trim()).filter(|s| !s.is_empty());
+    let session_filter = query
+        .get("session_id")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
     if let Some(sid) = session_filter {
         validate_session_id(sid).map_err(|e| bad(e.to_string()))?;
         if !state.session_exists(sid).map_err(internal)? {
@@ -115,30 +106,52 @@ pub fn handle_get_usage(state: &DesktopState, query: &HashMap<String, String>) -
     Ok((200, val))
 }
 
-pub(crate) fn summarize_session_usage(
+pub fn summarize_session_usage(
     session_id: &str,
     meta: Option<&SessionMeta>,
     events: &[ledger::Event],
 ) -> SessionUsageSummary {
+    let proj = fold_events::<SessionUsageProjection>(events);
+    summarize_from_projection(session_id, meta, &proj)
+}
+
+pub(crate) fn summarize_session_usage_cached(
+    state: &DesktopState,
+    ledger: Option<&Ledger>,
+    session_id: &str,
+    meta: Option<&SessionMeta>,
+) -> Result<SessionUsageSummary, String> {
+    let proj = crate::projection_cache::get_or_empty(&state.projections.usage, ledger, session_id)?;
+    Ok(summarize_from_projection(session_id, meta, &proj))
+}
+
+pub fn summarize_from_projection(
+    session_id: &str,
+    meta: Option<&SessionMeta>,
+    proj: &SessionUsageProjection,
+) -> SessionUsageSummary {
     let mut bucket = UsageTotalsBucket::default();
-    for call in &extract_session_calls(meta, events) {
+    for call in &proj.resolve_calls(meta) {
         bucket.record(call);
     }
-    build_session_summary(session_id, meta, events, bucket)
+    build_session_summary(session_id, meta, proj, bucket)
 }
 
 fn build_session_summary(
     session_id: &str,
     meta: Option<&SessionMeta>,
-    events: &[ledger::Event],
+    proj: &SessionUsageProjection,
     bucket: UsageTotalsBucket,
 ) -> SessionUsageSummary {
-    let updated_at_ms = events.last().map(|e| e.ts_ms).or_else(|| meta.map(|m| m.created_ms)).unwrap_or(0);
+    let updated_at_ms = proj
+        .last_ts_ms
+        .or_else(|| meta.map(|m| m.created_ms))
+        .unwrap_or(0);
     let tokens_reported = bucket.tokens_reported();
     SessionUsageSummary {
         session_id: session_id.to_string(),
-        title: session_title(meta, events, session_id),
-        mode: crate::session_mode::api_mode_name(crate::session_mode::session_mode(events)).to_string(),
+        title: proj.session_title(meta, session_id),
+        mode: crate::session_mode::api_mode_name(proj.mode).to_string(),
         updated_at_ms,
         bucket,
         tokens_reported,
@@ -156,7 +169,11 @@ fn collect_usage_report(
                 return Err(not_found(format!("session `{sid}` not found")));
             }
             let meta = state.load_meta(sid);
-            Some(summarize_session_usage(sid, meta.as_ref(), &[]))
+            Some(summarize_from_projection(
+                sid,
+                meta.as_ref(),
+                &SessionUsageProjection::empty(),
+            ))
         } else {
             None
         };
@@ -195,160 +212,82 @@ fn collect_usage_report(
         if session_filter.is_none() && meta.as_ref().is_some_and(|m| m.deleted) {
             continue;
         }
-        let events = ledger.read_session(&sid).unwrap_or_default();
+        let proj = state
+            .projections
+            .usage
+            .get_or_update(&ledger, &sid)
+            .unwrap_or_else(|_| SessionUsageProjection::empty());
         let mut sess_bucket = UsageTotalsBucket::default();
 
-        for call in &extract_session_calls(meta.as_ref(), &events) {
+        for call in &proj.resolve_calls(meta.as_ref()) {
             let day_num = utc_day_number(call.ts_ms);
             totals.all_time.record(call);
-            if day_num == today_day { totals.today.record(call); }
-            if (week_start..=today_day).contains(&day_num) { totals.last_7_days.record(call); }
-            pm_map.entry((call.provider.clone(), call.model.clone())).or_default().record(call);
+            if day_num == today_day {
+                totals.today.record(call);
+            }
+            if (week_start..=today_day).contains(&day_num) {
+                totals.last_7_days.record(call);
+            }
+            pm_map
+                .entry((call.provider.clone(), call.model.clone()))
+                .or_default()
+                .record(call);
             day_map.entry(day_num).or_default().record(call);
             sess_bucket.record(call);
         }
 
-        let summary = build_session_summary(&sid, meta.as_ref(), &events, sess_bucket);
-        if session_filter.is_some() { selected_session = Some(summary.clone()); }
-        if summary.bucket.calls > 0 { by_session.push(summary); }
+        let summary = build_session_summary(&sid, meta.as_ref(), &proj, sess_bucket);
+        if session_filter.is_some() {
+            selected_session = Some(summary.clone());
+        }
+        if summary.bucket.calls > 0 {
+            by_session.push(summary);
+        }
     }
 
     let mut by_provider_model: Vec<ProviderModelUsage> = pm_map
         .into_iter()
         .map(|((provider, model), bucket)| {
             let tokens_reported = bucket.tokens_reported();
-            ProviderModelUsage { provider, model, bucket, tokens_reported }
+            ProviderModelUsage {
+                provider,
+                model,
+                bucket,
+                tokens_reported,
+            }
         })
         .collect();
     by_provider_model.sort_by(|a, b| {
-        b.bucket.input_tokens.saturating_add(b.bucket.output_tokens)
+        b.bucket
+            .input_tokens
+            .saturating_add(b.bucket.output_tokens)
             .cmp(&a.bucket.input_tokens.saturating_add(a.bucket.output_tokens))
             .then_with(|| b.bucket.calls.cmp(&a.bucket.calls))
             .then_with(|| a.provider.cmp(&b.provider))
             .then_with(|| a.model.cmp(&b.model))
     });
 
-    let by_day = day_map.into_iter().rev().map(|(d, bucket)| DailyUsage { date: format_utc_date(d), bucket }).collect();
-    by_session.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms).then_with(|| a.session_id.cmp(&b.session_id)));
+    let by_day = day_map
+        .into_iter()
+        .rev()
+        .map(|(d, bucket)| DailyUsage {
+            date: format_utc_date(d),
+            bucket,
+        })
+        .collect();
+    by_session.sort_by(|a, b| {
+        b.updated_at_ms
+            .cmp(&a.updated_at_ms)
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
 
-    Ok(UsageReport { totals, by_provider_model, by_day, by_session, session: selected_session })
-}
-
-fn extract_session_calls(meta: Option<&SessionMeta>, events: &[ledger::Event]) -> Vec<CallUsage> {
-    let mut cur_provider = meta
-        .and_then(|m| m.route.as_deref().or(m.default_provider.as_deref()))
-        .map(normalize_provider)
-        .unwrap_or_else(|| "unknown".to_string());
-    let mut cur_model = meta
-        .and_then(|m| m.default_model.as_deref())
-        .map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown").to_string();
-    let (mut req_provider, mut req_model, mut turn_had_response) = (None, None, false);
-    let mut out = Vec::new();
-
-    for ev in events {
-        let p = &ev.payload;
-        match ev.kind.as_str() {
-            "session.start" | "session.resume" => {
-                (req_provider, req_model, turn_had_response) = (None, None, false);
-                if let Some(prov) = non_empty(p, &["provider"]) {
-                    cur_provider = normalize_provider(prov);
-                } else if let Some(r) = non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)) {
-                    cur_provider = normalize_provider(r);
-                }
-                if let Some(m) = non_empty(p, &["model", "model_requested"]) { cur_model = m.to_string(); }
-            }
-            "cli.init" => if let Some(m) = non_empty(p, &["model"]) { cur_model = m.to_string(); },
-            "model.request" => {
-                req_provider = non_empty(p, &["provider"]).map(normalize_provider);
-                req_model = non_empty(p, &["model"]).map(str::to_string);
-            }
-            "model.error" | "session.abort" | "session.end" => { (req_provider, req_model) = (None, None); }
-            "model.attempt" => {
-                let is_retry = p.get("outcome").and_then(Value::as_str) == Some("retried");
-                let provider = non_empty(p, &["provider"]).map(normalize_provider)
-                    .or_else(|| non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)).map(normalize_provider))
-                    .or_else(|| if is_retry { req_provider.clone() } else { req_provider.take() })
-                    .unwrap_or_else(|| cur_provider.clone());
-                let model = non_empty(p, &["used_model", "model"]).map(str::to_string)
-                    .or_else(|| if is_retry { req_model.clone() } else { req_model.take() })
-                    .unwrap_or_else(|| cur_model.clone());
-                if !is_retry {
-                    (req_provider, req_model) = (None, None);
-                }
-                out.push(parse_call_usage(ev.ts_ms, provider, model, 1, p));
-            }
-            "model.response" => {
-                let provider = non_empty(p, &["provider"]).map(normalize_provider)
-                    .or_else(|| non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)).map(normalize_provider))
-                    .or_else(|| req_provider.take()).unwrap_or_else(|| cur_provider.clone());
-                let model = non_empty(p, &["used_model", "model"]).map(str::to_string)
-                    .or_else(|| req_model.take()).unwrap_or_else(|| cur_model.clone());
-                (req_provider, req_model, turn_had_response) = (None, None, true);
-                out.push(parse_call_usage(ev.ts_ms, provider, model, 1, p));
-            }
-            "cli.result" if !turn_had_response && is_subscription_cli_route(&cur_provider) => {
-                let turns = p.get("num_turns").and_then(Value::as_u64).filter(|&n| n > 0).unwrap_or(1);
-                let model = non_empty(p, &["used_model", "model"]).map(str::to_string).unwrap_or_else(|| cur_model.clone());
-                out.push(parse_call_usage(ev.ts_ms, cur_provider.clone(), model, turns, p));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn parse_call_usage(ts_ms: i64, provider: String, model: String, calls: u64, payload: &Value) -> CallUsage {
-    let usage_val = payload.get("usage").unwrap_or(&Value::Null);
-    let mut tok = extract_usage(usage_val);
-    let mut cached = extract_cached_tokens(usage_val);
-    if tok.is_unknown() && cached.is_none() && payload.get("usage").is_none() {
-        tok = extract_usage(payload);
-        cached = extract_cached_tokens(payload);
-    }
-    let cached_val = cached.unwrap_or(0);
-    let cli_zero = is_subscription_cli_route(&provider)
-        && tok.input.unwrap_or(0) == 0 && tok.output.unwrap_or(0) == 0 && cached_val == 0;
-    let has_tokens = (tok.input.is_some() || tok.output.is_some() || cached.is_some()) && !cli_zero;
-    let fully_reported = tok.is_fully_known() && !cli_zero;
-    CallUsage {
-        ts_ms, provider, model, calls,
-        input_tokens: if has_tokens { tok.input.unwrap_or(0) } else { 0 },
-        output_tokens: if has_tokens { tok.output.unwrap_or(0) } else { 0 },
-        cached_tokens: if has_tokens { cached_val } else { 0 },
-        has_tokens,
-        fully_reported,
-    }
-}
-
-fn extract_cached_tokens(u: &Value) -> Option<u64> {
-    let read = u.get("cached_tokens").and_then(Value::as_u64)
-        .or_else(|| u.get("cache_read_input_tokens").and_then(Value::as_u64))
-        .or_else(|| u.get("cachedContentTokenCount").and_then(Value::as_u64))
-        .or_else(|| u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens")).and_then(Value::as_u64))
-        .or_else(|| u.get("input_tokens_details").and_then(|d| d.get("cached_tokens")).and_then(Value::as_u64));
-    let create = u.get("cache_creation_input_tokens").and_then(Value::as_u64);
-    read.map(|r| r.saturating_add(create.unwrap_or(0))).or(create)
-}
-
-fn non_empty<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| payload.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
-}
-
-fn normalize_provider(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "" => "unknown".to_string(),
-        "claude-code-cli" => CLAUDE_CLI_ROUTE.to_string(),
-        "anthropic-messages" => "anthropic".to_string(),
-        "openai-chat" => "openai".to_string(),
-        "ollama-chat" => "ollama".to_string(),
-        "gemini-generate-content" => "gemini".to_string(),
-        "chatgpt-responses" => "chatgpt".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn is_subscription_cli_route(provider: &str) -> bool {
-    matches!(provider.trim().to_ascii_lowercase().as_str(), CLAUDE_CLI_ROUTE | ANTIGRAVITY_ROUTE | "claude-code-cli")
+    Ok(UsageReport {
+        totals,
+        by_provider_model,
+        by_day,
+        by_session,
+        session: selected_session,
+    })
 }
 
 pub(crate) fn utc_day_number(ts_ms: i64) -> i64 {
@@ -362,7 +301,10 @@ pub(crate) fn format_utc_date(day_num: i64) -> String {
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
     let year = yoe + era * 400 + i64::from(m <= 2);
     format!("{year:04}-{m:02}-{d:02}")
 }

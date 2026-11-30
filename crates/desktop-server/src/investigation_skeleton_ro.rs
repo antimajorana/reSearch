@@ -104,21 +104,31 @@ pub(crate) fn ensure_skeleton_on_open_readonly(
     session_id: &str,
 ) -> Result<Option<SkeletonRecord>, (u16, String)> {
     let (ledger, events) = open_and_read(state, session_id)?;
-    if !is_investigation(&events) {
+    ensure_skeleton_from_projection(state, &ledger, session_id, &events)
+}
+
+/// Strictly read-only skeleton loader consuming already-projected Investigation domain events (`H3`).
+pub(crate) fn ensure_skeleton_from_projection(
+    state: &DesktopState,
+    ledger: &Ledger,
+    session_id: &str,
+    events: &[Event],
+) -> Result<Option<SkeletonRecord>, (u16, String)> {
+    if !is_investigation(events) {
         return Ok(None);
     }
     let Some(source_id) =
-        latest(&events, EVENT_INVESTIGATION_PAPER).and_then(|e| e.payload["source_id"].as_str())
+        latest(events, EVENT_INVESTIGATION_PAPER).and_then(|e| e.payload["source_id"].as_str())
     else {
         return Ok(None);
     };
     let Some(receipt) =
-        find_source_receipt(&events, source_id, None).filter(|r| is_skeleton_receipt(r))
+        find_source_receipt(events, source_id, None).filter(|r| is_skeleton_receipt(r))
     else {
         return Ok(None);
     };
-    if let Some(ev) = latest_skeleton_for_source(&events, source_id, receipt.seq) {
-        return load_skeleton_with_mode(state, &ledger, session_id, ev, Some(receipt), false)
+    if let Some(ev) = latest_skeleton_for_source(events, source_id, receipt.seq) {
+        return load_skeleton_with_mode(state, ledger, session_id, ev, Some(receipt), false)
             .map(Some);
     }
     let (paper_key, version) = derive_paper_identity(receipt, None, None).map_err(bad)?;

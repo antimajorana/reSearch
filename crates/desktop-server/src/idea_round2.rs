@@ -466,6 +466,34 @@ fn build_thin_query(label: &str, statement: &str, aliases: Option<&Vec<Value>>) 
 
 /// Pure projection of `citation_net` and `round2` state for `idea_view_coverage.rs` (`<= 600`L).
 pub fn project_citation_and_round2_view(events: &[Event], latest_stmt_seq: u64) -> (Value, Value) {
+    let cfg = effective_budget(events);
+    let snap = budget_snapshot(events, false);
+    let max_paper_calls = max_reader_calls_per_paper(events);
+    project_citation_and_round2_core(events, latest_stmt_seq, &cfg, &snap, max_paper_calls)
+}
+
+/// Projection-cached variant of [`project_citation_and_round2_view`] (`H3`).
+pub fn project_citation_and_round2_view_from_projection(
+    proj: &crate::idea_projection::IdeaProjection,
+) -> (Value, Value) {
+    let snap = proj.budget_snapshot(false);
+    let max_paper_calls = proj.max_reader_calls_per_paper();
+    project_citation_and_round2_core(
+        &proj.domain_events,
+        proj.latest_statement_seq,
+        &proj.budget_cfg,
+        &snap,
+        max_paper_calls,
+    )
+}
+
+fn project_citation_and_round2_core(
+    events: &[Event],
+    latest_stmt_seq: u64,
+    cfg: &crate::idea::IdeaBudget,
+    snap: &crate::idea::IdeaBudgetSnapshot,
+    max_paper_calls: u64,
+) -> (Value, Value) {
     let net = build_from_events(events, &[], &[], &[], 0);
     let mut cited_since_runs = Vec::new();
     let (mut r2_status, mut r2_stopped, mut r2_round, mut r2_reason) = ("idle", false, 0u64, None);
@@ -488,8 +516,6 @@ pub fn project_citation_and_round2_view(events: &[Event], latest_stmt_seq: u64) 
         }
     }
 
-    let cfg = effective_budget(events);
-    let snap = budget_snapshot(events, false);
     let citation_net_view = json!({
         "seeds": net.seeds, "hops": net.hops, "providers": net.providers,
         "nodes_count": net.nodes.len(), "edges_count": net.edges.len(),
@@ -514,7 +540,7 @@ pub fn project_citation_and_round2_view(events: &[Event], latest_stmt_seq: u64) 
         "usage": {
             "queries_used": snap.queries_used, "screened_used": snap.screened_used,
             "papers_fetched": snap.papers_fetched,
-            "max_paper_calls": max_reader_calls_per_paper(events),
+            "max_paper_calls": max_paper_calls,
             "model_calls_used": snap.model_calls.used,
         },
     });

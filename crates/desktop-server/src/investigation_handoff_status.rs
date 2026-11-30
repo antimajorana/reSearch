@@ -1,6 +1,7 @@
 //! Read-only child hand-off status projection and F12 wording enforcement
 //! (package V16, `00-overview.md` §4, `investigate.md` §9 V16).
 
+use crate::state::DesktopState;
 use export::handoff::{
     ExploreQuestionKind, HandoffAsk, HandoffPacket, HANDOFF_PACKET_EVENT, HANDOFF_SENT_EVENT,
 };
@@ -70,6 +71,56 @@ pub fn attach_child_statuses_to_mapview(
     mv: &mut Value,
 ) {
     if let Ok(statuses) = child_handoff_statuses(ledger, parent_events) {
+        mv["handoff_statuses"] = serde_json::to_value(statuses).unwrap_or_else(|_| json!([]));
+    }
+}
+
+/// Cached variant of [`child_handoff_statuses`] reading child ledgers via `ProjectionCache` (`H3`).
+pub fn child_handoff_statuses_cached(
+    state: &DesktopState,
+    ledger: &Ledger,
+    parent_events: &[Event],
+) -> Result<Vec<ChildHandoffStatusView>, String> {
+    let mut out = Vec::new();
+    for ev in parent_events.iter().filter(|e| e.kind == HANDOFF_SENT_EVENT) {
+        let Some(child_session) = ev.payload["child_session"].as_str() else {
+            continue;
+        };
+        let parent_node_id = ev.payload["from"]["id"].as_str().unwrap_or_default().to_string();
+        let target_mode = serde_json::from_value::<Mode>(ev.payload["target_mode"].clone())
+            .unwrap_or(Mode::Research);
+        let title = ev.payload["title"].as_str().unwrap_or_default().to_string();
+        let child_proj = state
+            .projections
+            .child_status
+            .get_or_update(ledger, child_session)
+            .map_err(|e| e.to_string())?;
+        let action_kind = child_proj.action_kind(target_mode);
+        let (st, label, source_event_kind, source_event_seq) = child_proj.summarize(target_mode);
+        out.push(ChildHandoffStatusView {
+            sent_seq: ev.seq,
+            child_session: child_session.to_string(),
+            parent_node_id,
+            target_mode,
+            action_kind,
+            title,
+            state: st,
+            label: sanitize_f12_status_label(&label),
+            source_event_kind,
+            source_event_seq,
+        });
+    }
+    Ok(out)
+}
+
+/// Cached read-only `handoff_statuses` attachment for Investigate `mapview` polling (`H3`).
+pub fn attach_child_statuses_to_mapview_cached(
+    state: &DesktopState,
+    ledger: &Ledger,
+    parent_events: &[Event],
+    mv: &mut Value,
+) {
+    if let Ok(statuses) = child_handoff_statuses_cached(state, ledger, parent_events) {
         mv["handoff_statuses"] = serde_json::to_value(statuses).unwrap_or_else(|_| json!([]));
     }
 }

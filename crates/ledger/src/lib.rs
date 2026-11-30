@@ -26,6 +26,7 @@ mod library_db_sync;
 mod library_db_sync_ft;
 mod library_rows;
 pub mod library_schema;
+pub mod projection;
 mod readonly;
 pub mod verify;
 #[doc(hidden)]
@@ -41,6 +42,7 @@ pub use library_db::LibraryDb;
 pub use library_schema::{
     LIBRARY_SCHEMA_VERSION, ORIGIN_USER_LIBRARY, USER_MARKS_BACKUP_NAME, USER_MARKS_FILE_NAME,
 };
+pub use projection::{fold_events, ProjectionCache, ProjectionStats, SessionProjection};
 pub use verify::{SessionVerifyReport, VerifyAllReport};
 pub use zotero_reader::{
     read_zotero_library, ZoteroAttachmentRow, ZoteroItemRow, ZoteroLibrarySnapshot,

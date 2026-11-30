@@ -221,32 +221,46 @@ pub fn handle_with_etag(
             })))
         }
         ("GET", "mapview") => {
-            let mut rec = crate::investigation_skeleton_ro::ensure_skeleton_on_open_readonly(
+            let ledger = open_ledger_readonly_existing(state, session_id)?;
+            let proj = state
+                .projections
+                .investigation
+                .get_or_update(&ledger, session_id)
+                .map_err(storage)?;
+            let head = proj.head_hash.clone();
+            if etag_matches(if_none_match, &head) {
+                return Ok((304, Some(head), Value::Null));
+            }
+            let events = &proj.domain_events;
+            let mut rec = crate::investigation_skeleton_ro::ensure_skeleton_from_projection(
                 state,
+                &ledger,
                 session_id,
+                events,
             )?;
-            let (ledger, events) = open_and_read(state, session_id)?;
-            if let Some(ev) = latest(&events, EVENT_INVESTIGATION_SKELETON)
-                .filter(|_| rec.is_none() && latest(&events, EVENT_INVESTIGATION_PAPER).is_none())
+            if let Some(ev) = latest(events, EVENT_INVESTIGATION_SKELETON)
+                .filter(|_| rec.is_none() && latest(events, EVENT_INVESTIGATION_PAPER).is_none())
             {
                 rec = Some(crate::investigation_skeleton_ro::load_skeleton_with_mode(
                     state,
                     &ledger,
                     session_id,
                     ev,
-                    receipt_for_skeleton_event(&events, ev),
+                    receipt_for_skeleton_event(events, ev),
                     false,
                 )?);
             }
-            let head = events.last().map_or_else(String::new, |e| e.event_hash.clone());
-            if etag_matches(if_none_match, &head) { return Ok((304, Some(head), Value::Null)); }
             if let Some(rec) = rec {
                 let running = state
                     .active_turns
                     .lock()
                     .ok()
                     .is_some_and(|active| active.contains(session_id));
-                let folded = research_tools::map_fold::fold_map(&rec.skeleton, &events, running);
+                let folded = research_tools::investigation_projection::fold_map_from_projection(
+                    &rec.skeleton,
+                    &proj.map_proj,
+                    running,
+                );
                 let mut mv = build_mapview_json_with_fold(
                     &rec.skeleton,
                     rec.event_seq,
@@ -267,11 +281,11 @@ pub fn handle_with_etag(
                     &mut mv,
                     state,
                     session_id,
-                    &events,
+                    events,
                 );
                 if rec.skeleton.builder == SkeletonBuilder::Pdf1 {
-                    if let Some(receipt) = find_source_receipt(&events, &rec.skeleton.source_id, Some(rec.skeleton.source_seq))
-                        .or_else(|| find_source_receipt(&events, &rec.skeleton.source_id, None))
+                    if let Some(receipt) = find_source_receipt(events, &rec.skeleton.source_id, Some(rec.skeleton.source_seq))
+                        .or_else(|| find_source_receipt(events, &rec.skeleton.source_id, None))
                     {
                         if let Ok(env) = state.research_env_for_session(session_id) {
                             if let Ok(pdf) = load_ingested_pdf_source(&env.sandbox(), session_id, receipt) {
@@ -281,15 +295,20 @@ pub fn handle_with_etag(
                         }
                     }
                 }
-                crate::investigation_handoff::attach_child_statuses_to_mapview(&ledger, &events, &mut mv);
-                crate::investigation_legacy_view::embed_legacy_into_mapview(&mut mv, &events, Some(&rec.skeleton));
+                crate::investigation_handoff::attach_child_statuses_to_mapview_cached(
+                    state,
+                    &ledger,
+                    events,
+                    &mut mv,
+                );
+                crate::investigation_legacy_view::embed_legacy_into_mapview(&mut mv, events, Some(&rec.skeleton));
                 return Ok((200, Some(head), mv));
             }
             let mut mv = json!({
                 "etag": head.clone(), "skeleton_seq": Value::Null, "nodes": [], "edges": [],
-                "legend": [], "fallback_note": fallback_note(&events),
+                "legend": [], "fallback_note": fallback_note(events),
             });
-            crate::investigation_legacy_view::embed_legacy_into_mapview(&mut mv, &events, None);
+            crate::investigation_legacy_view::embed_legacy_into_mapview(&mut mv, events, None);
             Ok((200, Some(head), mv))
         }
         ("GET", "node-text") => {
@@ -388,15 +407,22 @@ fn load_or_repair_skeleton(
     )
 }
 
-pub(crate) fn open_and_read(state: &DesktopState, session_id: &str) -> Result<(Ledger, Vec<Event>), (u16, String)> {
+pub(crate) fn open_ledger_readonly_existing(
+    state: &DesktopState,
+    session_id: &str,
+) -> Result<Ledger, (u16, String)> {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
     if !state.session_exists(session_id).map_err(internal)? {
         return Err(not_found(format!("session `{session_id}` not found")));
     }
-    let ledger = state
+    state
         .open_ledger_readonly()
         .map_err(internal)?
-        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))?;
+        .ok_or_else(|| not_found(format!("session `{session_id}` not found")))
+}
+
+pub(crate) fn open_and_read(state: &DesktopState, session_id: &str) -> Result<(Ledger, Vec<Event>), (u16, String)> {
+    let ledger = open_ledger_readonly_existing(state, session_id)?;
     let events = ledger.read_session(session_id).map_err(storage)?;
     Ok((ledger, events))
 }

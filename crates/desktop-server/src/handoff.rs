@@ -128,7 +128,8 @@ pub fn handle_get_handoffs(state: &DesktopState, session_id: &str) -> ApiResult 
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     let view = read_session_handoffs(&ledger, session_id).map_err(internal)?;
     let child_statuses =
-        crate::investigation_handoff::child_handoff_statuses(&ledger, &events).map_err(internal)?;
+        crate::investigation_handoff::child_handoff_statuses_cached(state, &ledger, &events)
+            .map_err(internal)?;
     let mut value = serde_json::to_value(&view).map_err(|e| internal(e.to_string()))?;
     value["child_statuses"] =
         serde_json::to_value(&child_statuses).map_err(|e| internal(e.to_string()))?;

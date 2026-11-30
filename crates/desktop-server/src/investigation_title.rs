@@ -41,7 +41,7 @@ fn clean_origin_label(raw: &str) -> Option<String> {
     (!stripped.is_empty()).then(|| clip_title(stripped, 80))
 }
 
-fn source_label(payload: &Value) -> Option<String> {
+pub(crate) fn source_label(payload: &Value) -> Option<String> {
     if let Some(title) = payload["title"]
         .as_str()
         .map(str::trim)

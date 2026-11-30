@@ -8,15 +8,11 @@
 //!
 //! Rule S8: zero `"verified"`, `"new"`, or `"novel"` strings appear in any view label.
 
-use crate::idea::{
-    budget_snapshot, next_stage, resolve_stages, IdeaBudgetSnapshot, IdeaPreset, IdeaStage,
-    StageRecord, EVENT_IDEA_BRIEF, EVENT_IDEA_CANDIDATES, EVENT_IDEA_DIRECTIONS, EVENT_IDEA_MAP,
-    EVENT_IDEA_NOTE, EVENT_IDEA_PAPER, EVENT_IDEA_SEARCH_FINISHED, EVENT_IDEA_SEARCH_PLANNED,
-    EVENT_IDEA_STARTED, EVENT_IDEA_STATED, EVENT_IDEA_TRIAGE, EVENT_IDEA_VERDICT, PIPELINE_VERSION,
-};
-use crate::idea_view_coverage::{build_where_i_looked, fold_answers};
+use crate::idea::{IdeaBudgetSnapshot, IdeaStage, StageRecord};
+use crate::idea_projection::IdeaProjection;
+use crate::idea_view_coverage::build_where_i_looked_from_projection;
 pub use crate::idea_view_coverage::NOT_SEARCHED_ITEMS;
-use ledger::Event;
+use ledger::{fold_events, Event, Ledger};
 use research_tools::run_budget::{
     ExploreStageState, RunState, RunStateAction, RUN_STATE_LABEL_DONE, RUN_STATE_LABEL_RUNNING,
 };
@@ -38,193 +34,42 @@ pub const STAGE_IDLE_LABEL: &str = "Idle";
 /// Pure projection of an Explore session's ledger events into the JSON payload attached
 /// under `"idea"` on `GET /api/sessions/{id}` (`explore.md` 5.4).
 pub fn view(events: &[Event], running: bool) -> Value {
-    let mut pipeline_version = u64::from(PIPELINE_VERSION);
-    let mut preset = IdeaPreset::Standard;
-    let mut offline = false;
+    let proj = fold_events::<IdeaProjection>(events);
+    view_from_projection(&proj, running)
+}
 
-    let mut latest_statement: Option<Value> = None;
-    let mut statement_revisions = 0u64;
-    let mut latest_statement_seq = 0u64;
+/// Cached read-only projection lookup for `"idea"` view polling (`H3`).
+pub fn view_cached(
+    state: &crate::state::DesktopState,
+    ledger: Option<&Ledger>,
+    session_id: &str,
+    running: bool,
+) -> Result<Value, String> {
+    let proj = crate::projection_cache::get_or_empty(&state.projections.idea, ledger, session_id)?;
+    Ok(view_from_projection(&proj, running))
+}
 
-    let mut latest_plan: Option<Value> = None;
-    let mut latest_search_finished: Option<Value> = None;
-    let mut latest_candidates: Vec<Value> = Vec::new();
-    let mut candidates_round = 0u64;
+/// Render the `"idea"` view payload directly from a pure [`IdeaProjection`] (`H3`).
+pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
+    let stage_records = proj.resolve_stages(running);
+    let budget = proj.budget_snapshot(running);
+    let next = proj.next_stage();
+    let applied = proj.applied_answers();
 
-    let mut latest_brief: Option<Value> = None;
-    let mut latest_brief_seq = 0u64;
-    let mut latest_triage: Option<Value> = None;
-    let mut latest_triage_seq = 0u64;
-    let mut latest_map: Option<Value> = None;
-    let mut latest_map_seq = 0u64;
-    let mut latest_verdicts: Option<Value> = None;
-    let mut latest_directions: Vec<Value> = Vec::new();
-
-    let mut paper_statuses: BTreeMap<String, String> = BTreeMap::new();
-    let mut paper_records: BTreeMap<String, Value> = BTreeMap::new();
-    let mut source_pdf_pages: BTreeMap<String, Vec<(usize, usize, usize, String)>> = BTreeMap::new();
-    let mut notes: Vec<Value> = Vec::new();
-
-    for ev in events {
-        match ev.kind.as_str() {
-            "source.ingested" => {
-                if let (Some(sid), Some(pages)) = (
-                    ev.payload.get("source_id").and_then(Value::as_str),
-                    ev.payload.get("pdf_pages").and_then(Value::as_array),
-                ) {
-                    let spans: Vec<(usize, usize, usize, String)> = pages
-                        .iter()
-                        .filter_map(|p| {
-                            Some((
-                                p.get("page")?.as_u64()? as usize,
-                                p.get("first_line")?.as_u64()? as usize,
-                                p.get("last_line")?.as_u64()? as usize,
-                                p.get("basis").and_then(Value::as_str).unwrap_or("text_layer").to_string(),
-                            ))
-                        })
-                        .collect();
-                    if !spans.is_empty() {
-                        source_pdf_pages.insert(sid.to_string(), spans);
-                    }
-                }
-            }
-            EVENT_IDEA_STARTED => {
-                if let Some(v) = ev.payload.get("pipeline_version").and_then(Value::as_u64) {
-                    pipeline_version = v;
-                }
-                if let Some(p) = ev.payload.get("preset").and_then(Value::as_str) {
-                    if let Ok(parsed) = IdeaPreset::parse(p) {
-                        preset = parsed;
-                    }
-                }
-                if let Some(off) = ev.payload.get("offline").and_then(Value::as_bool) {
-                    offline = off;
-                }
-            }
-            EVENT_IDEA_STATED => {
-                statement_revisions += 1;
-                latest_statement_seq = ev.seq;
-                latest_brief = None;
-                latest_brief_seq = 0;
-                latest_triage = None;
-                latest_triage_seq = 0;
-                latest_plan = None;
-                latest_search_finished = None;
-                latest_candidates.clear();
-                candidates_round = 0;
-                latest_verdicts = None;
-                latest_directions.clear();
-                paper_statuses.clear();
-                paper_records.clear();
-                latest_statement = Some(json!({
-                    "seq": ev.seq,
-                    "rev": ev.payload.get("rev").and_then(Value::as_u64).unwrap_or(statement_revisions),
-                    "text": ev.payload.get("text").and_then(Value::as_str).unwrap_or(""),
-                    "text_sha256": ev.payload.get("text_sha256").and_then(Value::as_str).unwrap_or(""),
-                    "fields": ev.payload.get("fields").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    "seeds": ev.payload.get("seeds").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    "author": ev.payload.get("author").and_then(Value::as_str).unwrap_or("user"),
-                }));
-            }
-            EVENT_IDEA_SEARCH_PLANNED => {
-                if let Some(off) = ev.payload.get("offline").and_then(Value::as_bool) {
-                    offline = off;
-                }
-                latest_plan = Some(ev.payload.clone());
-            }
-            EVENT_IDEA_SEARCH_FINISHED => {
-                if let Some(off) = ev.payload.get("offline").and_then(Value::as_bool) {
-                    offline = off;
-                }
-                latest_search_finished = Some(ev.payload.clone());
-            }
-            EVENT_IDEA_CANDIDATES => {
-                candidates_round = ev.payload.get("round").and_then(Value::as_u64).unwrap_or(1);
-                latest_candidates = ev
-                    .payload
-                    .get("candidates")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-            }
-            EVENT_IDEA_PAPER => {
-                if let Some(k) = ev.payload.get("key").and_then(Value::as_str) {
-                    if let Some(st) = ev.payload.get("status").and_then(Value::as_str) {
-                        paper_statuses.insert(k.to_string(), st.to_string());
-                    }
-                    paper_records.insert(k.to_string(), ev.payload.clone());
-                }
-            }
-            EVENT_IDEA_BRIEF => {
-                latest_brief_seq = ev.seq;
-                latest_brief = Some(ev.payload.clone());
-            }
-            EVENT_IDEA_TRIAGE => {
-                latest_triage_seq = ev.seq;
-                latest_triage = Some(ev.payload.clone());
-            }
-            EVENT_IDEA_MAP => {
-                latest_map_seq = ev.seq;
-                latest_map = Some(ev.payload.clone());
-                latest_directions.clear();
-            }
-            EVENT_IDEA_VERDICT => latest_verdicts = Some(ev.payload.clone()),
-            EVENT_IDEA_DIRECTIONS => {
-                latest_directions = ev
-                    .payload
-                    .get("directions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-            }
-            EVENT_IDEA_NOTE => {
-                notes.push(json!({
-                    "seq": ev.seq,
-                    "ts_ms": ev.ts_ms,
-                    "target_kind": ev.payload.get("target_kind").and_then(Value::as_str).unwrap_or(""),
-                    "target_id": ev.payload.get("target_id").and_then(Value::as_str).unwrap_or(""),
-                    "action": ev.payload.get("action").and_then(Value::as_str).unwrap_or(""),
-                    "comment": ev.payload.get("comment").and_then(Value::as_str).unwrap_or(""),
-                    "subclaim_id": ev.payload.get("subclaim_id").cloned().unwrap_or(Value::Null),
-                    "map_seq": ev.payload.get("map_seq").cloned().unwrap_or(Value::Null),
-                }));
-            }
-            _ => {}
-        }
-    }
-
-    let stage_records = resolve_stages(events, running);
-    let budget = budget_snapshot(events, running);
-    let next = next_stage(events);
-
-    let applied = fold_answers(
-        events,
-        latest_statement_seq,
-        latest_brief.as_ref(),
-        latest_brief_seq,
-        latest_triage_seq,
-    );
-
-    let mut candidates = annotate_candidate_views(latest_candidates, &paper_statuses);
-    crate::idea_view_map::annotate_origin_citations(&mut candidates, events);
+    let mut candidates = annotate_candidate_views(proj.latest_candidates.clone(), &proj.paper_statuses);
+    crate::idea_view_map::annotate_origin_citations(&mut candidates, &proj.domain_events);
     let library_matches: Vec<Value> = candidates
         .iter()
         .filter(|c| c.get("in_library").and_then(Value::as_bool).unwrap_or(false))
         .cloned()
         .collect();
 
-    let (where_i_looked, coverage) = build_where_i_looked(
-        events,
-        offline,
-        latest_plan.as_ref(),
-        latest_search_finished.as_ref(),
-        &candidates,
-    );
+    let (where_i_looked, coverage) = build_where_i_looked_from_projection(proj, &candidates);
 
     let empty_state = compute_empty_state(
-        offline,
+        proj.offline,
         &stage_records,
-        latest_search_finished.as_ref(),
+        proj.latest_search_finished.as_ref(),
         &candidates,
     );
 
@@ -234,14 +79,15 @@ pub fn view(events: &[Event], running: bool) -> Value {
         r.stage == IdeaStage::Search && r.stored_state == Some(ExploreStageState::PlanApproval)
     });
     let plan_approval =
-        crate::idea_view_coverage::build_plan_approval(latest_plan.as_ref(), search_awaiting_approval);
-    let map_stale = latest_map_seq > 0 && latest_statement_seq > latest_map_seq;
+        crate::idea_view_coverage::build_plan_approval(proj.latest_plan.as_ref(), search_awaiting_approval);
+    let map_stale = proj.latest_map_seq > 0 && proj.latest_statement_seq > proj.latest_map_seq;
 
-    let abstract_evidence: Vec<Value> = events
+    let abstract_evidence: Vec<Value> = proj
+        .domain_events
         .iter()
         .filter(|e| {
             e.kind == research_tools::quote_core::EVIDENCE_ABSTRACT_EVENT
-                && (e.seq > latest_statement_seq || map_stale)
+                && (e.seq > proj.latest_statement_seq || map_stale)
         })
         .map(|e| {
             json!({
@@ -258,18 +104,20 @@ pub fn view(events: &[Event], running: bool) -> Value {
         .collect();
 
     let mut quotes_by_paper: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let full_text_evidence: Vec<Value> = events
+    let full_text_evidence: Vec<Value> = proj
+        .domain_events
         .iter()
         .filter(|e| {
             e.kind == research_tools::quote_core::EVIDENCE_QUOTE_EVENT
-                && (e.seq > latest_statement_seq || map_stale)
+                && (e.seq > proj.latest_statement_seq || map_stale)
         })
         .map(|e| {
             let p = &e.payload;
             let sid = p.get("source_id").and_then(Value::as_str).unwrap_or("");
             let start_line = p.get("start_line").and_then(Value::as_u64).unwrap_or(0) as usize;
             let pkey = p.get("paper_key").and_then(Value::as_str).unwrap_or("").to_string();
-            let (page, page_basis) = source_pdf_pages
+            let (page, page_basis) = proj
+                .source_pdf_pages
                 .get(sid)
                 .and_then(|spans| {
                     spans
@@ -278,7 +126,8 @@ pub fn view(events: &[Event], running: bool) -> Value {
                         .map(|(pg, _, _, b)| (Some(*pg), Some(b.as_str())))
                 })
                 .unwrap_or((None, None));
-            let paper_basis = paper_records
+            let paper_basis = proj
+                .paper_records
                 .get(&pkey)
                 .and_then(|r| r.get("text_basis"))
                 .and_then(Value::as_str)
@@ -309,10 +158,12 @@ pub fn view(events: &[Event], running: bool) -> Value {
         })
         .collect();
 
-    let papers_view: Vec<Value> = paper_records
-        .into_iter()
-        .map(|(k, mut rec)| {
-            let qs = quotes_by_paper.remove(&k).unwrap_or_default();
+    let papers_view: Vec<Value> = proj
+        .paper_records
+        .iter()
+        .map(|(k, rec_ref)| {
+            let mut rec = rec_ref.clone();
+            let qs = quotes_by_paper.remove(k).unwrap_or_default();
             if let Some(obj) = rec.as_object_mut() {
                 let st = obj.get("status").and_then(Value::as_str).unwrap_or("").to_string();
                 obj.insert("row_state".into(), Value::String(st));
@@ -323,7 +174,7 @@ pub fn view(events: &[Event], running: bool) -> Value {
         })
         .collect();
 
-    let effective_triage = latest_triage.map(|mut t| {
+    let effective_triage = proj.latest_triage.clone().map(|mut t| {
         if let Some(obj) = t.as_object_mut() {
             if budget.max_papers == 0 {
                 obj.insert("reading_list".into(), json!([]));
@@ -335,28 +186,32 @@ pub fn view(events: &[Event], running: bool) -> Value {
         t
     });
 
-    let map_view = crate::idea_view_map::build_explore_graph_view(latest_map.as_ref(), &full_text_evidence, events);
+    let map_view = crate::idea_view_map::build_explore_graph_view(
+        proj.latest_map.as_ref(),
+        &full_text_evidence,
+        &proj.domain_events,
+    );
     let verdicts_view = crate::idea_view_map::build_verdicts_view(
-        latest_verdicts.as_ref(),
-        events,
-        preset,
+        proj.latest_verdicts.as_ref(),
+        &proj.domain_events,
+        proj.preset,
         budget.max_screened,
         budget.max_papers,
     );
 
     json!({
-        "pipeline_version": pipeline_version,
-        "preset": preset.as_str(),
-        "preset_label": preset.label(),
-        "offline": offline,
+        "pipeline_version": proj.pipeline_version,
+        "preset": proj.preset.as_str(),
+        "preset_label": proj.preset.label(),
+        "offline": proj.offline,
         "no_model_notice": NO_MODEL_NOTICE,
-        "statement": latest_statement,
-        "statement_revisions": statement_revisions,
+        "statement": proj.latest_statement,
+        "statement_revisions": proj.statement_revisions,
         "next_stage": next.map(IdeaStage::as_str),
         "stages": stages_json,
         "run_bar": run_bar,
         "budget": budget,
-        "candidates_round": candidates_round,
+        "candidates_round": proj.candidates_round,
         "candidates": candidates,
         "papers": papers_view,
         "library_matches": library_matches,
@@ -368,7 +223,7 @@ pub fn view(events: &[Event], running: bool) -> Value {
         "question_answers": applied.question_answers,
         "reading_list_override": if budget.max_papers == 0 { Value::Null } else { json!(applied.reading_list_override) },
         "pause_before_reading": applied.pause_before_reading,
-        "search_plan": latest_plan,
+        "search_plan": proj.latest_plan,
         "plan_approval": plan_approval,
         "triage": effective_triage,
         "abstract_evidence": abstract_evidence,
@@ -376,8 +231,8 @@ pub fn view(events: &[Event], running: bool) -> Value {
         "verdicts": verdicts_view,
         "map": map_view,
         "map_stale": map_stale,
-        "directions": latest_directions,
-        "notes": notes,
+        "directions": proj.latest_directions,
+        "notes": proj.notes,
     })
 }
 

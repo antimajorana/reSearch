@@ -135,78 +135,45 @@ pub fn fold_answers(
     }
 }
 
-/// Build `"Where I looked"` combining per-query ledger outcomes with F12 [`SearchCoverage`]
-/// and [`prior_work_wording`] disclosures (`explore.md` 3 & 4.1).
-pub fn build_where_i_looked(
-    events: &[Event],
-    offline: bool,
-    plan: Option<&Value>,
-    _finished: Option<&Value>,
+/// Projection-cached variant of `build_where_i_looked` (`H3`).
+pub fn build_where_i_looked_from_projection(
+    proj: &crate::idea_projection::IdeaProjection,
     candidates: &[Value],
 ) -> (Value, SearchCoverage) {
-    let latest_stmt_seq = events
+    let rev_events: Vec<Event> = proj
+        .domain_events
         .iter()
-        .rev()
-        .find(|e| e.kind == "idea.stated")
-        .map(|e| e.seq)
-        .unwrap_or(0);
-    let rev_events: Vec<Event> = events
-        .iter()
-        .filter(|e| e.kind == "idea.started" || e.seq >= latest_stmt_seq)
+        .filter(|e| e.kind == "idea.started" || e.seq >= proj.latest_statement_seq)
         .cloned()
         .collect();
     let coverage = compute_coverage_from_events(&rev_events);
-
-    // Accumulate latest query outcome per `qid` across all rounds since the latest statement
-    // so single-provider retries update their own rows without erasing other services' rows.
-    let mut query_order: Vec<String> = Vec::new();
-    let mut by_qid: BTreeMap<String, Value> = BTreeMap::new();
-    for ev in events.iter().filter(|e| e.seq > latest_stmt_seq) {
-        if ev.kind != "idea.search_finished" {
-            continue;
-        }
-        let Some(arr) = ev
-            .payload
-            .get("queries")
-            .or_else(|| ev.payload.get("results"))
-            .and_then(Value::as_array)
-        else {
-            continue;
-        };
-        for r in arr {
-            let qid = r.get("qid").and_then(Value::as_str).unwrap_or("").to_string();
-            let key = if qid.is_empty() {
-                format!("seq-{}-{}", ev.seq, query_order.len())
-            } else {
-                qid.clone()
-            };
-            if !by_qid.contains_key(&key) {
-                query_order.push(key.clone());
-            }
-            let count = r
-                .get("count")
-                .or_else(|| r.get("hits"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            by_qid.insert(
-                key,
-                json!({
-                    "qid": qid,
-                    "provider": r.get("provider").and_then(Value::as_str).unwrap_or("unknown"),
-                    "q": r.get("q").and_then(Value::as_str).unwrap_or(""),
-                    "status": r.get("status").and_then(Value::as_str).unwrap_or("unknown"),
-                    "http_status": r.get("http_status").cloned().unwrap_or(Value::Null),
-                    "count": count,
-                    "error": r.get("error").cloned().unwrap_or(Value::Null),
-                }),
-            );
-        }
-    }
-
-    let mut query_rows: Vec<Value> = query_order
-        .into_iter()
-        .filter_map(|k| by_qid.remove(&k))
+    let mut query_rows: Vec<Value> = proj
+        .query_order
+        .iter()
+        .filter_map(|k| proj.by_qid.get(k).cloned())
         .collect();
+    let (citation_net_view, round2_view) =
+        crate::idea_round2::project_citation_and_round2_view_from_projection(proj);
+    finish_where_i_looked(
+        proj.offline,
+        proj.latest_plan.as_ref(),
+        candidates,
+        coverage,
+        &mut query_rows,
+        citation_net_view,
+        round2_view,
+    )
+}
+
+fn finish_where_i_looked(
+    offline: bool,
+    plan: Option<&Value>,
+    candidates: &[Value],
+    coverage: SearchCoverage,
+    query_rows: &mut Vec<Value>,
+    citation_net_view: Value,
+    round2_view: Value,
+) -> (Value, SearchCoverage) {
     if query_rows.is_empty() {
         if let Some(planned_qs) = plan.and_then(|p| p.get("queries")).and_then(Value::as_array) {
             for q in planned_qs {
@@ -280,13 +247,10 @@ pub fn build_where_i_looked(
         .filter(|c| c.get("owned").and_then(Value::as_bool).unwrap_or(false))
         .count();
 
-    let (citation_net_view, round2_view) =
-        crate::idea_round2::project_citation_and_round2_view(events, latest_stmt_seq);
-
     let where_val = json!({
         "offline": offline,
         "providers": providers,
-        "queries": query_rows,
+        "queries": *query_rows,
         "library": {
             "papers": coverage.library.papers,
             "with_full_text": coverage.library.with_full_text,

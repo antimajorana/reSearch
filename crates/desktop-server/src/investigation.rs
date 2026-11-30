@@ -2,7 +2,8 @@
 //! separate ledger records, so reopening a paper preserves what the authors and the reader said.
 #[cfg(test)]
 pub(crate) use crate::investigation_finish::finish;
-pub(crate) use crate::investigation_view::view;
+pub(crate) use crate::investigation_view::view_cached;
+#[cfg(test)] pub(crate) use crate::investigation_view::view;
 use crate::investigation_view::branch_history;
 use crate::routes_session::{bad, conflict, internal, not_found, ApiResult};
 use crate::state::DesktopState;
