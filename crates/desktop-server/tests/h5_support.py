@@ -2,43 +2,44 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlparse
 
 from playwright.sync_api import Browser, BrowserContext, Page, expect
 
-ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_PROVIDER_KEY = "sk-test-h5-hermetic"
 
 CONNECTED_MODELS_FIXTURE = {
     "providers": [
         {
-            "id": "anthropic",
-            "label": "Anthropic API",
-            "connected": True,
-            "kind": "api-key",
-            "models": [
-                {"id": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "key": "claude-haiku-4-5", "family": "anthropic", "reasoning": ["low", "medium"]},
-                {"id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5", "key": "claude-sonnet-4-5", "family": "anthropic", "reasoning": ["low", "medium", "high"]},
+            "id": "anthropic", "label": "Anthropic API", "short_label": "Anthropic",
+            "route": "api", "connected": True, "kind": "api-key",
+            "catalog": [
+                {"id": "claude-haiku-4-5", "base_id": "claude-haiku-4-5", "label": "Claude Haiku 4.5",
+                 "family": "claude-haiku", "version": "4.5", "is_latest": True, "default": True,
+                 "default_effort": "", "efforts": [{"id": "", "label": "Default"}]},
+                {"id": "claude-sonnet-4-5", "base_id": "claude-sonnet-4-5", "label": "Claude Sonnet 4.5",
+                 "family": "claude-sonnet", "version": "4.5", "is_latest": True, "default": False,
+                 "default_effort": "", "efforts": [{"id": "", "label": "Default"}]},
             ],
         },
         {
-            "id": "openai",
-            "label": "OpenAI API",
-            "connected": True,
-            "kind": "api-key",
-            "models": [
-                {"id": "gpt-4.1", "label": "GPT-4.1", "key": "gpt-4.1", "family": "openai", "reasoning": []},
+            "id": "openai", "label": "OpenAI API", "short_label": "OpenAI",
+            "route": "api", "connected": True, "kind": "api-key",
+            "catalog": [
+                {"id": "gpt-4.1", "base_id": "gpt-4.1", "label": "GPT-4.1",
+                 "family": "gpt-4", "version": "4.1", "is_latest": True, "default": True,
+                 "default_effort": "", "efforts": [{"id": "", "label": "Default"}]},
             ],
         },
     ]
@@ -52,26 +53,15 @@ INIT_PROBE_JS = r"""
     try { localStorage.setItem('re-search-explore-enabled', '1'); } catch {}
   }
   const probe = {
-    syncSource: 'dom/network (mode_stages syncSeq is module-private; tracked via SSE frame id + session seq)',
-    sseFrames: [],
-    sseConns: [],
-    reconcileFetches: [],
-    maxSseId: 0,
-    maxLedgerSeq: 0,
+    syncSource: 'dom/network (mode_stages syncSeq is module-private; tracked via SSE wire id + reconciled ledger seq)',
+    sseFrames: [], sseConns: [], reconcileFetches: [], maxSseId: 0, maxLedgerSeq: 0,
   };
   window.__h5Probe = probe;
-
   const OrigES = window.EventSource;
   if (OrigES) {
     const wrapped = function(url, cfg) {
       const es = cfg !== undefined ? new OrigES(url, cfg) : new OrigES(url);
-      const rec = {
-        idx: probe.sseConns.length + 1,
-        url: String(url || ''),
-        opens: 0,
-        errors: 0,
-        events: [],
-      };
+      const rec = { idx: probe.sseConns.length + 1, url: String(url || ''), opens: 0, errors: 0 };
       probe.sseConns.push(rec);
       const recordEv = (kind) => (ev) => {
         const rawId = ev && ev.lastEventId ? Number(ev.lastEventId) : 0;
@@ -79,43 +69,33 @@ INIT_PROBE_JS = r"""
         if (sseId > probe.maxSseId) probe.maxSseId = sseId;
         probe.sseFrames.push({ conn: rec.idx, kind, sseId, t: performance.now() });
       };
-      es.addEventListener('open', () => { rec.opens += 1; rec.events.push({ type: 'open', readyState: es.readyState, t: performance.now() }); });
-      es.addEventListener('error', () => { rec.errors += 1; rec.events.push({ type: 'error', readyState: es.readyState, t: performance.now() }); });
+      es.addEventListener('open', () => { rec.opens += 1; });
+      es.addEventListener('error', () => { rec.errors += 1; });
       const kinds = [
-        'message', 'turn_started', 'text_delta', 'tool_trace', 'approval_requested',
-        'approval_resolved', 'checkpoint_requested', 'checkpoint_resolved', 'dag_updated',
-        'solve_updated', 'session_event', 'turn_complete', 'turn_error', 'turn_stopped',
+        'message', 'text_delta', 'thinking_delta', 'round_reset', 'tool_trace',
+        'approval_requested', 'approval_resolved', 'checkpoint_requested', 'checkpoint_resolved',
+        'steer_queued', 'dag_updated', 'solve_updated', 'session_event', 'turn_complete', 'turn_error',
       ];
       for (const k of kinds) es.addEventListener(k, recordEv(k));
       return es;
     };
-    wrapped.CONNECTING = OrigES.CONNECTING;
-    wrapped.OPEN = OrigES.OPEN;
-    wrapped.CLOSED = OrigES.CLOSED;
+    Object.assign(wrapped, { CONNECTING: OrigES.CONNECTING, OPEN: OrigES.OPEN, CLOSED: OrigES.CLOSED });
     wrapped.prototype = OrigES.prototype;
     window.EventSource = wrapped;
   }
-
   const origFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
     const resp = await origFetch(input, init);
     if (url.includes('/api/sessions/') && (!init || !init.method || init.method === 'GET')) {
       try {
-        const cloned = resp.clone();
-        const data = await cloned.json();
+        const data = await resp.clone().json();
         let maxSeq = 0;
-        for (const ev of Array.isArray(data?.events) ? data.events : []) {
-          const s = Number(ev?.seq || 0);
-          if (s > maxSeq) maxSeq = s;
-        }
-        for (const m of Array.isArray(data?.messages) ? data.messages : []) {
-          const s = Number(m?.seq || 0);
-          if (s > maxSeq) maxSeq = s;
-        }
-        for (const st of Array.isArray(data?.solve?.steps) ? data.solve.steps : []) {
-          const s = Number(st?.seq || 0);
-          if (s > maxSeq) maxSeq = s;
+        for (const list of [data?.events, data?.messages, data?.solve?.steps]) {
+          for (const item of Array.isArray(list) ? list : []) {
+            const s = Number(item?.seq || 0);
+            if (s > maxSeq) maxSeq = s;
+          }
         }
         if (maxSeq > probe.maxLedgerSeq) probe.maxLedgerSeq = maxSeq;
         probe.reconcileFetches.push({ url, status: resp.status, maxSeq, t: performance.now() });
@@ -129,22 +109,17 @@ INIT_PROBE_JS = r"""
 
 def anthropic_text(model: str, text: str, msg_id: str = "msg_h5_t") -> dict[str, Any]:
     return {
-        "id": msg_id,
-        "type": "message",
-        "role": "assistant",
-        "model": model,
-        "stop_reason": "end_turn",
-        "content": [{"type": "text", "text": text}],
+        "id": msg_id, "type": "message", "role": "assistant", "model": model,
+        "stop_reason": "end_turn", "content": [{"type": "text", "text": text}],
         "usage": {"input_tokens": 12, "output_tokens": 24},
     }
 
 
-def anthropic_tools(model: str, calls: list[tuple[str, str, dict[str, Any]]], msg_id: str = "msg_h5_u") -> dict[str, Any]:
+def anthropic_tools(
+    model: str, calls: list[tuple[str, str, dict[str, Any]]], msg_id: str = "msg_h5_u",
+) -> dict[str, Any]:
     return {
-        "id": msg_id,
-        "type": "message",
-        "role": "assistant",
-        "model": model,
+        "id": msg_id, "type": "message", "role": "assistant", "model": model,
         "stop_reason": "tool_use",
         "content": [{"type": "tool_use", "id": cid, "name": name, "input": args} for cid, name, args in calls],
         "usage": {"input_tokens": 18, "output_tokens": 30},
@@ -156,7 +131,7 @@ def anthropic_tool_count(body: dict[str, Any]) -> int:
     for msg in body.get("messages") or []:
         content = msg.get("content")
         if isinstance(content, list):
-            total += sum(1 for item in content if isinstance(item, dict) and item.get("type") == "tool_result")
+            total += sum(1 for x in content if isinstance(x, dict) and x.get("type") == "tool_result")
     return total
 
 
@@ -176,7 +151,7 @@ def all_user_text(body: dict[str, Any]) -> str:
 
 
 class FakeLlmServer:
-    """Loopback fake HTTP server speaking Anthropic/OpenAI JSON for hermetic browser runs."""
+    """Loopback fake HTTP server speaking Anthropic JSON for hermetic browser runs."""
 
     def __init__(self, handler: Callable[[str, dict[str, Any], int], dict[str, Any]]):
         self._handler = handler
@@ -197,8 +172,7 @@ class FakeLlmServer:
                     parent._seq += 1
                     seq = parent._seq
                     parent.requests.append((self.path, body))
-                payload = parent._handler(self.path, body, seq)
-                out = json.dumps(payload).encode("utf-8")
+                out = json.dumps(parent._handler(self.path, body, seq)).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
@@ -241,58 +215,33 @@ class H5Install:
 
 
 @contextmanager
-def open_h5_install(
-    binary: Path,
-    api_base: str | None = None,
-) -> Iterator[H5Install]:
+def open_h5_install(binary: Path, api_base: str | None = None) -> Iterator[H5Install]:
     with tempfile.TemporaryDirectory(prefix="research-h5-") as tmp:
         root = Path(tmp)
-        data_dir = root / "data"
-        workspace = root / "workspace"
+        data_dir, workspace = root / "data", root / "workspace"
         data_dir.mkdir(parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
         nonexistent = root / "missing-cli-binary"
         cmd = [
-            str(binary),
-            "ui",
-            "--data-dir",
-            str(data_dir),
-            "--workspace",
-            str(workspace),
-            "--port",
-            "0",
-            "--no-open",
-            "true",
-            "--print-url-json",
-            "true",
-            "--agy",
-            str(nonexistent),
-            "--claude",
-            str(nonexistent),
+            str(binary), "ui",
+            "--data-dir", str(data_dir), "--workspace", str(workspace),
+            "--port", "0", "--no-open", "true", "--print-url-json", "true",
+            "--agy", str(nonexistent), "--claude", str(nonexistent),
+            "--api-base", api_base or "http://127.0.0.1:9",
         ]
-        if api_base:
-            cmd.extend(["--api-base", api_base])
         env = os.environ.copy()
         env.pop("RE_SEARCH_PYTHON", None)
         proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", env=env,
         )
         try:
             assert proc.stdout is not None
             raw_line = proc.stdout.readline().strip()
             if not raw_line:
                 raise RuntimeError(f"re-search ui failed to emit URL JSON (code={proc.poll()})")
-            info = json.loads(raw_line)
-            url = str(info["url"])
-            parsed = urlparse(url)
-            port = parsed.port or 0
-            yield H5Install(url=url, port=port, data_dir=data_dir, workspace=workspace, proc=proc)
+            url = str(json.loads(raw_line)["url"])
+            yield H5Install(url=url, port=urlparse(url).port or 0, data_dir=data_dir, workspace=workspace, proc=proc)
         finally:
             proc.terminate()
             try:
@@ -303,14 +252,8 @@ def open_h5_install(
 
 
 def open_h5_page(
-    browser: Browser,
-    install: H5Install,
-    *,
-    width: int = 1440,
-    height: int = 900,
-    explore_enabled: bool = True,
-    mock_models: bool = True,
-    auto_approve: bool = False,
+    browser: Browser, install: H5Install, *, width: int = 1440, height: int = 900,
+    explore_enabled: bool = True, mock_models: bool = True, auto_approve: bool = False,
 ) -> tuple[BrowserContext, Page]:
     ctx = browser.new_context(viewport={"width": width, "height": height})
     if not explore_enabled:
@@ -318,18 +261,11 @@ def open_h5_page(
     ctx.add_init_script(INIT_PROBE_JS)
     page = ctx.new_page()
     page.on("pageerror", lambda exc: install.page_errors.append(str(exc)))
-    page.on(
-        "console",
-        lambda msg: install.console_errors.append(msg.text) if msg.type == "error" else None,
-    )
+    page.on("console", lambda msg: install.console_errors.append(msg.text) if msg.type == "error" else None)
     if mock_models:
         page.route(
             "**/api/models*",
-            lambda route: route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(CONNECTED_MODELS_FIXTURE),
-            ),
+            lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(CONNECTED_MODELS_FIXTURE)),
         )
     page.goto(install.url, wait_until="domcontentloaded")
     expect(page.locator("#app-shell")).to_be_visible()
@@ -339,13 +275,8 @@ def open_h5_page(
 
 def configure_providers(page: Page, *, auto_approve: bool = False) -> None:
     res = api_json(
-        page,
-        "PUT",
-        "/api/settings/providers",
-        {
-            "keys": {"anthropic": DEFAULT_PROVIDER_KEY, "openai": DEFAULT_PROVIDER_KEY},
-            "auto_approve_tools": auto_approve,
-        },
+        page, "PUT", "/api/settings/providers",
+        {"keys": {"anthropic": DEFAULT_PROVIDER_KEY, "openai": DEFAULT_PROVIDER_KEY}, "auto_approve_tools": auto_approve},
     )
     assert res["status"] == 200, f"PUT /api/settings/providers failed: {res}"
 
@@ -354,10 +285,8 @@ def api_json(page: Page, method: str, path: str, body: Any = None) -> dict[str, 
     return page.evaluate(
         """async ([method, path, body]) => {
           const token = sessionStorage.getItem('re-search-token')
-            || document.querySelector('meta[name="re-search-csrf"]')?.content
-            || '';
-          const headers = {};
-          if (token) headers['X-ReSearch-Token'] = token;
+            || document.querySelector('meta[name="re-search-csrf"]')?.content || '';
+          const headers = token ? { 'X-ReSearch-Token': token } : {};
           const init = { method, credentials: 'same-origin', headers };
           if (body !== null && body !== undefined) {
             headers['Content-Type'] = 'application/json';
@@ -373,40 +302,53 @@ def api_json(page: Page, method: str, path: str, body: Any = None) -> dict[str, 
     )
 
 
-def assert_no_runtime_errors(install: H5Install, *, allow_sse_503: bool = False) -> None:
+def auth_get_timing_ms(page: Page, path: str) -> float:
+    """Measure one authenticated GET + JSON parse via X-ReSearch-Token, asserting HTTP 200."""
+    res = page.evaluate(
+        """async (p) => {
+          const token = sessionStorage.getItem('re-search-token')
+            || document.querySelector('meta[name="re-search-csrf"]')?.content || '';
+          const headers = token ? { 'X-ReSearch-Token': token } : {};
+          const t0 = performance.now();
+          const r = await fetch(p, { credentials: 'same-origin', headers });
+          await r.json();
+          return { status: r.status, ms: performance.now() - t0 };
+        }""",
+        path,
+    )
+    assert res["status"] == 200, f"Authenticated GET {path} returned {res['status']}"
+    return float(res["ms"])
+
+
+def assert_no_runtime_errors(install: H5Install, *, allow_offline_drop: bool = False) -> None:
     assert not install.page_errors, f"unexpected pageerror(s): {install.page_errors}"
     bad_console = install.console_errors
-    if allow_sse_503:
+    if allow_offline_drop:
         bad_console = [
-            msg for msg in bad_console
-            if "503" not in msg and "Failed to load resource" not in msg and "ERR_FAILED" not in msg
+            m for m in bad_console
+            if "ERR_INTERNET_DISCONNECTED" not in m and "ERR_FAILED" not in m and "Failed to load resource" not in m
         ]
     assert not bad_console, f"unexpected console.error(s): {bad_console}"
 
 
-def drop_sse_once_and_reconnect(
-    page: Page,
-    ctx: BrowserContext,
-    session_id: str,
-    *,
-    mode: str = "eof_reconnect",
-) -> dict[str, Any]:
+def drop_sse_once_and_reconnect(page: Page, ctx: BrowserContext, session_id: str) -> dict[str, Any]:
     """Force an active mid-turn SSE stream to drop once and wait for EventSource reconnect + reconcile."""
-    before = page.evaluate("() => ({ conns: window.__h5Probe.sseConns.map(c => ({ idx: c.idx, opens: c.opens, errors: c.errors, url: c.url })), fetches: window.__h5Probe.reconcileFetches.length, maxSseId: window.__h5Probe.maxSseId, maxLedgerSeq: window.__h5Probe.maxLedgerSeq })")
+    before = page.evaluate(
+        "() => ({ conns: window.__h5Probe.sseConns.map(c => ({ ...c })), "
+        "fetches: window.__h5Probe.reconcileFetches.length, "
+        "maxSseId: window.__h5Probe.maxSseId, maxLedgerSeq: window.__h5Probe.maxLedgerSeq })"
+    )
     handled = {"dropped": False}
     pattern = f"**/api/sessions/{session_id}/events*"
 
     def _route_handler(route: Any) -> None:
         if not handled["dropped"]:
             handled["dropped"] = True
-            if mode == "503":
-                route.fulfill(status=503, content_type="text/plain", body="Service Unavailable")
-            else:
-                route.fulfill(
-                    status=200,
-                    headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
-                    body="retry: 60\n: simulated mid-turn SSE drop\n\n",
-                )
+            route.fulfill(
+                status=200,
+                headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
+                body="retry: 60\n: simulated mid-turn SSE drop\n\n",
+            )
             return
         route.continue_()
 
@@ -415,26 +357,21 @@ def drop_sse_once_and_reconnect(
         ctx.set_offline(True)
         time.sleep(0.15)
         ctx.set_offline(False)
-
+        before_errs = sum(c["errors"] for c in before["conns"])
+        before_opens = sum(c["opens"] for c in before["conns"])
         deadline = time.monotonic() + 12.0
         while time.monotonic() < deadline:
             snap = page.evaluate(
                 """() => {
                   const p = window.__h5Probe;
-                  const conns = p.sseConns;
-                  const latest = conns[conns.length - 1] || null;
                   return {
-                    totalErrors: conns.reduce((a, c) => a + c.errors, 0),
-                    totalOpens: conns.reduce((a, c) => a + c.opens, 0),
+                    totalErrors: p.sseConns.reduce((a, c) => a + c.errors, 0),
+                    totalOpens: p.sseConns.reduce((a, c) => a + c.opens, 0),
                     fetches: p.reconcileFetches.length,
-                    maxSseId: p.maxSseId,
-                    maxLedgerSeq: p.maxLedgerSeq,
-                    latest,
+                    maxSseId: p.maxSseId, maxLedgerSeq: p.maxLedgerSeq,
                   };
                 }"""
             )
-            before_errs = sum(c["errors"] for c in before["conns"])
-            before_opens = sum(c["opens"] for c in before["conns"])
             if (
                 handled["dropped"]
                 and snap["totalErrors"] > before_errs
