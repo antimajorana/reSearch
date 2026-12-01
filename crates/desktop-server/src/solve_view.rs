@@ -9,7 +9,7 @@ use crate::solve_projection::SolveViewProjection;
 use ledger::Event;
 use research_tools::proof_closure::topological_order;
 use research_tools::run_budget::RunState;
-use research_tools::solve_model::{SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin};
+use research_tools::solve_model::{PauseReason, SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
     compute_all_badges, rests_on_summary, wording, BorderStyle, DisplayGrade, StepBadge, Tier,
@@ -117,7 +117,11 @@ fn build_run_state_json(
                 (run_state_key(mapped), mapped.label(), None, items)
             }
             SolveRunStatus::Paused(r) => {
-                let mapped = state.run_status.to_run_state().unwrap_or(RunState::Paused);
+                let mapped = if r == PauseReason::ApprovalNeeded {
+                    RunState::Paused
+                } else {
+                    state.run_status.to_run_state().unwrap_or(RunState::Paused)
+                };
                 let open_items = state
                     .last_paused
                     .as_ref()

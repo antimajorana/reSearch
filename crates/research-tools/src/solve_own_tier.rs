@@ -91,11 +91,11 @@ fn latest_matching_review<'a>(state: &'a SolveState, entry: &SolveEntry) -> Opti
 }
 
 fn matched_cited_quote<'a>(state: &'a SolveState, entry: &SolveEntry) -> Option<&'a EvidenceQuoteRecord> {
-    if entry.entry_type != StepEntryType::ReferenceLookup {
-        return None;
-    }
     let qref = entry.source_ref.as_ref()?;
-    state.quotes.get(&qref.evidence_seq?).filter(|rec| rec.matches_ref(qref))
+    state.quotes.get(&qref.evidence_seq?).filter(|rec| {
+        rec.matches_ref(qref)
+            && (entry.entry_type == StepEntryType::ReferenceLookup || rec.user_attached)
+    })
 }
 
 fn has_successful_cited_receipt(state: &SolveState, entry: &SolveEntry) -> bool {

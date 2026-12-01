@@ -176,6 +176,24 @@ impl SolveState {
             }
             event_kinds::EVIDENCE_QUOTE => {
                 if let Some(rec) = parse_evidence_quote(ev.seq, p) {
+                    if let Some(target_id) = p
+                        .get("target_entry_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if let Some(&idx) = self.entry_index.get(target_id) {
+                            self.entries[idx].source_ref = Some(QuoteRef {
+                                source_id: rec.source_id.clone(),
+                                path: rec.path.clone(),
+                                start_line: rec.start_line,
+                                end_line: rec.end_line,
+                                file_sha256: rec.file_sha256.clone(),
+                                quote_sha256: rec.quote_sha256.clone(),
+                                evidence_seq: Some(rec.seq),
+                            });
+                        }
+                    }
                     self.quotes.insert(ev.seq, rec);
                     tiers_dirty = true;
                 }
@@ -411,6 +429,7 @@ fn parse_evidence_quote(seq: u64, p: &Value) -> Option<EvidenceQuoteRecord> {
     let ocr = p.get("ocr").and_then(Value::as_bool).unwrap_or(false)
         || p.get("scanned").and_then(Value::as_bool).unwrap_or(false)
         || p.get("source_kind").and_then(Value::as_str) == Some("ocr");
+    let user_attached = p.get("by").and_then(Value::as_str) == Some("user");
     Some(EvidenceQuoteRecord {
         seq,
         source_id: p.get("source_id").and_then(Value::as_str)?.to_string(),
@@ -420,6 +439,7 @@ fn parse_evidence_quote(seq: u64, p: &Value) -> Option<EvidenceQuoteRecord> {
         file_sha256: p.get("file_sha256").and_then(Value::as_str)?.to_string(),
         quote_sha256: p.get("quote_sha256").and_then(Value::as_str)?.to_string(),
         ocr,
+        user_attached,
     })
 }
 

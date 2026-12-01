@@ -185,7 +185,7 @@ fn resolve_target_entry_id(state: &SolveState) -> Result<String, String> {
     if let Some(done) = &state.done {
         return Ok(done.final_entry_id.clone());
     }
-    Err("Solve write-up requires a final answer step or recorded `solve.done`".to_string())
+    Err("Solve write-up requires a final answer or completed result.".to_string())
 }
 
 /// Gate G7 enforcement (`00-overview.md` 2.13 rule 2, `solve.md` 5.4 G7 & R23).
