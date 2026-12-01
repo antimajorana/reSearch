@@ -275,10 +275,12 @@ test('V3 outline, results, node card, and GraphView render cleanly without verif
   assert.ok(citeBtn);
   citeBtn.click();
   assert.equal(clickedCite, 'keller2020');
-  const deriveBtn = nodeHost.querySelectorAll('.inv-node-action-btn').find((b) => b.textContent.includes('Derive in Solve'));
-  assert.ok(deriveBtn);
-  deriveBtn.click();
-  assert.equal(clickedAction, 'derive_solve');
+  const srcBtn = nodeHost.querySelectorAll('.inv-node-action-btn').find((b) => b.textContent.includes('Source lines'));
+  assert.ok(srcBtn);
+  srcBtn.click();
+  assert.equal(clickedAction, 'source_lines');
+  assert.equal(nodeHost.querySelector('.inv-node-actions').querySelector('[data-action="derive_solve"]'), null);
+  assert.ok(nodeHost.querySelector('[data-handoff-action="derive_solve"]'));
 
   // Shared F6 GraphView mounts the V3 mapview directly
   const graphHost = dom.makeEl('div');
