@@ -274,7 +274,8 @@ export function createPassageSearchController(opts) {
   function renderPassage(passage, sessionId) {
     const result = el('article', 'paper-passage-result');
     const title = el('strong');
-    renderMathTextInto(title, passage.title || passage.source_id);
+    const fallbackName = String(passage.path || '').split(/[\\/]/).filter(Boolean).pop();
+    renderMathTextInto(title, passage.title || fallbackName || passage.source_id);
     const lines = passage.start_line === passage.end_line
       ? `L${passage.start_line}`
       : `L${passage.start_line}–L${passage.end_line}`;
@@ -283,11 +284,21 @@ export function createPassageSearchController(opts) {
     const excerpt = el('pre', 'source-raw-pre');
     renderMathTextInto(excerpt, passage.excerpt);
 
+    const digestRow = (label, value) => {
+      const full = typeof value === 'string' ? value.trim() : '';
+      const isSha = /^[0-9a-f]{64}$/i.test(full);
+      const row = el('div', '', `${label} ${isSha ? `${full.slice(0, 14)}…` : (value ?? '')}`);
+      if (isSha) {
+        row.title = full;
+        row.setAttribute?.('title', full);
+      }
+      return row;
+    };
     const provenance = el('details', 'paper-passage-meta');
     provenance.append(
       el('summary', '', 'Provenance'),
-      el('div', '', `File SHA-256 ${passage.file_sha256}`),
-      el('div', '', `Original SHA-256 ${passage.source_sha256}`),
+      digestRow('File SHA-256', passage.file_sha256),
+      digestRow('Original SHA-256', passage.source_sha256),
       el('div', '', `Source ${passage.source_id} · ingestion event #${passage.source_seq} · bytes ${passage.start_byte}–${passage.end_byte} (end exclusive)`),
     );
 
@@ -438,12 +449,12 @@ export function createLiteratureController(opts) {
           }
         }, 'copy-bib-btn'));
       }
-      if (ingestedId) {
+      if (!withdrawn && Boolean(ingestedId || links[0]?.url || extractDoi(item.doi) || bibtex)) {
         const saveBtn = el('button', 'pill-btn sm save-project-source', 'Add to Project Library');
         saveBtn.type = 'button';
         saveBtn.hidden = true;
         actions.append(saveBtn);
-        onWireProjectLibrary(saveBtn, sessionId, ingestedId, {
+        onWireProjectLibrary(saveBtn, sessionId, ingestedId || null, {
           title: item.title || 'Untitled paper',
           url: links[0]?.url,
           doi: extractDoi(item.doi) || undefined,

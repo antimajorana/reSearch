@@ -186,15 +186,32 @@ function sendBackPaperFromSource(source, links) {
   if (baseArxiv) ids.arxiv = baseArxiv;
   if (doi) ids.doi = doi;
   const key = baseArxiv ? `arxiv:${baseArxiv}` : (doi ? `doi:${doi}` : '');
-  const bibMatch = String(source?.bibtex || '').match(/^\s*@[A-Za-z]+\s*\{\s*([^,\s{}]+)\s*,/);
+  const bibtex = String(source?.bibtex || '').trim();
+  const bibMatch = bibtex.match(/^\s*@[A-Za-z]+\s*\{\s*([^,\s{}]+)\s*,/);
   const citekey = bibMatch ? bibMatch[1] : '';
-  return {
+  const safeUrl = safeSourceUrl(source?.url)
+    || (links || []).map((lk) => safeSourceUrl(lk?.url)).find(Boolean)
+    || '';
+  const paper = {
     key,
     version: version || undefined,
     ids,
     title: String(source?.title || ''),
     citekey,
+    url: safeUrl || undefined,
+    bibtex: bibtex || undefined,
   };
+  if (key) {
+    paper.fallback_source = {
+      paper_key: key,
+      title: String(source?.title || ''),
+      doi: doi || undefined,
+      arxiv_id: rawArxiv || undefined,
+      url: safeUrl || undefined,
+      bibtex: bibtex || undefined,
+    };
+  }
+  return paper;
 }
 
 function renderPaper(source) {
