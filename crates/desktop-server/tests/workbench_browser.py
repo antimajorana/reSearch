@@ -19,6 +19,7 @@ from session_folders_browser import check_session_folders
 from mode_stages_browser import check_mode_stages
 from pkg3_browser import check_pkg3
 from pkg4_browser import check_pkg4
+from pkg5b_investigate_browser import check_pkg5b_investigate
 
 
 def check_workbench(browser, binary, width, height):
@@ -169,6 +170,7 @@ def main():
         ("mode stages", lambda b: check_mode_stages(b, binary)),
         ("pkg3 honesty rendering citations budgets", lambda b: check_pkg3(b, binary)),
         ("pkg4 shell polish accessibility rename folders", lambda b: check_pkg4(b, binary)),
+        ("pkg5b investigate cleanup explain menus polish", lambda b: check_pkg5b_investigate(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:
