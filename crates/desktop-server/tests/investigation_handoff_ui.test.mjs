@@ -358,8 +358,9 @@ test('V16 shell controller forwards openSession and triggers V16 handoffs from B
   });
   await new Promise((r) => setTimeout(r, 15));
 
-  const actionBtn = shellHost.querySelector('[data-action="derive_solve"]');
-  assert.ok(actionBtn, 'Block A derive_solve action button exists');
+  assert.equal(shellHost.querySelector('[data-action="derive_solve"]'), null, 'upper toolbar must not duplicate derive_solve');
+  const actionBtn = shellHost.querySelector('[data-handoff-action="derive_solve"]');
+  assert.ok(actionBtn, 'Next steps derive_solve button exists');
   actionBtn.click();
   await new Promise((r) => setTimeout(r, 15));
 
@@ -381,7 +382,7 @@ test('V16 shell controller forwards openSession and triggers V16 handoffs from B
   assert.equal(extractNodeHandoffStatuses({ outgoing: [{ child_session: 'c1', target_mode: 'explore', from: { id: 'n-standalone' }, child_status: { state: 'opened', label: 'Opened in Explore: Not run yet' } }] }, 'n-standalone').length, 1);
 });
 
-test('#10 fail-closed guard: unbuilt explore target disables extend_explore, prior_work_explore, right half-badge, and node action bar button', async () => {
+test('#10 fail-closed guard: unbuilt explore target disables extend_explore, prior_work_explore, and right half-badge without upper-bar duplicates', async () => {
   const dom = makeFakeDom();
   const prevDoc = globalThis.document;
   globalThis.document = dom.document;
@@ -417,12 +418,8 @@ test('#10 fail-closed guard: unbuilt explore target disables extend_explore, pri
       onAction: (actionId) => triggered.push({ barAction: actionId }),
     });
 
-    const barExtend = cardHost.querySelector('[data-action="extend_explore"]');
-    const barSolve = cardHost.querySelector('[data-action="derive_solve"]');
-    assert.equal(barExtend.disabled, true);
-    assert.equal(barExtend.getAttribute('aria-disabled'), 'true');
-    assert.equal(barSolve.disabled, false);
-    barExtend.click();
+    assert.equal(cardHost.querySelector('[data-action="extend_explore"]'), null);
+    assert.equal(cardHost.querySelector('[data-action="derive_solve"]'), null);
 
     const slotSolve = cardHost.querySelector('[data-handoff-action="derive_solve"]');
     const slotExtend = cardHost.querySelector('[data-handoff-action="extend_explore"]');

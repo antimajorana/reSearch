@@ -1,4 +1,5 @@
 // Pure view-state and status computation for the Investigation Paper view.
+export { renderInvestigationOrigin } from './investigation_origin_ui.js';
 
 export function formatElapsed(elapsedMs) {
   const totalSeconds = Math.max(0, Math.floor((Number(elapsedMs) || 0) / 1000));

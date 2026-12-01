@@ -481,7 +481,7 @@
 .inv-entry-input { flex: 1 1 15rem; min-width: 0; padding: 0.48rem 0.7rem; border: 1px solid var(--border-subtle, #dfe4ec); border-radius: var(--radius-sm, 8px); background: var(--bg-elevated, #ffffff); color: var(--ink-primary, #1f1f1f); font: inherit; font-size: 0.9rem; }
 .inv-entry-input:focus-visible { outline: 2px solid var(--accent, #0b57d0); outline-offset: 1px; border-color: var(--accent, #0b57d0); }
 .inv-entry-open-btn, .inv-entry-file-btn, .inv-progress-file-btn { padding: 0.44rem 0.85rem; border: 1px solid var(--border-strong, #c4c7c5); border-radius: var(--radius-pill, 999px); background: var(--bg-elevated, #ffffff); color: var(--ink-primary, #1f1f1f); font: inherit; font-size: 0.85rem; font-weight: 500; cursor: pointer; white-space: nowrap; }
-.inv-entry-open-btn { background: var(--accent, #0b57d0); border-color: var(--accent, #0b57d0); color: #ffffff; }
+.inv-entry-open-btn { background: var(--accent, #0b57d0); border-color: var(--accent, #0b57d0); color: var(--accent-ink, #ffffff); }
 .inv-entry-open-btn:hover:not(:disabled) { filter: brightness(0.95); }
 .inv-entry-file-btn:hover:not(:disabled), .inv-progress-file-btn:hover:not(:disabled) { background: var(--bg-hover, #e5ebf4); border-color: var(--accent, #0b57d0); }
 .inv-entry-open-btn:disabled, .inv-entry-file-btn:disabled { opacity: 0.5; cursor: not-allowed; }

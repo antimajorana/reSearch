@@ -2,7 +2,8 @@
 // (Investigate V3, investigate.md 3, 9, 12). Routes math/prose safely through rich_render.js.
 
 import { createBadge } from './ui_badge.js';
-import { renderRichBlock, renderRichInline } from './rich_render.js';
+import { renderRichInline } from './rich_render.js';
+import { humanNodeLabel, isInternalNodeId, renderStatementProse } from './investigation_labels.js';
 
 // Design wording constants (overview 3.2 row 20, investigate.md 3 & 12, inv-a-v2-v5.md).
 export const RESULTS_HEADING = 'Results in this paper';
@@ -91,15 +92,8 @@ function buildEdgeCounts(edges) {
 }
 
 function formatNodeHeading(node) {
-  const kind = String(node?.kind || '').toLowerCase();
-  const kindLabel = KIND_LABELS[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Item');
-  const num = node?.number != null ? String(node.number).trim() : '';
-  const title = node?.title != null ? String(node.title).trim() : '';
-  if (num || title) {
-    const base = num ? `${kindLabel} ${num}` : kindLabel;
-    return title ? `${base}: ${title}` : base;
-  }
-  return String(node?.label || '').trim() || kindLabel;
+  const label = humanNodeLabel(node);
+  return isInternalNodeId(label) ? 'Statement' : label;
 }
 
 function extractNodeText(entry) {
@@ -195,10 +189,10 @@ export function renderInvestigationResults(host, mapview, opts = {}) {
       card.appendChild(previewEl);
     }
     const katexImpl = opts.katex ?? globalThis.window?.katex;
-    if (nodeByTag.get(tag)?.render_math === false || typeof katexImpl?.renderToString !== 'function') {
+    if (nodeByTag.get(tag)?.render_math === false) {
       previewEl.textContent = trimmed;
     } else {
-      renderRichBlock(previewEl, trimmed, { katex: katexImpl });
+      renderStatementProse(previewEl, trimmed, { katex: katexImpl });
     }
   };
 
@@ -222,7 +216,6 @@ export function renderInvestigationResults(host, mapview, opts = {}) {
       renderRichInline(titleEl, headingText, { katex: katexImpl });
     }
     head.appendChild(titleEl);
-    if (tag) head.appendChild(el('code', 'inv-result-tag', tag));
     card.appendChild(head);
 
     const badges = Array.isArray(node.badges) ? node.badges : [];

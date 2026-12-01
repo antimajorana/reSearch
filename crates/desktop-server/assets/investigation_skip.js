@@ -2,6 +2,7 @@
 // Uses textContent and DOM builders exclusively; never uses forbidden wording.
 
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
+import { humanNodeLabel, isInternalNodeId, sanitizeVisibleLabel } from './investigation_labels.js';
 
 // Design wording constants (00-overview.md 3.2 row 20, investigate.md 3 Stage F, 6.14 & 12).
 export const SKIP_EMPTY_NOTE = 'No main results selected yet — nothing is dimmed by cross-references.';
@@ -101,14 +102,7 @@ const isAncestorNode = (nodeByTag, ancestorTag, node) => Boolean(findAncestor(no
 const toFinite = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
 
 function formatNodeLabel(node) {
-  const kind = String(node?.kind || '').trim().toLowerCase();
-  const num = node?.number != null ? String(node.number).trim() : '';
-  const title = node?.title != null ? String(node.title).trim() : '';
-  if (kind === 'front_matter') return title || 'Front matter';
-  if (kind === 'bibliography') return title || 'Bibliography';
-  if (kind === 'section') return num && title ? `Section ${num}: ${title}` : (num ? `Section ${num}` : (title || String(node?.label || node?.tag || node?.id || 'Section')));
-  const word = kind ? kind[0].toUpperCase() + kind.slice(1).replace(/_/g, ' ') : 'Node';
-  return num ? `${word} ${num}` : (title || String(node?.label || node?.tag || node?.id || word));
+  return humanNodeLabel(node);
 }
 
 function formatSymbolSectionLabel(sym, nodeByTag) {
@@ -116,7 +110,7 @@ function formatSymbolSectionLabel(sym, nodeByTag) {
   if (!sym.in_node) return 'Preamble';
   const tag = String(sym.in_node);
   const node = nodeByTag.get(tag);
-  if (!node) return tag;
+  if (!node) return isInternalNodeId(tag) ? 'Earlier in paper' : tag;
   const selfLabel = formatNodeLabel(node);
   if (SECTION_KINDS.has(String(node.kind || '').toLowerCase())) return selfLabel;
   const sec = findAncestor(nodeByTag, node, (_, p) => p && SECTION_KINDS.has(String(p.kind || '').toLowerCase()));
@@ -203,11 +197,14 @@ function formatPlanMinutes(minutes) {
 }
 
 function formatSectionPillLabel(sec) {
-  if (sec?.display_label) return String(sec.display_label).trim();
+  if (sec?.display_label) return sanitizeVisibleLabel(sec.display_label, 'Section');
   const num = sec?.number != null ? String(sec.number).trim() : '';
-  const title = sec?.title != null ? String(sec.title).trim() : '';
+  const rawTitle = sec?.title != null ? String(sec.title).trim() : '';
+  const title = rawTitle && !isInternalNodeId(rawTitle) ? rawTitle : '';
   if (num && title) return `${num} ${title}`;
-  return title || (num ? `Section ${num}` : (sec?.label ? String(sec.label).trim() : String(sec?.section_tag ?? sec?.tag ?? '')));
+  if (title) return title;
+  if (num) return `Section ${num}`;
+  return sanitizeVisibleLabel(sec?.label || sec?.section_tag || sec?.tag, 'Section');
 }
 
 export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
@@ -269,7 +266,7 @@ export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
       item.btn.classList.toggle('is-dimmed', dimmed);
     }
   };
-  const toggleBtn = makeButton('inv-skip-dim-toggle', 'Dim unreferenced sections', null, () => {
+  const toggleBtn = makeButton('pill-btn sm inv-skip-dim-toggle', 'Dim unreferenced sections', null, () => {
     dimEnabled = !dimEnabled;
     syncDim();
     opts.onToggleDim?.(dimEnabled);
@@ -287,6 +284,7 @@ export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
     btn.title = NEED_TITLES[need];
     btn.appendChild(el('span', 'inv-skip-section-label', formatSectionPillLabel(sec)));
     if (Number.isFinite(Number(sec?.read_minutes)) && Number(sec.read_minutes) > 0) {
+      btn.appendChild(el('span', 'inv-skip-section-sep', ' · ', { 'aria-hidden': 'true' }));
       btn.appendChild(el('span', 'inv-skip-section-time', formatPlanMinutes(sec.read_minutes)));
     }
     sectionButtons.push({ btn, need });
@@ -316,7 +314,7 @@ export function renderSymbolPopover(host, result, opts = {}) {
     createBadge(found
       ? { text: SYMBOL_FOUND_LABEL, icon: 'info', tone: 'info', border: BORDER_DASHED }
       : { text: 'Not found', icon: 'warn', tone: 'muted', border: BORDER_DASHED }),
-    makeButton('inv-symbol-close', 'Close', { 'aria-label': 'Close' }, close),
+    makeButton('pill-btn sm inv-symbol-close', 'Close', { 'aria-label': 'Close' }, close),
   );
 
   const body = el('div', 'inv-symbol-popover-body');
@@ -331,7 +329,7 @@ export function renderSymbolPopover(host, result, opts = {}) {
     if (opts.excerpt != null && String(opts.excerpt).trim() !== '') {
       body.appendChild(el('pre', 'inv-symbol-excerpt', String(opts.excerpt)));
     }
-    body.appendChild(makeButton('inv-symbol-jump', 'Jump to definition', null, () => { opts.onJumpToDefinition?.(found); }));
+    body.appendChild(makeButton('pill-btn sm inv-symbol-jump', 'Jump to definition', null, () => { opts.onJumpToDefinition?.(found); }));
   } else {
     body.appendChild(el('p', 'inv-symbol-empty', SYMBOL_NOT_FOUND_LABEL));
   }

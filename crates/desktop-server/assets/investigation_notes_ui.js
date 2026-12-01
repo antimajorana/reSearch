@@ -78,7 +78,7 @@ export function renderInvestigationNotes(host, node, opts = {}) {
 
   const controls = el('div', 'inv-v10-notes-controls');
   const counterEl = el('span', 'inv-v10-notes-counter', `0 / ${MAX_NOTE_TEXT_CHARS}`);
-  const saveBtn = el('button', 'inv-v10-notes-save', NOTE_SAVE_LABEL);
+  const saveBtn = el('button', 'pill-btn sm inv-v10-notes-save', NOTE_SAVE_LABEL);
   saveBtn.type = 'submit';
   controls.append(counterEl, saveBtn);
   form.append(textarea, controls);

@@ -2,6 +2,7 @@
 // Uses textContent and DOM builders exclusively.
 
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
+import { isInternalNodeId } from './investigation_labels.js';
 
 // Design wording constants (overview 3.2, investigate.md 3 & 4.2, inv-a-v2-v5.md).
 export const OUTLINE_HEADING = 'Outline';
@@ -135,14 +136,17 @@ export function createQualityBanner(mapview) {
 
 function formatOutlineItemText(item) {
   const num = item.number != null ? String(item.number).trim() : '';
-  const title = item.title != null ? String(item.title).trim() : '';
+  const rawTitle = item.title != null ? String(item.title).trim() : '';
+  const title = rawTitle && !isInternalNodeId(rawTitle) ? rawTitle : '';
   if (num && title) return `${num} ${title}`;
   if (title) return title;
-  const label = String(item.label || '').trim();
+  const rawLabel = String(item.label || '').trim();
+  const label = rawLabel && !isInternalNodeId(rawLabel) ? rawLabel : '';
   if (label) return label;
   if (item.kind === 'front_matter') return 'Front matter';
   if (item.kind === 'bibliography') return 'Bibliography';
-  return num ? `Section ${num}` : item.id;
+  if (num) return `Section ${num}`;
+  return item.id && !isInternalNodeId(item.id) ? item.id : 'Section';
 }
 
 function resolveTotalMinutes(mapview, roots) {
