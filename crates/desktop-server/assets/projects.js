@@ -134,6 +134,8 @@ export async function openProjects(preferredId = null, section = 'overview') {
 export function closeProjects(restoreFocus = false) {
   if (byId('overview')?.hidden !== false) return;
   actionsMenu?.close();
+  promotion = null;
+  renderPromotion();
   byId('overview').hidden = true;
   document.getElementById('app-shell').removeAttribute('data-project-overview');
   const toggle = document.getElementById('projects-open-btn');
@@ -437,8 +439,13 @@ export async function promoteProjectStep(sessionId, projectId, entry) {
   byId('promote-quote').value = '';
   byId('promote-evidence').open = false;
   await openProjects(resolvedProjectId, 'findings');
-  if (promotion === draft && currentProject && !byId('overview').hidden && !byId('findings-panel').hidden) {
-    byId('promote-text').focus();
+  if (promotion === draft && !byId('overview').hidden) {
+    if (currentProject && !byId('findings-panel').hidden) {
+      byId('promote-text').focus();
+    } else if (!currentProject) {
+      editProject(null);
+      showStatus('Create a project to save this proof finding.');
+    }
   }
 }
 
@@ -447,7 +454,9 @@ export function promoteFindingStep(sessionId, entry, projectId = null) {
 }
 
 function renderPromotion() {
-  byId('promote-form').hidden = !promotion;
+  const form = byId('promote-form');
+  if (!form) return;
+  form.hidden = !promotion;
   if (!promotion || !currentProject) return;
   const linked = sessionIds(currentProject).includes(promotion.sessionId);
   const otherProject = promotion.projectId && promotion.projectId !== currentProject.id;

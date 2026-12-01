@@ -298,7 +298,8 @@ test('Sources passage search shows exact provenance and discards replies from a 
   assert.equal(hit.children[1].textContent, 'entropy/appendix.tex:L3–L4');
   assert.equal(hit.children[2].tag, 'pre');
   assert.equal(hit.children[2].textContent, excerpt);
-  assert.match(hit.children[3].children[1].textContent, /b{64}$/);
+  assert.equal(hit.children[3].children[1].textContent, `File SHA-256 ${'b'.repeat(14)}…`);
+  assert.equal(hit.children[3].children[1].title, 'b'.repeat(64));
   assert.match(elements['paper-passage-status'].textContent, /changed content/);
   const [open, copy] = hit.children[4].children;
   await open.listeners.click();
