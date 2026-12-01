@@ -247,8 +247,8 @@ def check_pkg5a_shell(browser, binary):
             page.keyboard.press("Control+Backslash")
             expect(shell).to_have_attribute("data-canvas-open", "false")
 
-            # 9. Light & Dark themes + 1440x900 / 1280x820 overflow checks.
-            for width, height in [(1440, 900), (1280, 820)]:
+            # 9. Light & Dark themes + 1920x1000 / 1440x900 / 1280x820 overflow checks.
+            for width, height in [(1920, 1000), (1440, 900), (1280, 820)]:
                 page.set_viewport_size({"width": width, "height": height})
                 for theme in ("light", "dark"):
                     cur = page.locator("html").get_attribute("data-theme")
@@ -256,6 +256,36 @@ def check_pkg5a_shell(browser, binary):
                         page.locator("#theme-toggle").click()
                     expect(page.locator("html")).to_have_attribute("data-theme", theme)
                     _assert_no_horizontal_overflow(page, f"{theme} {width}x{height}")
+
+            # 10. Carbon-audit regressions: Projects -> Explore / Solve must clear data-project-overview,
+            #     and switching out of Research while focused inside Canvas must not focus hidden #canvas-toggle.
+            page.locator("#projects-open-btn").click()
+            expect(shell).to_have_attribute("data-project-overview", "true")
+            page.locator("#new-explore-btn").click()
+            expect(shell).not_to_have_attribute("data-project-overview", "true")
+            expect(page.locator("#projects-open-btn")).to_have_text("Projects")
+            expect(page.locator("#explore-session-stage")).to_be_visible()
+            exp_box = page.locator("#explore-session-stage").bounding_box()
+            assert exp_box and exp_box["width"] > 200 and exp_box["height"] > 100, f"Explore hidden/collapsed: {exp_box}"
+
+            page.locator("#projects-open-btn").click()
+            expect(shell).to_have_attribute("data-project-overview", "true")
+            page.locator("#new-solve-btn").click()
+            expect(shell).not_to_have_attribute("data-project-overview", "true")
+            expect(page.locator("#projects-open-btn")).to_have_text("Projects")
+            expect(page.locator("#solve-session-stage")).to_be_visible()
+            sol_box = page.locator("#solve-session-stage").bounding_box()
+            assert sol_box and sol_box["width"] > 200 and sol_box["height"] > 100, f"Solve hidden/collapsed: {sol_box}"
+
+            _open_new_research(page)
+            page.keyboard.press("Control+Backslash")
+            expect(shell).to_have_attribute("data-canvas-open", "true")
+            page.locator("#tab-latex").focus()
+            page.locator("#new-explore-btn").click()
+            expect(shell).to_have_attribute("data-session-mode", "explore")
+            active_id = page.evaluate("() => document.activeElement?.id || ''")
+            assert active_id != "canvas-toggle", "Focus must not land on hidden #canvas-toggle"
+            assert not page.evaluate("() => Boolean(document.getElementById('canvas-drawer')?.contains(document.activeElement))")
 
             assert not errors, f"Unexpected pageerror(s): {errors}"
 

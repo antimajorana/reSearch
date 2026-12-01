@@ -456,7 +456,10 @@ export function setDrawerOpen(drawer, open) {
   shell?.setAttribute(`data-${drawer}-open`, String(open));
   toggle?.setAttribute('aria-expanded', String(open));
   if (pane) {
-    if (!open && pane.contains(document.activeElement) && toggle && !toggle.hidden) toggle.focus();
+    if (!open && pane.contains(document.activeElement)) {
+      if (toggle && !toggle.hidden) toggle.focus();
+      else document.getElementById('active-session-title')?.focus?.();
+    }
     pane.inert = !open;
   }
 }

@@ -233,7 +233,7 @@ test('#7 layout.css and app.js keep Canvas closed by default and hide it in Solv
   const appJs = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
   assert.match(layoutCss, /#app-shell:is\([^)]*\[data-session-mode="solve"\][^)]*\[data-session-mode="investigate"\][^)]*\[data-session-mode="explore"\][^)]*\)\s+:is\(#canvas-toggle,\s*#canvas-drawer,\s*#canvas-resizer/);
   assert.match(appJs, /if\s*\(!canvasManuallySet\)\s*setDrawerOpen\('canvas',\s*false\)/);
-  assert.match(appJs, /if\s*\(next\s*!==\s*'research'\)\s*\{\s*canvasManuallySet\s*=\s*false;\s*setDrawerOpen\('canvas',\s*false\);\s*\}/);
+  assert.match(appJs, /if\s*\(next\s*!==\s*'research'\)\s*canvasManuallySet\s*=\s*false;/);
 });
 
 test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support', (t) => {

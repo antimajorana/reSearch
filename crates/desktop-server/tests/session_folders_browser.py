@@ -67,7 +67,8 @@ def check_session_folders(browser, binary):
             expect(page.locator(".session-row")).to_have_count(1)
             page.get_by_role("button", name="Manage folders").click()
             page.once("dialog", lambda dialog: dialog.accept())
-            page.get_by_role("button", name="Remove folder").click()
-            filters.select_option(label="Unfiled")
+            with page.expect_response(lambda r: "/api/session-folders" in r.url and r.request.method == "POST"):
+                page.get_by_role("button", name="Remove folder").click()
+            expect(filters).to_be_hidden()
             expect(page.locator(".session-row")).to_have_count(3)
         print("Folder creation, filing, search/archive filters, rename, restart, unfile and removal passed")

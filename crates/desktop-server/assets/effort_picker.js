@@ -101,7 +101,7 @@ export function applySessionEffort(sessionId, sess) {
   const hasExplicit = Boolean(metaEffort) || remembered !== null || Boolean(globalVal);
   const options = visibleEffortOptions();
   if (hasExplicit) {
-    const rawTarget = metaEffort || (remembered !== null ? remembered : globalVal);
+    const rawTarget = remembered !== null ? remembered : (metaEffort || globalVal);
     currentEffort = options.some((o) => o.id === rawTarget) ? rawTarget : (options[0]?.id ?? '');
   } else if (!options.some((o) => o.id === currentEffort)) {
     currentEffort = options[0]?.id ?? '';

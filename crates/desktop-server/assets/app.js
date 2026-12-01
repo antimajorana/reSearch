@@ -166,7 +166,7 @@ function closeSse() { if (state.eventSource) { state.eventSource.close(); state.
 function applyModeChrome(mode) {
   const next = normalizeSessionMode(mode);
   state.activeSessionMode = next;
-  if (next !== 'research') { canvasManuallySet = false; setDrawerOpen('canvas', false); }
+  if (next !== 'research') canvasManuallySet = false;
   syncModeChrome(next, canvasTabOpts());
 }
 
@@ -413,8 +413,8 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     const pendingCps = Array.isArray(sess.pending_checkpoints) ? sess.pending_checkpoints : [];
     const messageStreamEl = document.getElementById('message-stream');
     pendingCps.forEach((cp) => renderCheckpointCard(messageStreamEl, id, cp, checkpointOpts(runtimeCtx(), id)));
-    applySessionEffort(id, sess);
     applySession(id, sess);
+    applySessionEffort(id, sess);
     setComposerRoute(sess.route || null);
     refreshConventionsState(typeof sess?.meta?.pinned_conventions === 'string' ? sess.meta.pinned_conventions : null);
     if (isPipelineAllowedForMode(sess.mode)) {

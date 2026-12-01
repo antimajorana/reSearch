@@ -307,13 +307,13 @@ export function enableExploreButton(rootEl, onSelect) {
   if (!btn._reSearchExploreBound) {
     btn._reSearchExploreBound = true;
     btn.addEventListener('click', () => {
+      if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('re-search:new-mode', { detail: { mode: 'explore', entry } }));
+      }
       if (typeof btn._reSearchExploreSelect === 'function') {
         btn._reSearchExploreSelect('explore', entry);
       } else if (typeof globalThis !== 'undefined' && typeof globalThis.__reSearchModeStages?.openNewExploreSetup === 'function') {
         globalThis.__reSearchModeStages.openNewExploreSetup();
-      }
-      if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-        document.dispatchEvent(new CustomEvent('re-search:new-mode', { detail: { mode: 'explore', entry } }));
       }
     });
   }

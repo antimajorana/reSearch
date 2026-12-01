@@ -476,9 +476,19 @@ export function createModeStagesController(deps = {}) {
     return null;
   }
 
+  function dismissProjectsOverlay() {
+    const projEl = getEl('project-overview');
+    if (projEl && !projEl.hidden) {
+      getEl('projects-close-btn')?.click?.();
+      if (!projEl.hidden) projEl.hidden = true;
+    }
+    getEl('app-shell')?.removeAttribute?.('data-project-overview');
+  }
+
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
+    dismissProjectsOverlay();
     const nav = typeof globalThis !== 'undefined' ? globalThis.__reSearchNav : null;
     const nav0 = nav?.claim?.(), seq0 = ++syncSeq, prevId = desiredSessionId;
     try {
@@ -490,8 +500,7 @@ export function createModeStagesController(deps = {}) {
       if (id) modeBySession.set(id, 'solve');
       if (!id || (nav0 != null ? nav.current() !== nav0 : (syncSeq !== seq0 && desiredSessionId !== prevId))) return id ? res : null;
       const title = String(res?.title || res?.session?.title || 'Solve');
-      const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
-      if (projEl) projEl.hidden = true;
+      const titleEl = getEl('active-session-title');
       if (titleEl) renderSessionTitleSafe(titleEl, title);
       const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
       const seq1 = syncSeq;
@@ -508,6 +517,7 @@ export function createModeStagesController(deps = {}) {
   function openNewExploreSetup(opts = {}) {
     const exploreHost = getEl('explore-session-stage');
     if (!exploreHost) return null;
+    dismissProjectsOverlay();
     syncSeq += 1;
     desiredSessionId = null;
     mountedSessionId = null;
@@ -517,8 +527,6 @@ export function createModeStagesController(deps = {}) {
     activeExploreCtrl?.destroy?.();
     activeExploreCtrl = null;
     clearStage(getEl('solve-session-stage'));
-    const projEl = getEl('project-overview');
-    if (projEl) projEl.hidden = true;
     const homeCard = getEl('home-explore-card');
     if (homeCard) homeCard.hidden = true;
     ensureIdeaStylesheet();

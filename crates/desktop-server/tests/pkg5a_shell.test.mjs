@@ -281,15 +281,15 @@ test('pkg5-a #4: #active-workspace-pill shows basename with long path in title a
 
   const pill = { hidden: true, textContent: '', title: '', _attrs: {}, setAttribute(k, v) { this._attrs[k] = v; } };
   const btn = { textContent: '', title: '', _attrs: {}, setAttribute(k, v) { this._attrs[k] = v; } };
-  updateWorkspaceBadges(pill, btn, 'C:\\Users\\antimajorana\\Documents\\GaugePaper', { mode: 'research', explicit: false });
+  updateWorkspaceBadges(pill, btn, 'C:\\Users\\alice\\Documents\\GaugePaper', { mode: 'research', explicit: false });
   assert.equal(pill.hidden, false);
   assert.equal(pill.textContent, 'GaugePaper');
-  assert.match(pill.title, /C:\\Users\\antimajorana\\Documents\\GaugePaper/);
+  assert.match(pill.title, /C:\\Users\\alice\\Documents\\GaugePaper/);
 
-  updateWorkspaceBadges(pill, btn, 'C:\\Users\\antimajorana\\Documents\\GaugePaper', { mode: 'solve', explicit: false });
+  updateWorkspaceBadges(pill, btn, 'C:\\Users\\alice\\Documents\\GaugePaper', { mode: 'solve', explicit: false });
   assert.equal(pill.hidden, true, 'Non-Research mode without explicit attach must hide workspace pill');
 
-  updateWorkspaceBadges(pill, btn, 'C:\\Users\\antimajorana\\Documents\\GaugePaper', { mode: 'solve', explicit: true });
+  updateWorkspaceBadges(pill, btn, 'C:\\Users\\alice\\Documents\\GaugePaper', { mode: 'solve', explicit: true });
   assert.equal(pill.hidden, false, 'Non-Research mode with explicit attach shows basename');
   assert.equal(pill.textContent, 'GaugePaper');
 
@@ -420,7 +420,7 @@ test('pkg5-a #2 & #5: Research #pipeline-bar hides when not running, Ctrl+\\ ign
   effMod.setReasoningEffort('high');
   effMod.applySessionEffort('sess-b', null);
   effMod.setReasoningEffort('low');
-  effMod.applySessionEffort('sess-a', null);
+  effMod.applySessionEffort('sess-a', { meta: { reasoning_effort: 'low' } });
   assert.equal(effMod.getReasoningEffort(), 'high');
   assert.equal(synced, 'high');
 
