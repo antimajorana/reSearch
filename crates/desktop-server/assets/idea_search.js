@@ -178,7 +178,9 @@ function renderSingleCandidateCard(cand, terms, triageCtx) {
     card.append(absEl);
   }
 
-  const readPaper = triageCtx?.papersByKey?.get(key) || cand.paper_read || null;
+  const readPaper = triageCtx?.papersByKey?.get(key)
+    || cand.paper_read
+    || (cand.read_status === 'unavailable' && triageCtx?.onAttachPdf ? { key, status: 'unavailable' } : null);
   if (readPaper) {
     const readRow = renderPaperReadRow(readPaper, { onAttachPdf: triageCtx?.onAttachPdf });
     if (readRow) card.append(readRow);

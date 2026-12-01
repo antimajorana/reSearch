@@ -23,7 +23,7 @@ use crate::prior_work::{
 use crate::quote_core::{clip_quote, QUOTE_MATCHED_WORD};
 use crate::search_coverage::{
     CorePaperGap, ExplorePreset, GateFailure, LibraryCoverage, PerspectiveCoverage,
-    ProviderCoverage, ProviderCoverageState, SearchCoverage,
+    PerspectiveKind, ProviderCoverage, ProviderCoverageState, SearchCoverage,
 };
 use std::collections::BTreeSet;
 
@@ -523,11 +523,24 @@ fn collect_abstract_refs(matches: &[AbstractMatch]) -> (String, String) {
     (p_str, e_str)
 }
 
+fn perspective_kind_label(kind: PerspectiveKind) -> &'static str {
+    match kind {
+        PerspectiveKind::Exact => "exact",
+        PerspectiveKind::OtherNames => "other names",
+        PerspectiveKind::Generalisation => "generalisation",
+        PerspectiveKind::SpecialCase => "special case",
+        PerspectiveKind::Method => "method",
+        PerspectiveKind::Obstruction => "obstruction",
+        PerspectiveKind::AdjacentField => "adjacent field",
+    }
+}
+
 fn format_perspective_brief(p: &PerspectiveCoverage) -> String {
+    let label = perspective_kind_label(p.kind);
     if p.hits == 0 {
-        format!("{} (0 results)", p.kind.as_str())
+        format!("{label} (0 results)")
     } else {
-        format!("{} ({} {})", p.kind.as_str(), p.hits, plural(p.hits, "hit", "hits"))
+        format!("{label} ({} {})", p.hits, plural(p.hits, "hit", "hits"))
     }
 }
 
