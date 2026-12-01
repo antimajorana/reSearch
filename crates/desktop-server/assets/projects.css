@@ -7,7 +7,9 @@
 #app-shell[data-project-overview="true"] .composer-dock,
 #app-shell[data-project-overview="true"] #pipeline-bar,
 #app-shell[data-project-overview="true"] .session-heading,
+#app-shell[data-project-overview="true"] #topbar-title-rename-btn,
 #app-shell[data-project-overview="true"] #active-workspace-pill,
+#app-shell[data-project-overview="true"] #session-usage-line,
 #app-shell[data-project-overview="true"] .topbar-right > :not(#projects-open-btn) {
   display: none;
 }

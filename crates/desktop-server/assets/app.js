@@ -37,6 +37,7 @@ const state = {
 
 const el = {};
 let sessionSelection = 0, turnRevision = 0, submittedTurn = null, sessionListRequest = 0, sessionTitleRevision = 0, navigationRevision = 0;
+let sendingSessionId = null, stopRequestedDuringSend = false;
 if (typeof globalThis !== 'undefined') globalThis.__reSearchNav = { claim: () => ++navigationRevision, current: () => navigationRevision };
 let canvasManuallySet = false;
 
@@ -56,6 +57,8 @@ const runtimeCtx = () => ({
   getTurnRevision: () => turnRevision, bumpTurnRevision: () => { turnRevision += 1; },
   getTitleRevision: () => sessionTitleRevision, bumpTitleRevision: () => { sessionTitleRevision += 1; },
   getNavigationRevision: () => navigationRevision, getSessions: () => state.sessions,
+  isSendingTurn: (id) => Boolean(id && sendingSessionId === id),
+  requestStopDuringSend: () => { stopRequestedDuringSend = true; },
   isPipelineAllowed: () => isPipelineAllowedForMode(state.activeSessionMode),
   activateTab: (tabId) => activateCanvasTab(tabId, canvasTabOpts()),
   clearSubmittedTurnIf: (id) => { if (submittedTurn?.sessionId === id) submittedTurn = null; },
@@ -203,12 +206,25 @@ function wireShellControls() {
       showInvestigationSession(null, null);
       syncProjectMembership(d.session?.project_id || null);
       setActiveTitle(d.session?.title || d.id);
+      syncTopbarSessionMenu(topbarMenuEls(el), d.session || { id: d.id, title: d.session?.title || d.id, archived: false });
       const wsRoot = d.session?.workspace_root || '';
       syncWorkspaceIndicators(wsRoot, Boolean(d.session?.workspace_attached || isExplicitWorkspace(d.id, wsRoot)));
       connectSessionSse(runtimeCtx(), d.id);
       renderSessionList();
     },
   });
+  if (typeof globalThis !== 'undefined') {
+    globalThis.__reSearchSessionRail = Object.assign(globalThis.__reSearchSessionRail || {}, {
+      fileAndRefresh: async (id) => {
+        if (id) { try { await fileNewSession(id); } catch (e) { showToast(`Could not file session. ${e.message}`); } }
+        await refreshSessionList();
+      },
+      selectById: async (id, opts = { focus: true }) => selectSession(id, opts),
+      getSessionTitle: (id) => state.sessions.find((s) => s.id === id)?.title || '',
+      getActiveSessionId: () => state.activeSessionId,
+      getActiveSessionMode: () => state.activeSessionMode,
+    });
+  }
   el.newBtn?.addEventListener('click', async () => {
     if (el.newBtn.disabled) return;
     el.newBtn.disabled = true;
@@ -463,13 +479,21 @@ async function handleSendPrompt(sessionId, prompt, opts) {
   setComposerBusy(true);
   setStreamStatus('Thinking...', 'accent');
   if (isPipelineAllowedForMode(state.activeSessionMode)) startLivePipeline(opts);
+  sendingSessionId = sessionId;
+  stopRequestedDuringSend = false;
   try {
     await api.sendMessage(sessionId, { prompt, ...opts });
+    const shouldStop = stopRequestedDuringSend;
+    sendingSessionId = null;
+    stopRequestedDuringSend = false;
     if (isActive()) confirmOptimisticUserMessage();
     rememberForSession(sessionId, { provider: opts.provider, model: opts.model });
     rememberEffortForSession(sessionId, opts.reasoning_effort);
     refreshSessionList();
+    if (shouldStop) void api.stopTurn(sessionId).catch(() => {});
   } catch (err) {
+    sendingSessionId = null;
+    stopRequestedDuringSend = false;
     if (submittedTurn === submitted) submittedTurn = null;
     if (isActive()) {
       removeOptimisticUserMessage();

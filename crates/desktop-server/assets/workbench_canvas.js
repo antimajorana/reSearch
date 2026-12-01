@@ -9,14 +9,32 @@ export function wireCanvasResizerAndViews({ setDrawerOpen } = {}) {
   const latexPanel = document.getElementById('panel-latex');
   const viewBtns = document.querySelectorAll('[data-latex-mode]');
 
-  const applyWidth = (px) => {
-    if (!shell || !Number.isFinite(px)) return;
+  const computeMaxCanvas = () => {
+    if (!shell) return 460;
     const railOpen = shell.getAttribute('data-rail-open') !== 'false';
     const railPx = railOpen ? 264 : 0;
-    const maxCanvas = Math.max(460, Math.min(window.innerWidth * 0.56, window.innerWidth - railPx - 460));
+    return Math.max(460, Math.min(window.innerWidth * 0.56, window.innerWidth - railPx - 460));
+  };
+
+  const syncWideBtn = () => {
+    if (!wideBtn || !shell) return;
+    const canWiden = computeMaxCanvas() > 520;
+    wideBtn.disabled = !canWiden;
+    if (!canWiden) {
+      wideBtn.setAttribute('aria-pressed', 'false');
+      wideBtn.title = 'Wide Canvas view is unavailable at this window width';
+    } else {
+      wideBtn.title = 'Toggle wide Canvas view';
+    }
+  };
+
+  const applyWidth = (px) => {
+    if (!shell || !Number.isFinite(px)) return;
+    const maxCanvas = computeMaxCanvas();
     const clamped = Math.round(Math.min(Math.max(px, 380), maxCanvas));
     shell.style.setProperty('--canvas-width', `${clamped}px`);
     try { window.localStorage.setItem(CANVAS_WIDTH_KEY, String(clamped)); } catch { /* ignore */ }
+    syncWideBtn();
   };
 
   try {
@@ -47,7 +65,16 @@ export function wireCanvasResizerAndViews({ setDrawerOpen } = {}) {
   }
 
   if (wideBtn && shell) {
+    syncWideBtn();
+    window.addEventListener?.('resize', syncWideBtn);
+    if (typeof MutationObserver === 'function') {
+      try {
+        new MutationObserver(syncWideBtn).observe(shell, { attributes: true, attributeFilter: ['data-rail-open'] });
+      } catch { /* non-Node mock shell */ }
+    }
     wideBtn.addEventListener('click', () => {
+      syncWideBtn();
+      if (wideBtn.disabled) return;
       const cur = parseInt(getComputedStyle(shell).getPropertyValue('--canvas-width'), 10) || 460;
       const target = cur > 520 ? 460 : 620;
       setDrawerOpen?.('canvas', true);

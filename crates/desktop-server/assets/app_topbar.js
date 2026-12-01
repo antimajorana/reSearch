@@ -281,7 +281,7 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn
 
   if (renameBtn) {
     renameBtn.addEventListener('click', () => {
-      close(false);
+      close(true);
       onRename?.();
     });
   }
@@ -345,10 +345,16 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn
 }
 
 let activeRenameHandler = null;
+let activeRenameOpener = null;
 const wiredRenameDialogs = new WeakSet();
 
 export function openRenameSessionModal({ currentTitle = '', onSave }) {
-  closeTopbarSessionMenu(document.getElementById('topbar-session-menu'));
+  const menu = document.getElementById('topbar-session-menu');
+  const active = document.activeElement;
+  const opener = (menu && active && menu.contains?.(active))
+    ? document.getElementById('topbar-session-menu-btn')
+    : (active && active !== document.body ? active : null);
+  closeTopbarSessionMenu(menu);
   const dlg = document.getElementById('rename-session-dialog');
   const form = document.getElementById('rename-session-form');
   const input = document.getElementById('rename-session-input');
@@ -366,6 +372,7 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
     return;
   }
 
+  activeRenameOpener = opener;
   activeRenameHandler = async (nextTitle) => {
     const clean = String(nextTitle ?? '').replace(/\s+/g, ' ').trim();
     if (!clean) {
@@ -396,6 +403,11 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
     closeBtn?.addEventListener('click', closeDlg);
     cancelBtn?.addEventListener('click', closeDlg);
     dlg.addEventListener('click', (ev) => { if (ev.target === dlg) closeDlg(); });
+    dlg.addEventListener('close', () => {
+      const target = activeRenameOpener;
+      activeRenameOpener = null;
+      if (target && !target.hidden) target.focus?.();
+    });
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       void activeRenameHandler?.(input.value);
@@ -432,7 +444,11 @@ export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch,
   el.railToggle?.addEventListener('click', () => {
     const open = el.shell.getAttribute('data-rail-open') === 'false';
     setDrawerOpen('rail', open);
-    if (open && window.innerWidth <= 780) el.newBtn?.focus();
+    if (open && window.innerWidth <= 780) {
+      const target = [document.getElementById('new-investigation-btn'), el.railClose, el.newBtn]
+        .find((n) => n && !n.hidden && !n.disabled && !n.closest?.('details:not([open])'));
+      target?.focus?.();
+    }
   });
   el.railClose?.addEventListener('click', () => { setDrawerOpen('rail', false); el.railToggle?.focus(); });
   el.canvasClose?.addEventListener('click', () => { setDrawerOpen('canvas', false); el.canvasToggle?.focus(); });
@@ -441,23 +457,12 @@ export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch,
     state.sessionQuery = el.sessionSearch.value.trim().toLowerCase();
     onSearch?.();
   });
-  if (el.wsPill) {
-    el.wsPill.style.cursor = 'pointer';
-    el.wsPill.addEventListener('click', () => el.wsBtn?.click());
-  }
+  if (el.wsPill) { el.wsPill.style.cursor = 'pointer'; el.wsPill.addEventListener('click', () => el.wsBtn?.click()); }
   el.topbarTitleRenameBtn?.addEventListener('click', () => onRename?.());
-  el.sessionTitle?.addEventListener('dblclick', () => {
-    if (state?.activeSessionId) onRename?.();
-  });
+  el.sessionTitle?.addEventListener('dblclick', () => { if (state?.activeSessionId) onRename?.(); });
   initTopbarSessionMenu({
-    menuEl: el.topbarSessionMenu,
-    triggerEl: el.topbarSessionMenuBtn,
-    renameBtn: el.topbarRenameBtn,
-    archiveBtn: el.topbarArchiveBtn,
-    deleteBtn: el.topbarDeleteBtn,
-    onRename,
-    onArchive,
-    onDelete,
+    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn,
+    archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn, onRename, onArchive, onDelete,
   });
   el.grantsPill?.addEventListener('click', () => { void onRevokeGrants?.(); });
 }
@@ -468,8 +473,11 @@ export function wirePostMessageBridge({ onSelectTab, onSetPrompt, onSetTheme }) 
     const msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 're-search:select-tab' && msg.tab) {
-      const mode = document.getElementById('app-shell')?.getAttribute('data-session-mode') || 'research';
-      if (isCanvasAllowedForMode(mode)) onSelectTab?.(msg.tab);
+      const shell = document.getElementById('app-shell');
+      const mode = shell?.getAttribute('data-session-mode') || 'research';
+      if (isCanvasAllowedForMode(mode) && shell?.getAttribute('data-project-overview') !== 'true' && !shell?.getAttribute('data-mode-stage')) {
+        onSelectTab?.(msg.tab);
+      }
     }
     else if (msg.type === 're-search:set-prompt' && typeof msg.prompt === 'string') onSetPrompt?.(msg.prompt);
     else if (msg.type === 're-search:set-theme' && (msg.theme === 'light' || msg.theme === 'dark')) onSetTheme?.(msg.theme);
@@ -481,47 +489,34 @@ const EXPLICIT_WORKSPACE_KEY = 're-search-explicit-workspaces';
 function readExplicitWorkspaces() {
   try {
     const raw = window?.localStorage?.getItem?.(EXPLICIT_WORKSPACE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : null;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  } catch { return {}; }
 }
 
 export function markExplicitWorkspace(sessionId, wsRoot) {
-  const sid = String(sessionId || '').trim();
-  const root = String(wsRoot || '').trim();
+  const sid = String(sessionId || '').trim(), root = String(wsRoot || '').trim();
   if (!sid || !root) return;
   try {
     const map = readExplicitWorkspaces();
     delete map[sid];
     map[sid] = root;
     const keys = Object.keys(map);
-    if (keys.length > 200) {
-      for (const oldKey of keys.slice(0, keys.length - 200)) delete map[oldKey];
-    }
+    if (keys.length > 200) for (const oldKey of keys.slice(0, keys.length - 200)) delete map[oldKey];
     window?.localStorage?.setItem?.(EXPLICIT_WORKSPACE_KEY, JSON.stringify(map));
   } catch { /* ignore */ }
 }
 
 export function isExplicitWorkspace(sessionId, wsRoot) {
-  const sid = String(sessionId || '').trim();
-  const root = String(wsRoot || '').trim();
+  const sid = String(sessionId || '').trim(), root = String(wsRoot || '').trim();
   if (!sid || !root) return false;
-  const map = readExplicitWorkspaces();
-  const saved = typeof map[sid] === 'string' ? map[sid].trim() : '';
-  return Boolean(saved && saved === root);
+  const saved = readExplicitWorkspaces()[sid];
+  return Boolean(typeof saved === 'string' && saved.trim() === root);
 }
 
 export function wireModeStageEvents({ onNewExploreMode, onSessionActivated } = {}) {
-  document.addEventListener('re-search:new-mode', (ev) => {
-    if (ev?.detail?.mode === 'explore') onNewExploreMode?.(ev.detail);
-  });
-  document.addEventListener('re-search:session-activated', (ev) => {
-    const detail = ev?.detail || {};
-    if (detail.id) onSessionActivated?.(detail);
-  });
+  document.addEventListener('re-search:new-mode', (ev) => { if (ev?.detail?.mode === 'explore') onNewExploreMode?.(ev.detail); });
+  document.addEventListener('re-search:session-activated', (ev) => { if (ev?.detail?.id) onSessionActivated?.(ev.detail); });
 }
 
 export function topbarMenuEls(el) {

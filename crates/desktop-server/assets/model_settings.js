@@ -37,10 +37,46 @@ function dispatchModelsUpdated(doc, snap) {
   } catch { /* non-DOM harness */ }
 }
 
+function isInsideHost(hostEl, node) {
+  if (!hostEl || !node) return false;
+  if (typeof hostEl.contains === 'function') return hostEl.contains(node);
+  let cur = node;
+  while (cur) {
+    if (cur === hostEl) return true;
+    cur = cur.parentNode || cur.parentElement || null;
+  }
+  return false;
+}
+
+function captureFocusIdentity(doc, hostEl) {
+  const active = doc?.activeElement;
+  if (!isInsideHost(hostEl, active)) return null;
+  const id = active?.id ? String(active.id) : '';
+  const modelKey = typeof active?.getAttribute === 'function' ? String(active.getAttribute('data-model-key') || '') : '';
+  return (id || modelKey) ? { id, modelKey } : null;
+}
+
+function restoreFocusIdentity(doc, hostEl, identity) {
+  if (!identity) return;
+  let target = null;
+  if (identity.id && typeof hostEl.querySelector === 'function') {
+    target = hostEl.querySelector(`#${identity.id}`);
+  }
+  if (!target && identity.modelKey && typeof hostEl.querySelector === 'function') {
+    const safeKey = identity.modelKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    target = hostEl.querySelector(`[data-model-key="${safeKey}"]`);
+  }
+  if (!target && identity.id && typeof doc?.getElementById === 'function') {
+    target = doc.getElementById(identity.id);
+  }
+  if (target && typeof target.focus === 'function') target.focus();
+}
+
 export function renderModelSettings(hostEl, snapshot, handlers = {}) {
   if (!hostEl) return null;
   const doc = hostEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!doc) return null;
+  const focusIdentity = captureFocusIdentity(doc, hostEl);
 
   const providers = Array.isArray(snapshot?.providers) ? snapshot.providers : [];
   const pickerSettings = normalizePickerSettings(snapshot?.pickerSettings || snapshot?.picker_settings);
@@ -92,6 +128,7 @@ export function renderModelSettings(hostEl, snapshot, handlers = {}) {
       'No connected providers yet. Connect a provider under Providers to manage its models.',
     ));
     hostEl.replaceChildren(wrap);
+    restoreFocusIdentity(doc, hostEl, focusIdentity);
     return wrap;
   }
 
@@ -153,6 +190,7 @@ export function renderModelSettings(hostEl, snapshot, handlers = {}) {
   }
   wrap.append(list);
   hostEl.replaceChildren(wrap);
+  restoreFocusIdentity(doc, hostEl, focusIdentity);
   return wrap;
 }
 

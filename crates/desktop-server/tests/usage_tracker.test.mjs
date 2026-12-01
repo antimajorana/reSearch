@@ -164,7 +164,8 @@ test('renderUsagePanel renders all sections, tokens not reported, zero cost esti
     assert.match(fullText, /By session/);
     assert.match(fullText, /tokens not reported/);
     assert.match(fullText, /50\.0k in \/ 8\.0k out/);
-    assert.match(fullText, /model\.attempt/);
+    assert.match(fullText, /durable attempt records/i);
+    assert.doesNotMatch(fullText, /model\.attempt/, 'QA-13: plain language only, no raw internal event name');
     assert.match(fullText, /failed,\s*retried,\s*and cancelled/i);
     assert.doesNotMatch(fullText, /\$|USD|\bcost\b|\bprice\b/i, 'UI must contain zero cost estimates');
 

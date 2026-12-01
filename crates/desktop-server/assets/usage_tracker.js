@@ -117,7 +117,7 @@ export function renderUsagePanel(containerEl, data, opts = {}) {
   head.append(el(
     'p',
     'usage-intro',
-    'Derived from recorded model responses and durable attempt records (model.attempt) in the session ledger; call and token counts include failed, retried, and cancelled attempts.',
+    'Derived from recorded model responses and durable attempt records in the session ledger; call and token counts include failed, retried, and cancelled attempts.',
   ));
   const refreshBtn = el('button', 'pill-btn sm', 'Refresh');
   refreshBtn.type = 'button';
