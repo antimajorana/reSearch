@@ -6,7 +6,7 @@
 
 use crate::guardrails::materialize_proof_entries;
 use crate::runner::EVENT_VERSION;
-use crate::transport::{ContentBlock, Message, ModelRequest, Role, Transport};
+use crate::transport::{CancelToken, ContentBlock, Message, ModelRequest, Role, StreamObserver, Transport};
 use ledger::Ledger;
 use research_tools::{read_proof_dag, validate_session_id, ResearchEnv, SandboxRoot};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 const SIDETALK_MAX_TOKENS: u32 = 2048;
+
+struct CancelOnlyObserver<'a>(Option<&'a CancelToken>);
+impl StreamObserver for CancelOnlyObserver<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.0.is_some_and(CancelToken::is_cancelled)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SideTalkTurn {
@@ -90,12 +97,27 @@ pub fn ask_sidetalk(
     question: &str,
     model: &str,
 ) -> Result<SideTalkTurn, String> {
+    ask_sidetalk_cancellable(transport, ledger, env, base_session, question, model, None)
+}
+
+pub fn ask_sidetalk_cancellable(
+    transport: &dyn Transport,
+    ledger: &Ledger,
+    env: &ResearchEnv,
+    base_session: &str,
+    question: &str,
+    model: &str,
+    cancel: Option<&CancelToken>,
+) -> Result<SideTalkTurn, String> {
     let st_key = sidetalk_session_key(base_session)?;
     if question.trim().is_empty() {
         return Err("side-talk question must not be empty".into());
     }
     if model.trim().is_empty() {
         return Err("side-talk model name must not be empty".into());
+    }
+    if crate::admission::is_cancelled_before_admission(cancel) {
+        return Err("side-talk cancelled before admission".into());
     }
 
     let base_events = ledger
@@ -175,6 +197,9 @@ pub fn ask_sidetalk(
         reasoning_effort: None,
     };
     let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| e.to_string())?;
+    if crate::admission::is_cancelled_before_admission(cancel) {
+        return Err("side-talk cancelled before admission".into());
+    }
     let req_blob = ledger
         .put_blob(&prepared.body)
         .map_err(|e| format!("sidetalk request put_blob failed: {e}"))?;
@@ -187,7 +212,13 @@ pub fn ask_sidetalk(
         )
         .map_err(|e| format!("failed to record sidetalk.request: {e}"))?;
 
-    let resp = transport.send_prepared(&prepared).map_err(|e| e.to_string())?;
+    let mut obs = CancelOnlyObserver(cancel);
+    let resp = transport
+        .send_prepared_streaming(&prepared, &mut obs)
+        .map_err(|e| e.to_string())?;
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err("side-talk cancelled".into());
+    }
     let resp_blob = ledger
         .put_blob(&resp.raw_body)
         .map_err(|e| format!("sidetalk response put_blob failed: {e}"))?;

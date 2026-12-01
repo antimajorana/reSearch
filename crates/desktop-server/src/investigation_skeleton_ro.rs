@@ -157,19 +157,31 @@ pub(crate) fn load_skeleton_for_query_readonly(
 ) -> Result<Option<SkeletonRecord>, (u16, String)> {
     let (ledger, events) = open_and_read(state, session_id)?;
     if let Some(seq) = requested_seq {
-        let ev = events
+        if let Some(ev) = events
             .iter()
             .find(|e| e.seq == seq && e.kind == EVENT_INVESTIGATION_SKELETON)
-            .ok_or_else(|| not_found(format!("no skeleton at seq {seq}")))?;
-        return load_skeleton_with_mode(
-            state,
-            &ledger,
-            session_id,
-            ev,
-            receipt_for_skeleton_event(&events, ev),
-            false,
-        )
-        .map(Some);
+        {
+            return load_skeleton_with_mode(
+                state,
+                &ledger,
+                session_id,
+                ev,
+                receipt_for_skeleton_event(&events, ev),
+                false,
+            )
+            .map(Some);
+        }
+        let matches_pinned_receipt = is_investigation(&events)
+            && latest(&events, EVENT_INVESTIGATION_PAPER)
+                .and_then(|e| e.payload["source_id"].as_str())
+                .and_then(|sid| find_source_receipt(&events, sid, None))
+                .filter(|r| is_skeleton_receipt(r))
+                .is_some_and(|r| r.seq == seq);
+        if matches_pinned_receipt {
+            drop(ledger);
+            return ensure_skeleton_on_open_readonly(state, session_id);
+        }
+        return Err(not_found(format!("no skeleton at seq {seq}")));
     }
     if latest(&events, EVENT_INVESTIGATION_PAPER).is_some() {
         drop(ledger);

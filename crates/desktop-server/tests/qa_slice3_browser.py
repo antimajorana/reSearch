@@ -42,8 +42,9 @@ def _augment_mapview(route):
     stmts = [n for n in nodes if n.get("kind") in ("theorem", "lemma")]
     sec = next((n for n in nodes if n.get("kind") == "section"), None)
     main_id = stmts[-1]["id"] if stmts else (nodes[0]["id"] if nodes else "")
+    stmt_ids = {n.get("id") for n in stmts if n.get("id")} or ({main_id} if main_id else set())
     for n in nodes:
-        if n.get("id") == main_id:
+        if n.get("id") in stmt_ids:
             n["gist"] = r"Establishes $\lambda_1 \ge \alpha > 0$ from the lemma."
             n["context_cards"] = [{
                 "origin": "paper",

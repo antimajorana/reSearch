@@ -53,6 +53,12 @@ pub(crate) fn parse_literature_endpoints(flags: &mut HashMap<String, String>) ->
     {
         ep.semantic_scholar_api_base = validate_endpoint_url("s2-base", &u)?;
     }
+    if let Some(u) = flags
+        .remove("openalex-base")
+        .or_else(|| env_str_any(&["RE_SEARCH_OPENALEX_BASE"]))
+    {
+        ep.openalex_api_base = validate_endpoint_url("openalex-base", &u)?;
+    }
     Ok(ep)
 }
 
@@ -337,8 +343,27 @@ mod tests {
     #[test]
     fn server_only_flags_fall_back_to_the_in_process_server() {
         let data = Path::new("D:/data");
-        for extra in ["no-open", "print-url-json", "api-base", "arxiv-base", "token"] {
+        for extra in ["no-open", "print-url-json", "api-base", "arxiv-base", "s2-base", "openalex-base", "token"] {
             assert!(desktop_app_args(&flags(&[("port", "0"), (extra, "x")]), data).is_none(), "{extra}");
         }
+    }
+
+    #[test]
+    fn parse_literature_endpoints_supports_openalex_base_and_usage_docs() {
+        let mut fl = flags(&[
+            ("s2-base", "http://127.0.0.1:4101/"),
+            ("openalex-base", "http://127.0.0.1:4102/"),
+        ]);
+        let ep = parse_literature_endpoints(&mut fl).expect("valid loopback endpoints");
+        assert_eq!(ep.semantic_scholar_api_base, "http://127.0.0.1:4101");
+        assert_eq!(ep.openalex_api_base, "http://127.0.0.1:4102");
+        assert!(fl.is_empty());
+
+        let mut bad = flags(&[("openalex-base", "http://example.com")]);
+        assert!(parse_literature_endpoints(&mut bad).is_err());
+
+        assert!(USAGE.contains("--s2-base"));
+        assert!(USAGE.contains("--openalex-base"));
+        assert!(USAGE.contains("--worker-script"));
     }
 }
