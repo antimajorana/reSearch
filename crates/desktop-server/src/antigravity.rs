@@ -14,9 +14,9 @@ pub const AGY_LABEL: &str = "Antigravity (Google)";
 pub const AGY_NOTE: &str = "Antigravity CLI";
 const HOW_TO: &str = "Install the Antigravity CLI (`agy`) and sign in once by running `agy` in a terminal.";
 /// Model used when neither the request nor the session names one and the list has it.
-pub const DEFAULT_AGY_MODEL: &str = "gemini-3.8-flash-medium";
-/// Shown when `agy models` has never answered (from the 1.5.13 list captured by the builder).
-pub const FALLBACK_MODELS: [(&str, &str); 20] = [
+pub const DEFAULT_AGY_MODEL: &str = "gemini-4-neon-medium";
+/// Shown when `agy models` has never answered (from models supported in 1.5.13+ and 1.5.21).
+pub const FALLBACK_MODELS: [(&str, &str); 17] = [
     ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
     ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
     ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
@@ -28,9 +28,6 @@ pub const FALLBACK_MODELS: [(&str, &str); 20] = [
     ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
     ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
     ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"),
-    ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
-    ("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
-    ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
     ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
     ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
     ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
@@ -395,5 +392,34 @@ mod tests {
         assert_eq!(neon["default"], true);
         assert_eq!(neon["default_effort"], "high");
         assert_eq!(neon["id"], "gemini-4-neon-high");
+    }
+
+    #[test]
+    fn default_and_fallback_models_exclude_removed_flash_and_select_neon_medium() {
+        assert_eq!(DEFAULT_AGY_MODEL, "gemini-4-neon-medium");
+        assert!(FALLBACK_MODELS.iter().any(|(id, _)| *id == DEFAULT_AGY_MODEL));
+        assert!(!FALLBACK_MODELS.iter().any(|(id, _)| id.starts_with("gemini-3.8-flash")));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = cli_route::testkit::FakeCli::new_agy(tmp.path(), "agy");
+        fake.write("version.txt", "1.5.21");
+        fake.write("models.txt", "");
+        let mut cfg = test_cfg(tmp.path());
+        cfg.agy_exe = Some(fake.exe);
+        let chatgpt = crate::chatgpt::ChatGptHub::new(&cfg).unwrap();
+        let state = DesktopState::new(cfg, AuthGuard::new(1).unwrap(), std::sync::Arc::new(SseHub::new()), chatgpt);
+        assert_eq!(resolve_model_for_effort(Some(&state), "", None), "gemini-4-neon-medium");
+
+        state.update_ui_settings(|ui| {
+            ui.default_provider = Some(ANTIGRAVITY_ROUTE.to_string());
+            ui.default_model = Some("gemini-3.8-flash-medium".to_string());
+        }).unwrap();
+        let grp = model_group(&state, true).expect("fallback antigravity group");
+        assert_eq!(grp["source"], "fallback");
+        let list = grp["models"].as_array().unwrap();
+        assert!(!list.iter().any(|m| m["id"].as_str().unwrap_or("").contains("3.8-flash")));
+        let defaults: Vec<&Value> = list.iter().filter(|m| m["default"] == true).collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0]["id"], "gemini-4-neon-medium");
     }
 }
