@@ -180,6 +180,11 @@ const INVESTIGATE_ASSETS: &[AssetEntry] = &[
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/investigation_context_helpers.js"),
     },
+    AssetEntry {
+        path: "/assets/investigation_labels.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/investigation_labels.js"),
+    },
 ];
 
 impl ModeDriver for InvestigateModeDriver {

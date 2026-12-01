@@ -6,6 +6,7 @@ import { buildTaskPayload } from './investigation_orient_ui.js';
 import { createQuoteChip } from './quote_chip.js';
 import { createRunBar, describeRunError, normalizeRunState } from './run_bar.js';
 import { BORDER_DASHED, BORDER_SOLID, PROVENANCE_STYLES, createBadge } from './ui_badge.js';
+import { humanNodeLabel } from './investigation_labels.js';
 
 export const PREREQUISITES_FOCUS = 'prerequisites';
 export const COMPARE_HYPOTHESES_FOCUS = 'compare_hypotheses';
@@ -210,8 +211,8 @@ export function renderContextCardsSection(opts = {}) {
   const top = el('div', 'inv-ctx-cards-top');
   const titleWrap = el('div', 'inv-ctx-cards-heading');
   titleWrap.appendChild(el('strong', 'inv-ctx-cards-title', 'Context cards'));
-  if (selectedNode?.label) {
-    titleWrap.appendChild(el('span', 'inv-ctx-cards-node', selectedNode.label));
+  if (selectedNode) {
+    titleWrap.appendChild(el('span', 'inv-ctx-cards-node', humanNodeLabel(selectedNode)));
   }
   top.appendChild(titleWrap);
 
@@ -232,7 +233,7 @@ export function renderContextCardsSection(opts = {}) {
   const isRunning = Boolean(taskNorm && (taskNorm.key === 'running' || taskNorm.key === 'waiting'));
 
   const makeActionBtn = (label, focus) => {
-    const btn = el('button', 'btn btn-small inv-ctx-run-btn', label);
+    const btn = el('button', 'pill-btn sm inv-ctx-run-btn', label);
     btn.type = 'button';
     btn.setAttribute('data-context-focus', focus);
     const disabled = !selectedTag || !modelConnected || isRunning || typeof onStartContextTask !== 'function';

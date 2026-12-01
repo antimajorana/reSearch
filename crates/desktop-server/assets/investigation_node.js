@@ -1,7 +1,8 @@
 // Investigate V3 node card built on F6's shared node-card shell (00-overview.md §2.6, investigate.md §3).
 // Block A shows source-backed content by code (solid); Block B holds model explanations (dashed).
 import { BORDER_DASHED, BORDER_SOLID, createBadge, createNodeCardShell } from './ui_badge.js';
-import { renderRichBlock, renderRichInline } from './rich_render.js';
+import { renderRichInline } from './rich_render.js';
+import { humanNodeLabel, renderStatementProse, sanitizeVisibleLabel } from './investigation_labels.js';
 import { renderInvestigationBadges } from './investigation_badges.js';
 import { findLatestNodeTask, renderInvestigationNodeModel } from './investigation_node_model.js';
 import { extractNodeNotes, renderInvestigationNotes } from './investigation_notes_ui.js';
@@ -18,29 +19,23 @@ export const PROOF_USES_LABEL = 'Proof uses';
 export const USED_BY_LABEL = 'Used by';
 export const CITATIONS_LABEL = 'Citations';
 
-// Action bar entries (investigate.md §3).
+// Action bar entries (investigate.md §3; hand-off actions live exclusively in Next steps below).
 export const NODE_ACTIONS = Object.freeze([
   Object.freeze({ id: 'source_lines', label: 'Source lines' }),
   Object.freeze({ id: 'pdf_page', label: 'PDF page' }),
   Object.freeze({ id: 'proof', label: 'Proof' }),
   Object.freeze({ id: 'note', label: 'Note' }),
   Object.freeze({ id: 'ask', label: 'Ask' }),
-  Object.freeze({ id: 'derive_solve', label: 'Derive in Solve' }),
-  Object.freeze({ id: 'extend_explore', label: 'Has this been extended?' }),
 ]);
 
 const LOADING_STATEMENT_TEXT = 'Loading statement from source...';
 const MODEL_CONNECTED_EMPTY_TEXT = 'Open to generate an explanation (model)';
+const SHOW_RAW_TEX_LABEL = 'Show raw TeX';
+const SHOW_RENDERED_LABEL = 'Show rendered';
 const HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
 
 function renderNodeProse(el, text, katexOpt) {
-  const raw = String(text ?? '');
-  const katexImpl = katexOpt ?? globalThis.window?.katex;
-  if (typeof katexImpl?.renderToString !== 'function') {
-    el.textContent = raw;
-    return;
-  }
-  renderRichBlock(el, raw, { katex: katexImpl });
+  return renderStatementProse(el, text, { katex: katexOpt });
 }
 
 function renderChipLabel(el, text, katexOpt) {
@@ -99,7 +94,7 @@ function resolveUseEdge(edge, targetId, nodeById) {
   const basis = String(edge.basis || 'heuristic');
   return {
     id: targetId,
-    label: String(target?.label || target?.title || targetId),
+    label: target ? humanNodeLabel(target) : sanitizeVisibleLabel(targetId, 'Referenced statement'),
     kind: String(target?.kind || ''),
     basis,
     rule: String(edge.rule || ''),
@@ -256,18 +251,53 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
 
   const allowMath = node.render_math !== false && opts.renderMath !== false;
 
-  // 1. Verbatim statement rendered safely via renderRichBlock (plain text on OCR per Rule 6.21).
+  // 1. Verbatim statement rendered safely via rich_render.js (plain text on OCR per Rule 6.21),
+  // with a "Show raw TeX" toggle revealing the unrendered source on demand.
+  const statementWrap = document.createElement('div');
+  statementWrap.className = 'inv-node-statement-wrap';
   const statementEl = document.createElement('div');
   statementEl.className = 'inv-node-statement';
+  let rawTexEl = null;
+  let texToggleBtn = null;
+  const rawStatement = opts.nodeText == null ? '' : String(opts.nodeText);
   if (opts.nodeText == null) {
     statementEl.classList.add('inv-node-statement--loading');
     statementEl.textContent = LOADING_STATEMENT_TEXT;
+    statementWrap.appendChild(statementEl);
   } else if (!allowMath) {
-    statementEl.textContent = String(opts.nodeText);
+    statementEl.textContent = rawStatement;
+    statementWrap.appendChild(statementEl);
   } else {
-    renderNodeProse(statementEl, opts.nodeText, opts.katex);
+    const renderedRich = renderNodeProse(statementEl, rawStatement, opts.katex);
+    if (renderedRich) statementEl.classList.add('inv-node-statement--rendered');
+    statementWrap.appendChild(statementEl);
+    if (rawStatement.trim().length > 0) {
+      rawTexEl = document.createElement('pre');
+      rawTexEl.className = 'inv-node-raw-tex';
+      rawTexEl.hidden = true;
+      rawTexEl.textContent = rawStatement;
+
+      texToggleBtn = document.createElement('button');
+      texToggleBtn.type = 'button';
+      texToggleBtn.className = 'pill-btn sm inv-node-tex-toggle';
+      texToggleBtn.setAttribute('data-action', 'toggle-raw-tex');
+      texToggleBtn.setAttribute('aria-pressed', 'false');
+      texToggleBtn.textContent = SHOW_RAW_TEX_LABEL;
+      let rawOpen = false;
+      texToggleBtn.addEventListener('click', () => {
+        rawOpen = !rawOpen;
+        rawTexEl.hidden = !rawOpen;
+        statementEl.hidden = rawOpen;
+        texToggleBtn.setAttribute('aria-pressed', String(rawOpen));
+        texToggleBtn.textContent = rawOpen ? SHOW_RENDERED_LABEL : SHOW_RAW_TEX_LABEL;
+      });
+      const toggleRow = document.createElement('div');
+      toggleRow.className = 'inv-node-statement-controls';
+      toggleRow.appendChild(texToggleBtn);
+      statementWrap.append(rawTexEl, toggleRow);
+    }
   }
-  blockAContent.appendChild(statementEl);
+  blockAContent.appendChild(statementWrap);
 
   // 2a. V7 authors'-claim half-badge, deterministic heading cites, and reader pin toggle.
   let badgesCtrl = null;
@@ -302,7 +332,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     const proofHeader = document.createElement('div');
     proofHeader.className = 'inv-node-proof-header';
     proofHeader.appendChild(createBadge({
-      text: proofNode?.label || 'Proof',
+      text: proofNode ? humanNodeLabel(proofNode, 'Proof') : 'Proof',
       secondaryText: formatSpanSummary(proofNode?.spans),
       icon: 'code',
       tone: 'neutral',
@@ -311,7 +341,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     const proofBody = document.createElement('div');
     proofBody.className = 'inv-node-proof-body';
     if (!allowMath || proofNode?.render_math === false) proofBody.textContent = String(opts.proofText);
-    else renderNodeProse(proofBody, opts.proofText, opts.katex);
+    else if (renderNodeProse(proofBody, opts.proofText, opts.katex)) proofBody.classList.add('inv-node-proof-body--rendered');
     proofSection.append(proofHeader, proofBody);
     blockAContent.appendChild(proofSection);
   }
@@ -336,13 +366,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
 
   let notesCtrl = null;
 
-  // 7. Action bar.
-  const builtTargetsList = Array.isArray(opts.handoff?.builtTargets)
-    ? opts.handoff.builtTargets
-    : (Array.isArray(mapview?.handoff_targets_built) ? mapview.handoff_targets_built : null);
-  const builtTargetsSet = builtTargetsList
-    ? new Set(builtTargetsList.map((t) => String(t).toLowerCase()))
-    : null;
+  // 7. Action bar (statement inspection controls only; hand-offs live in Next steps below).
   const actionsBar = document.createElement('div');
   actionsBar.className = 'inv-node-actions';
   actionsBar.setAttribute('role', 'toolbar');
@@ -350,20 +374,10 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   for (const action of NODE_ACTIONS) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'inv-node-action-btn';
+    btn.className = 'pill-btn sm inv-node-action-btn';
     btn.setAttribute('data-action', action.id);
     btn.textContent = action.label;
     if (action.id === 'pdf_page' && !opts.hasPdf) btn.disabled = true;
-    if (action.id === 'extend_explore' && builtTargetsSet && !builtTargetsSet.has('explore')) {
-      btn.disabled = true;
-      btn.setAttribute('aria-disabled', 'true');
-      btn.title = 'Explore mode is not built yet.';
-    }
-    if (action.id === 'derive_solve' && builtTargetsSet && !builtTargetsSet.has('solve')) {
-      btn.disabled = true;
-      btn.setAttribute('aria-disabled', 'true');
-      btn.title = 'Solve mode is not built yet.';
-    }
     if (action.id === 'proof') {
       proofActionBtn = btn;
       btn.disabled = !proofNode && !hasProofText;
@@ -379,7 +393,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   }
   blockAContent.appendChild(actionsBar);
 
-  // Hand-off slot for V16 ("Derive in Solve", "Has this been extended?", "Search wider in Explore").
+  // Hand-off slot for V16 Next steps ("Derive in Solve", "Has this been extended?", "Search wider in Explore").
   const handoffSlot = document.createElement('div');
   handoffSlot.className = 'inv-node-handoff-slot';
   handoffSlot.setAttribute('data-node-tag', String(node.id));
@@ -408,7 +422,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     blockAContent.appendChild(legacySlot);
   }
 
-  // 9. V8 Block B model explanation (when not explicitly overridden by caller).
+  // 9. V8 Block B model explanation (always inline on node card, never opens Canvas Explain).
   let modelCtrl = null;
   let modelContent = opts.modelContent ?? null;
   if (modelContent == null && opts.useModelView !== false) {
@@ -447,8 +461,8 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   }
 
   const card = createNodeCardShell({
-    title: node.label,
-    tag: node.id,
+    title: humanNodeLabel(node),
+    tag: null,
     grade: node.grade || 'code',
     provenance: 'from_paper',
     provenanceRef: formatSpanSummary(node.spans),
@@ -463,6 +477,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
       emptyText: opts.modelConnected ? MODEL_CONNECTED_EMPTY_TEXT : NODE_NO_MODEL_TEXT,
     },
   });
+  card.setAttribute('data-node-id', String(node.id));
 
   if (host) host.replaceChildren(card);
   return { card, relations, toggleProof, badgesCtrl, modelCtrl, notesCtrl, legacyCtrl, handoffSlot, handoffCtrl };

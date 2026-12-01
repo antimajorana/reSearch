@@ -4,6 +4,7 @@
 import { DEFAULT_FOLD_THRESHOLD } from './graph_layout.js';
 import { createGraphView } from './graph_view.js';
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
+import { humanNodeLabel } from './investigation_labels.js';
 import {
   AUTHORS_CLAIM_OPTIONS, VIEW_MODES, WHOLEMAP_LABELS,
   collectFocusedNeighborhood, extractVisibleNodes, inspectMapviewCapabilities,
@@ -307,7 +308,7 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
       const crumb = makeEl('button', 'inv-wm-crumb-btn', {
         type: 'button', 'data-wm-crumb-index': String(idx), 'data-node-id': id,
         ...(idx === trail.length - 1 ? { 'aria-current': 'step' } : {}),
-      }, lookupVisibleNode(id)?.label || id);
+      }, humanNodeLabel(lookupVisibleNode(id), 'Statement'));
       crumb.addEventListener('click', () => goToBreadcrumb(idx));
       nav.appendChild(crumb);
     });

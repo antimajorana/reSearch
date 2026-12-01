@@ -5,6 +5,7 @@
 import { BORDER_SOLID, OCR_TAG_WORD, PROVENANCE_STYLES, createBadge } from './ui_badge.js';
 import { createQuoteChip } from './quote_chip.js';
 import { formatSpanSummary, renderInvestigationNodeCard } from './investigation_node.js';
+import { sanitizeVisibleLabel } from './investigation_labels.js';
 import {
   ATTACH_FILE_LABEL,
   BUDGET_EXCEEDED_CODE,
@@ -187,7 +188,7 @@ export function createInvestigationContextDrawer(host, opts = {}) {
       btn.setAttribute('data-candidate-tag', String(c?.tag ?? ''));
 
       const top = el('div', 'inv-cited-candidate-top');
-      top.appendChild(el('span', 'inv-cited-candidate-label', String(c?.label || c?.title || c?.tag || 'Candidate')));
+      top.appendChild(el('span', 'inv-cited-candidate-label', sanitizeVisibleLabel(c?.label || c?.title || c?.tag, 'Candidate statement')));
       if (c?.start_page != null) {
         const pageLabel = c.end_page != null && c.end_page !== c.start_page
           ? `p. ${c.start_page}–${c.end_page}` : `p. ${c.start_page}`;
