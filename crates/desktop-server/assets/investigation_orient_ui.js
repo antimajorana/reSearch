@@ -149,8 +149,23 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
   };
 
   if (toolbar && typeof apiMod?.putInvestigateSettings === 'function') {
+    const optionsMenu = el('details', 'inv-toolbar-menu inv-orient-options-menu');
+    optionsMenu.setAttribute('data-testid', 'inv-orient-options-menu');
+    const summary = el('summary', 'pill-btn sm inv-toolbar-menu-trigger', 'Orient options ▾');
+    summary.setAttribute('aria-label', 'Orient options');
+    const popover = el('div', 'inv-toolbar-menu-popover inv-orient-options-popover');
+
+    optionsMenu.addEventListener('keydown', (ev) => {
+      if (ev?.key === 'Escape' && optionsMenu.open) {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        optionsMenu.open = false;
+        summary.focus?.();
+      }
+    });
+
     const label = el('label', 'inv-v7-auto-orient-toggle');
-    const box = el('input');
+    const box = el('input', 'inv-checkbox');
     box.type = 'checkbox';
     box.checked = Boolean(mv?.orient_auto_start);
     box.setAttribute('data-setting', 'orient_auto_start');
@@ -169,14 +184,14 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
       }
     });
     label.append(box, el('span', '', 'Auto-orient on open'));
-    toolbar.appendChild(label);
+    popover.appendChild(label);
 
     const rawCap = Number(mv?.orient_call_cap);
     let savedCap = Number.isInteger(rawCap) && rawCap >= ORIENT_CAP_MIN && rawCap <= ORIENT_CAP_MAX
       ? rawCap
       : ORIENT_CAP_DEFAULT;
     const capLabel = el('label', 'inv-v7-orient-cap-setting');
-    const capInput = el('input', 'inv-v7-orient-cap-input');
+    const capInput = el('input', 'text-input inv-v7-orient-cap-input');
     capInput.type = 'number';
     capInput.min = String(ORIENT_CAP_MIN);
     capInput.max = String(ORIENT_CAP_MAX);
@@ -208,7 +223,10 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
       }
     });
     capLabel.append(el('span', '', 'Orient cap'), capInput);
-    toolbar.appendChild(capLabel);
+    popover.appendChild(capLabel);
+
+    optionsMenu.append(summary, popover);
+    toolbar.appendChild(optionsMenu);
   }
 
   renderStatusBar();

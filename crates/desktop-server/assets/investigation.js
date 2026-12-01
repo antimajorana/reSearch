@@ -181,9 +181,14 @@ function renderStatus(text, showApprovalButton = false) {
   el.append(span, document.createTextNode(' '), btn);
 }
 
+function isOrientBarVisible() {
+  const v3Host = byId('investigation-v3-shell');
+  return orientRunBarVisible || Boolean(v3Host && !v3Host.hidden && v3Host.getAttribute?.('data-orient-runbar') === 'true');
+}
+
 function showStatus(text) {
   localStatus = text || '';
-  renderStatus(localStatus, false);
+  renderStatus(isOrientBarVisible() ? '' : localStatus, false);
 }
 
 function syncStatus() {
@@ -192,10 +197,9 @@ function syncStatus() {
   const state = paperViewState(inv, {
     ...session, uploading: uploadingKind, startedAtMs: runStartedAt, approvalWaiting,
   }, Date.now());
-  const v3Host = byId('investigation-v3-shell');
-  const runBarActive = orientRunBarVisible || Boolean(v3Host && !v3Host.hidden && v3Host.getAttribute?.('data-orient-runbar') === 'true');
-  if (localStatus && !state.timerActive && !state.showApprovalButton) renderStatus(localStatus, false);
-  else if (runBarActive && !state.showApprovalButton) renderStatus('', false);
+  const runBarActive = isOrientBarVisible();
+  if (runBarActive && !state.showApprovalButton) renderStatus('', false);
+  else if (localStatus && !state.timerActive && !state.showApprovalButton) renderStatus(localStatus, false);
   else renderStatus(state.statusText, state.showApprovalButton);
   if (state.timerActive) { if (!statusTimer) statusTimer = setInterval(syncStatus, 1000); }
   else clearStatusTimer();

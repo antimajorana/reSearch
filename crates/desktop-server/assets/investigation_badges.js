@@ -132,7 +132,7 @@ export function renderInvestigationBadges(host, node, opts = {}) {
 
   if (typeof opts.onTogglePin === 'function' && !node.model_node) {
     const nextPin = isMain ? 'not_main_result' : 'main_result';
-    const pinBtn = el('button', 'inv-v7-pin-btn', isMain ? UNPIN_ACTION_LABEL : PIN_ACTION_LABEL);
+    const pinBtn = el('button', 'pill-btn sm inv-v7-pin-btn', isMain ? UNPIN_ACTION_LABEL : PIN_ACTION_LABEL);
     pinBtn.type = 'button';
     pinBtn.setAttribute('data-pin-action', nextPin);
     pinBtn.setAttribute('aria-pressed', String(isMain));

@@ -20,7 +20,11 @@ import { filterResultNodes, renderInvestigationResults } from '/assets/investiga
 import { lookupNearestSymbol, renderReadingPlanStrip, renderSymbolPopover } from '/assets/investigation_skip.js';
 import { createInvestigateWholeMap, VIEW_MODES } from '/assets/investigation_wholemap.js';
 import { buildTaskPayload, mountOrientControls } from '/assets/investigation_orient_ui.js';
-import '/assets/investigation_share_ui.js';
+import { humanNodeLabel } from '/assets/investigation_labels.js';
+import {
+  destroyInvestigationWriteup,
+  mountInvestigationShare,
+} from '/assets/investigation_share_ui.js';
 import { syncContextCardsDrawer } from '/assets/investigation_context_cards.js';
 import { mountLegacyPanel } from '/assets/investigation_legacy.js';
 
@@ -110,14 +114,15 @@ export function createInvestigationV3Controller(deps = {}) {
     const centerCol = el('div', 'inv-col inv-col--center');
     const rightCol = el('div', 'inv-col inv-col--node');
 
-    const toolbar = el('div', 'inv-node-actions');
-    const focusBtn = el('button', 'inv-node-action-btn', 'Focused argument');
+    const toolbar = el('div', 'inv-node-actions inv-shell-toolbar');
+    toolbar.setAttribute('data-testid', 'inv-shell-toolbar');
+    const focusBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Focused argument');
     focusBtn.type = 'button';
     focusBtn.setAttribute('aria-pressed', st.wholeMap ? 'false' : 'true');
-    const mapBtn = el('button', 'inv-node-action-btn', 'Whole paper graph');
+    const mapBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Whole paper graph');
     mapBtn.type = 'button';
     mapBtn.setAttribute('aria-pressed', st.wholeMap ? 'true' : 'false');
-    const orientBtn = el('button', 'inv-node-action-btn', 'Orient paper');
+    const orientBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Orient paper');
     orientBtn.type = 'button';
     orientBtn.setAttribute('data-action', 'orient');
     toolbar.append(focusBtn, mapBtn, orientBtn);
@@ -126,7 +131,7 @@ export function createInvestigationV3Controller(deps = {}) {
     syncV3Chrome(host, true, !orientStatusHost.hidden, hooks);
 
     if (st.trail.length > 1) {
-      const backBtn = el('button', 'inv-node-action-btn', '← Previous statement');
+      const backBtn = el('button', 'pill-btn sm inv-node-action-btn', '← Previous statement');
       backBtn.type = 'button';
       backBtn.addEventListener('click', () => {
         st.trail.pop();
@@ -136,11 +141,11 @@ export function createInvestigationV3Controller(deps = {}) {
       toolbar.appendChild(backBtn);
     }
 
-    const symInput = el('input', 'inv-symbol-input');
+    const symInput = el('input', 'text-input inv-symbol-input');
     symInput.type = 'search';
     symInput.placeholder = 'Symbol (e.g. E, \\alpha)';
     symInput.setAttribute('aria-label', 'Find symbol definition');
-    const symBtn = el('button', 'inv-node-action-btn', 'Define symbol');
+    const symBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Define symbol');
     symBtn.type = 'button';
     toolbar.append(symInput, symBtn);
 
@@ -149,6 +154,7 @@ export function createInvestigationV3Controller(deps = {}) {
     const graphHost = el('div', 'inv-graph-stage');
     const resultsHost = el('div', 'inv-results-stage');
     centerCol.append(toolbar, orientStatusHost, symHost, skipHost, graphHost, resultsHost);
+    mountInvestigationShare({ toolbar, centerCol, apiMod, sessionId, sessionData, st, hooks, onRefresh: refreshMv });
     mountLegacyPanel(centerCol, mv?.legacy, { onSelectNode: (id) => selectNode(id, true) });
 
     const outlineHost = el('div', 'inv-outline-stage');
@@ -324,10 +330,18 @@ export function createInvestigationV3Controller(deps = {}) {
     contextHost.replaceChildren(contextDrawer.element);
     syncContextCardsDrawer(contextDrawer, { sessionId, mv, selectedTag: st.selectedTag, modelConnected, apiMod, hooks, refreshMv });
 
-    const startOpenTag = (tag) => apiMod.startInvestigationTask?.(sessionId, buildTaskPayload(hooks, { task: 'open', tags: [tag] }))?.then(refreshMv)?.catch((err) => hooks?.showStatus?.(err?.message || 'Could not open node.'));
+    const startOpenTag = async (tag) => {
+      try {
+        await apiMod.startInvestigationTask?.(sessionId, buildTaskPayload(hooks, { task: 'open', tags: [tag] }));
+        await refreshMv();
+      } catch (err) {
+        hooks?.showStatus?.(err?.message || 'Could not open node.');
+        throw err;
+      }
+    };
 
     const mountNodeCard = (entry) => {
-      const cardCtrl = renderInvestigationNodeCard(nodeCardHost, mv, st.selectedTag, {
+      renderInvestigationNodeCard(nodeCardHost, mv, st.selectedTag, {
         nodeText: entry ? entry.text : (st.selectedTag ? null : ''),
         proofText: entry?.proof_text || '',
         hasPdf, modelConnected,
@@ -337,9 +351,9 @@ export function createInvestigationV3Controller(deps = {}) {
           void apiMod.saveInvestigationNote?.(sessionId, { tag: node.id, node_fp: node.fp, pin })?.then(refreshMv).catch((err) => hooks?.showStatus?.(err?.message || 'Could not update pin.'));
         },
         onSaveNote: async (payload) => { const res = await apiMod.saveInvestigationNote?.(sessionId, payload); void refreshMv(); return res; },
-        onOpenNode: (id) => { void startOpenTag(id); },
-        onContinueTask: (_t, node) => { if (node?.id) void startOpenTag(node.id); },
-        onRetryTask: (_t, node) => { if (node?.id) void startOpenTag(node.id); },
+        onOpenNode: (id) => startOpenTag(id),
+        onContinueTask: (_t, node) => { if (node?.id) void startOpenTag(node.id).catch(() => {}); },
+        onRetryTask: (_t, node) => { if (node?.id) void startOpenTag(node.id).catch(() => {}); },
         onStopTask: () => { void apiMod.stopTurn?.(sessionId)?.then(refreshMv); },
         onOpenQuote: (t) => { if (t?.source_id && t?.path) hooks?.openSource?.(sessionId, t); },
         onOpenPageImage: (t) => { if (t?.source_id) hooks?.openPdf?.(t); },
@@ -355,6 +369,7 @@ export function createInvestigationV3Controller(deps = {}) {
         },
         onAction: (actionId, node) => {
           const span = Array.isArray(node?.spans) ? node.spans[0] : null;
+          const label = humanNodeLabel(node);
           if (actionId === 'source_lines' && span && mv.source_id) {
             hooks?.openSource?.(sessionId, {
               source_id: mv.source_id,
@@ -367,17 +382,15 @@ export function createInvestigationV3Controller(deps = {}) {
               source_id: mv.source_id,
               path: span.path,
               start_line: span.start_line,
-              label: node.label,
+              label,
             });
           } else if (actionId === 'ask') {
             const input = typeof document !== 'undefined' ? document.getElementById('composer-input') : null;
             if (input) {
-              if (!input.value) input.value = `Regarding ${node.label}: `;
+              if (!input.value) input.value = `Regarding ${label}: `;
               input.dispatchEvent?.(new Event('input', { bubbles: true }));
               input.focus?.();
             }
-          } else if (actionId === 'derive_solve' || actionId === 'extend_explore') {
-            void cardCtrl?.handoffCtrl?.trigger(actionId);
           }
         },
       });
@@ -457,7 +470,7 @@ export function createInvestigationV3Controller(deps = {}) {
       activeSessionId = sessionId || null;
       if (!host) return false;
       if (!sessionId || sessionData?.mode !== 'investigation') {
-        activeKey = ''; destroyWholeMap(); ensureEntryCard(sessionId, false, hooks);
+        activeKey = ''; destroyWholeMap(); destroyInvestigationWriteup(); ensureEntryCard(sessionId, false, hooks);
         mountLegacyPanel(null, null); syncV3Chrome(host, false, false, hooks);
         host.hidden = true; host.replaceChildren(); return false;
       }
@@ -467,7 +480,7 @@ export function createInvestigationV3Controller(deps = {}) {
       ensureEntryCard(sessionId, showEntry, hooks);
       const eligible = inv.skeleton_seq != null || Boolean(inv.skeleton) || isSkeletonSource(pinned);
       if (!eligible) {
-        activeKey = ''; destroyWholeMap(); mountLegacyPanel(null, null); syncV3Chrome(host, false, false, hooks);
+        activeKey = ''; destroyWholeMap(); destroyInvestigationWriteup(); mountLegacyPanel(null, null); syncV3Chrome(host, false, false, hooks);
         host.hidden = true; host.replaceChildren(); return false;
       }
       const st = sessionState(sessionId);
@@ -480,7 +493,7 @@ export function createInvestigationV3Controller(deps = {}) {
         const mv = await apiMod.getInvestigationMapview(sessionId);
         if (token !== loadToken || activeSessionId !== sessionId) return false;
         if (!mv || mv.skeleton_seq == null) {
-          destroyWholeMap(); syncV3Chrome(host, false, false, hooks);
+          destroyWholeMap(); destroyInvestigationWriteup(); syncV3Chrome(host, false, false, hooks);
           const hasFallback = Boolean(mv?.legacy?.fallback_old_view && mv?.legacy?.has_legacy);
           mountLegacyPanel(hasFallback ? host : null, mv?.legacy);
           host.hidden = !hasFallback; if (!hasFallback) host.replaceChildren(); return false;
