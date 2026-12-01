@@ -223,7 +223,16 @@ fn finish_where_i_looked(
                 "not_configured"
             };
             let retryable = !offline && matches!(state, "partial" | "failed" | "rate_limited");
-            let summary = cov_prov.map(format_provider_coverage);
+            let arxiv_blocked_403 = id == "arxiv"
+                && query_rows.iter().any(|q| {
+                    q.get("provider").and_then(Value::as_str) == Some("arxiv")
+                        && q.get("http_status").and_then(Value::as_u64) == Some(403)
+                });
+            let summary = if arxiv_blocked_403 && state == "failed" {
+                Some("Blocked by arXiv (HTTP 403)".to_string())
+            } else {
+                cov_prov.map(format_provider_coverage)
+            };
             json!({
                 "name": id,
                 "label": label,

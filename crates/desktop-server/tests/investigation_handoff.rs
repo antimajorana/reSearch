@@ -511,3 +511,50 @@ fn v16_incoming_investigate_handoff_library_ingest_drops_tampered_and_notes_inne
     let set_r_evs = ledger.read_session(&set_r_id).unwrap();
     assert!(set_r_evs.iter().any(|e| e.kind == "investigation.handoff"));
 }
+
+const TORIC_TEX: &str = r#"\documentclass{article}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\epsfscale}{0.5}
+\begin{document}
+\section{Toric Code}\label{sec:toric}
+Let $g$ be the genus of the surface, where $c$ is a constant.
+\begin{equation}\label{eq:stab}
+A_s = \prod_{j\in\mbox{\scriptsize star}(s)}\sigma^x_j \qquad B_p = \prod_{j\in\mbox{\scriptsize boundary}(p)}\sigma^z_j
+\end{equation}
+\end{document}
+"#;
+
+#[test]
+fn derive_in_solve_symbols_exclude_unused_macros_and_substring_hits() {
+    let tmp = TempDir::new().unwrap();
+    let state = test_state(tmp.path());
+    let sid = "inv-n6-toric";
+    create_investigate_session(&state, sid, TORIC_TEX, "arxiv:quant-ph/9707021", Some("v1"));
+
+    let ledger = state.open_ledger().unwrap();
+    let evs = ledger.read_session(sid).unwrap();
+    let sk_ev = evs.iter().rfind(|e| e.kind == "investigation.skeleton").unwrap();
+    let sk = parse_skeleton_from_event(&ledger, sk_ev).unwrap();
+    assert!(
+        sk.symbols.iter().any(|s| s.norm == "g"),
+        "skeleton must extract `g` so the regression test is non-vacuous"
+    );
+    assert!(
+        sk.symbols.iter().any(|s| s.norm == "c"),
+        "skeleton must extract `c` so the regression test is non-vacuous"
+    );
+    drop(ledger);
+
+    let eq_tag = find_tag(&state, sid, SkNodeKind::Equation);
+    let eq_req = build_derive_in_solve_request(&state, sid, &eq_tag).expect("toric eq solve req");
+    let HandoffAsk::Solve(ref ask) = eq_req.packet.ask else {
+        panic!("expected solve ask");
+    };
+    let names: Vec<&str> = ask.symbols.iter().map(|s| s.name.as_str()).collect();
+    for forbidden in [r"\Z", r"\epsfscale", "g", "c"] {
+        assert!(
+            !names.contains(&forbidden),
+            "unused macro or substring-only symbol `{forbidden}` leaked into solve ask: {names:?}"
+        );
+    }
+}

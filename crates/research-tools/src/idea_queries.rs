@@ -274,7 +274,13 @@ fn collect_query_terms(extracted: &ExtractedIdea) -> QueryTerms {
     for p in &extracted.proper_names { push(&mut propers, p); }
     for m in &extracted.math_tokens {
         let conv = math_token_to_search_text(m);
-        if (2..=48).contains(&conv.chars().count()) && conv.chars().any(|c| c.is_ascii_alphanumeric()) {
+        let is_bare_power = conv.contains('^')
+            && conv.chars().filter(char::is_ascii_alphabetic).count() <= 1
+            && !conv.contains(['_', '=', '(']);
+        if (2..=48).contains(&conv.chars().count())
+            && conv.chars().any(|c| c.is_ascii_alphanumeric())
+            && !is_bare_power
+        {
             push(&mut math, &conv);
         }
     }

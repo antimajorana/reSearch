@@ -176,6 +176,8 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
     const current = resolveCurrent(groups);
     if (current) {
       displayProviderId = current.group.id;
+    } else if (allowEmpty) {
+      displayProviderId = '';
     } else if (!groups.some((x) => x.group.id === displayProviderId)) {
       displayProviderId = groups[0]?.group.id || '';
     }
@@ -188,6 +190,9 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       providerSelect.value = '';
       providerSelect.disabled = locked || !includeActions;
     } else {
+      if (allowEmpty && !current) {
+        providerSelect.append(makeOpt(doc, 'Not selected', '', true));
+      }
       for (const { group } of groups) {
         const label = group.short_label || group.label || group.id;
         providerSelect.append(makeOpt(doc, group.stale ? `${label} (saved)` : label, group.id, group.id === displayProviderId));
@@ -262,6 +267,13 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
     if (val === REFRESH_ACTION || val === CONNECT_ACTION) {
       render();
       if (onAction) onAction(val === REFRESH_ACTION ? 'refresh' : 'connect');
+      return;
+    }
+    if (allowEmpty && !val) {
+      selected = { provider: '', model: '', effort: null };
+      displayProviderId = '';
+      render();
+      emitSelection({ provider: '', model: '', baseModel: '', label: '', effort: '', efforts: [] });
       return;
     }
     const groups = allowedGroups();

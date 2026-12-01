@@ -13,8 +13,51 @@ import {
   formatProviderName,
   isBarePaperIdentifier,
 } from './idea_state.js';
+import {
+  GLOBAL_KEY,
+  getCatalogSnapshot,
+  matchCatalogEntry,
+  normalizeProviderGroups,
+} from './model_catalog_client.js';
 import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { createBadge } from './ui_badge.js';
+
+function normalizeModelChoice(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const provider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
+  const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+  if (!provider || !model) return null;
+  return {
+    provider,
+    model,
+    ...(typeof raw.effort === 'string' ? { effort: raw.effort.trim() } : {}),
+  };
+}
+
+function resolveInitialModel(opts) {
+  const explicit = normalizeModelChoice(opts?.initialModel);
+  if (explicit) return explicit;
+  try {
+    const storage =
+      (typeof localStorage !== 'undefined' && localStorage) ||
+      (typeof window !== 'undefined' && window?.localStorage) ||
+      null;
+    const raw = storage?.getItem?.(GLOBAL_KEY);
+    const parsed = raw ? normalizeModelChoice(JSON.parse(raw)) : null;
+    if (!parsed) return { provider: '', model: '', effort: '' };
+    const groups = normalizeProviderGroups(
+      opts?.providers !== undefined ? opts.providers : getCatalogSnapshot().providers,
+    );
+    const group = groups.find((g) => g && g.id === parsed.provider);
+    if (!group) return { provider: '', model: '', effort: '' };
+    const matched = matchCatalogEntry(group, parsed.model)
+      || (group.models || []).find((m) => m && m.id === parsed.model);
+    if (!matched) return { provider: '', model: '', effort: '' };
+    return parsed;
+  } catch {
+    return { provider: '', model: '', effort: '' };
+  }
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -53,7 +96,12 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   let lastPreview = null;
   let lastPreviewKey = null;
   let checkedQueries = new Set();
-  let selectedModel = { provider: '', model: '', effort: '' };
+  const initialModel = resolveInitialModel(opts);
+  let selectedModel = {
+    provider: initialModel.provider || '',
+    model: initialModel.model || '',
+    effort: initialModel.effort || '',
+  };
 
   const card = el('section', 'idea-setup-card');
   card.setAttribute('data-explore-setup', 'true');
@@ -160,11 +208,20 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
     allowEmpty: true,
     allowCli: true,
     modelValueMode: 'key',
+    value: initialModel,
     ...(opts.providers !== undefined ? { providers: opts.providers } : {}),
     onChange: (sel) => {
       selectedModel = { provider: sel.provider || '', model: sel.model || '', effort: sel.effort || '' };
     },
   });
+  if (initialModel.provider && initialModel.model) {
+    const resolved = modelPicker.getSelection();
+    selectedModel = {
+      provider: resolved.provider || initialModel.provider,
+      model: resolved.model || initialModel.model,
+      effort: resolved.effort || initialModel.effort || '',
+    };
+  }
   activeSetupPickers.set(containerEl, modelPicker);
   modelGroup.append(modelHost);
 

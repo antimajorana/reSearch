@@ -180,11 +180,26 @@ fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRes
         return Err(bad(format!("conventions exceeds {MAX_CONVENTIONS_CHARS} characters")));
     }
 
-    let solver = parse_optional_role(val.get("solver")).or_else(|| {
-        let p = meta.as_ref().and_then(|m| m.default_provider.clone()).or(ui.default_provider.clone());
-        let m = meta.as_ref().and_then(|m| m.default_model.clone()).or(ui.default_model.clone());
-        p.zip(m).map(|(provider, model)| RoleModel { provider, model })
-    });
+    let solver = parse_optional_role(val.get("solver"))
+        .or_else(|| {
+            let p = meta
+                .as_ref()
+                .and_then(|m| m.default_provider.clone())
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| ui.default_provider.clone().filter(|s| !s.trim().is_empty()));
+            let m = meta
+                .as_ref()
+                .and_then(|m| m.default_model.clone())
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| ui.default_model.clone().filter(|s| !s.trim().is_empty()));
+            p.zip(m).map(|(provider, model)| RoleModel { provider, model })
+        })
+        .or_else(|| {
+            ui.agent_models
+                .get("orchestrator")
+                .filter(|s| !s.provider.trim().is_empty() && !s.model.trim().is_empty())
+                .map(|s| RoleModel { provider: s.provider.clone(), model: s.model.clone() })
+        });
     let verifier = parse_optional_role(val.get("verifier")).or_else(|| {
         ui.agent_models
             .get("step_verifier")

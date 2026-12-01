@@ -191,7 +191,7 @@ function wireShellControls() {
       applyModeChrome('explore');
       showInvestigationSession(null, null);
       setActiveTitle('Explore an idea');
-      syncTopbarSessionMenu(topbarMenuEls(el), null);
+      syncTopbarSessionMenu({ ...topbarMenuEls(el), skipTitle: true }, null);
       renderSessionGrantsPill(el.grantsPill, []);
       syncWorkspaceIndicators('', false);
       finishLivePipeline();
