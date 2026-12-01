@@ -459,14 +459,20 @@
 .lesson-date { margin-left: auto; color: var(--ink-muted); font-family: var(--font-mono); font-size: 11px; }
 .lesson-text { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-primary); overflow-wrap: anywhere; }
 .lesson-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pill-btn.sm.lesson-origin-link,
 .lesson-origin-link {
-  padding: 0;
+  white-space: normal;
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 4px 10px;
   border: 0;
   background: transparent;
   color: var(--accent);
   font-size: 12px;
   cursor: pointer;
   text-align: left;
+  overflow-wrap: anywhere;
 }
 .lesson-origin-link:hover { text-decoration: underline; }
 .lesson-actions,
@@ -525,6 +531,7 @@
 /* Global Library Modal */
 .modal-card.modal-wide.library-modal-card { width: min(920px, 94vw); }
 #library-dialog-host { overflow-y: auto; padding-right: 2px; min-height: 0; }
+#library-dialog-host .library-pane-title { display: none; }
 .library-pane { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .library-pane-header { justify-content: space-between; }
 .library-pane-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-primary); }
@@ -568,4 +575,7 @@
 .library-sources-panel { display: flex; flex-direction: column; gap: 10px; }
 .library-sources-form { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
 .library-source-hash-label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-secondary); cursor: pointer; }
+.lessons-restore-opt input[type="checkbox"],
+.ocr-settings-toggle input[type="checkbox"],
+.library-source-hash-label input[type="checkbox"] { accent-color: var(--accent); }
 

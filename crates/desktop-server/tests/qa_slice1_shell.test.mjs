@@ -363,7 +363,7 @@ test('QA-06, QA-09, QA-10, QA-11, QA-12, QA-13: menu disabled state, canvas wide
   assert.doesNotMatch(usageHost.textContent, /model\.attempt/);
 });
 
-test('QA-04, QA-07/63, QA-52: app.js hooks, index.html 6 tabs + OCR + Library dialog, ocr_settings classes/a11y, assets_table registration', () => {
+test('QA-04, QA-07/63, QA-52: app.js hooks, index.html 6 tabs + OCR + Library dialog lifecycle, getSessionTitle, ocr_settings', async () => {
   const appJs = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
   assert.match(appJs, /syncTopbarSessionMenu\s*\(\s*topbarMenuEls\(el\)/);
   assert.match(appJs, /fileAndRefresh\s*:/);
@@ -386,7 +386,7 @@ test('QA-04, QA-07/63, QA-52: app.js hooks, index.html 6 tabs + OCR + Library di
   assert.doesNotMatch(libDlgSrc, /\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
 
   const prevDoc = globalThis.document;
-  const { doc } = makeFakeDom();
+  const { doc, makeEl } = makeFakeDom();
   globalThis.document = doc;
   try {
     const panel = createOcrSettingsPanel({ initial: { available: false } });
@@ -397,6 +397,45 @@ test('QA-04, QA-07/63, QA-52: app.js hooks, index.html 6 tabs + OCR + Library di
     }
     assert.ok(panel.element.querySelector('[data-ocr-action="refresh"]').classList.contains('pill-btn'));
     assert.ok(panel.element.querySelector('[data-ocr-action="save"]').classList.contains('pill-btn'));
+
+    // Behavioral test of library_dialog.js & mountLibraryPane getSessionTitle
+    const { initLibraryDialog } = await import(pathToFileURL(path.join(assetsDir, 'library_dialog.js')).href);
+    const { mountLibraryPane } = await import(pathToFileURL(path.join(assetsDir, 'library.js')).href);
+    const more = makeEl('details', 'rail-more-menu'), summary = makeEl('summary'), openLibBtn = makeEl('button', 'open-library-btn');
+    more.open = true; more.append(summary, openLibBtn);
+    const libDlg = makeEl('dialog', 'library-dialog'), libClose = makeEl('button', 'library-close-btn');
+    const libHost = makeEl('div', 'library-dialog-host'), titleEl = makeEl('h1', 'active-session-title');
+    libDlg.append(libClose, libHost); doc.body.append(more, libDlg, titleEl);
+
+    let mountedOpts = null; const selected = [];
+    initLibraryDialog({
+      document: doc, mountLibraryPane: (_h, o) => { mountedOpts = o; return { loadPapers: async () => [] }; },
+      getRail: () => ({
+        getSessionTitle: (sid) => (sid === 's-1' ? 'Gauge Study' : ''), getActiveSessionId: () => 's-1',
+        getActiveSessionMode: () => 'research', selectById: (sid) => { selected.push(sid); titleEl.focus(); },
+      }),
+    });
+    openLibBtn.focus(); openLibBtn.dispatch('click');
+    assert.equal(more.open, false); assert.equal(libDlg.open, true); assert.equal(doc.activeElement, libClose);
+    assert.equal(mountedOpts.getSessionTitle('s-1'), 'Gauge Study');
+    libClose.dispatch('click');
+    assert.equal(libDlg.open, false); assert.equal(doc.activeElement, summary);
+
+    openLibBtn.focus(); openLibBtn.dispatch('click'); mountedOpts.onOpenSession('s-1');
+    assert.deepEqual(selected, ['s-1']); assert.equal(doc.activeElement, titleEl);
+
+    const detail = {
+      paper: { key: 'arxiv:2401.00001', title: 'Test Paper', authors: ['Ada'], year: 2024 },
+      source_items: [], fulltext: [], findings: [{ role: 'read', session_id: 's-1', quote: 'Q' }],
+      seen: [{ session_id: 's-1', role: 'read' }],
+    };
+    const hostNamed = makeEl('div');
+    const paneNamed = mountLibraryPane(hostNamed, {
+      autoLoad: false, requestJson: async () => detail, listProjects: async () => ({ projects: [] }),
+      getSessionTitle: (sid) => (sid === 's-1' ? 'Gauge Study' : ''),
+    });
+    await paneNamed.openPaperDetail('arxiv:2401.00001');
+    assert.match(hostNamed.textContent, /Gauge Study \(read\)/);
   } finally {
     globalThis.document = prevDoc;
   }

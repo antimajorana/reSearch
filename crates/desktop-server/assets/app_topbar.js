@@ -406,7 +406,7 @@ export function openRenameSessionModal({ currentTitle = '', onSave }) {
     dlg.addEventListener('close', () => {
       const target = activeRenameOpener;
       activeRenameOpener = null;
-      if (target && !target.hidden) target.focus?.();
+      if (target && !target.hidden && target.isConnected !== false) target.focus?.();
     });
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();

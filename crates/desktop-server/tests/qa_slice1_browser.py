@@ -244,13 +244,21 @@ def check_qa_slice1(browser, binary):
             page.locator("#settings-close-btn").click()
             expect(page.locator("#settings-dialog")).to_be_hidden()
 
-            # QA-14, 15, 16, 17: Lessons native <dialog>, shortcuts blocked, status preserved, origin title + navigation.
+            # QA-14, 15, 16, 17: Lessons native <dialog>, initial focus (B3), long-title wrap (B2), shortcuts, status, origin nav (B1).
             page.locator("#open-lessons-btn").click()
             lessons_dlg = page.locator("dialog#lessons-dialog-overlay.workbench-dialog")
             expect(lessons_dlg).to_be_visible()
             expect(lessons_dlg).to_have_attribute("open", "")
             expect(page.locator('[data-testid="lesson-origin-link"]')).to_contain_text("Chern Number Study")
             assert seeded["s1"] not in page.locator('[data-testid="lesson-origin-link"]').inner_text()
+            page.wait_for_timeout(80)
+            assert page.evaluate("() => Boolean(document.getElementById('lessons-dialog-overlay')?.contains(document.activeElement))"), (
+                "B3: Lessons initial focus must stay inside dialog after async refresh"
+            )
+            assert page.evaluate("""() => {
+              const p = document.querySelector('#lessons-dialog-overlay .lessons-modal-panel');
+              return p ? p.scrollWidth <= p.clientWidth + 2 : false;
+            }"""), "B2: Lessons modal panel must not overflow horizontally"
 
             # Ctrl+B / Ctrl+K blocked while Lessons <dialog> is open.
             rail_before = shell.get_attribute("data-rail-open")
@@ -277,10 +285,14 @@ def check_qa_slice1(browser, binary):
             page.locator('[data-action="save-lesson-edit"]').click()
             expect(page.locator('[data-testid="lessons-status"]')).to_contain_text("Saved lesson update.")
 
-            # Clicking origin closes Lessons modal and navigates to s1 (QA-17).
+            # Clicking origin closes Lessons modal, navigates to s1, and keeps focus on #active-session-title (B1/QA-17).
             page.locator('[data-testid="lesson-origin-link"]').click()
             expect(lessons_dlg).to_be_hidden()
             expect(page.locator("#active-session-title")).to_have_text("Chern Number Study")
+            page.wait_for_timeout(80)
+            assert page.evaluate("() => document.activeElement?.id") == "active-session-title", (
+                "B1: async Lessons dialog close must not steal focus from #active-session-title"
+            )
 
             # Re-open Lessons and press Escape -> closes & restores focus to #open-lessons-btn (QA-14).
             page.locator("#open-lessons-btn").click()
@@ -289,7 +301,18 @@ def check_qa_slice1(browser, binary):
             expect(lessons_dlg).to_be_hidden()
             assert page.evaluate("() => document.activeElement?.id") == "open-lessons-btn"
 
-            # QA-52: Library native <dialog id="library-dialog"> via #rail-more-menu -> #open-library-btn.
+            # QA-52: Library native <dialog id="library-dialog"> with detail drawer, getSessionTitle, Escape focus, and Open session (B1/B4).
+            lib_paper = {
+                "paper": {"key": "arxiv:2401.00001", "title": "Topology Notes", "authors": ["Ada"], "year": 2024},
+                "owned": False, "has_fulltext": False, "finding_count": 1,
+            }
+            lib_detail = {
+                "paper": lib_paper["paper"], "source_items": [], "fulltext": [],
+                "seen": [{"session_id": seeded["s2"], "role": "read"}],
+                "findings": [{"role": "read", "session_id": seeded["s2"], "quote": "Key lemma."}],
+            }
+            page.route("**/api/library", lambda r: r.fulfill(json={"papers": [lib_paper]}))
+            page.route("**/api/library/arxiv%3A2401.00001", lambda r: r.fulfill(json=lib_detail))
             more = page.locator("#rail-more-menu")
             if more.get_attribute("open") is None:
                 more.locator("summary").first.click()
@@ -298,17 +321,36 @@ def check_qa_slice1(browser, binary):
             expect(lib_dlg).to_be_visible()
             expect(lib_dlg).to_have_attribute("open", "")
             expect(page.locator("#library-dialog-host .library-pane")).to_be_visible()
+            page.locator("#library-dialog .library-paper-open-btn").click()
+            expect(page.locator("#library-dialog .library-detail-drawer")).to_be_visible()
+            expect(page.locator("#library-dialog .library-detail-seen")).to_contain_text("Second Research Session (read)")
             for vp in [(1280, 800), (1440, 900)]:
                 page.set_viewport_size({"width": vp[0], "height": vp[1]})
                 for theme in ("light", "dark"):
                     page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
-                    _probe_controls(page, "#library-dialog", f"Library Papers {theme} {vp}")
+                    _probe_controls(page, "#library-dialog", f"Library Papers+Detail {theme} {vp}")
             page.locator("#library-dialog .library-tab-sources").click()
             expect(page.locator("#library-dialog .library-sources-panel")).to_be_visible()
             _probe_controls(page, "#library-dialog", "Library Sources")
             page.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
             page.keyboard.press("Escape")
             expect(lib_dlg).to_be_hidden()
+            assert page.evaluate("() => document.activeElement?.classList?.contains('rail-more-summary')"), (
+                "Escape on Library dialog must restore focus to #rail-more-menu summary"
+            )
+            # Re-open and click Open session -> must navigate to s2 and keep focus on #active-session-title (B1).
+            more.locator("summary").first.click()
+            page.locator("#open-library-btn").click()
+            expect(lib_dlg).to_be_visible()
+            page.locator("#library-dialog .library-tab-papers").click()
+            page.locator("#library-dialog .library-paper-open-btn").click()
+            page.locator("#library-dialog .library-detail-seen button", has_text="Open session").click()
+            expect(lib_dlg).to_be_hidden()
+            expect(page.locator("#active-session-title")).to_have_text("Second Research Session")
+            page.wait_for_timeout(80)
+            assert page.evaluate("() => document.activeElement?.id") == "active-session-title", (
+                "B1: async Library dialog close must not steal focus from #active-session-title"
+            )
             _set_theme(page, "dark")
             _set_theme(page, "light")
 

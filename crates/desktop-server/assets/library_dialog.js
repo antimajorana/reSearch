@@ -10,6 +10,7 @@ let closeBtnEl = null;
 let moreMenuEl = null;
 let mountedPane = null;
 let lastFocus = null;
+let skipFocusRestore = false;
 let mountPaneFn = mountLibraryPane;
 let getRailFn = () => globalThis.__reSearchSessionRail;
 
@@ -27,6 +28,11 @@ function resolveOpener() {
 
 function restoreFocus() {
   if (!dialogEl || dialogEl.open) return;
+  if (skipFocusRestore) {
+    skipFocusRestore = false;
+    lastFocus = null;
+    return;
+  }
   const summary = moreMenuEl?.querySelector?.('summary') || docRef?.querySelector?.('#rail-more-menu > summary');
   for (const node of [lastFocus, summary, openBtnEl, docRef?.getElementById?.('composer-input')]) {
     if (!node || typeof node.focus !== 'function' || node.isConnected === false) continue;
@@ -36,8 +42,9 @@ function restoreFocus() {
   lastFocus = null;
 }
 
-export function closeLibraryDialog() {
+export function closeLibraryDialog({ restore = true } = {}) {
   if (!dialogEl) return;
+  skipFocusRestore = !restore;
   if (typeof dialogEl.close === 'function') {
     if (dialogEl.open) dialogEl.close();
     return;
@@ -49,6 +56,7 @@ export function closeLibraryDialog() {
 
 export function openLibraryDialog() {
   if (!dialogEl) return;
+  skipFocusRestore = false;
   const opener = resolveOpener();
   if (moreMenuEl) {
     moreMenuEl.open = false;
@@ -71,7 +79,7 @@ export function openLibraryDialog() {
       getActiveSessionId: () => getRailFn()?.getActiveSessionId?.() || '',
       getActiveSessionMode: () => getRailFn()?.getActiveSessionMode?.() || '',
       onOpenSession: (sid) => {
-        closeLibraryDialog();
+        closeLibraryDialog({ restore: false });
         getRailFn()?.selectById?.(sid, { focus: true });
       },
     });

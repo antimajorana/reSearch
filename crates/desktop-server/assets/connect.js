@@ -159,7 +159,6 @@ export function initConnect(opts = {}) {
       }
     });
   }
-  void mountOcrSettings().catch(() => {});
 }
 
 export function switchSettingsTab(tab = 'providers') {

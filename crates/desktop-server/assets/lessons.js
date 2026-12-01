@@ -91,11 +91,11 @@ function formatCreatedDate(ms) {
 }
 
 function defaultNavigateOrigin(from, onClose) {
-  onClose?.();
+  const sid = from?.session || from?.session_id || '';
+  onClose?.({ restore: !sid });
   if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent('re-search:open-node', { detail: from }));
   }
-  const sid = from?.session || from?.session_id || '';
   if (!sid) return;
   const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
   if (rail && typeof rail.selectById === 'function') {
@@ -438,11 +438,17 @@ export function openLessonsDialog(deps = {}) {
     doc.body.appendChild(overlay);
   }
   const restoreFocus = () => {
+    if (overlay.__skipFocusRestore) {
+      overlay.__skipFocusRestore = false;
+      return;
+    }
     const target = overlay.__lessonsOpener || doc.getElementById('open-lessons-btn');
-    if (target && typeof target.focus === 'function') target.focus();
+    if (target && target.isConnected !== false && typeof target.focus === 'function') target.focus();
   };
   overlay.__lessonsOpener = opener;
-  const close = () => {
+  overlay.__skipFocusRestore = false;
+  const close = ({ restore = true } = {}) => {
+    overlay.__skipFocusRestore = !restore;
     if (overlay.open && typeof overlay.close === 'function') overlay.close();
     else {
       overlay.open = false;
@@ -467,11 +473,17 @@ export function openLessonsDialog(deps = {}) {
       overlay.setAttribute('open', '');
     }
   }
-  const focusTarget = panel.querySelector?.('button')
-    || panel.querySelector?.('[data-action="close-lessons"]')
-    || panel.querySelector?.('[data-action="refresh-lessons"]');
-  if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
-  if (!deps.initialLessons) mgr.refresh();
+  const focusDialog = () => {
+    const focusTarget = panel.querySelector?.('[data-action="close-lessons"]')
+      || panel.querySelector?.('button');
+    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+  };
+  focusDialog();
+  if (!deps.initialLessons) {
+    void Promise.resolve(mgr.refresh()).then(() => {
+      if (overlay.open && (!doc.activeElement || doc.activeElement === doc.body)) focusDialog();
+    });
+  }
   return mgr;
 }
 
