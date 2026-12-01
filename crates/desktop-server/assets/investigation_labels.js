@@ -4,7 +4,19 @@
 import { renderLatexPreview, renderRichBlock } from './rich_render.js';
 import { MATH_ENVS } from './math_scan.js';
 
-const INTERNAL_NODE_ID_RE = /^(?:[nm]-[A-Za-z0-9_-]{2,}|outline-\d+)$/;
+const INTERNAL_NODE_ID_RE = /^(?:[nm]-(?:\d+|[A-Za-z0-9_-]{2,})|outline-\d+)$/;
+const EMBEDDED_PAREN_ID_RE = /\s*\(\s*([nm]-(?:\d+|[A-Za-z0-9_-]{2,})|outline-\d+)\s*\)/g;
+const MATH_HYPHEN_SUFFIXES = new Set([
+  'dimensional', 'dim', 'th', 'ary', 'fold', 'tuple', 'gon', 'body', 'point',
+  'sphere', 'manifold', 'vector', 'space', 'form', 'cell', 'ball', 'cube',
+  'torus', 'simplex', 'chain', 'cycle', 'cocycle', 'step', 'order', 'term',
+  'value', 'valued', 'regular', 'connected', 'transitive', 'colorable',
+  'chromatic', 'element', 'variable', 'player', 'way', 'bit', 'byte', 'level',
+  'layer', 'stage', 'state', 'graph', 'tree', 'path', 'cut', 'set', 'ring',
+  'module', 'group', 'algebra', 'category', 'functor', 'metric', 'norm',
+  'linear', 'multilinear', 'convex', 'smooth', 'analytic', 'periodic',
+  'harmonic', 'orthogonal', 'unitary', 'symmetric', 'invariant', 'equivariant',
+]);
 
 const KIND_LABELS = Object.freeze({
   theorem: 'Theorem',
@@ -55,23 +67,36 @@ export function isInternalNodeId(raw) {
   return Boolean(s) && INTERNAL_NODE_ID_RE.test(s);
 }
 
+function isEmbeddedInternalToken(token) {
+  if (!token) return false;
+  if (/^outline-\d+$/.test(token)) return true;
+  if (!/^[nm]-/.test(token)) return false;
+  const suffix = token.slice(2);
+  if (MATH_HYPHEN_SUFFIXES.has(suffix.toLowerCase())) return false;
+  return /\d/.test(suffix) || /[-_]/.test(suffix) || suffix.length >= 6;
+}
+
 export function sanitizeVisibleLabel(raw, fallback = 'Statement') {
   const s = String(raw ?? '').trim();
   if (!s || isInternalNodeId(s)) return fallback;
-  return s;
+  const stripped = s
+    .replace(EMBEDDED_PAREN_ID_RE, (full, token) => (isEmbeddedInternalToken(token) ? '' : full))
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!stripped || isInternalNodeId(stripped)) return fallback;
+  return stripped;
 }
 
 export function humanNodeLabel(node, fallback = 'Statement') {
   if (!node || typeof node !== 'object') return fallback;
-  const display = String(node.display_label ?? '').trim();
-  if (display && !isInternalNodeId(display)) return display;
-  const label = String(node.label ?? '').trim();
-  if (label && !isInternalNodeId(label)) return label;
+  const display = sanitizeVisibleLabel(node.display_label, '');
+  if (display) return display;
+  const label = sanitizeVisibleLabel(node.label, '');
+  if (label) return label;
 
   const kind = String(node.kind || '').trim().toLowerCase();
   const num = node.number != null ? String(node.number).trim() : '';
-  const title = node.title != null ? String(node.title).trim() : '';
-  const safeTitle = title && !isInternalNodeId(title) ? title : '';
+  const safeTitle = sanitizeVisibleLabel(node.title, '');
 
   if (kind === 'front_matter') return safeTitle || 'Front matter';
   if (kind === 'bibliography') return safeTitle || 'Bibliography';
@@ -92,11 +117,89 @@ export function humanNodeLabel(node, fallback = 'Statement') {
     return word;
   }
   if (safeTitle) return safeTitle;
-  const gist = String(node.gist || node.reading?.gist?.current?.value || '').trim();
-  if (gist && !isInternalNodeId(gist)) {
+  const gist = sanitizeVisibleLabel(node.gist || node.reading?.gist?.current?.value || '', '');
+  if (gist) {
     return gist.length > 72 ? `${gist.slice(0, 69)}...` : gist;
   }
   return fallback;
+}
+
+export function positionToolbarMenuPopover(details, popover) {
+  if (!details?.open || !popover?.style || typeof details.getBoundingClientRect !== 'function') return;
+  const margin = 8;
+  const vw = typeof globalThis.window?.innerWidth === 'number' ? globalThis.window.innerWidth : 0;
+  const panel = details.closest?.('#investigation-panel');
+  const panelRect = typeof panel?.getBoundingClientRect === 'function' ? panel.getBoundingClientRect() : null;
+  const boundLeft = Math.max(margin, panelRect ? panelRect.left + margin : margin);
+  const boundRight = vw > 0
+    ? Math.min(vw - margin, panelRect ? panelRect.right - margin : vw - margin)
+    : (panelRect ? panelRect.right - margin : 0);
+  if (boundRight <= boundLeft) return;
+
+  popover.style.left = 'auto';
+  popover.style.right = '0';
+  const availWidth = Math.max(200, Math.floor(boundRight - boundLeft));
+  popover.style.maxWidth = `${Math.min(360, availWidth)}px`;
+
+  const dRect = details.getBoundingClientRect();
+  const pRect = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : null;
+  const popWidth = pRect?.width || 290;
+
+  if (dRect.right - popWidth < boundLeft) {
+    if (dRect.left + popWidth <= boundRight) {
+      popover.style.left = '0';
+      popover.style.right = 'auto';
+    } else {
+      const targetLeft = Math.max(boundLeft, boundRight - popWidth);
+      popover.style.right = 'auto';
+      popover.style.left = `${Math.round(targetLeft - dRect.left)}px`;
+    }
+  } else if (dRect.right > boundRight) {
+    const targetLeft = Math.max(boundLeft, boundRight - popWidth);
+    popover.style.right = 'auto';
+    popover.style.left = `${Math.round(targetLeft - dRect.left)}px`;
+  }
+}
+
+export function wireToolbarMenu(details, summary, popover) {
+  if (!details || typeof details.addEventListener !== 'function') return;
+  details.addEventListener('keydown', (ev) => {
+    if (ev?.key === 'Escape' && details.open) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      details.open = false;
+      summary?.focus?.();
+    }
+  });
+  summary?.addEventListener?.('click', () => {
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(() => positionToolbarMenuPopover(details, popover));
+    }
+  });
+  let onOutside = null;
+  const detachOutside = () => {
+    if (onOutside && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('pointerdown', onOutside, true);
+    }
+    onOutside = null;
+  };
+  details.addEventListener('toggle', () => {
+    if (!details.open) { detachOutside(); return; }
+    const sibs = details.parentNode?.querySelectorAll?.('.inv-toolbar-menu[open]') || [];
+    for (const other of sibs) {
+      if (other !== details) other.open = false;
+    }
+    positionToolbarMenuPopover(details, popover);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      detachOutside();
+      onOutside = (ev) => {
+        if (!details.open || !details.isConnected) { detachOutside(); return; }
+        if (typeof details.contains === 'function' && ev?.target && details.contains(ev.target)) return;
+        details.open = false;
+      };
+      document.addEventListener('pointerdown', onOutside, true);
+    }
+  });
 }
 
 export function hasTexStructuralMarkup(raw) {

@@ -505,7 +505,7 @@ export function createInvestigationV3Controller(deps = {}) {
         renderShell(host, sessionId, sessionData, hooks); return true;
       } catch (err) {
         if (token === loadToken) {
-          destroyWholeMap(); syncV3Chrome(host, false, false, hooks);
+          destroyWholeMap(); destroyInvestigationWriteup(); syncV3Chrome(host, false, false, hooks);
           host.hidden = true; hooks?.showStatus?.(err?.message || 'Could not load paper structure.');
         }
         return false;

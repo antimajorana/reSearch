@@ -171,6 +171,35 @@ def _check_viewport_geometry(page, width, height, theme, shot_dir):
     assert "BOUNDS29" not in metrics["pillText"], f"{tag}: section label/time ran together: {metrics['pillText']!r}"
     assert metrics["pillGap"] >= 4.0, f"{tag}: insufficient visual gap in section pill: {metrics['pillGap']}"
 
+    for menu_tid in ("inv-export-menu", "inv-orient-options-menu"):
+        menu_loc = page.locator(f"#investigation-v3-shell [data-testid='{menu_tid}']")
+        menu_loc.locator("summary").click()
+        pop_metrics = page.evaluate(
+            """(tid) => {
+                const menu = document.querySelector(`#investigation-v3-shell [data-testid="${tid}"]`);
+                const pop = menu ? menu.querySelector('.inv-toolbar-menu-popover') : null;
+                const panel = document.getElementById('investigation-panel');
+                const r = pop ? pop.getBoundingClientRect() : null;
+                return {
+                    open: Boolean(menu && menu.open),
+                    left: r ? r.left : -1,
+                    right: r ? r.right : 99999,
+                    width: r ? r.width : 0,
+                    vw: window.innerWidth,
+                    panelSw: panel ? panel.scrollWidth : 0,
+                    panelCw: panel ? panel.clientWidth : 0,
+                };
+            }""",
+            menu_tid,
+        )
+        assert pop_metrics["open"], f"{tag}: {menu_tid} failed to open"
+        assert pop_metrics["left"] >= 0, f"{tag}: {menu_tid} clipped left edge: {pop_metrics}"
+        assert pop_metrics["right"] <= pop_metrics["vw"] + 1, f"{tag}: {menu_tid} clipped right edge: {pop_metrics}"
+        assert pop_metrics["panelSw"] <= pop_metrics["panelCw"] + 2, (
+            f"{tag}: {menu_tid} caused horizontal overflow: {pop_metrics}"
+        )
+        page.keyboard.press("Escape")
+
     if shot_dir:
         out_dir = Path(shot_dir)
         out_dir.mkdir(parents=True, exist_ok=True)

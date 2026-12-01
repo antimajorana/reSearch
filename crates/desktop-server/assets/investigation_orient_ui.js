@@ -2,6 +2,7 @@
 // selected model propagation, and startup/connect DOM watcher (00-overview §3.3, investigate §3/§6.19).
 
 import { createRunBar, describeRunError, normalizeRunState } from './run_bar.js';
+import { wireToolbarMenu } from './investigation_labels.js';
 
 const ORIENT_CAP_MIN = 4;
 const ORIENT_CAP_MAX = 24;
@@ -155,14 +156,7 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
     summary.setAttribute('aria-label', 'Orient options');
     const popover = el('div', 'inv-toolbar-menu-popover inv-orient-options-popover');
 
-    optionsMenu.addEventListener('keydown', (ev) => {
-      if (ev?.key === 'Escape' && optionsMenu.open) {
-        ev.preventDefault?.();
-        ev.stopPropagation?.();
-        optionsMenu.open = false;
-        summary.focus?.();
-      }
-    });
+    wireToolbarMenu(optionsMenu, summary, popover);
 
     const label = el('label', 'inv-v7-auto-orient-toggle');
     const box = el('input', 'inv-checkbox');

@@ -3,7 +3,7 @@
 
 import * as api from './api.js';
 import { mountWriteupButton } from './writeup_btn.js';
-import { sanitizeVisibleLabel } from './investigation_labels.js';
+import { sanitizeVisibleLabel, wireToolbarMenu } from './investigation_labels.js';
 
 export const READ_ONLY_BANNER_TEXT = 'quotes not matched on this machine';
 export const EXPORT_MENU_LABEL = 'Export ▾';
@@ -132,14 +132,7 @@ export function mountInvestigationShare({
   summary.setAttribute('aria-label', 'Export and import options');
   const popover = el('div', 'inv-toolbar-menu-popover inv-export-popover');
 
-  exportMenu.addEventListener('keydown', (ev) => {
-    if (ev?.key === 'Escape' && exportMenu.open) {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      exportMenu.open = false;
-      summary.focus?.();
-    }
-  });
+  wireToolbarMenu(exportMenu, summary, popover);
 
   const group = el('div', 'inv-share-controls');
   group.setAttribute('data-testid', 'inv-share-controls');
@@ -321,8 +314,11 @@ function installBrowserHook() {
     if (!ctrl || typeof ctrl.syncSession !== 'function' || ctrl.__shareHookInstalled) return;
     const origSync = ctrl.syncSession.bind(ctrl);
     ctrl.__shareHookInstalled = true;
+    let shareSyncSeq = 0;
     ctrl.syncSession = async function syncWithShare(sessionId, sessionData, hooks = {}) {
+      const seq = ++shareSyncSeq;
       const ok = await origSync(sessionId, sessionData, hooks);
+      if (seq !== shareSyncSeq) return ok;
       if (typeof document === 'undefined' || sessionData?.mode !== 'investigation' || !sessionId) {
         activeBrowserCtx = null;
         destroyInvestigationWriteup();

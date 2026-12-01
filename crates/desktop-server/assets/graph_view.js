@@ -1,7 +1,7 @@
 // Shared interactive graph view over GraphView JSON across Investigate, Explore and Solve (overview 2.6).
 // Draws top-to-bottom (src prerequisite -> dst dependent), pans, zooms, selects, filters, and folds >150 nodes.
 import { DEFAULT_FOLD_THRESHOLD, filterGraphView, layoutGraphView } from './graph_layout.js';
-import { humanNodeLabel, isInternalNodeId } from './investigation_labels.js';
+import { humanNodeLabel, isInternalNodeId, sanitizeVisibleLabel } from './investigation_labels.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
 import { BORDER_DASHED, BORDER_SOLID, createBadge, describeEvidenceGrade } from './ui_badge.js';
 
@@ -90,16 +90,19 @@ function renderGraphText(target, text, katexImpl, block = false) {
   }
 }
 
+function graphNodeLabel(node, fallbackId = '') {
+  const cleaned = sanitizeVisibleLabel(node?.label, '');
+  if (cleaned) return cleaned;
+  const id = node?.id ?? fallbackId;
+  return isInternalNodeId(id) ? humanNodeLabel(node) : String(id ?? '');
+}
+
 function buildNodeCard(node, katexImpl) {
   const body = document.createElement('div');
   body.className = 'gv-node-body';
   const labelEl = document.createElement('div');
   labelEl.className = 'gv-node-label';
-  const rawLabel = node.label != null ? String(node.label).trim() : '';
-  const displayLabel = rawLabel && !isInternalNodeId(rawLabel)
-    ? String(node.label)
-    : (isInternalNodeId(node.id) ? humanNodeLabel(node) : (node.id ?? ''));
-  renderGraphText(labelEl, displayLabel, katexImpl, false);
+  renderGraphText(labelEl, graphNodeLabel(node), katexImpl, false);
   body.appendChild(labelEl);
 
   const detailText = typeof node.detail === 'string' && node.detail.trim()
@@ -480,7 +483,7 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
           x: lane.x + 12, y: lane.y + 22, class: 'gv-lane-title',
           fill: 'var(--ink-secondary, #444746)', 'font-size': 12, 'font-weight': 600,
         });
-        title.textContent = lane.label || '';
+        title.textContent = lane.label ? sanitizeVisibleLabel(lane.label, 'Section') : '';
         laneG.appendChild(title);
         lanesGroup.appendChild(laneG);
       }
@@ -498,14 +501,8 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
       const d = edgePathD(edge);
       const srcNode = currentLayout.nodeById.get(edge.src);
       const dstNode = currentLayout.nodeById.get(edge.dst);
-      const srcRaw = srcNode?.label != null ? String(srcNode.label).trim() : '';
-      const dstRaw = dstNode?.label != null ? String(dstNode.label).trim() : '';
-      const srcLabel = srcRaw && !isInternalNodeId(srcRaw)
-        ? srcRaw
-        : (isInternalNodeId(edge.src) ? humanNodeLabel(srcNode) : edge.src);
-      const dstLabel = dstRaw && !isInternalNodeId(dstRaw)
-        ? dstRaw
-        : (isInternalNodeId(edge.dst) ? humanNodeLabel(dstNode) : edge.dst);
+      const srcLabel = graphNodeLabel(srcNode, edge.src);
+      const dstLabel = graphNodeLabel(dstNode, edge.dst);
       const desc = `${srcLabel} → ${dstLabel} · ${edge.role || edge.kind || 'link'} · ${dashed ? 'dashed (unchecked/model)' : 'solid (' + (edge.basis || 'code') + ')'}`;
 
       const g = svgEl('g', {
@@ -538,10 +535,7 @@ export function createGraphView(host, initialGraphView = { nodes: [], edges: [],
       const selected = selectedNodeId === node.id;
       const colors = nodeToneColors(grade, Boolean(node.stale), selected);
       const classes = ['gv-node', selected && 'is-selected', node.dim && 'is-dimmed', node.stale && 'is-stale', node.folded && 'is-folded'].filter(Boolean);
-      const nodeRaw = node.label != null ? String(node.label).trim() : '';
-      const nodeAriaLabel = nodeRaw && !isInternalNodeId(nodeRaw)
-        ? nodeRaw
-        : (isInternalNodeId(node.id) ? humanNodeLabel(node) : node.id);
+      const nodeAriaLabel = graphNodeLabel(node);
       const g = svgEl('g', {
         class: classes.join(' '), transform: `translate(${node.x}, ${node.y})`,
         role: 'button', tabindex: 0, 'aria-pressed': String(selected),

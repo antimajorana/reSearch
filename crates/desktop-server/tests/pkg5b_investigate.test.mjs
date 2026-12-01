@@ -200,6 +200,14 @@ test('PKG5-B #1: internal n-... / m-... node ids are hidden everywhere in Invest
   shellHost.querySelector('[data-action="ask"]').click();
   assert.equal(composerInput.value, 'Regarding Eq. (1): ');
   assert.doesNotMatch(composerInput.value, /\bn-/);
+
+  const { sanitizeVisibleLabel, humanNodeLabel } = await import(
+    pathToFileURL(path.join(assetsDir, 'investigation_labels.js')).href
+  );
+  assert.equal(sanitizeVisibleLabel('proof step (m-abc123defg)'), 'proof step');
+  assert.equal(sanitizeVisibleLabel('Theorem 2 (n-thm-1)'), 'Theorem 2');
+  assert.equal(sanitizeVisibleLabel('Hilbert space (n-dimensional)'), 'Hilbert space (n-dimensional)');
+  assert.equal(humanNodeLabel({ id: 'm-abc123defg', kind: 'proof_step', label: 'proof step (m-abc123defg)' }), 'proof step');
 });
 
 test('PKG5-B #2: upper node toolbar has no duplicate hand-off buttons; one clean Next steps row holds all three', (t) => {
