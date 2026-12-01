@@ -204,21 +204,25 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   const ideaHead = el('div', 'idea-card-head');
   ideaHead.append(el('h3', 'idea-card-title', `Idea (rev ${Number(stmt?.rev || 1)})`), createBadge({ text: 'you', icon: 'user', tone: 'neutral' }));
   ideaCard.append(ideaHead);
-  const ideaTextEl = el('p', 'idea-verbatim-text');
-  const rawIdeaText = stmt?.text
-    ? stripOuterLatexWrapper(stmt.text)
-    : (state?.busy ? 'Loading idea statement…' : 'No idea statement recorded.');
-  for (const seg of highlightSubclaimQuotes(rawIdeaText, sharpened?.subclaims)) {
-    const holder = seg.subclaimId ? document.createElement('mark') : document.createElement('span');
-    if (seg.subclaimId) {
-      holder.className = 'idea-quote-mark';
-      holder.setAttribute('data-subclaim-id', seg.subclaimId);
-      holder.title = seg.subclaimId;
+  if (!stmt?.text && state?.busy) {
+    const loadingEl = el('p', 'idea-card-meta idea-loading-note', 'Loading idea statement…');
+    loadingEl.setAttribute('role', 'status');
+    ideaCard.append(loadingEl);
+  } else {
+    const ideaTextEl = el('p', 'idea-verbatim-text');
+    const rawIdeaText = stmt?.text ? stripOuterLatexWrapper(stmt.text) : 'No idea statement recorded.';
+    for (const seg of highlightSubclaimQuotes(rawIdeaText, sharpened?.subclaims)) {
+      const holder = seg.subclaimId ? document.createElement('mark') : document.createElement('span');
+      if (seg.subclaimId) {
+        holder.className = 'idea-quote-mark';
+        holder.setAttribute('data-subclaim-id', seg.subclaimId);
+        holder.title = seg.subclaimId;
+      }
+      appendMathText(holder, seg.text, callbacks.katex);
+      ideaTextEl.appendChild(holder);
     }
-    appendMathText(holder, seg.text, callbacks.katex);
-    ideaTextEl.appendChild(holder);
+    ideaCard.append(ideaTextEl);
   }
-  ideaCard.append(ideaTextEl);
   if (view.map_stale) ideaCard.append(createBadge({ text: 'Map stale after revision', icon: 'warn', tone: 'warn' }));
   shell.append(ideaCard);
 
@@ -309,8 +313,10 @@ export function createExploreSessionController(hostEl, deps = {}) {
   let activeAttachHelper = null;
   let sseSource = null;
 
-  function connectSse(sessionId) {
+  function syncSseForView(sessionId = state.sessionId) {
     sseSource?.close?.();
+    sseSource = null;
+    if (activeView !== 'conversation' || !sessionId) return;
     sseSource = openExploreSseBridge(sessionId, deps, {
       onSessionEvent: (d) => handleSseEvent(d),
       onTextDelta: (delta) => { streamingText += delta; if (activeView === 'conversation') render(); },
@@ -389,7 +395,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
     renderExploreSession(hostEl, state, {
       ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
       modelChoice, activeView,
-      onSwitchView: (next) => { activeView = next === 'conversation' ? 'conversation' : 'explore'; render(); },
+      onSwitchView: (next) => { activeView = next === 'conversation' ? 'conversation' : 'explore'; syncSseForView(); render(); },
       messages: conversationMessages, chatCitations, streamingText, chatBusy, chatError, draftText,
       onDraftChange: (v) => { draftText = v; },
       onSendMessage: (txt) => void sendExploreMessage(txt),
@@ -479,7 +485,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
       }
       syncConversation(data, data?.idea, sessionId !== state.sessionId);
       dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null });
-      connectSse(sessionId);
+      syncSseForView(sessionId);
       void fetchExploreHandoffsSafe(sessionId, deps.getExploreHandoffs).then((next) => {
         if (next && seq === loadSeq && state.sessionId === sessionId) { handoffsView = next; render(); }
       });
@@ -498,7 +504,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
     if (hasModel !== undefined) state = ideaReducer(state, { type: 'SET_HAS_MODEL', hasModel });
     syncConversation(null, view, sessionId !== state.sessionId);
     dispatch({ type: 'SET_IDEA_VIEW', sessionId, view });
-    connectSse(sessionId);
+    syncSseForView(sessionId);
   }
 
   function handleSseEvent(kindOrEnvelope, maybePayload) {

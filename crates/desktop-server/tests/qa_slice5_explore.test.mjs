@@ -385,9 +385,11 @@ test('QA-58 & 3-17.5: loading message avoids flash, strips LaTeX wrapper, render
     const { stripOuterLatexWrapper } = await import('../assets/idea_actions.js');
     const host = dom.makeNode('div');
 
-    // Loading flash fix: while busy with no statement yet, display Loading message.
+    // Loading flash fix: while busy with no statement yet, display Loading message without flashing fallback.
     renderExploreSession(host, { busy: true, hasModel: false, view: null });
-    assert.equal(host.querySelector('.idea-verbatim-text').textContent, 'Loading idea statement…');
+    assert.equal(host.querySelector('.idea-loading-note').textContent, 'Loading idea statement…');
+    assert.equal(host.querySelector('.idea-verbatim-text'), null);
+    assert.equal(host.querySelector('[data-idea-section="idea-card"]').textContent.includes('No idea statement recorded.'), false);
 
     // Strip outer wrapper and render inline math via KaTeX DOM render().
     const wrapped = '\\begin{conjecture}[Spectral flow]\\label{conj:1}\nFor $d = 2$, $b_n \\sim \\alpha n$.\n\\end{conjecture}';

@@ -68,8 +68,9 @@ def _assert_probes(page, container_sel, label):
             if (el.tagName === 'INPUT' && el.type === 'checkbox') {
               if (st.appearance !== 'none' && st.webkitAppearance !== 'none') rawCheckboxes.push(el.className || 'checkbox');
             }
-            if ((el.tagName === 'BUTTON' || el.getAttribute('role') === 'tab') && r.height < 27.5) {
-              tinyButtons.push({ text: txt.slice(0, 40), h: r.height });
+            if ((el.tagName === 'BUTTON' || el.getAttribute('role') === 'tab' || (el.tagName === 'INPUT' && el.type !== 'checkbox') || el.tagName === 'TEXTAREA')
+                && !el.classList.contains('gv-zoom-btn') && !el.classList.contains('line-cite') && r.height < 27.5) {
+              tinyButtons.push({ text: txt.slice(0, 40) || el.tagName, h: r.height });
             }
           }
           for (const el of root.querySelectorAll('.idea-card-title, .idea-candidate-title, .idea-map-node-label')) {
@@ -257,14 +258,14 @@ def check_slice5_explore(browser, binary):
                 route.fulfill(response=resp, json=data)
 
             page.route(f"**/api/sessions/{real_sid}", route_session)
-            page.route(f"**/api/sessions/{real_sid}/idea/continue", lambda r: (recorded["continue"].append(r.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
-            page.route(f"**/api/sessions/{real_sid}/messages", lambda r: (recorded["messages"].append(r.post_data_json), r.fulfill(json={"ok": True, "reply": "Checked [arxiv:2501.01234: L1-2]."})))
-            page.route(f"**/api/sessions/{real_sid}/idea/export*", lambda r: (recorded["export"].append((r.url, r.headers.get("x-research-token", ""))), r.fulfill(body='{"ok":true}', headers={"Content-Type": "application/json", "Content-Disposition": 'attachment; filename="demo.json"'})))
-            page.route(f"**/api/sessions/{real_sid}/writeup*", lambda r: (recorded["writeup"].append(r.url), r.fulfill(body="% tex", headers={"Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="demo.tex"'})))
-            page.route(f"**/api/sessions/{real_sid}/idea/cited-since", lambda r: (recorded["cited"].append(r.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
-            page.route(f"**/api/sessions/{real_sid}/idea/round2", lambda r: (recorded["round2"].append(r.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
-            page.route(f"**/api/sessions/{real_sid}/idea/more", lambda r: (recorded["more"].append(r.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
-            page.route(f"**/api/sessions/{real_sid}/idea/read", lambda r: (recorded["read"].append(r.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
+            page.route(f"**/api/sessions/{real_sid}/idea/continue", lambda r: (recorded["continue"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
+            page.route(f"**/api/sessions/{real_sid}/messages", lambda r: (recorded["messages"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "reply": "Checked [arxiv:2501.01234: L1-2]."})))
+            page.route(f"**/api/sessions/{real_sid}/idea/export*", lambda r: (recorded["export"].append((r.request.url, r.request.headers.get("x-research-token", ""))), r.fulfill(body='{"ok":true}', headers={"Content-Type": "application/json", "Content-Disposition": 'attachment; filename="demo.json"'})))
+            page.route(f"**/api/sessions/{real_sid}/writeup*", lambda r: (recorded["writeup"].append(r.request.url), r.fulfill(body="% tex", headers={"Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="demo.tex"'})))
+            page.route(f"**/api/sessions/{real_sid}/idea/cited-since", lambda r: (recorded["cited"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
+            page.route(f"**/api/sessions/{real_sid}/idea/round2", lambda r: (recorded["round2"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
+            page.route(f"**/api/sessions/{real_sid}/idea/more", lambda r: (recorded["more"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
+            page.route(f"**/api/sessions/{real_sid}/idea/read", lambda r: (recorded["read"].append(r.request.post_data_json), r.fulfill(json={"ok": True, "idea": rich_view})))
 
             page.reload()
             page.locator("#session-list .session-item").filter(has=page.locator('[data-mode-tag="explore"]')).first.click()

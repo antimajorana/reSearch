@@ -515,3 +515,4 @@
 .idea-chat-composer { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .idea-chat-input { min-height: 72px; }
 .idea-chat-send-btn { min-height: 32px; padding: 6px 14px; }
+.idea-conversation-panel button:not(.line-cite) { min-height: 28px; }
