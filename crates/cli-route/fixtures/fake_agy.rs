@@ -74,6 +74,7 @@ const KNOWN_FLAGS: &[(&str, bool)] = &[
     ("--effort", true),
     ("--sandbox", false),
     ("--disable-slash-commands", false),
+    ("--agent", true),
     ("--settings", true),
     ("--mode", true),
     ("--print-timeout", true),
