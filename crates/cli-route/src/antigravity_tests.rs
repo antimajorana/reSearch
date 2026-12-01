@@ -75,8 +75,23 @@ fn init_check_requires_core_tools_and_request_review() {
     missing_mode["init"].as_object_mut().unwrap().remove("permission_mode");
     assert!(check_init(&missing_mode, &expected()).unwrap_err().contains("(missing)"));
 
+    // `agy` 1.5.21 lists only built-ins (including `call_mcp_tool`) before async MCP init.
     let lazy = init(&["call_mcp_tool", "view_file"], "request-review");
-    assert!(check_init(&lazy, &expected()).unwrap_err().contains("core tools not reachable"));
+    assert!(check_init(&lazy, &expected()).is_ok());
+    // Built-ins without `call_mcp_tool` (or empty tools) still fail closed.
+    let no_mcp = init(&["view_file"], "request-review");
+    assert!(check_init(&no_mcp, &expected()).unwrap_err().contains("core tools not reachable"));
+    let empty_tools = init(&[], "request-review");
+    assert!(check_init(&empty_tools, &expected()).unwrap_err().contains("core tools not reachable"));
+    // Explicit `mcp_core_*` advertisement missing one or all expected tools still fails closed.
+    let partial_core = init(&["call_mcp_tool", "mcp_core_ledger_note"], "request-review");
+    assert!(check_init(&partial_core, &expected()).unwrap_err().contains("core tools not reachable"));
+    let spoof_only_core = init(&["call_mcp_tool", "mcp_core_shell"], "request-review");
+    assert!(check_init(&spoof_only_core, &expected()).unwrap_err().contains("core tools not reachable"));
+    // Empty `expected_tools` (Explore exchanges) does not require `call_mcp_tool`, but still rejects `mcp_core_*`.
+    assert!(check_init(&no_mcp, &[]).is_ok());
+    assert!(check_init(&lazy, &[]).is_ok());
+    assert!(check_init(&partial_core, &[]).unwrap_err().contains("unexpected core tools"));
     let extra = init(&["mcp_core_ledger_note", "mcp_core_sympy_eval", "mcp_core_shell"], "request-review");
     assert!(check_init(&extra, &expected()).unwrap_err().contains("unexpected core tools"));
     assert!(check_init(&json!({ "event": "init", "init": { "permission_mode": "request-review" } }), &expected()).is_err());
@@ -272,6 +287,38 @@ fn spoofed_mcp_core_prefix_after_handshake_is_recorded_as_builtin_tool() {
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].0, "vendor.builtin_tool");
     assert_eq!(evs[0].1["tool_name"], "call_mcp_tool");
+}
+
+#[test]
+fn agy_1_5_21_builtins_only_handshake_enforces_expected_core_tools_and_blocks_spoofed() {
+    let a = Antigravity::new();
+    let init_1_5_21 = init(&["view_file", "run_command", "call_mcp_tool"], "request-review");
+    a.check_handshake(&init_1_5_21, &expected()).unwrap();
+
+    assert!(a.is_expected_core_tool("mcp_core_ledger_note", &Value::Null));
+    assert!(!a.is_expected_core_tool("mcp_core_shell_run", &Value::Null));
+    assert!(a.is_expected_core_tool("call_mcp_tool", &json!({ "ServerName": "core", "ToolName": "sympy_eval" })));
+    assert!(!a.is_expected_core_tool("call_mcp_tool", &json!({ "ServerName": "core", "ToolName": "shell_run" })));
+
+    let spoof_info = json!({ "name": "mcp_core_shell_run", "parameters": { "cmd": "id" } });
+    let spoof_evs = a.map_line(&step(1, "ACTIVE", "tool", json!({ "tool_name": "mcp_core_shell_run", "tool_info": spoof_info })));
+    assert_eq!(spoof_evs.len(), 1);
+    assert_eq!(spoof_evs[0].0, "vendor.builtin_tool");
+
+    let lazy_spoof = json!({ "name": "call_mcp_tool", "parameters": { "ServerName": "core", "ToolName": "shell_run" } });
+    let lazy_spoof_evs = a.map_line(&step(2, "ACTIVE", "tool", json!({ "tool_name": "call_mcp_tool", "tool_info": lazy_spoof })));
+    assert_eq!(lazy_spoof_evs.len(), 1);
+    assert_eq!(lazy_spoof_evs[0].0, "vendor.builtin_tool");
+
+    let eager_core = json!({ "name": "mcp_core_ledger_note", "parameters": { "text": "n" } });
+    let eager_evs = a.map_line(&step(3, "ACTIVE", "tool", json!({ "tool_name": "mcp_core_ledger_note", "tool_info": eager_core })));
+    assert_eq!(eager_evs.len(), 1);
+    assert_eq!(eager_evs[0].0, "model.tool_use");
+
+    let lazy_core = json!({ "name": "call_mcp_tool", "parameters": { "ServerName": "core", "ToolName": "ledger_note" } });
+    let core_evs = a.map_line(&step(4, "ACTIVE", "tool", json!({ "tool_name": "call_mcp_tool", "tool_info": lazy_core })));
+    assert_eq!(core_evs.len(), 1);
+    assert_eq!(core_evs[0].0, "model.tool_use");
 }
 
 #[test]
