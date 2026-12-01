@@ -394,8 +394,10 @@ test('QA-58 & 3-17.5: loading message avoids flash, strips LaTeX wrapper, render
     // Strip outer wrapper and render inline math via KaTeX DOM render().
     const wrapped = '\\begin{conjecture}[Spectral flow]\\label{conj:1}\nFor $d = 2$, $b_n \\sim \\alpha n$.\n\\end{conjecture}';
     assert.equal(stripOuterLatexWrapper(wrapped), 'For $d = 2$, $b_n \\sim \\alpha n$.');
-    // Math environments must NOT be stripped.
+    // Math environments and repeated same-named sibling environments must NOT be stripped.
     assert.equal(stripOuterLatexWrapper('\\begin{equation}E=mc^2\\end{equation}'), '\\begin{equation}E=mc^2\\end{equation}');
+    const sibling = '\\begin{remark}A.\\end{remark} Then \\begin{remark}B.\\end{remark}';
+    assert.equal(stripOuterLatexWrapper(sibling), sibling);
 
     const renderedTex = [];
     const fakeKatex = {

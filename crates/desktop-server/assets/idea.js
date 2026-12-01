@@ -152,7 +152,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
       draftText: callbacks.draftText, onDraftChange: callbacks.onDraftChange,
       hasModel: Boolean(state?.hasModel),
       hasSelectedModel: Boolean(callbacks.modelChoice?.provider && callbacks.modelChoice?.model),
-      selectedNodeId: callbacks.initialSelectedNodeId,
+      selectedNodeLabel: callbacks.selectedNodeLabel,
       onSend: callbacks.onSendMessage, onOpenSource: callbacks.onOpenSource, onOpenPageImage: callbacks.onOpenPageImage, katex: callbacks.katex,
     });
     callbacks.onChatMount?.(convUi);
@@ -301,6 +301,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
   let modelChoice = { provider: String(deps.modelChoice?.provider || ''), model: String(deps.modelChoice?.model || ''), effort: String(deps.modelChoice?.effort || '') };
   let loadSeq = 0;
   let selectedMapNodeId = null;
+  let selectedMapNodeLabel = null;
   let handoffsView = null;
   let activeView = 'explore';
   let conversationMessages = [];
@@ -314,19 +315,18 @@ export function createExploreSessionController(hostEl, deps = {}) {
   let sseSource = null;
 
   function syncSseForView(sessionId = state.sessionId) {
-    sseSource?.close?.();
-    sseSource = null;
+    sseSource?.close?.(); sseSource = null;
     if (activeView !== 'conversation' || !sessionId) return;
     sseSource = openExploreSseBridge(sessionId, deps, {
       onSessionEvent: (d) => handleSseEvent(d),
-      onTextDelta: (delta) => { streamingText += delta; if (activeView === 'conversation') render(); },
+      onTextDelta: (delta) => { streamingText += delta; if (activeView === 'conversation') { activeChatUi?.updateStreaming ? activeChatUi.updateStreaming(streamingText) : render(); } },
       onTurnComplete: () => { chatBusy = false; streamingText = ''; void loadSession(sessionId); },
       onTurnError: (msg) => { chatBusy = false; streamingText = ''; chatError = msg; if (activeView === 'conversation') render(); },
     });
   }
 
   function syncConversation(data, view, reset = false) {
-    if (reset) { conversationMessages = []; chatCitations = []; streamingText = ''; chatError = null; }
+    if (reset) { conversationMessages = []; chatCitations = []; streamingText = ''; chatError = null; chatBusy = false; draftText = ''; activeView = 'explore'; }
     if (Array.isArray(view?.conversation) && view.conversation.length > 0) conversationMessages = [...view.conversation];
     else if (Array.isArray(data?.messages)) conversationMessages = [...data.messages];
     if (Array.isArray(view?.chat_citations)) chatCitations = [...view.chat_citations];
@@ -354,6 +354,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
   function dispatch(action, { candidatesOnly = false } = {}) {
     if (action?.type === 'SET_IDEA_VIEW' && action.sessionId && action.sessionId !== state.sessionId) {
       selectedMapNodeId = null;
+      selectedMapNodeLabel = null;
       handoffsView = null;
     }
     state = ideaReducer(state, action);
@@ -414,8 +415,8 @@ export function createExploreSessionController(hostEl, deps = {}) {
       onStop: () => void invokeOp('stop'), onContinue: () => void handleContinueClick(), onRetry: () => void handleRetryClick(),
       onSaveAnswer: (payload) => void invokeOp('answer', payload), onPlan: () => void invokeOp('plan', {}),
       onRetryService: (provider) => void invokeOp('search', { provider }), onNote: (payload) => void invokeOp('note', payload),
-      onRemap: (payload) => void invokeOp('map', payload || {}), initialSelectedNodeId: selectedMapNodeId,
-      onSelectNode: (node) => { selectedMapNodeId = node?.id || null; deps.onSelectNode?.(node); },
+      onRemap: (payload) => void invokeOp('map', payload || {}), initialSelectedNodeId: selectedMapNodeId, selectedNodeLabel: selectedMapNodeLabel,
+      onSelectNode: (node) => { selectedMapNodeId = node?.id || null; selectedMapNodeLabel = node?.label || null; deps.onSelectNode?.(node); },
       onOpenSource: deps.onOpenSource || ((target) => void openExploreSource(state.sessionId, target)),
       onOpenPageImage: deps.onOpenPageImage || ((target) => void openExplorePageImage(hostEl, state.sessionId, target)),
       handoffs: handoffsView, onOpenChildSession: deps.onOpenChildSession || openChildSessionDefault,

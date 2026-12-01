@@ -38,8 +38,18 @@ export function stripOuterLatexWrapper(rawText) {
     if (!openMatch) break;
     const env = openMatch[1];
     if (MATH_ENVS.has(env)) break;
+    const startTag = `\\begin{${env}}`;
     const endTag = `\\end{${env}}`;
     if (!text.endsWith(endTag)) break;
+    let nesting = 0; let closedEarly = false; let pos = 0;
+    while (pos < text.length) {
+      const nextOpen = text.indexOf(startTag, pos);
+      const nextClose = text.indexOf(endTag, pos);
+      if (nextClose === -1) { closedEarly = true; break; }
+      if (nextOpen !== -1 && nextOpen < nextClose) { nesting += 1; pos = nextOpen + startTag.length; }
+      else { nesting -= 1; pos = nextClose + endTag.length; if (nesting === 0 && pos < text.length) { closedEarly = true; break; } }
+    }
+    if (closedEarly || nesting !== 0) break;
     let body = text.slice(openMatch[0].length, text.length - endTag.length);
     let idx = 0;
     while (idx < body.length && /\s/.test(body[idx])) idx += 1;
@@ -318,12 +328,25 @@ export function openExploreSseBridge(sessionId, deps, handlers) {
 }
 
 function collectAllCitations(records) {
-  const out = [];
+  const byKey = new Map();
   for (const rec of Array.isArray(records) ? records : []) {
     const list = Array.isArray(rec?.citations) ? rec.citations : (Array.isArray(rec?.cites) ? rec.cites : []);
-    for (const c of list) out.push(c);
+    for (const c of list) {
+      if (!c || typeof c !== 'object') continue;
+      const ref = String(c.paper_ref ?? c.raw_ref ?? c.paper_key ?? c.source_id ?? '').toLowerCase();
+      const k = `${ref}|${c.start_line ?? c.start ?? ''}|${c.end_line ?? c.end ?? ''}`;
+      const prev = byKey.get(k);
+      const isMatched = c.matched === true || c.read === true || String(c.status || '').toLowerCase() === 'matched';
+      if (!prev || isMatched) byKey.set(k, c);
+    }
   }
-  return out;
+  return [...byKey.values()];
+}
+
+function roleBadgeSpec(role) {
+  if (role === 'user') return { text: 'you', icon: 'user', tone: 'neutral' };
+  if (role === 'warning' || role === 'system') return { text: 'Notice', icon: 'warn', tone: 'warn' };
+  return { text: '(model)', icon: 'model', tone: 'info' };
 }
 
 /** Render the self-contained Explore Conversation view with inline citations and composer (QA-46). */
@@ -343,29 +366,35 @@ export function renderExploreConversationView(hostEl, opts = {}) {
 
   const list = el('div', 'idea-chat-list');
   list.setAttribute('data-idea-chat-list', 'true');
-  if (messages.length === 0 && !opts.streamingText) {
-    list.append(el('p', 'idea-card-meta', 'No conversation messages yet. Ask a follow-up question about this idea or its papers below.'));
-  }
+  const emptyHint = (messages.length === 0 && !opts.streamingText)
+    ? el('p', 'idea-card-meta', 'No conversation messages yet. Ask a follow-up question about this idea or its papers below.')
+    : null;
+  if (emptyHint) list.append(emptyHint);
   for (const msg of messages) {
     const role = String(msg?.role || 'assistant').toLowerCase();
     const card = el('article', `idea-chat-msg idea-chat-msg--${role === 'user' ? 'user' : 'assistant'}`);
     card.setAttribute('data-chat-role', role);
     const metaRow = el('div', 'idea-card-head');
-    metaRow.append(createBadge({ text: role === 'user' ? 'you' : '(model)', icon: role === 'user' ? 'user' : 'model', tone: role === 'user' ? 'neutral' : 'info' }));
+    metaRow.append(createBadge(roleBadgeSpec(role)));
     const bodyEl = el('div', 'idea-chat-msg-body');
     appendMathText(bodyEl, String(msg?.text || ''), opts.katex);
-    if (role !== 'user' && allCites.length > 0) linkExploreChatCitations(bodyEl, allCites, citeOpts);
+    if (role === 'assistant' && allCites.length > 0) linkExploreChatCitations(bodyEl, allCites, citeOpts);
     card.append(metaRow, bodyEl);
     list.append(card);
   }
-  if (opts.streamingText) {
-    const liveCard = el('article', 'idea-chat-msg idea-chat-msg--assistant');
-    liveCard.setAttribute('data-chat-streaming', 'true');
-    const bodyEl = el('div', 'idea-chat-msg-body');
-    appendMathText(bodyEl, String(opts.streamingText), opts.katex);
-    liveCard.append(createBadge({ text: 'Running', icon: 'info', tone: 'info' }), bodyEl);
-    list.append(liveCard);
-  }
+  const liveCard = el('article', 'idea-chat-msg idea-chat-msg--assistant');
+  liveCard.setAttribute('data-chat-streaming', 'true');
+  const liveBody = el('div', 'idea-chat-msg-body');
+  liveCard.append(createBadge({ text: 'Running', icon: 'info', tone: 'info' }), liveBody);
+  const updateStreaming = (txt) => {
+    const s = String(txt || '');
+    liveCard.hidden = !s;
+    if (emptyHint) emptyHint.hidden = Boolean(s);
+    liveBody.replaceChildren();
+    if (s) appendMathText(liveBody, s, opts.katex);
+  };
+  updateStreaming(opts.streamingText);
+  list.append(liveCard);
   panel.append(list);
 
   const citeHost = el('div', 'idea-chat-cite-host');
@@ -391,7 +420,7 @@ export function renderExploreConversationView(hostEl, opts = {}) {
   textarea.addEventListener('input', () => opts.onDraftChange?.(textarea.value));
 
   const actionsRow = el('div', 'idea-controls-row');
-  actionsRow.append(el('span', 'idea-card-meta', opts.selectedNodeId ? `Focused node: ${opts.selectedNodeId}` : 'Uses the selected Explore model'));
+  actionsRow.append(el('span', 'idea-card-meta', opts.selectedNodeLabel ? `Focused topic: ${opts.selectedNodeLabel}` : 'Uses the selected Explore model'));
 
   const sendBtn = el('button', 'pill-btn primary idea-chat-send-btn', opts.chatBusy ? 'Sending…' : 'Send');
   sendBtn.type = 'submit';
@@ -412,5 +441,5 @@ export function renderExploreConversationView(hostEl, opts = {}) {
   form.append(textarea, actionsRow);
   panel.append(form);
   hostEl.append(panel);
-  return { panel, citeCtrl, inputEl: textarea, sendBtn };
+  return { panel, citeCtrl, inputEl: textarea, sendBtn, updateStreaming };
 }
