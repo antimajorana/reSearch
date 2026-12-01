@@ -458,10 +458,12 @@ export function createLiteratureController(opts) {
   return {
     renderSearchHistory(papers, sessionId) {
       if (!historyEl) return;
-      historyEl.hidden = papers.length === 0;
+      const hasPapers = Array.isArray(papers) && papers.length > 0;
+      historyEl.hidden = !hasPapers;
+      if (!hasPapers) historyEl.open = false;
       const summary = historyEl.querySelector?.('summary');
-      if (summary) summary.textContent = `Search History (${papers.length})`;
-      if (papers.length) renderHits(papers, sessionId, {}, historyListEl);
+      if (summary) summary.textContent = `Search History (${hasPapers ? papers.length : 0})`;
+      if (hasPapers) renderHits(papers, sessionId, {}, historyListEl);
       else historyListEl?.replaceChildren();
     },
     getContainers() { return [resultsEl, historyListEl]; },

@@ -1,7 +1,7 @@
 // Floating Gemini composer pill: auto-resizing textarea, <=5 file / 10 MiB Base64 upload, workspace picker, toggles; the model comes from model_picker.js.
 import * as api from '/assets/api.js';
 import { escapeHtml } from '/assets/math.js';
-import { closeEffortWindow, getReasoningEffort } from '/assets/effort_picker.js';
+import { getReasoningEffort } from '/assets/effort_picker.js';
 import { getActiveSubagent } from '/assets/subagents.js';
 
 const MAX_FILES = 5;
@@ -107,12 +107,6 @@ export function initComposer(opts = {}) {
         document.getElementById('source-reader-dialog')?.open ||
         document.querySelector?.('dialog[open]')) return;
     if (ev.target?.closest?.('#investigation-panel :is(input,textarea,select)')) return;
-    const effortPop = document.getElementById('effort-popover');
-    if (effortPop && !effortPop.hidden) {
-      ev.preventDefault();
-      closeEffortWindow();
-      return;
-    }
     if (document.getElementById('topbar-session-menu')?.open) return;
     if (!turnRunning || document.getElementById('project-overview')?.hidden === false) return;
     const convOpen = document.getElementById('conventions-popover');

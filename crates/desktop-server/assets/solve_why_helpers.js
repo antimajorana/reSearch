@@ -21,6 +21,32 @@ export const CHECK_OUTCOMES = Object.freeze({
   trivial: Object.freeze({ text: 'Identical sides (nothing checked)', icon: 'warn', tone: 'warn' }),
 });
 
+const CHECK_NAME_LABELS = Object.freeze({
+  identity_symbolic: 'Symbolic identity',
+  identity_numeric: 'Numeric identity',
+  series_match: 'Series match',
+  vanishes_to_order: 'Vanishes to order',
+  counterexample_search: 'Counterexample search',
+  dimensions: 'Dimensional analysis',
+  limit_case: 'Limit case',
+  symmetry: 'Symmetry',
+  conservation: 'Conservation',
+  convergence: 'Convergence',
+  matrix_property: 'Matrix property',
+});
+
+export function formatCheckNameLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'Check';
+  return CHECK_NAME_LABELS[clean] || clean.replace(/_/g, ' ');
+}
+
+export function formatEntryTypeLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'step';
+  return clean.replace(/_/g, ' ');
+}
+
 export function formatMetricValue(val) {
   if (val == null) return '';
   if (typeof val !== 'object') return String(val);

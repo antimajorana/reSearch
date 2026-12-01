@@ -255,6 +255,8 @@ def check_pkg3(browser, binary):
             expect(stream.locator('.step-cite[data-entry-id="e-999"]')).to_be_visible()
 
             # Hallucinated [e-999] must NOT switch to #tab-dag.
+            if page.locator("#canvas-toggle").get_attribute("aria-expanded") != "true":
+                page.locator("#canvas-toggle").click()
             page.locator("#tab-latex").click()
             stream.locator('.step-cite[data-entry-id="e-999"]').click()
             expect(page.locator("#tab-latex")).to_have_attribute("aria-selected", "true")

@@ -287,6 +287,9 @@ def check_pkg4(browser, binary):
             page.locator("#settings-btn").click()
             with page.expect_response("**/api/models*"):
                 page.locator("#settings-tab-subagents").click()
+            adv_workers = page.locator(".subagents-advanced-workers")
+            expect(adv_workers).to_be_visible()
+            adv_workers.locator("summary").click()
             expect(page.locator("#agent-model-compute_worker")).to_be_visible()
             expect(page.locator("#agent-model-compute_worker option", has_text="GPT-5")).to_be_attached()
             compute_opts = page.locator("#agent-model-compute_worker option").all_text_contents()

@@ -1,0 +1,248 @@
+/* Solve "Why?" popover and badge legend styles (split from solve.css). */
+
+.solve-why-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.solve-why-popover {
+  background: var(--bg-elevated, #ffffff);
+  border: 1px solid var(--border-subtle, #dce1e8);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solve-why-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.solve-why-check {
+  border: 1px solid var(--border-subtle, #dce1e8);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solve-why-check--stale {
+  border-style: dashed;
+  opacity: 0.8;
+}
+
+.solve-why-code {
+  margin: 0;
+  padding: 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  background: var(--bg-surface, #f8fafd);
+  overflow-x: auto;
+}
+
+.solve-why-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle, #dce1e8);
+}
+
+.solve-why-host {
+  margin-top: 8px;
+}
+
+.solve-why-tier-diff {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary, #444746);
+}
+
+.solve-why-evidence-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.solve-why-evidence-key {
+  color: var(--ink-muted, #606569);
+  font-family: var(--font-mono, monospace);
+}
+
+.solve-why-evidence-val {
+  margin: 0;
+  word-break: break-word;
+}
+
+.solve-why-producing-code {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.solve-why-producing-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.solve-why-title-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.solve-why-title-sep {
+  color: var(--ink-muted);
+  font-size: 12px;
+  user-select: none;
+}
+
+.solve-why-entry-type {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.solve-why-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.solve-why-subheading {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.solve-why-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.solve-why-check-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.solve-why-check-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.solve-why-btn,
+.solve-why-close {
+  color: var(--ink-primary);
+}
+
+.solve-why-btn--primary {
+  align-self: flex-start;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.solve-why-btn--primary:hover {
+  background: var(--accent-hover);
+}
+
+.solve-why-input,
+.solve-why-textarea {
+  color: var(--ink-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.solve-why-textarea {
+  min-height: 72px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.solve-why-select {
+  color: var(--ink-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.solve-why-select:hover {
+  background: var(--bg-hover);
+}
+
+.solve-why-input:focus-visible,
+.solve-why-textarea:focus-visible,
+.solve-why-select:focus-visible,
+.solve-why-btn:focus-visible,
+.solve-why-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Collapsible Solve badge legend */
+.solve-legend-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.solve-legend-summary {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.solve-legend-summary::-webkit-details-marker {
+  display: none;
+}
+
+.solve-legend-summary:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.solve-legend-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.solve-legend-disclosure[open] > .solve-legend-summary {
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  border-color: transparent;
+}
+

@@ -236,7 +236,7 @@ impl Drop for RunningDesktopServer {
 
 /// Binds a loopback HTTP + SSE desktop server on `127.0.0.1:<port>` (`0` for ephemeral)
 /// and launches the background accept loop.
-pub fn start_desktop_server(cfg: DesktopConfig) -> Result<RunningDesktopServer, String> {
+pub fn start_desktop_server(mut cfg: DesktopConfig) -> Result<RunningDesktopServer, String> {
     if let Some(ws) = &cfg.workspace_root {
         if !ws.exists() || !ws.is_dir() {
             return Err(format!(
@@ -244,8 +244,13 @@ pub fn start_desktop_server(cfg: DesktopConfig) -> Result<RunningDesktopServer, 
                 ws.display()
             ));
         }
-        // Fail the launch, not each later request, if the workspace overlaps the data directory.
-        research_tools::ResearchEnv::with_workspace(cfg.data_dir.clone(), ws).map_err(|e| e.to_string())?;
+        // Fail the launch, not each later request, if the workspace overlaps the data directory,
+        // and canonicalize (stripping Windows \\?\ verbatim prefix) so 8.3 short names never leak.
+        let env = research_tools::ResearchEnv::with_workspace(cfg.data_dir.clone(), ws)
+            .map_err(|e| e.to_string())?;
+        if let Some(canon) = env.workspace_root {
+            cfg.workspace_root = Some(research_tools::strip_verbatim_prefix(&canon));
+        }
     }
 
     let listener = TcpListener::bind(("127.0.0.1", cfg.port))

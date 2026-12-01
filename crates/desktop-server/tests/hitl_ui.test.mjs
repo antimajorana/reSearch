@@ -194,6 +194,7 @@ test('Keyboard wraps across tabs and collapsed drawers become inert', async () =
     const { initWorkbench, setDrawerOpen } = await importAsset('workbench.js', {
       "'/assets/api.js'": apiStub,
       "'/assets/math.js'": mathAssetUrl,
+      "'/assets/workbench_canvas.js'": assetStub('export function wireCanvasResizerAndViews() {} export function updateCanvasTabCounts() {}'),
     });
     const tabs = ['one', 'two'].map((id) => doc.getElementById(id));
     let selected;

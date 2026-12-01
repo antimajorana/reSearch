@@ -136,11 +136,11 @@ export function createSolveExprsView(host, handles = [], opts = {}) {
   const root = makeEl(doc, 'section', 'solve-exprs-view');
   root.setAttribute('data-testid', 'solve-exprs-view');
   const controls = makeEl(doc, 'div', 'solve-exprs-controls');
-  const searchInput = makeEl(doc, 'input', 'solve-exprs-search');
+  const searchInput = makeEl(doc, 'input', 'text-input solve-exprs-search');
   searchInput.type = 'search';
   searchInput.setAttribute('data-testid', 'solve-exprs-search');
   searchInput.placeholder = 'Filter expressions...';
-  searchInput.setAttribute('aria-label', 'Filter expressions');
+  searchInput.setAttribute('aria-label', 'Filter saved expressions');
 
   const filterLabel = makeEl(doc, 'label', 'solve-check-row');
   const nonPortableCheckbox = makeEl(doc, 'input');

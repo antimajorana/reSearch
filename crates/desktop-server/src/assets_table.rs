@@ -25,6 +25,21 @@ pub const EXTENDED_CORE_ASSETS: &[AssetEntry] = &[
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/step_cites.js"),
     },
+    AssetEntry {
+        path: "/assets/mode_stages_helpers.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/mode_stages_helpers.js"),
+    },
+    AssetEntry {
+        path: "/assets/workbench_canvas.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/workbench_canvas.js"),
+    },
+    AssetEntry {
+        path: "/assets/components_hitl.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: include_bytes!("../assets/components_hitl.css"),
+    },
 ];
 
 pub(crate) fn lookup_extended_asset(clean: &str) -> Option<StaticAsset> {

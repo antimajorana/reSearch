@@ -246,24 +246,42 @@ export function renderSessionGrantsPill(pillEl, grants) {
   pillEl.setAttribute('aria-label', `Revoke session-wide tool approvals: ${names.join(', ')}`);
 }
 
-export function updateWorkspaceBadges(wsPill, wsBtn, wsRoot) {
+export function normalizeWorkspacePath(p) {
+  if (!p) return '';
+  let s = String(p).trim();
+  if (!s) return '';
+  if (/^\\\\\?\\UNC\\/i.test(s)) s = `\\\\${s.slice(8)}`;
+  else if (s.startsWith('\\\\?\\')) s = s.slice(4);
+  if (/^[A-Za-z]:[\\/]+$/.test(s)) return `${s.slice(0, 2)}${s[2]}`;
+  if (/^[\\/]+$/.test(s)) return s[0];
+  return s.replace(/[\\/]+$/, '');
+}
+
+export function updateWorkspaceBadges(wsPill, wsBtn, wsRoot, opts = {}) {
+  const normalized = normalizeWorkspacePath(wsRoot);
+  const base = basenameOf(normalized);
+  const mode = String(opts?.mode || 'research').trim().toLowerCase();
+  const isResearch = !mode || mode === 'research';
+  const explicit = Boolean(opts?.explicit);
+
   if (wsPill) {
-    if (wsRoot) {
+    if (normalized && (isResearch || explicit)) {
       wsPill.hidden = false;
-      wsPill.textContent = wsRoot;
-      wsPill.title = `${wsRoot} (click to switch workspace folder)`;
-      wsPill.setAttribute('aria-label', `Active workspace: ${wsRoot} (click to switch)`);
+      wsPill.textContent = base;
+      wsPill.title = `${normalized} (click to switch workspace folder)`;
+      wsPill.setAttribute('aria-label', `Active workspace: ${base} (click to switch)`);
     } else {
       wsPill.hidden = true;
+      wsPill.textContent = '';
       wsPill.title = '';
       wsPill.setAttribute('aria-label', 'Active workspace folder');
     }
   }
   if (wsBtn) {
-    if (wsRoot) {
-      wsBtn.textContent = `Workspace: ${basenameOf(wsRoot)}`;
+    if (normalized) {
+      wsBtn.textContent = `Workspace: ${base}`;
       wsBtn.setAttribute('aria-pressed', 'true');
-      wsBtn.title = `Attached workspace: ${wsRoot} (click to switch)`;
+      wsBtn.title = `Attached workspace: ${normalized} (click to switch)`;
     } else {
       wsBtn.textContent = 'Workspace';
       wsBtn.setAttribute('aria-pressed', 'false');

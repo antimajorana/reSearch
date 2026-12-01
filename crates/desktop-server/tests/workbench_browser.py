@@ -22,6 +22,9 @@ from pkg4_browser import check_pkg4
 from h5_stream_reconnect_browser import check_h5_stream_reconnect
 from h5_long_session_browser import check_h5_long_session
 from h5_audit_regressions_browser import check_h5_audit_regressions
+from pkg5a_shell_browser import check_pkg5a_shell
+from pkg5b_investigate_browser import check_pkg5b_investigate
+from pkg5c_solve_explore_browser import check_pkg5c
 
 
 def check_workbench(browser, binary, width, height):
@@ -175,6 +178,9 @@ def main():
         ("h5 stream reconnect", lambda b: check_h5_stream_reconnect(b, binary)),
         ("h5 long session fold", lambda b: check_h5_long_session(b, binary)),
         ("h5 audit regressions", lambda b: check_h5_audit_regressions(b, binary)),
+        ("pkg5a shell simplification and polish", lambda b: check_pkg5a_shell(b, binary)),
+        ("pkg5b investigate cleanup explain menus polish", lambda b: check_pkg5b_investigate(b, binary)),
+        ("pkg5c solve why legend artifacts explore polish", lambda b: check_pkg5c(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:

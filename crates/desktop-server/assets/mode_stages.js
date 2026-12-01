@@ -1,12 +1,20 @@
 // Mode-specific center-stage mounter for Solve (`solve_setup.js` + `solve_steps.js` + `solve_transcribe.js`
-// + `solve_artifacts.js`) and Explore (`idea.js`, X3/X4). Keeps `app.js` untouched and keeps left-rail
-// Explore disabled ("not built yet", F5) until Explore ships. Zero `innerHTML` writes; race-guarded by syncSeq.
+// + `solve_artifacts.js`) and Explore (`idea_setup.js` + `idea.js`, X3/X4). Keeps `app.js` isolated;
+// zero `innerHTML` writes; race-guarded by syncSeq.
 import * as api from './api.js';
+import {
+  detectModelConnected,
+  ensureIdeaStylesheet,
+  normalizeConnectedModels,
+  normalizeMode,
+  resolveStageConnectedModels,
+  resolveStageGrant,
+} from './mode_stages_helpers.js';
 import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
+import { renderIdeaSetupCard } from './idea_setup.js';
 import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
-import { normalizeProviderGroups } from './model_catalog_client.js';
 import {
   SOLVE_ARTIFACTS_TAB,
   mountSolveArtifactsSection,
@@ -24,54 +32,7 @@ import {
 import { createSolveWorkspace } from './solve_steps.js';
 import { SOLVE_TRANSCRIBE_TAB } from './solve_transcribe.js';
 
-function ensureIdeaStylesheet() {
-  if (typeof document === 'undefined' || !document.head || typeof document.querySelector !== 'function') return;
-  if (document.querySelector('link[href="/assets/idea.css"]')) return;
-  const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/assets/idea.css' });
-  document.head.appendChild(link);
-}
-
-function normalizeMode(raw) {
-  const norm = String(raw || '').trim().toLowerCase();
-  if (norm === 'solve' || norm === 'explore') return norm;
-  return (norm === 'investigation' || norm === 'investigate') ? 'investigate' : 'research';
-}
-
-export function normalizeConnectedModels(raw) {
-  const groups = normalizeProviderGroups(raw);
-  const out = [];
-  const seen = new Set();
-  for (const g of groups) {
-    for (const entry of g.catalog || []) {
-      const key = `${g.id}::${entry.base_id || entry.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        provider: g.id,
-        model: entry.id,
-        baseId: entry.base_id || entry.id,
-        providerLabel: g.label,
-        shortLabel: g.short_label,
-        label: entry.label,
-        route: g.route,
-        family: entry.family,
-        version: entry.version,
-        isLatest: entry.is_latest,
-        default: entry.default,
-        defaultEffort: entry.default_effort,
-        efforts: entry.efforts,
-        effortModels: entry.effort_models,
-      });
-    }
-  }
-  return out;
-}
-
-function detectModelConnected(deps) {
-  if (typeof deps.isModelConnected === 'function') return Boolean(deps.isModelConnected());
-  const sel = typeof document !== 'undefined' && typeof document.getElementById === 'function' ? document.getElementById('composer-model') : null;
-  return Boolean(sel?.options && Array.from(sel.options).some((opt) => opt && !opt.disabled && opt.value && !String(opt.value).startsWith('__')));
-}
+export { normalizeConnectedModels };
 
 export function createModeStagesController(deps = {}) {
   const apiMod = deps.api || api;
@@ -122,40 +83,9 @@ export function createModeStagesController(deps = {}) {
     homeCard.hidden = !(enabled && (homeCard.children?.length || 0) > 0);
   }
 
-  async function resolveGrant(sessionId, grant, approved) {
-    const encSid = encodeURIComponent(sessionId);
-    let callId = grant?.call_id || '';
-    let digest = grant?.digest || '';
-    if (!callId || !digest) {
-      const pendingResp = (!customFetch && typeof apiMod.getPendingApprovals === 'function')
-        ? await apiMod.getPendingApprovals(sessionId)
-        : await fetchJson('GET', `/api/sessions/${encSid}/approvals`);
-      const list = Array.isArray(pendingResp?.pending) ? pendingResp.pending : [];
-      const match = list.find((p) => (
-        (grant?.call_id && p.call_id === grant.call_id)
-        || (grant?.caller && p.caller === grant.caller && (!grant.tool_id || (p.tool_id || p.tool) === grant.tool_id))
-        || (grant?.effect && p.effect === grant.effect)
-      ));
-      if (match) { callId = match.call_id; digest = match.digest; }
-    }
-    if (!callId || !digest) {
-      return { approved: false, pending: true, reason: 'Approvals are prompted when the first turn starts.' };
-    }
-    const payload = { digest, approved: Boolean(approved), approve_for_session: Boolean(approved && grant?.kind === 'session_capability') };
-    return (!customFetch && typeof apiMod.respondApproval === 'function')
-      ? apiMod.respondApproval(sessionId, callId, payload)
-      : fetchJson('POST', `/api/sessions/${encSid}/approvals/${encodeURIComponent(callId)}`, payload);
-  }
-
-  async function resolveConnectedModels() {
-    if (typeof deps.listConnectedModels === 'function') {
-      try { return normalizeConnectedModels(await deps.listConnectedModels()); } catch { return []; }
-    }
-    if (!customFetch && typeof apiMod?.getModels === 'function') {
-      try { return normalizeConnectedModels(await apiMod.getModels(false)); } catch { return []; }
-    }
-    return [];
-  }
+  const resolveGrant = (sessionId, grant, approved) =>
+    resolveStageGrant({ sessionId, grant, approved, customFetch, apiMod, fetchJson });
+  const resolveConnectedModels = () => resolveStageConnectedModels(deps, { customFetch, apiMod });
 
   function destroySolveWidgets() {
     if (solvePollTimer) { clearTimeout(solvePollTimer); solvePollTimer = null; }
@@ -502,7 +432,14 @@ export function createModeStagesController(deps = {}) {
     if (Array.isArray(sessions)) {
       for (const s of sessions) if (s?.id && s?.mode) modeBySession.set(s.id, normalizeMode(s.mode));
     }
-    if (!activeSessionId) { syncSeq += 1; resetStages(null, null); return null; }
+    if (!activeSessionId) {
+      if (mountedMode === 'explore-setup' && getEl('app-shell')?.getAttribute?.('data-session-mode') === 'explore') {
+        return null;
+      }
+      syncSeq += 1;
+      resetStages(null, null);
+      return null;
+    }
     const cachedMode = modeBySession.get(activeSessionId) || null;
     if (!inFlightMount && activeSessionId === mountedSessionId && mountedMode && (!cachedMode || cachedMode === mountedMode)) {
       return mountedMode === 'solve' ? activeSolveView : mountedMode === 'explore' ? activeExploreCtrl : null;
@@ -539,9 +476,20 @@ export function createModeStagesController(deps = {}) {
     return null;
   }
 
+  function dismissProjectsOverlay() {
+    const projEl = getEl('project-overview');
+    if (projEl && !projEl.hidden) {
+      const toggle = getEl('projects-open-btn');
+      if (toggle && toggle.getAttribute?.('aria-expanded') === 'true') toggle.click?.();
+      if (!projEl.hidden) projEl.hidden = true;
+    }
+    getEl('app-shell')?.removeAttribute?.('data-project-overview');
+  }
+
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
+    dismissProjectsOverlay();
     const nav = typeof globalThis !== 'undefined' ? globalThis.__reSearchNav : null;
     const nav0 = nav?.claim?.(), seq0 = ++syncSeq, prevId = desiredSessionId;
     try {
@@ -553,8 +501,7 @@ export function createModeStagesController(deps = {}) {
       if (id) modeBySession.set(id, 'solve');
       if (!id || (nav0 != null ? nav.current() !== nav0 : (syncSeq !== seq0 && desiredSessionId !== prevId))) return id ? res : null;
       const title = String(res?.title || res?.session?.title || 'Solve');
-      const projEl = getEl('project-overview'), titleEl = getEl('active-session-title');
-      if (projEl) projEl.hidden = true;
+      const titleEl = getEl('active-session-title');
       if (titleEl) renderSessionTitleSafe(titleEl, title);
       const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
       const seq1 = syncSeq;
@@ -566,6 +513,38 @@ export function createModeStagesController(deps = {}) {
     } finally {
       creatingSolve = false;
     }
+  }
+
+  function openNewExploreSetup(opts = {}) {
+    const exploreHost = getEl('explore-session-stage');
+    if (!exploreHost) return null;
+    dismissProjectsOverlay();
+    syncSeq += 1;
+    desiredSessionId = null;
+    mountedSessionId = null;
+    mountedMode = 'explore-setup';
+    destroySolveWidgets();
+    activeSolveView = null;
+    activeExploreCtrl?.destroy?.();
+    activeExploreCtrl = null;
+    clearStage(getEl('solve-session-stage'));
+    const homeCard = getEl('home-explore-card');
+    if (homeCard) homeCard.hidden = true;
+    ensureIdeaStylesheet();
+    setShellStageAttr('explore');
+    const shell = getEl('app-shell');
+    if (shell && typeof shell.setAttribute === 'function') shell.setAttribute('data-session-mode', 'explore');
+    exploreHost.hidden = false;
+    const onFocusInvestigate = () => {
+      const target = getEl('investigation-v4-entry-input') || getEl('new-investigation-btn');
+      if (target && typeof target.focus === 'function') target.focus();
+    };
+    return renderIdeaSetupCard(exploreHost, {
+      hasModel: detectModelConnected(deps),
+      onFocusInvestigate,
+      ...opts,
+      onCreated: (res) => openExploreCreated(res),
+    });
   }
 
   async function openExploreCreated(res) {
@@ -581,11 +560,17 @@ export function createModeStagesController(deps = {}) {
     const initialChoice = res?.default_provider && res?.default_model
       ? { provider: res.default_provider, model: res.default_model, effort: res.reasoning_effort || '' }
       : null;
-    return mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
+    const ctrl = await mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
+    if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+      document.dispatchEvent(new CustomEvent('re-search:session-activated', {
+        detail: { id, mode: 'explore', session: res?.session || res },
+      }));
+    }
+    return ctrl;
   }
 
   return {
-    syncFromRail, openNewSolveSession, openExploreCreated,
+    syncFromRail, openNewSolveSession, openNewExploreSetup, openExploreCreated,
     getActiveMode: () => mountedMode, getActiveSessionId: () => mountedSessionId,
     getSolveView: () => activeSolveView, getSolveWorkspace: () => activeSolveWorkspace,
     getExploreController: () => activeExploreCtrl,

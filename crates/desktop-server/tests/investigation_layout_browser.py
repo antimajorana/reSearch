@@ -332,17 +332,21 @@ def check_investigation_layout(browser, binary):
             page.set_viewport_size({"width": 1440, "height": 900})
             expect(page.locator("#welcome-banner, #composer-input").first).to_be_visible()
 
-            # #7 Boot in Research -> Canvas auto-opens; switch to Investigate -> Canvas auto-closes & #tab-dag hidden.
+            # #7 Boot/reload in Research -> Canvas closed by default; open via toggle; switch to Investigate -> Canvas hidden & closed.
             _open_new_research(page)
             _assert_composer_healthy(page, "new research session")
             expect(page.locator("#session-list .session-item").first).to_be_visible()
             page.reload()
             expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "research")
-            expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "true")
+            expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "false")
+            expect(page.locator("#canvas-toggle")).to_be_visible()
+            _ensure_canvas(page, True)
 
             page.locator("#new-investigation-btn").click()
             expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "investigate")
             expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "false")
+            expect(page.locator("#canvas-toggle")).to_be_hidden()
+            expect(page.locator("#canvas-drawer")).to_be_hidden()
             expect(page.locator("#tab-dag")).to_be_hidden()
 
             # #1 + #2 Paper (map) -> Conversation tab switch + paused typing.
@@ -412,23 +416,16 @@ def check_investigation_layout(browser, binary):
             expect(page.locator("#solve-session-stage")).to_be_hidden()
             _assert_composer_healthy(page, "Rapid Solve->Research race")
 
-            # #7 Reload on Investigate keeps Canvas closed; manual toggle sticks across Investigate switches.
+            # #7 Reload on Investigate keeps Canvas closed and hidden.
             page.locator("#new-investigation-btn").click()
             expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "investigate")
             expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "false")
             page.reload()
             expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "investigate")
             expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "false")
+            expect(page.locator("#canvas-toggle")).to_be_hidden()
+            expect(page.locator("#canvas-drawer")).to_be_hidden()
             expect(page.locator("#tab-dag")).to_be_hidden()
-
-            _ensure_canvas(page, True)
-            expect(page.locator("#tab-dag")).to_be_hidden()
-            expect(page.locator("#tab-latex")).to_be_visible()
-            page.locator("#new-investigation-btn").click()
-            expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "investigate")
-            expect(page.locator("#app-shell")).to_have_attribute("data-canvas-open", "true")
-            expect(page.locator("#tab-dag")).to_be_hidden()
-            _ensure_canvas(page, False)
 
             # #3, #4, #5, #6 Upload TeX paper with augmented 82-node mapview.
             page.route("**/investigation/mapview", _augment_mapview_route)
@@ -454,32 +451,14 @@ def check_investigation_layout(browser, binary):
             page.locator("#show-paper-map").click()
             expect(page.locator("#investigation-v3-shell")).to_be_visible()
 
-            for w, h, canvas_open in [
-                (1280, 900, False), (1280, 900, True),
-                (1440, 900, False), (1440, 900, True),
-                (1920, 1000, False), (1920, 1000, True),
-            ]:
-                _check_layout_at_viewport(page, w, h, canvas_open)
-            wide_btn = page.locator("#canvas-wide-btn")
-            if wide_btn.count() and wide_btn.is_visible():
-                page.set_viewport_size({"width": 1440, "height": 900})
-                _ensure_canvas(page, True)
-                wide_btn.click()
-                page.wait_for_timeout(120)
-                _check_layout_at_viewport(page, 1440, 900, True)
-                wide_btn.click()
-                _ensure_canvas(page, False)
+            for w, h in [(1280, 900), (1440, 900), (1920, 1000)]:
+                _check_layout_at_viewport(page, w, h, False)
 
-            # #4 Whole paper graph across 1280/1440/1920 (Canvas Closed & Open) + Paper->Chat->Paper roundtrip.
-            _ensure_canvas(page, False)
+            # #4 Whole paper graph across 1280/1440/1920 + Paper->Chat->Paper roundtrip.
             page.locator("#investigation-v3-shell .inv-node-action-btn", has_text="Whole paper graph").click()
             expect(page.locator('.inv-wm-root[data-mode="whole"] .gv-svg g.gv-stage[transform]')).to_be_visible()
-            for w, h, canvas_open in [
-                (1280, 900, False), (1280, 900, True),
-                (1440, 900, False), (1440, 900, True),
-                (1920, 1000, False), (1920, 1000, True),
-            ]:
-                _assert_whole_graph_geometry(page, w, h, canvas_open)
+            for w, h in [(1280, 900), (1440, 900), (1920, 1000)]:
+                _assert_whole_graph_geometry(page, w, h, False)
             page.locator("#show-investigation-chat").click()
             _assert_composer_healthy(page, "Whole graph Paper->Conversation")
             page.locator("#show-paper-map").click()

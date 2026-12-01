@@ -144,7 +144,10 @@ export function mountInvestigationNodeHandoff(slotEl, mv, node, opts = {}) {
   let disposed = false;
 
   const wrap = el('div', 'inv-v16-handoff');
+  const heading = el('div', 'inv-v16-heading', 'Next steps');
   const actionsRow = el('div', 'inv-v16-actions');
+  actionsRow.setAttribute('role', 'group');
+  actionsRow.setAttribute('aria-label', 'Next steps');
   const statusEl = el('div', 'inv-v16-feedback');
   statusEl.setAttribute('role', 'status');
   statusEl.hidden = true;
@@ -264,7 +267,7 @@ export function mountInvestigationNodeHandoff(slotEl, mv, node, opts = {}) {
   }
 
   renderChips();
-  wrap.append(actionsRow, chipsRow, statusEl);
+  wrap.append(heading, actionsRow, chipsRow, statusEl);
   slotEl.replaceChildren(wrap);
 
   const exploreBuilt = !builtSet || builtSet.has('explore');

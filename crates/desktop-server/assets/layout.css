@@ -9,9 +9,9 @@
   display: none !important;
 }
 
-/* Mode-specific chrome deduplication */
-#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) #tab-dag,
-#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-mode-stage="solve"]) :is(#pipeline-bar, #stream-status-pill),
+/* Mode-specific chrome deduplication: Canvas and Research status stay Research-only */
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-session-mode="explore"], [data-mode-stage="solve"], [data-mode-stage="explore"]) #tab-dag,
+#app-shell:is([data-session-mode="solve"], [data-session-mode="investigate"], [data-session-mode="explore"], [data-mode-stage="solve"], [data-mode-stage="explore"]) :is(#canvas-toggle, #canvas-drawer, #canvas-resizer, #pipeline-bar, #stream-status-pill),
 #app-shell[data-investigation-v3="true"] :is(#investigation-map, #investigation-legacy) {
   display: none;
 }
@@ -136,11 +136,16 @@ body {
 
 .rail-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 10px 10px;
   border-top: 1px solid var(--border-subtle);
+}
+.rail-footer > .pill-btn {
+  padding: 0 9px;
+  font-size: 12px;
 }
 
 /* Center Stage */

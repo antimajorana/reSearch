@@ -259,7 +259,9 @@ test('F16b "What I have learnt" lists scope, origin NodeRef link, date, uses, en
     renderNewMenu(railMenu, { doc: dom.doc });
     const footer = dom.makeEl('div');
     mountLessonsNavButton(footer, { document: dom.doc, onOpen: () => {} });
-    assert.ok(footer.querySelector('#open-lessons-btn').textContent.includes(LESSONS_PAGE_TITLE));
+    const openBtn = footer.querySelector('#open-lessons-btn');
+    assert.equal(openBtn.textContent, 'Lessons');
+    assert.ok(openBtn.getAttribute('title').includes(LESSONS_PAGE_TITLE));
   } finally {
     dom.restore();
   }

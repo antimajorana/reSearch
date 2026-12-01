@@ -3,6 +3,7 @@
 
 import { DEFAULT_FOLD_THRESHOLD, edgeDst, edgeSrc } from './graph_layout.js';
 import { EDGE_DASH_ARRAY, EDGE_WEIGHTS, edgeStrokeWidth, isEdgeDashed } from './graph_view.js';
+import { humanNodeLabel, sanitizeVisibleLabel } from './investigation_labels.js';
 
 // Owner-accepted conventions (00-overview.md §2.6, §3.2 rows 20/24/25, §8.2 #4; investigate.md §3, §4.3, §6.14).
 export const VIEW_MODES = Object.freeze({ RESULTS: 'results', FOCUSED: 'focused', WHOLE: 'whole' });
@@ -202,7 +203,7 @@ export function inspectMapviewCapabilities(mapview) {
     const rawGroup = typeof node?.group === 'string' ? node.group.trim() : '';
     if (!rawGroup && !hasGrouped) continue;
     const key = rawGroup || '__ungrouped__';
-    const label = rawGroup || 'Other';
+    const label = rawGroup ? sanitizeVisibleLabel(rawGroup, 'Section') : 'Other';
     if (!sectionMap.has(key)) sectionMap.set(key, { key, label, count: 0, dimmedCount: 0, allDimmed: false });
     const sec = sectionMap.get(key);
     sec.count += 1;
@@ -284,7 +285,7 @@ export function extractVisibleEdges(mapview, visibleIdSet) {
 function buildNeighborEntry(node, edge) {
   return {
     id: node.id,
-    label: node.label || node.id,
+    label: humanNodeLabel(node),
     kind: node.kind || '',
     group: node.group ?? null,
     dim: Boolean(node.dim),

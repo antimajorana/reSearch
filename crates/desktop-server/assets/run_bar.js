@@ -169,9 +169,25 @@ export function describeRunError(err, state, _modelCalls) {
   return text;
 }
 
+export function sanitizeRunReason(rawReason, _stateKey) {
+  const text = String(rawReason ?? '').trim();
+  if (!text) return '';
+  if (/max_turns|model completed|call cap|step cap|model-call limit/i.test(text)) {
+    return 'model-call limit reached';
+  }
+  if (/^stopped_at_cap$/i.test(text)) return 'budget limit reached';
+  if (/^end_turn$/i.test(text)) return 'turn finished';
+  if (/^approval_needed$/i.test(text)) return 'waiting for approval';
+  if (/^transport_error$/i.test(text)) return 'connection interrupted';
+  if (/\b(?:final_different_model_review|solve\.[a-z_]+|proof\.[a-z_]+|idea\.[a-z_]+)\b/i.test(text)) {
+    return 'stopped early';
+  }
+  return text;
+}
+
 export function formatRunStateLabel(stateObj = {}) {
   const def = normalizeRunState(stateObj.state);
-  const reason = String(stateObj.reason ?? '').trim();
+  const reason = sanitizeRunReason(stateObj.reason, def.key);
   if (def.key === 'paused' && reason) return `${def.label}: ${reason}`;
   if (def.key === 'failed' && reason) return `${def.label}: ${reason}`;
   return def.label;
@@ -180,7 +196,7 @@ export function formatRunStateLabel(stateObj = {}) {
 export function formatRunSummary(stateObj = {}) {
   const parts = [];
   parts.push(formatRunStateLabel(stateObj));
-  const detail = String(stateObj.detail ?? '').trim();
+  const detail = sanitizeRunReason(stateObj.detail);
   if (detail) parts.push(detail);
   for (const extra of Array.isArray(stateObj.extras) ? stateObj.extras : []) {
     const clean = String(extra ?? '').trim();
@@ -227,7 +243,7 @@ export function renderRunBar(stateObj = {}, callbacks = {}) {
     tone: def.tone,
   }));
 
-  const detail = String(stateObj.detail ?? '').trim();
+  const detail = sanitizeRunReason(stateObj.detail);
   if (detail) {
     const detailEl = document.createElement('span');
     detailEl.className = 'ui-run-bar-detail';
@@ -298,7 +314,7 @@ export function renderRunBar(stateObj = {}, callbacks = {}) {
     list.setAttribute('aria-label', 'Open items');
     for (const itemText of openItems) {
       const li = document.createElement('li');
-      li.textContent = String(itemText ?? '');
+      li.textContent = sanitizeRunReason(itemText);
       list.appendChild(li);
     }
     bar.appendChild(list);

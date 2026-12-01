@@ -3,8 +3,10 @@
 
 import * as api from './api.js';
 import { mountWriteupButton } from './writeup_btn.js';
+import { sanitizeVisibleLabel, wireToolbarMenu } from './investigation_labels.js';
 
 export const READ_ONLY_BANNER_TEXT = 'quotes not matched on this machine';
+export const EXPORT_MENU_LABEL = 'Export ▾';
 let activeWriteupCtrl = null;
 let activeBrowserCtx = null;
 
@@ -47,13 +49,15 @@ function triggerBlobDownload(blob, filename) {
   setTimeout?.(() => URL.revokeObjectURL?.(url), 1000);
 }
 
-function renderShareStatusBanner(host, info) {
+function renderShareStatusBanner(host, info, panel = null) {
   host.replaceChildren();
   if (!info) {
     host.hidden = true;
+    if (panel) panel.hidden = true;
     return;
   }
   host.hidden = false;
+  if (panel) panel.hidden = false;
   const text = info.source_match === false || info.read_only
     ? READ_ONLY_BANNER_TEXT
     : (Number(info.items_dropped || 0) > 0
@@ -87,7 +91,8 @@ function renderReadOnlyPreview(host, importState) {
   if (gists.length > 0) {
     const list = el('ul', 'inv-share-ro-list');
     for (const g of gists.slice(0, 12)) {
-      const text = [g.tag, g.role ? `(${g.role})` : '', g.gist ? `${g.gist} (model)` : ''].filter(Boolean).join(' ');
+      const displayLabel = sanitizeVisibleLabel(g.label || g.tag, 'Statement');
+      const text = [displayLabel, g.role ? `(${g.role})` : '', g.gist ? `${g.gist} (model)` : ''].filter(Boolean).join(' ');
       list.appendChild(el('li', 'inv-share-ro-item', text));
     }
     card.appendChild(list);
@@ -95,7 +100,7 @@ function renderReadOnlyPreview(host, importState) {
   host.appendChild(card);
 }
 
-async function performImportText(apiMod, sessionId, text, bannerHost, hooks, onRefresh, onDone) {
+async function performImportText(apiMod, sessionId, text, bannerHost, panel, hooks, onRefresh, onDone) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return;
   let body;
@@ -106,7 +111,7 @@ async function performImportText(apiMod, sessionId, text, bannerHost, hooks, onR
     body = { raw_json: trimmed };
   }
   const res = await apiMod.importInvestigationMap(sessionId, body);
-  if (bannerHost) renderShareStatusBanner(bannerHost, res);
+  if (bannerHost) renderShareStatusBanner(bannerHost, res, panel);
   onDone?.(res);
   await (onRefresh?.() ?? hooks?.refresh?.(sessionId));
 }
@@ -116,12 +121,18 @@ export function mountInvestigationShare({
 } = {}) {
   if (!toolbar && !centerCol) return null;
   destroyInvestigationWriteup();
-  const oldGroup = toolbar?.querySelector?.('[data-testid="inv-share-controls"]');
-  oldGroup?.remove?.();
-  const oldWriteup = toolbar?.querySelector?.('[data-testid="inv-writeup-host"]');
-  oldWriteup?.remove?.();
-  const oldPanel = centerCol?.querySelector?.('[data-testid="inv-share-panel"]');
-  oldPanel?.remove?.();
+  toolbar?.querySelector?.('[data-testid="inv-export-menu"]')?.remove?.();
+  toolbar?.querySelector?.('[data-testid="inv-share-controls"]')?.remove?.();
+  toolbar?.querySelector?.('[data-testid="inv-writeup-host"]')?.remove?.();
+  centerCol?.querySelector?.('[data-testid="inv-share-panel"]')?.remove?.();
+
+  const exportMenu = el('details', 'inv-toolbar-menu inv-export-menu');
+  exportMenu.setAttribute('data-testid', 'inv-export-menu');
+  const summary = el('summary', 'pill-btn sm inv-toolbar-menu-trigger', EXPORT_MENU_LABEL);
+  summary.setAttribute('aria-label', 'Export and import options');
+  const popover = el('div', 'inv-toolbar-menu-popover inv-export-popover');
+
+  wireToolbarMenu(exportMenu, summary, popover);
 
   const group = el('div', 'inv-share-controls');
   group.setAttribute('data-testid', 'inv-share-controls');
@@ -130,28 +141,30 @@ export function mountInvestigationShare({
   panel.setAttribute('data-testid', 'inv-share-panel');
 
   const stmtLabel = el('label', 'inv-share-opt');
-  const stmtCheck = el('input', 'inv-share-checkbox');
+  const stmtCheck = el('input', 'inv-checkbox inv-share-checkbox');
   stmtCheck.type = 'checkbox';
-  stmtCheck.checked = false;
+  stmtCheck.checked = Boolean(st?.shareIncludeStatements);
   stmtCheck.setAttribute('data-opt', 'include_statements');
+  stmtCheck.addEventListener('change', () => { if (st) st.shareIncludeStatements = Boolean(stmtCheck.checked); });
   stmtLabel.append(stmtCheck, el('span', null, 'Include full statements (copyright opt-in)'));
 
   const notesLabel = el('label', 'inv-share-opt');
-  const notesCheck = el('input', 'inv-share-checkbox');
+  const notesCheck = el('input', 'inv-checkbox inv-share-checkbox');
   notesCheck.type = 'checkbox';
-  notesCheck.checked = false;
+  notesCheck.checked = Boolean(st?.shareIncludeNotes);
   notesCheck.setAttribute('data-opt', 'include_notes');
+  notesCheck.addEventListener('change', () => { if (st) st.shareIncludeNotes = Boolean(notesCheck.checked); });
   notesLabel.append(notesCheck, el('span', null, 'Include private notes'));
 
-  const exportRsmapBtn = el('button', 'inv-node-action-btn', 'Export .rsmap');
+  const exportRsmapBtn = el('button', 'pill-btn sm inv-share-btn', 'Export .rsmap');
   exportRsmapBtn.type = 'button';
   exportRsmapBtn.setAttribute('data-action', 'export-rsmap');
 
-  const exportHtmlBtn = el('button', 'inv-node-action-btn', 'Export HTML');
+  const exportHtmlBtn = el('button', 'pill-btn sm inv-share-btn', 'Export HTML');
   exportHtmlBtn.type = 'button';
   exportHtmlBtn.setAttribute('data-action', 'export-html');
 
-  const importBtn = el('button', 'inv-node-action-btn', 'Import .rsmap');
+  const importBtn = el('button', 'pill-btn sm inv-share-btn', 'Import .rsmap');
   importBtn.type = 'button';
   importBtn.setAttribute('data-action', 'import-rsmap');
 
@@ -163,7 +176,7 @@ export function mountInvestigationShare({
   const bannerHost = el('div', 'inv-share-banner-host');
   bannerHost.setAttribute('data-testid', 'inv-share-banner');
   const importInfo = st?.lastShareResult || latestImportedShareState(sessionData);
-  renderShareStatusBanner(bannerHost, importInfo);
+  renderShareStatusBanner(bannerHost, importInfo, panel);
 
   const runExport = async (format) => {
     try {
@@ -186,7 +199,7 @@ export function mountInvestigationShare({
     if (!file) return;
     try {
       const text = await file.text();
-      await performImportText(apiMod, sessionId, text, bannerHost, hooks, onRefresh, (res) => {
+      await performImportText(apiMod, sessionId, text, bannerHost, panel, hooks, onRefresh, (res) => {
         if (st) st.lastShareResult = res;
       });
     } catch (err) {
@@ -196,14 +209,20 @@ export function mountInvestigationShare({
     }
   });
 
+  const shareSection = el('div', 'inv-share-section');
+  shareSection.appendChild(el('div', 'inv-share-section-title', 'Paper map (.rsmap / HTML)'));
+  const shareOpts = el('div', 'inv-share-opts');
+  shareOpts.append(stmtLabel, notesLabel);
   group.append(exportRsmapBtn, exportHtmlBtn, importBtn, fileInput);
-  toolbar?.appendChild?.(group);
+  shareSection.append(shareOpts, group);
+
   let writeupHost = null;
   let writeupCtrl = null;
   if (toolbar) {
+    const writeupSection = el('div', 'inv-share-section');
+    writeupSection.appendChild(el('div', 'inv-share-section-title', 'Write-up'));
     writeupHost = el('div', 'inv-writeup-host');
     writeupHost.setAttribute('data-testid', 'inv-writeup-host');
-    toolbar.appendChild?.(writeupHost);
     writeupCtrl = mountWriteupButton(writeupHost, {
       sessionId: sessionId || '',
       getToken: () => (typeof apiMod?.getCsrfToken === 'function' ? apiMod.getCsrfToken() : ''),
@@ -214,12 +233,17 @@ export function mountInvestigationShare({
       onError: (err) => hooks?.showStatus?.(err?.message || 'Could not generate write-up.'),
     });
     activeWriteupCtrl = writeupCtrl || null;
+    writeupSection.appendChild(writeupHost);
+    popover.append(writeupSection, shareSection);
+    exportMenu.append(summary, popover);
+    toolbar.appendChild?.(exportMenu);
   }
-  panel.append(stmtLabel, notesLabel, bannerHost);
+  panel.append(bannerHost);
   centerCol?.appendChild?.(panel);
 
   return {
-    group, panel, stmtCheck, notesCheck, exportRsmapBtn, exportHtmlBtn, importBtn, fileInput, bannerHost,
+    exportMenu, summary, popover, group, panel, stmtCheck, notesCheck,
+    exportRsmapBtn, exportHtmlBtn, importBtn, fileInput, bannerHost,
     writeupHost, writeupCtrl,
   };
 }
@@ -231,7 +255,7 @@ export function syncInvestigationEntryShare(entryHost, { sessionId, sessionData,
   if (!bar) {
     bar = el('div', 'inv-entry-share');
     bar.setAttribute('data-testid', 'inv-entry-share');
-    const importBtn = el('button', 'inv-entry-file-btn', 'Import .rsmap');
+    const importBtn = el('button', 'pill-btn sm inv-entry-file-btn', 'Import .rsmap');
     importBtn.type = 'button';
     importBtn.setAttribute('data-action', 'entry-import-rsmap');
     const fileInput = el('input', 'inv-share-file-input');
@@ -246,7 +270,7 @@ export function syncInvestigationEntryShare(entryHost, { sessionId, sessionData,
       if (!file || !sessionId) return;
       try {
         const text = await file.text();
-        await performImportText(apiMod, sessionId, text, null, hooks, null, (res) => {
+        await performImportText(apiMod, sessionId, text, null, null, hooks, null, (res) => {
           if (res?.source_match === false) {
             renderReadOnlyPreview(roHost, { source_match: false, preview: res.preview });
           }
@@ -267,9 +291,11 @@ export function syncInvestigationEntryShare(entryHost, { sessionId, sessionData,
 
 function remountShellControls(shellHost) {
   if (!shellHost || shellHost.hidden || !activeBrowserCtx) return;
-  const toolbar = shellHost.querySelector?.('.inv-node-actions');
+  const toolbar = shellHost.querySelector?.('[data-testid="inv-shell-toolbar"]')
+    || shellHost.querySelector?.('.inv-node-actions');
   const centerCol = shellHost.querySelector?.('.inv-col--center');
   if (!toolbar && !centerCol) return;
+  if (toolbar?.querySelector?.('[data-testid="inv-export-menu"]')) return;
   mountInvestigationShare({
     toolbar,
     centerCol,
@@ -281,25 +307,6 @@ function remountShellControls(shellHost) {
   });
 }
 
-function ensureShellObserver(shellHost) {
-  if (!shellHost || shellHost.__shareObserver || typeof MutationObserver !== 'function') return;
-  let remounting = false;
-  const observer = new MutationObserver(() => {
-    if (remounting || !activeBrowserCtx || shellHost.hidden) return;
-    const toolbar = shellHost.querySelector?.('.inv-node-actions');
-    if (toolbar && !toolbar.querySelector?.('[data-testid="inv-writeup-host"]')) {
-      remounting = true;
-      try {
-        remountShellControls(shellHost);
-      } finally {
-        remounting = false;
-      }
-    }
-  });
-  observer.observe(shellHost, { childList: true });
-  shellHost.__shareObserver = observer;
-}
-
 function installBrowserHook() {
   if (typeof globalThis === 'undefined' || typeof queueMicrotask !== 'function') return;
   queueMicrotask(() => {
@@ -307,8 +314,11 @@ function installBrowserHook() {
     if (!ctrl || typeof ctrl.syncSession !== 'function' || ctrl.__shareHookInstalled) return;
     const origSync = ctrl.syncSession.bind(ctrl);
     ctrl.__shareHookInstalled = true;
+    let shareSyncSeq = 0;
     ctrl.syncSession = async function syncWithShare(sessionId, sessionData, hooks = {}) {
+      const seq = ++shareSyncSeq;
       const ok = await origSync(sessionId, sessionData, hooks);
+      if (seq !== shareSyncSeq) return ok;
       if (typeof document === 'undefined' || sessionData?.mode !== 'investigation' || !sessionId) {
         activeBrowserCtx = null;
         destroyInvestigationWriteup();
@@ -317,7 +327,6 @@ function installBrowserHook() {
       const shellHost = document.getElementById('investigation-v3-shell');
       if (ok && shellHost && !shellHost.hidden) {
         activeBrowserCtx = { sessionId, sessionData, hooks };
-        ensureShellObserver(shellHost);
         remountShellControls(shellHost);
       } else {
         activeBrowserCtx = null;

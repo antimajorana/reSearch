@@ -125,9 +125,9 @@ test('index.html & assets.rs: WP5-A removals, session overflow menu, and split m
   const topbarJs = fs.readFileSync(path.join(assetsDir, 'app_topbar.js'), 'utf8');
   const sseJs = fs.readFileSync(path.join(assetsDir, 'app_sse.js'), 'utf8');
 
-  // Removed clutter elements; #home-explore-card stays hidden by default until enabled
+  // Removed clutter elements including #home-explore-card
   assert.doesNotMatch(indexHtml, /id="composer-connect"/, '#composer-connect must be removed');
-  assert.match(indexHtml, /<div id="home-explore-card"\s+hidden\b/, '#home-explore-card must stay hidden by default');
+  assert.doesNotMatch(indexHtml, /id="home-explore-card"/, '#home-explore-card must be removed');
   assert.doesNotMatch(indexHtml, /id="topbar-stop-btn"/, 'redundant #topbar-stop-btn must be removed');
 
   // Top-bar overflow menu groups Archive + Delete
@@ -162,7 +162,7 @@ test('index.html & assets.rs: WP5-A removals, session overflow menu, and split m
   }
 });
 
-test('syncModeChrome hides #tab-dag in Solve (switches away from active DAG), keeps visible in Research, and hides #pipeline-bar & #stream-status-pill in Solve/Investigate', (t) => {
+test('syncModeChrome hides Canvas, #tab-dag, #pipeline-bar & #stream-status-pill outside Research and keeps them in Research', (t) => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const { doc, makeEl } = makeFakeDom();
@@ -174,6 +174,9 @@ test('syncModeChrome hides #tab-dag in Solve (switches away from active DAG), ke
   });
 
   const shell = makeEl('div', 'app-shell');
+  const canvasToggle = makeEl('button', 'canvas-toggle');
+  const canvasDrawer = makeEl('aside', 'canvas-drawer');
+  const canvasResizer = makeEl('div', 'canvas-resizer');
   const tabLatex = makeEl('button', 'tab-latex');
   const panelLatex = makeEl('section', 'panel-latex');
   const tabDag = makeEl('button', 'tab-dag');
@@ -185,60 +188,52 @@ test('syncModeChrome hides #tab-dag in Solve (switches away from active DAG), ke
   const pipelineBar = makeEl('div', 'pipeline-bar');
   const statusPill = makeEl('span', 'stream-status-pill');
 
-  // Research session: DAG tab active & visible, pipeline/status allowed
+  // Research session: DAG tab active & visible, Canvas & pipeline/status allowed
   activateCanvasTab('tab-dag', { shell });
   pipelineBar.hidden = false;
   syncModeChrome('research', { shell });
+  assert.equal(canvasToggle.hidden, false);
+  assert.equal(canvasDrawer.hidden, false);
+  assert.equal(canvasResizer.hidden, false);
   assert.equal(tabDag.hidden, false);
   assert.equal(tabDag.classList.contains('is-active'), true);
   assert.equal(panelDag.classList.contains('is-active'), true);
   assert.equal(pipelineBar.hidden, false);
   assert.equal(statusPill.hidden, false);
 
-  // Switch into Solve: #tab-dag hidden, active tab switches to LaTeX without forcing drawer open, #pipeline-bar & #stream-status-pill hidden
-  let drawerOpened = false;
-  syncModeChrome('solve', { shell, setDrawerOpen: () => { drawerOpened = true; } });
-  assert.equal(shell.getAttribute('data-session-mode'), 'solve');
-  assert.equal(tabDag.hidden, true);
-  assert.equal(tabDag.classList.contains('is-active'), false);
-  assert.equal(panelDag.classList.contains('is-active'), false);
-  assert.equal(tabLatex.classList.contains('is-active'), true);
-  assert.equal(panelLatex.classList.contains('is-active'), true);
-  assert.equal(drawerOpened, false, 'switching active tab away from hidden DAG must not pop open closed drawer');
-  assert.equal(pipelineBar.hidden, true);
-  assert.equal(statusPill.hidden, true);
-
-  // Trying to activate hidden #tab-dag in Solve redirects to visible LaTeX tab
-  const resolved = activateCanvasTab('tab-dag', { shell });
-  assert.equal(resolved, 'tab-latex');
-  assert.equal(tabSources.classList.contains('is-active'), false);
-  assert.equal(tabExplain.classList.contains('is-active'), false);
-  assert.equal(panelSources.classList.contains('is-active'), false);
-  assert.equal(panelExplain.classList.contains('is-active'), false);
-
-  // Investigate mode: #pipeline-bar & #stream-status-pill hidden, #tab-dag hidden and falls back to LaTeX if active
-  syncModeChrome('research', { shell });
-  activateCanvasTab('tab-dag', { shell });
-  assert.equal(tabDag.classList.contains('is-active'), true);
-  pipelineBar.hidden = false;
-  syncModeChrome('investigation', { shell });
-  assert.equal(shell.getAttribute('data-session-mode'), 'investigate');
-  assert.equal(tabDag.hidden, true);
-  assert.equal(tabDag.classList.contains('is-active'), false);
-  assert.equal(panelDag.classList.contains('is-active'), false);
-  assert.equal(tabLatex.classList.contains('is-active'), true);
-  assert.equal(panelLatex.classList.contains('is-active'), true);
-  assert.equal(activateCanvasTab('tab-dag', { shell }), 'tab-latex');
-  assert.equal(pipelineBar.hidden, true);
-  assert.equal(statusPill.hidden, true);
+  // Switch into Solve, Investigate, and Explore: Canvas closes & hides, active tab resets away from DAG, activateCanvasTab returns null
+  for (const [mode, expectedMode] of [['solve', 'solve'], ['investigation', 'investigate'], ['explore', 'explore']]) {
+    syncModeChrome('research', { shell });
+    activateCanvasTab('tab-dag', { shell });
+    pipelineBar.hidden = false;
+    const drawerCalls = [];
+    syncModeChrome(mode, { shell, setDrawerOpen: (drawer, open) => drawerCalls.push([drawer, open]) });
+    assert.equal(shell.getAttribute('data-session-mode'), expectedMode);
+    assert.deepEqual(drawerCalls, [['canvas', false]]);
+    assert.equal(canvasToggle.hidden, true);
+    assert.equal(canvasDrawer.hidden, true);
+    assert.equal(canvasResizer.hidden, true);
+    assert.equal(tabDag.hidden, true);
+    assert.equal(tabDag.classList.contains('is-active'), false);
+    assert.equal(panelDag.classList.contains('is-active'), false);
+    assert.equal(tabLatex.classList.contains('is-active'), true);
+    assert.equal(panelLatex.classList.contains('is-active'), true);
+    assert.equal(activateCanvasTab('tab-dag', { shell }), null);
+    assert.equal(tabSources.classList.contains('is-active'), false);
+    assert.equal(tabExplain.classList.contains('is-active'), false);
+    assert.equal(panelSources.classList.contains('is-active'), false);
+    assert.equal(panelExplain.classList.contains('is-active'), false);
+    assert.equal(pipelineBar.hidden, true);
+    assert.equal(statusPill.hidden, true);
+  }
 });
 
-test('#7 layout.css and app.js suppress Canvas auto-open and hide #tab-dag in Investigate while keeping manual toggles', () => {
+test('#7 layout.css and app.js keep Canvas closed by default and hide it in Solve, Investigate, and Explore', () => {
   const layoutCss = fs.readFileSync(path.join(assetsDir, 'layout.css'), 'utf8');
   const appJs = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
-  assert.match(layoutCss, /#app-shell:is\([^)]*\[data-session-mode="investigate"\][^)]*\)\s+#tab-dag/);
-  assert.match(appJs, /normalizeSessionMode\(firstActive\.mode\)\s*!==\s*'investigate'/);
-  assert.match(appJs, /if\s*\(!canvasManuallySet\s*&&\s*state\.activeSessionMode\s*===\s*'investigate'\)\s*setDrawerOpen\('canvas',\s*false\)/);
+  assert.match(layoutCss, /#app-shell:is\([^)]*\[data-session-mode="solve"\][^)]*\[data-session-mode="investigate"\][^)]*\[data-session-mode="explore"\][^)]*\)\s+:is\(#canvas-toggle,\s*#canvas-drawer,\s*#canvas-resizer/);
+  assert.match(appJs, /if\s*\(!canvasManuallySet\)\s*setDrawerOpen\('canvas',\s*false\)/);
+  assert.match(appJs, /if\s*\(next\s*!==\s*'research'\)\s*canvasManuallySet\s*=\s*false;/);
 });
 
 test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support', (t) => {

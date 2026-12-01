@@ -6,7 +6,7 @@
 import { createGraphView } from './graph_view.js';
 import { createQuoteChip } from './quote_chip.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
-import { createRunBar } from './run_bar.js';
+import { createRunBar, sanitizeRunReason } from './run_bar.js';
 import {
   OWN_CHECK_EQUATIONS_VERIFIED_LINE,
   SOLVE_TIER_LABELS, adaptSolveGraphView, createSolveBadgeGroup,
@@ -18,6 +18,7 @@ import {
   computeFinalClosureIds, describeCriterion, renderSolveResultSheet, resolveDoneHeading,
 } from './solve_result_sheet.js';
 import { createSolveWhyPopover } from './solve_why.js';
+import { formatEntryTypeLabel } from './solve_why_helpers.js';
 import { mountWriteupButton } from './writeup_btn.js';
 
 export {
@@ -95,7 +96,7 @@ function mapRunStateToBarProps(runState, view = {}) {
   const doneCriteria = Array.isArray(view?.done?.criteria) ? view.done.criteria : [];
   const openItems = Array.isArray(rs.open_items)
     ? rs.open_items.map((item) => {
-        if (typeof item === 'string') return item;
+        if (typeof item === 'string') return sanitizeRunReason(item);
         if (item?.kind === 'unmet_criterion') {
           const match = (item?.evidence && typeof item.evidence === 'object' ? { id: item.id, evidence: item.evidence } : null)
             || doneCriteria.find((c) => c && String(c.id || '') === String(item.id || ''))
@@ -107,12 +108,12 @@ function mapRunStateToBarProps(runState, view = {}) {
             ? `Unacknowledged assumption outside final closure: ${item.entry_id}`
             : `Unacknowledged assumption: ${item.entry_id}`;
         }
-        return String(item?.message || item?.entry_id || 'Open item');
+        return sanitizeRunReason(item?.message || item?.entry_id || 'Open item');
       })
     : [];
   return {
     state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
-    detail: rs.detail || '', elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
+    detail: sanitizeRunReason(rs.detail), elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
     modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,
     modelCallsBreakdown: rs.model_calls_breakdown || null, openItems,
   };
@@ -134,7 +135,7 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
   const idBtn = el(doc, 'button', 'solve-step-id-btn', String(step.entry_id || ''));
   idBtn.type = 'button';
   idBtn.addEventListener('click', () => opts.onSelectStep?.(String(step.entry_id)));
-  head.append(idBtn, el(doc, 'span', 'solve-step-type', String(step.entry_type || 'step')));
+  head.append(idBtn, el(doc, 'span', 'solve-step-type', formatEntryTypeLabel(step.entry_type)));
   if (step.superseded_by) head.append(el(doc, 'span', 'solve-flag-chip', `superseded by ${step.superseded_by}`));
   if (opts.outsideFinal) head.append(el(doc, 'span', 'solve-flag-chip', 'not used by the final answer'));
 
@@ -282,11 +283,14 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     whyEntryId = String(step.entry_id);
     whyHost.hidden = false;
     const whyProps = {
-      document: doc, step, view, sessionId: opts.sessionId || '',
+      document: doc, step, view, sessionId: opts.sessionId || '', projectId: opts.projectId || null,
       onClose: closeWhy, onSelectStep: selectStep, onFork: opts.onFork,
       onAttachSource: opts.onAttachSource, onAck: opts.onAck, onAddCheck: opts.onAddCheck,
       onRerunChecks: opts.onRerunChecks, onStepCorrected: opts.onStepCorrected,
       onReviewModel: opts.onReviewModel, reviewEnabled: Boolean(opts.reviewEnabled),
+      onSaveFinding: opts.onSaveFinding
+        || opts.onPromoteStep
+        || (opts.sessionId ? (s) => globalThis.__reSearchPromoteStep?.(opts.sessionId, s, opts.projectId || null) : null),
       connectedModels: Array.isArray(view?.connected_models) ? view.connected_models : opts.connectedModels,
       onOpenSource: opts.onOpenSource, onOpenPageImage: opts.onOpenPageImage,
     };

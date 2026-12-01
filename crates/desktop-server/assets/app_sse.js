@@ -58,11 +58,11 @@ export function initAuxPanels(ctx) {
     onOpenConnect: () => openConnect('providers'),
     onEffortSync: (eff, efforts) => {
       setAllowedEfforts(efforts);
-      setReasoningEffort(eff, { silent: true });
+      setReasoningEffort(eff, { silent: true, persist: false });
     },
     onModelSelected: (c) => {
       if (Array.isArray(c?.efforts)) setAllowedEfforts(c.efforts);
-      if (c && c.effort !== undefined) setReasoningEffort(c.effort, { silent: true });
+      if (c && c.effort !== undefined) setReasoningEffort(c.effort, { silent: true, persist: true });
     },
   });
   initLatexCanvas({

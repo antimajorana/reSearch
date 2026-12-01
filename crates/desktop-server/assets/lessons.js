@@ -432,15 +432,24 @@ export function openLessonsDialog(deps = {}) {
 export function mountLessonsNavButton(footerEl, deps = {}) {
   const doc = deps.document || footerEl?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!footerEl || !doc) return null;
+  const fullTitle = `${LESSONS_PAGE_TITLE} — view, edit, or delete saved correction lessons`;
+  const ariaLabel = `Lessons — ${LESSONS_PAGE_TITLE}`;
   let btn = typeof footerEl.querySelector === 'function' ? footerEl.querySelector('#open-lessons-btn') : null;
   if (!btn) {
-    btn = el(doc, 'button', 'pill-btn sm', LESSONS_PAGE_TITLE, {
+    btn = el(doc, 'button', 'pill-btn sm', 'Lessons', {
       id: 'open-lessons-btn',
       type: 'button',
       'data-testid': 'open-lessons-btn',
-      title: 'View, edit, or delete saved correction lessons',
+      title: fullTitle,
+      'aria-label': ariaLabel,
     });
+    btn.title = fullTitle;
     footerEl.appendChild(btn);
+  } else {
+    btn.textContent = 'Lessons';
+    btn.title = fullTitle;
+    btn.setAttribute('title', fullTitle);
+    btn.setAttribute('aria-label', ariaLabel);
   }
   if (!btn.__lessonsBound) {
     btn.__lessonsBound = true;

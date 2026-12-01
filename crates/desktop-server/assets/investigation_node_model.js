@@ -13,6 +13,7 @@ import {
 } from './ui_badge.js';
 import { createRunBar, normalizeRunState } from './run_bar.js';
 import { createQuoteChip } from './quote_chip.js';
+import { humanNodeLabel } from './investigation_labels.js';
 
 // Named wording constants (investigate.md §3, §13 #18; 00-overview.md §3.2-3.3).
 export const NO_MODEL_EXPLANATION_TEXT = 'Connect a model to get an explanation';
@@ -53,10 +54,11 @@ export function buildNodeBreadcrumb(mapview, tag) {
   let cur = start;
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);
+    const isModelNode = Boolean(cur.model_node || String(cur.id).startsWith('m-'));
     chain.push({
       id: cur.id,
-      label: String(cur.label || cur.gist || cur.id),
-      isModelNode: Boolean(cur.model_node || String(cur.id).startsWith('m-')),
+      label: humanNodeLabel(cur, isModelNode ? 'Explanation step' : 'Statement'),
+      isModelNode,
     });
     const parentId = cur.attach_to || (cur.model_node ? cur.parent : null);
     if (!parentId || !byId.has(parentId)) break;
@@ -89,7 +91,7 @@ export function collectModelChildren(mapview, parentTag) {
     const hasSavedSteps = childCount > 0;
     const entry = {
       id: n.id,
-      label: String(n.label || n.gist || n.id),
+      label: humanNodeLabel(n, 'Explanation step'),
       kind,
       gist: String(n.gist || n.reading?.gist?.current?.value || '').trim(),
       purpose: String(n.purpose || n.reading?.purpose?.current?.value || '').trim(),
@@ -168,7 +170,7 @@ function buildRunBarState(task, node) {
   return {
     state: norm.key,
     reason,
-    detail: task.task === 'open' && node?.label ? `Open ${node.label}` : '',
+    detail: task.task === 'open' && node ? `Open ${humanNodeLabel(node)}` : '',
     modelCallsUsed: used,
     modelCallsMax: cap,
   };
@@ -202,6 +204,34 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
   let props = { ...initialProps };
   const root = el('div', 'inv-v8-model');
   let runBarCtrl = null;
+  let pendingExplain = false;
+  let inlineError = '';
+
+  function triggerInlineExplain(targetId, meta) {
+    if (typeof props.onOpenNode !== 'function' || pendingExplain) return;
+    inlineError = '';
+    pendingExplain = true;
+    render();
+    try {
+      const res = props.onOpenNode(targetId, meta);
+      if (res && typeof res.then === 'function') {
+        void res.then(
+          () => { pendingExplain = false; render(); },
+          (err) => {
+            pendingExplain = false;
+            inlineError = String(err?.message || 'Could not generate explanation.');
+            render();
+          },
+        );
+      } else {
+        pendingExplain = false;
+      }
+    } catch (err) {
+      pendingExplain = false;
+      inlineError = String(err?.message || 'Could not generate explanation.');
+      render();
+    }
+  }
 
   function render() {
     runBarCtrl?.destroy?.();
@@ -230,7 +260,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
           cur.setAttribute('aria-current', 'page');
           nav.appendChild(cur);
         } else {
-          const btn = el('button', 'inv-v8-crumb', crumb.label);
+          const btn = el('button', 'pill-btn sm inv-v8-crumb', crumb.label);
           btn.type = 'button';
           btn.setAttribute('data-crumb-id', crumb.id);
           btn.addEventListener('click', () => props.onSelectNode?.(crumb.id));
@@ -354,7 +384,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
         }));
         const stepBtn = el(
           'button',
-          'inv-v8-step-open-btn',
+          'pill-btn sm inv-v8-step-open-btn',
           step.hasSavedSteps
             ? `${REUSE_STEP_ACTION_LABEL} (${step.childCount})`
             : OPEN_STEP_ACTION_LABEL,
@@ -370,7 +400,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
           if (step.hasSavedSteps) {
             props.onSelectNode?.(step.id, { reuseSaved: true });
           } else {
-            props.onOpenNode?.(step.id, { parentId: node.id });
+            triggerInlineExplain(step.id, { parentId: node.id });
           }
         });
         header.appendChild(stepBtn);
@@ -398,7 +428,19 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
       parts.push(sec);
     }
 
-    // 9. Empty / action footer (unconnected vs ready to explain vs re-run).
+    if (inlineError) {
+      const errBox = el('div', 'inv-v8-error', inlineError);
+      errBox.setAttribute('role', 'alert');
+      parts.push(errBox);
+    }
+
+    if (pendingExplain) {
+      const pendingEl = el('p', 'inv-v8-pending', 'Requesting inline explanation...');
+      pendingEl.setAttribute('role', 'status');
+      parts.push(pendingEl);
+    }
+
+    // 9. Empty / action footer (inline on the node card; never opens Canvas Explain).
     const isRunning = barState?.state === 'running' || barState?.state === 'waiting';
     if (!hasSavedContent && !trimmedStream && !isRunning) {
       if (!modelConnected) {
@@ -407,19 +449,21 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
         const isModelNode = Boolean(node.model_node || String(node.id).startsWith('m-'));
         const btn = el(
           'button',
-          'inv-v8-open-btn',
+          'pill-btn sm primary inv-v8-open-btn',
           isModelNode ? OPEN_STEP_ACTION_LABEL : OPEN_NODE_ACTION_LABEL,
         );
         btn.type = 'button';
+        btn.disabled = pendingExplain;
         btn.setAttribute('data-open-node', node.id);
-        btn.addEventListener('click', () => props.onOpenNode(node.id));
+        btn.addEventListener('click', () => triggerInlineExplain(node.id));
         parts.push(btn);
       }
     } else if (hasSavedContent && modelConnected && !isRunning && typeof props.onOpenNode === 'function') {
-      const rerunBtn = el('button', 'inv-v8-rerun-btn', REOPEN_NODE_ACTION_LABEL);
+      const rerunBtn = el('button', 'pill-btn sm inv-v8-rerun-btn', REOPEN_NODE_ACTION_LABEL);
       rerunBtn.type = 'button';
+      rerunBtn.disabled = pendingExplain;
       rerunBtn.setAttribute('data-rerun-node', node.id);
-      rerunBtn.addEventListener('click', () => props.onOpenNode(node.id));
+      rerunBtn.addEventListener('click', () => triggerInlineExplain(node.id));
       parts.push(rerunBtn);
     }
 

@@ -90,6 +90,11 @@ const SOLVE_ASSETS: &[AssetEntry] = &[
         bytes: include_bytes!("../assets/solve.css"),
     },
     AssetEntry {
+        path: "/assets/solve_why.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_why.css"),
+    },
+    AssetEntry {
         path: "/assets/solve_handoff_seed.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/solve_handoff_seed.js"),

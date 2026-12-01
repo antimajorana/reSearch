@@ -1,6 +1,6 @@
 // Left-rail New session mode menu (package F5; overview 5.1, 5.2, 5.3, 8.2 decisions 6 & 7)
 // and visibility-flagged Explore setup card mount (package X4).
-// Explore stays disabled with "not built yet" until Explore ships; Solve is enabled by default.
+// Both Solve and Explore are enabled by default.
 import { renderIdeaSetupCard } from './idea_setup.js';
 import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountLessonsNavButton } from './lessons.js';
@@ -26,8 +26,8 @@ export const MODE_MENU_ENTRIES = Object.freeze([
     apiMode: 'explore',
     buttonId: 'new-explore-btn',
     label: 'Explore',
-    title: `Explore an idea — ${NOT_BUILT_YET_LABEL}`,
-    built: false,
+    title: 'Explore an idea',
+    built: true,
     underMore: false,
   }),
   Object.freeze({
@@ -228,7 +228,7 @@ export function isSolveMenuEnabled(opts = {}) {
   return true;
 }
 
-export function buildModeMenuEntries({ solveBuilt = true, exploreBuilt = false } = {}) {
+export function buildModeMenuEntries({ solveBuilt = true, exploreBuilt = true } = {}) {
   return MODE_MENU_ENTRIES.map((entry) => {
     if (entry.id === 'solve') {
       return Object.freeze({
@@ -237,11 +237,11 @@ export function buildModeMenuEntries({ solveBuilt = true, exploreBuilt = false }
         title: solveBuilt ? 'Solve a problem' : `Solve a problem — ${NOT_BUILT_YET_LABEL}`,
       });
     }
-    if (entry.id === 'explore' && exploreBuilt) {
+    if (entry.id === 'explore') {
       return Object.freeze({
         ...entry,
-        built: true,
-        title: 'Explore an idea',
+        built: Boolean(exploreBuilt),
+        title: exploreBuilt ? 'Explore an idea' : `Explore an idea — ${NOT_BUILT_YET_LABEL}`,
       });
     }
     return entry;
@@ -285,6 +285,41 @@ export function enableSolveButton(rootEl, onSelect) {
   return btn;
 }
 
+export function enableExploreButton(rootEl, onSelect) {
+  if (!rootEl || typeof rootEl.querySelector !== 'function') return null;
+  const btn = rootEl.querySelector('#new-explore-btn');
+  if (!btn) return null;
+  btn.disabled = false;
+  if (typeof btn.removeAttribute === 'function') {
+    btn.removeAttribute('disabled');
+    btn.removeAttribute('aria-disabled');
+  }
+  if (btn.classList && typeof btn.classList.remove === 'function') {
+    btn.classList.remove('mode-disabled');
+  }
+  btn.title = 'Explore an idea';
+  btn.replaceChildren();
+  const labelEl = document.createElement('span');
+  labelEl.textContent = 'Explore';
+  btn.append(labelEl);
+  const entry = buildModeMenuEntries({ exploreBuilt: true }).find((e) => e.id === 'explore');
+  btn._reSearchExploreSelect = typeof onSelect === 'function' ? onSelect : null;
+  if (!btn._reSearchExploreBound) {
+    btn._reSearchExploreBound = true;
+    btn.addEventListener('click', () => {
+      if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('re-search:new-mode', { detail: { mode: 'explore', entry } }));
+      }
+      if (typeof btn._reSearchExploreSelect === 'function') {
+        btn._reSearchExploreSelect('explore', entry);
+      } else if (typeof globalThis !== 'undefined' && typeof globalThis.__reSearchModeStages?.openNewExploreSetup === 'function') {
+        globalThis.__reSearchModeStages.openNewExploreSetup();
+      }
+    });
+  }
+  return btn;
+}
+
 if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
   const mount = document.getElementById('rail-new-menu');
   if (mount) {
@@ -294,9 +329,8 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     } else {
       bindNewMenu(mount, { entries: buildModeMenuEntries({ solveBuilt: false }) });
     }
+    enableExploreButton(mount, () => globalThis.__reSearchModeStages?.openNewExploreSetup?.());
   }
-  const exploreHost = document.getElementById('home-explore-card');
-  if (exploreHost) mountExploreCard(exploreHost);
   const footer = typeof document.querySelector === 'function' ? document.querySelector('.rail-footer') : null;
   if (footer) mountLessonsNavButton(footer);
 }

@@ -49,25 +49,26 @@ def check_mode_stages(browser, binary):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
 
-            # 1. Left-rail Solve is enabled by default (no localStorage override), while Explore stays disabled with "not built yet" (F5).
+            # 1. Left-rail Solve and Explore are both enabled by default without "not built yet".
             expect(page.locator("#new-solve-btn")).to_be_enabled()
             assert "not built yet" not in page.locator("#new-solve-btn").inner_text()
-            expect(page.locator("#new-explore-btn")).to_be_disabled()
-            expect(page.locator("#new-explore-btn")).to_contain_text("not built yet")
+            expect(page.locator("#new-explore-btn")).to_be_enabled()
+            assert "not built yet" not in page.locator("#new-explore-btn").inner_text()
 
-            # 2. Home Explore card (`new_menu.js` + `idea_setup.js`) renders when flag enabled
-            #    and submitting opens `#explore-session-stage` (`idea.js`) immediately!
-            home_explore = page.locator("#home-explore-card")
-            expect(home_explore).to_be_visible()
-            home_explore.locator("#idea-setup-text").fill(
-                "Explore spectral gap scaling in coupled harmonic chains"
-            )
-            home_explore.locator("#idea-setup-offline").check()
-            home_explore.locator("#idea-setup-submit").click()
-
+            # 2. #home-explore-card is removed; clicking #new-explore-btn mounts Explore setup
+            #    inside `#explore-session-stage` and submitting opens `[data-idea-shell="true"]`!
+            expect(page.locator("#home-explore-card")).to_have_count(0)
+            page.locator("#new-explore-btn").click()
             explore_stage = page.locator("#explore-session-stage")
             expect(explore_stage).to_be_visible()
-            expect(home_explore).to_be_hidden()
+            expect(explore_stage.locator("#idea-setup-text")).to_be_visible()
+            explore_stage.locator("#idea-setup-text").fill(
+                "Explore spectral gap scaling in coupled harmonic chains"
+            )
+            explore_stage.locator("#idea-setup-offline").check()
+            explore_stage.locator("#idea-setup-submit").click()
+
+            expect(explore_stage).to_be_visible()
             expect(explore_stage.locator('[data-idea-shell="true"]')).to_be_visible()
             expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Idea")
             expect(explore_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Directions")
@@ -249,7 +250,7 @@ def check_mode_stages(browser, binary):
             assert "Sol 6.2" not in page.locator("#composer-model").inner_text()
             assert not errors, errors
 
-        # 8. Fresh-boot Explore home card receives initial /api/models notification and carries selection into session.
+        # 8. Fresh-boot Explore setup opened via #new-explore-btn receives initial /api/models notification and carries selection into session.
         fresh_root = Path(directory) / "fresh"
         (fresh_root / "paper").mkdir(parents=True)
 
@@ -260,18 +261,20 @@ def check_mode_stages(browser, binary):
         with open_install(browser, binary, fresh_root, before_navigate=mock_explore_unified) as explore_page:
             explore_errors = []
             explore_page.on("pageerror", lambda error: explore_errors.append(str(error)))
-            home_card = explore_page.locator("#home-explore-card")
-            expect(home_card).to_be_visible()
-            expect(home_card.locator('[data-testid="explore-model-provider"] option')).to_have_count(3)
-            home_card.locator('[data-testid="explore-model-provider"]').select_option("claude-cli")
-            expect(home_card.locator('[data-testid="explore-model-select"]')).to_contain_text("Sonnet 5.5")
-            assert "Sonnet 4.6" not in home_card.locator('[data-testid="explore-model-select"]').inner_text()
-            home_card.locator('[data-testid="explore-model-effort"]').select_option("high")
-            home_card.locator("#idea-setup-text").fill("Explore Krylov scaling with selected CLI model")
-            home_card.locator("#idea-setup-offline").check()
-            home_card.locator("#idea-setup-submit").click()
+            expect(explore_page.locator("#home-explore-card")).to_have_count(0)
+            explore_page.locator("#new-explore-btn").click()
             fresh_explore_stage = explore_page.locator("#explore-session-stage")
             expect(fresh_explore_stage).to_be_visible()
+            expect(fresh_explore_stage.locator('[data-testid="explore-model-provider"] option')).to_have_count(3)
+            fresh_explore_stage.locator('[data-testid="explore-model-provider"]').select_option("claude-cli")
+            expect(fresh_explore_stage.locator('[data-testid="explore-model-select"]')).to_contain_text("Sonnet 5.5")
+            assert "Sonnet 4.6" not in fresh_explore_stage.locator('[data-testid="explore-model-select"]').inner_text()
+            fresh_explore_stage.locator('[data-testid="explore-model-effort"]').select_option("high")
+            fresh_explore_stage.locator("#idea-setup-text").fill("Explore Krylov scaling with selected CLI model")
+            fresh_explore_stage.locator("#idea-setup-offline").check()
+            fresh_explore_stage.locator("#idea-setup-submit").click()
+            expect(fresh_explore_stage).to_be_visible()
+            expect(fresh_explore_stage.locator('[data-idea-shell="true"]')).to_be_visible()
             expect(fresh_explore_stage.locator('[data-testid="explore-session-model-provider"]')).to_have_value("claude-cli")
             expect(fresh_explore_stage.locator('[data-testid="explore-session-model-select"]')).to_have_value("claude-cli::claude-sonnet-5-5")
             expect(fresh_explore_stage.locator('[data-testid="explore-session-model-effort"]')).to_have_value("high")

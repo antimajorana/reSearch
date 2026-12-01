@@ -155,7 +155,7 @@ export function formatCriterionLabel(criterion) {
   }
   if (criterion.kind === 'no_open_flags') return 'No unacknowledged model assumptions or open flags';
   if (criterion.kind === 'user_confirms') return String(p.text || 'User confirmation required');
-  return String(criterion.id || criterion.kind || 'Criterion');
+  return 'Check criterion';
 }
 
 export function classifyCheckReason(evidence, formatMetricValue) {

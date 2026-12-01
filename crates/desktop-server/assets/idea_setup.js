@@ -10,6 +10,7 @@ import {
   MAX_IDEA_CHARS,
   NO_MODEL_NOTICE,
   formatPresetSummary,
+  formatProviderName,
   isBarePaperIdentifier,
 } from './idea_state.js';
 import { createThreeStepModelPicker } from './model_picker_3step.js';
@@ -133,7 +134,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   }
 
   const offlineLabel = el('label', 'idea-offline-label');
-  const offlineCheck = el('input');
+  const offlineCheck = el('input', 'idea-checkbox');
   offlineCheck.id = 'idea-setup-offline';
   offlineCheck.type = 'checkbox';
   offlineCheck.checked = offline;
@@ -148,7 +149,11 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
 
   activeSetupPickers.get(containerEl)?.destroy?.();
   const modelGroup = el('div', 'idea-field-group');
-  modelGroup.append(el('label', 'idea-field-label', 'Model (optional)'));
+  modelGroup.setAttribute('role', 'group');
+  modelGroup.setAttribute('aria-labelledby', 'idea-setup-model-label');
+  const modelLbl = el('span', 'idea-field-label', 'Model (optional)');
+  modelLbl.id = 'idea-setup-model-label';
+  modelGroup.append(modelLbl);
   const modelHost = el('div', 'idea-model-bar');
   const modelPicker = createThreeStepModelPicker(modelHost, {
     testIdPrefix: 'explore-model',
@@ -286,7 +291,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
       for (const q of queries) {
         const key = `${q.provider}::${q.q}`;
         const row = el('label', 'idea-query-chip');
-        const cb = el('input');
+        const cb = el('input', 'idea-checkbox');
         cb.type = 'checkbox';
         cb.checked = !offline && checkedQueries.has(key);
         cb.disabled = offline;
@@ -297,7 +302,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
         });
         row.append(
           cb,
-          el('span', 'idea-query-provider', q.provider || ''),
+          el('span', 'idea-query-provider', formatProviderName(q.provider)),
           el('span', 'idea-query-text', q.q || ''),
         );
         qList.append(row);
