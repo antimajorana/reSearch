@@ -150,8 +150,11 @@ pub fn is_core_tool(name: &str, params: &Value) -> bool {
 
 /// Check the `init` event: the CLI reports `request-review` (nothing auto-approved, i.e.
 /// the session settings were applied and `--dangerously-skip-permissions` is not in
-/// effect), and offers every expected core tool by its eager name and no other `mcp_core_*`
-/// tool. Built-in tools cannot be removed, so they are allowed here (and recorded).
+/// effect) and does not expose unexpected `mcp_core_*` tools. When `expected_tools` is
+/// non-empty, an `init` that explicitly advertises `mcp_core_*` tools must include every
+/// expected tool (`agy` 1.5.14), while a built-ins-only `init` (`agy` 1.5.21, where MCP
+/// initializes asynchronously) must include `"call_mcp_tool"`. Built-in tools cannot be
+/// removed, so they are allowed here (and recorded).
 pub fn check_init(line: &Value, expected_tools: &[String]) -> Result<(), String> {
     let init = body(line, "init");
     if !init.is_object() {
@@ -172,11 +175,18 @@ pub fn check_init(line: &Value, expected_tools: &[String]) -> Result<(), String>
         .iter()
         .map(|t| t.as_str().map(str::to_string).ok_or_else(|| "init event `tools` contains a non-string entry".to_string()))
         .collect::<Result<Vec<_>, _>>()?;
-    let missing: Vec<&String> = expected_tools.iter().filter(|t| !tools.contains(t)).collect();
-    if !missing.is_empty() {
-        return Err(format!("core tools not reachable: the CLI does not offer {missing:?}"));
-    }
     let prefix = format!("mcp_{CORE_SERVER}_");
+    if !expected_tools.is_empty() {
+        let advertises_core = tools.iter().any(|t| t.starts_with(&prefix));
+        if advertises_core {
+            let missing: Vec<&String> = expected_tools.iter().filter(|t| !tools.contains(t)).collect();
+            if !missing.is_empty() {
+                return Err(format!("core tools not reachable: the CLI does not offer {missing:?}"));
+            }
+        } else if !tools.iter().any(|t| t == "call_mcp_tool") {
+            return Err("core tools not reachable: the CLI does not offer `call_mcp_tool` or any core tool".into());
+        }
+    }
     let extra: Vec<&String> = tools.iter().filter(|t| t.starts_with(&prefix) && !expected_tools.contains(t)).collect();
     if !extra.is_empty() {
         return Err(format!("unexpected core tools offered: {extra:?}"));

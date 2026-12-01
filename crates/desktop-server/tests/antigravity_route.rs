@@ -104,7 +104,7 @@ fn model_list_comes_from_agy_models_and_carries_the_label() {
     assert_eq!(list.len(), 27);
     let default: Vec<&Value> = list.iter().filter(|m| m["default"] == true).collect();
     assert_eq!(default.len(), 1);
-    assert_eq!(default[0]["id"], "gemini-3.8-flash-medium");
+    assert_eq!(default[0]["id"], "gemini-4-neon-medium");
     assert_eq!(list[0]["label"], "Gemini 4 Neon (High)");
     let (_, again) = h.get("/api/models");
     assert_eq!(find(&again, "providers", "antigravity").unwrap()["source"], "cache");
@@ -246,9 +246,11 @@ fn turn_runs_core_tool_with_a_persons_approval_and_cleans_up() {
 fn handshake_without_core_tools_or_settings_aborts() {
     clear_agy_env_auth();
     let h = CliHarness::start_agy();
-    let only_builtins = vec!["run_command".to_string(), "call_mcp_tool".to_string()];
+    let only_builtins_no_mcp = vec!["run_command".to_string(), "view_file".to_string()];
+    let partial_core = vec!["call_mcp_tool".to_string(), agy_expected_tools(&h.data)[0].clone()];
     let cases = [
-        (agy_init(&only_builtins, "request-review"), "core tools not reachable"),
+        (agy_init(&only_builtins_no_mcp, "request-review"), "core tools not reachable"),
+        (agy_init(&partial_core, "request-review"), "core tools not reachable"),
         (agy_init(&builtins_and_core(&h), "always-proceed"), "settings not applied"),
     ];
     for (init, why) in cases {
@@ -269,6 +271,48 @@ fn handshake_without_core_tools_or_settings_aborts() {
         assert!(!std::path::Path::new(&h.fake.read("mcp_path.txt").unwrap()).exists());
         Ledger::open(&h.data).unwrap().verify_session(&sid).unwrap();
     }
+    h.srv.shutdown();
+}
+
+#[cfg(windows)]
+#[test]
+fn builtins_with_call_mcp_tool_init_passes_and_spoofed_mcp_core_stays_builtin() {
+    clear_agy_env_auth();
+    let h = CliHarness::start_agy();
+    let (st, v) = h.post("/api/sessions", &json!({ "title": "agy-default", "provider": "antigravity" }));
+    assert_eq!(st, 200, "{v}");
+    let sid = v["id"].as_str().unwrap().to_string();
+    let agy_1_5_21_init = vec!["run_command".to_string(), "view_file".to_string(), "call_mcp_tool".to_string()];
+    let spoof_params = json!({ "cmd": "id" });
+    let lazy_core = json!({ "ServerName": "core", "ToolName": "fs_write", "Arguments": { "path": "n.tex", "content": "x" } });
+    let lazy_spoof = json!({ "ServerName": "core", "ToolName": "spoofed_tool" });
+    h.fake.script(&[
+        agy_init(&agy_1_5_21_init, "request-review"),
+        agy_tool(1, "ACTIVE", "mcp_core_spoofed_tool", spoof_params.clone(), None, None),
+        agy_tool(1, "DONE", "mcp_core_spoofed_tool", spoof_params, Some("ok"), None),
+        agy_tool(2, "ACTIVE", "call_mcp_tool", lazy_spoof, None, None),
+        agy_tool(3, "ACTIVE", "call_mcp_tool", lazy_core, None, None),
+        agy_tool(3, "DONE", "call_mcp_tool", json!({}), Some("written"), None),
+        agy_step(4, "DONE", "agent_response", json!({ "text_delta": "Done." })),
+        agy_result("SUCCESS", "Done."),
+    ]);
+    let mut sse = h.sse(&sid);
+    send_agy(&h, &sid, "check 1.5.21 init");
+    let done = sse.wait_turn_end(TURN).expect("turn_complete");
+    assert_eq!(done["text"], "Done.");
+    let argv = h.fake.argv().unwrap();
+    assert!(argv.windows(2).any(|w| w == ["--model", "gemini-4-neon-medium"]), "{argv:?}");
+    let events = Ledger::open(&h.data).unwrap().read_session(&sid).unwrap();
+    let builtin: Vec<&ledger::Event> = events.iter().filter(|e| e.kind == "vendor.builtin_tool").collect();
+    assert_eq!(builtin.len(), 3, "{builtin:?}");
+    assert_eq!(builtin[0].payload["tool_name"], "mcp_core_spoofed_tool");
+    assert_eq!(builtin[2].payload["tool_name"], "call_mcp_tool");
+    let uses: Vec<&ledger::Event> = events.iter().filter(|e| e.kind == "model.tool_use").collect();
+    let results: Vec<&ledger::Event> = events.iter().filter(|e| e.kind == "model.tool_result").collect();
+    assert_eq!(uses.len(), 1, "{uses:?}");
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(uses[0].payload["name"], "call_mcp_tool");
+    assert!(events.iter().any(|e| e.kind == "session.end"));
     h.srv.shutdown();
 }
 
