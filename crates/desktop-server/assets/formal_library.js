@@ -92,7 +92,14 @@ function resultCard(result) {
   }
   if (result.source_sha256) {
     const digest = element('details', '', 'formal-library-meta');
-    digest.append(element('summary', 'Source SHA-256'), element('code', result.source_sha256));
+    const full = String(result.source_sha256).trim();
+    const isSha = /^[0-9a-f]{64}$/i.test(full);
+    const code = element('code', isSha ? `${full.slice(0, 14)}…` : result.source_sha256);
+    if (isSha) {
+      code.title = full;
+      code.setAttribute?.('title', full);
+    }
+    digest.append(element('summary', 'Source SHA-256'), code);
     card.append(digest);
   }
   if (result.qualified_name) {
