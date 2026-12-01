@@ -19,6 +19,9 @@ from session_folders_browser import check_session_folders
 from mode_stages_browser import check_mode_stages
 from pkg3_browser import check_pkg3
 from pkg4_browser import check_pkg4
+from h5_stream_reconnect_browser import check_h5_stream_reconnect
+from h5_long_session_browser import check_h5_long_session
+from h5_audit_regressions_browser import check_h5_audit_regressions
 
 
 def check_workbench(browser, binary, width, height):
@@ -169,6 +172,9 @@ def main():
         ("mode stages", lambda b: check_mode_stages(b, binary)),
         ("pkg3 honesty rendering citations budgets", lambda b: check_pkg3(b, binary)),
         ("pkg4 shell polish accessibility rename folders", lambda b: check_pkg4(b, binary)),
+        ("h5 stream reconnect", lambda b: check_h5_stream_reconnect(b, binary)),
+        ("h5 long session fold", lambda b: check_h5_long_session(b, binary)),
+        ("h5 audit regressions", lambda b: check_h5_audit_regressions(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:
