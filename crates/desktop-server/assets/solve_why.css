@@ -137,6 +137,12 @@
   gap: 6px;
 }
 
+.solve-why-check-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
 .solve-why-check-controls {
   display: flex;
   flex-wrap: wrap;

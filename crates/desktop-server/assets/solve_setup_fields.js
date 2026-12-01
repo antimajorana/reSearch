@@ -367,8 +367,11 @@ export function renderChecklistSection(card, state, render) {
 
 export function renderConventionsSection(container, state) {
   const convField = el('div', 'solve-field');
-  convField.append(el('label', 'solve-label', 'Conventions (max 2,000 chars)'));
+  const convLabel = el('label', 'solve-label', 'Conventions (max 2,000 chars)');
+  convLabel.setAttribute('for', 'solve-conventions-input');
+  convField.append(convLabel);
   const convIn = el('textarea', 'text-input solve-conventions-input');
+  convIn.id = 'solve-conventions-input';
   convIn.rows = 2;
   convIn.value = state.conventions;
   convIn.placeholder = 'Euclidean signature, hbar = c = 1, MS-bar…';

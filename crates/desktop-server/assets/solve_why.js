@@ -18,6 +18,7 @@ import {
   SOLVE_CHECK_NAMES,
   collectProducingCodeEntries,
   detectIdenticalSides,
+  formatCheckNameLabel,
   formatEntryTypeLabel,
   formatEvidenceSummary,
   formatMetricValue,
@@ -168,7 +169,7 @@ export function createSolveWhyPopover(host, props = {}) {
     const trivialInfo = detectIdenticalSides(check, claim, handleMap);
 
     const head = el(doc, 'div', 'solve-why-check-head');
-    head.appendChild(el(doc, 'code', 'solve-why-check-name', String(check.name || 'check')));
+    head.appendChild(el(doc, 'span', 'solve-why-check-name', formatCheckNameLabel(check.name || 'check')));
 
     const outcomeKey = String(check.outcome || 'not_run').trim().toLowerCase();
     const outcomeBadge = createBadge({ ...(CHECK_OUTCOMES[outcomeKey] || CHECK_OUTCOMES.not_run), border: isStale ? BORDER_DASHED : BORDER_SOLID });
@@ -246,7 +247,7 @@ export function createSolveWhyPopover(host, props = {}) {
       if (producingCodes.length > 0) {
         const prodWrap = el(doc, 'div', 'solve-why-producing-code', null, { 'data-testid': 'solve-why-producing-code' });
         for (const entry of producingCodes) {
-          prodWrap.appendChild(el(doc, 'div', 'solve-why-producing-label', `Producing sympy_eval (${entry.call_id})`));
+          prodWrap.appendChild(el(doc, 'div', 'solve-why-producing-label', `Producing calculation (${entry.call_id})`));
           prodWrap.appendChild(el(doc, 'pre', 'solve-why-code', entry.code));
         }
         card.appendChild(prodWrap);
@@ -286,7 +287,7 @@ export function createSolveWhyPopover(host, props = {}) {
     if (activeForm === 'add_check') {
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-add-check-form' });
       const select = fieldEl(doc, 'select', 'compact-select solve-why-select', { name: 'name' }, { 'aria-label': 'Check type' });
-      for (const name of SOLVE_CHECK_NAMES) select.appendChild(fieldEl(doc, 'option', '', { value: name, textContent: name }));
+      for (const name of SOLVE_CHECK_NAMES) select.appendChild(fieldEl(doc, 'option', '', { value: name, textContent: formatCheckNameLabel(name) }));
       const idxIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'claim_index', type: 'number', min: '0', value: '0' }, { 'aria-label': 'Claim index' });
       const paramsIn = fieldEl(doc, 'textarea', 'text-input solve-why-textarea', { name: 'params', placeholder: 'Optional JSON params (e.g. {"digits": 50})' }, { 'aria-label': 'Check JSON parameters' });
       form.append(select, idxIn, paramsIn, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Run check', { type: 'submit' }));

@@ -196,13 +196,13 @@ def _explore_fixture():
         "idea_text": idea_text,
         "preset": "standard",
         "stages": [
-            {"name": "idea", "state": "done"},
-            {"name": "sharpen", "state": "done"},
-            {"name": "search", "state": "done"},
-            {"name": "triage", "state": "done"},
-            {"name": "read", "state": "paused"},
-            {"name": "map", "state": "done"},
-            {"name": "directions", "state": "done"},
+            {"id": "idea", "stored_state": "done", "run_state": "done"},
+            {"id": "sharpen", "stored_state": "done", "run_state": "done"},
+            {"id": "search", "stored_state": "done", "run_state": "done"},
+            {"id": "triage", "stored_state": "done", "run_state": "done"},
+            {"id": "read", "stored_state": "paused", "run_state": "paused"},
+            {"id": "map", "stored_state": "done", "run_state": "done"},
+            {"id": "directions", "stored_state": "done", "run_state": "done"},
         ],
         "run_bar": {
             "state": "paused",
@@ -242,10 +242,13 @@ def _explore_fixture():
                 {"id": "cq-1", "question": "Which symmetry class?", "options": ["Class AI (spinless)", "Class AII (spinful)"], "answer": "Class AI (spinless)"}
             ],
         },
-        "triage": [
-            {"key": "arxiv:2401.10001", "relevance": "core", "reason": "Directly studies fragile band winding and boundary modes."},
-            {"key": "arxiv:2401.20002", "relevance": "unrelated", "reason": "Focuses on classical acoustic waveguides."},
-        ],
+        "triage": {
+            "items": [
+                {"key": "arxiv:2401.10001", "relevance": "core", "reason": "Directly studies fragile band winding and boundary modes."},
+                {"key": "arxiv:2401.20002", "relevance": "unrelated", "reason": "Focuses on classical acoustic waveguides."},
+            ],
+            "reading_list": ["arxiv:2401.10001"],
+        },
         "candidates": [
             {
                 "key": "arxiv:2401.10001",
@@ -255,7 +258,6 @@ def _explore_fixture():
                 "abstract": "We analyze fragile topological phases using twisted boundary spectral flow.",
                 "in_library": True,
                 "owned": True,
-                "selected_to_read": True,
             },
             {
                 "key": "arxiv:2401.20002",
@@ -272,15 +274,17 @@ def _explore_fixture():
             ],
             "edges": [{"src": "k-1", "dst": "q-1", "label": "motivates"}],
         },
-        "notes": [{"node_id": "k-1", "action": "not_relevant", "comment": "Focus on real-space disorder regime."}],
-        "verdicts": [
-            {
-                "subclaim_id": "sc-1",
-                "subclaim_text": "Boundary spectral flow survives weak symmetry-preserving disorder.",
-                "verdict": "related",
-                "sentence": "Clean-limit winding is established; disorder stability remains open.",
-            }
-        ],
+        "notes": [{"target_kind": "node", "target_id": "k-1", "action": "not_relevant", "comment": "Focus on real-space disorder regime."}],
+        "verdicts": {
+            "verdicts": [
+                {
+                    "subclaim_id": "sc-1",
+                    "subclaim_text": "Boundary spectral flow survives weak symmetry-preserving disorder.",
+                    "status": "related",
+                    "sentence": "Clean-limit winding is established; disorder stability remains open.",
+                }
+            ]
+        },
     }
 
 
@@ -339,18 +343,29 @@ def check_pkg5c(browser, binary, screenshot_dir=None):
             legend_btn.click()
             expect(legend_det).not_to_have_attribute("open", "")
 
-            # Artifacts tab shows plain empty-state message when empty.
+            # Check derivation tab accessibility & Artifacts tab empty state.
+            solve_stage.locator('[role="tab"][data-tab-id="transcribe"]').click()
+            expect(solve_stage.locator('[data-testid="solve-transcribe-form"]')).to_be_visible()
+            _assert_controls_named_and_styled(page, "#solve-session-stage", "Solve transcribe tab")
             solve_stage.locator('[role="tab"][data-tab-id="artifacts"]').click()
             expect(solve_stage.locator('[data-testid="solve-artifacts-empty"]')).to_be_visible()
             expect(solve_stage.locator('[data-testid="solve-artifacts-empty"]')).to_contain_text("No artifacts")
             solve_stage.locator('[role="tab"][data-tab-id="graph"]').click()
 
-            # Open Why? on e-1: check spacing, styled controls, and plain wording.
+            # Open Why? on e-1: check spacing, plain check label, inline forms, styled controls, and plain wording.
             solve_stage.locator('[data-testid="solve-step-card"][data-entry-id="e-1"] [data-badge-role="primary"]').click()
             why = solve_stage.locator('[data-testid="solve-why-popover"]')
             expect(why).to_be_visible()
             expect(why.locator(".solve-why-title-wrap")).to_have_text("e-1 · derivation")
+            expect(why.locator(".solve-why-check-name")).to_have_text("Symbolic identity")
             expect(why.locator('[data-why-action="save_finding"]')).to_be_visible()
+            why.locator('[data-why-action="attach_source"]').click()
+            expect(why.locator('[data-testid="solve-attach-source-form"]')).to_be_visible()
+            _assert_controls_named_and_styled(page, '[data-testid="solve-why-popover"]', "Solve Why attach_source")
+            why.locator('[data-why-action="add_check"]').click()
+            expect(why.locator('[data-testid="solve-add-check-form"]')).to_be_visible()
+            _assert_controls_named_and_styled(page, '[data-testid="solve-why-popover"]', "Solve Why add_check")
+            why.locator('[data-why-action="add_check"]').click()
 
             solve_text = solve_stage.inner_text()
             for forbidden in ("final_different_model_review", "solve.done", "proof.entry", "max_turns", "e-1derivation"):
@@ -415,6 +430,14 @@ def check_pkg5c(browser, binary, screenshot_dir=None):
             expect(exp_stage.locator('[data-idea-section="run-bar"] .ui-run-bar')).to_be_visible()
             expect(page.locator("#stream-status-pill")).to_be_hidden()
             expect(exp_stage.locator('[data-idea-section="run-bar"]')).to_contain_text("model-call limit reached")
+            expect(exp_stage.locator('[data-idea-section="stage-rail"]')).to_contain_text("Done")
+            expect(exp_stage.locator('[data-triage-group="core"]')).to_be_visible()
+            expect(exp_stage.locator('details[data-triage-group="unrelated"]')).not_to_have_attribute("open", "")
+            expect(exp_stage.locator(".idea-verdict-table tbody tr")).to_have_count(1)
+            exp_stage.locator('[data-map-list-node="k-1"]').click()
+            expect(exp_stage.locator(".idea-map-drawer")).to_contain_text("known result")
+            expect(exp_stage.locator(".idea-map-drawer")).to_contain_text("other name")
+            expect(exp_stage.locator(".idea-map-drawer")).to_contain_text("not relevant")
 
             exp_text = exp_stage.inner_text()
             for forbidden in ("final_different_model_review", "solve.done", "proof.entry", "max_turns", "known_result", "other_names", "not_relevant"):

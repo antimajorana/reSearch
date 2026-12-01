@@ -196,7 +196,7 @@ export function formatRunStateLabel(stateObj = {}) {
 export function formatRunSummary(stateObj = {}) {
   const parts = [];
   parts.push(formatRunStateLabel(stateObj));
-  const detail = String(stateObj.detail ?? '').trim();
+  const detail = sanitizeRunReason(stateObj.detail);
   if (detail) parts.push(detail);
   for (const extra of Array.isArray(stateObj.extras) ? stateObj.extras : []) {
     const clean = String(extra ?? '').trim();
@@ -243,7 +243,7 @@ export function renderRunBar(stateObj = {}, callbacks = {}) {
     tone: def.tone,
   }));
 
-  const detail = String(stateObj.detail ?? '').trim();
+  const detail = sanitizeRunReason(stateObj.detail);
   if (detail) {
     const detailEl = document.createElement('span');
     detailEl.className = 'ui-run-bar-detail';
@@ -314,7 +314,7 @@ export function renderRunBar(stateObj = {}, callbacks = {}) {
     list.setAttribute('aria-label', 'Open items');
     for (const itemText of openItems) {
       const li = document.createElement('li');
-      li.textContent = String(itemText ?? '');
+      li.textContent = sanitizeRunReason(itemText);
       list.appendChild(li);
     }
     bar.appendChild(list);

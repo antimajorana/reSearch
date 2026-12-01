@@ -96,7 +96,7 @@ function mapRunStateToBarProps(runState, view = {}) {
   const doneCriteria = Array.isArray(view?.done?.criteria) ? view.done.criteria : [];
   const openItems = Array.isArray(rs.open_items)
     ? rs.open_items.map((item) => {
-        if (typeof item === 'string') return item;
+        if (typeof item === 'string') return sanitizeRunReason(item);
         if (item?.kind === 'unmet_criterion') {
           const match = (item?.evidence && typeof item.evidence === 'object' ? { id: item.id, evidence: item.evidence } : null)
             || doneCriteria.find((c) => c && String(c.id || '') === String(item.id || ''))
@@ -113,7 +113,7 @@ function mapRunStateToBarProps(runState, view = {}) {
     : [];
   return {
     state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
-    detail: rs.detail || '', elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
+    detail: sanitizeRunReason(rs.detail), elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
     modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,
     modelCallsBreakdown: rs.model_calls_breakdown || null, openItems,
   };
@@ -288,7 +288,9 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       onAttachSource: opts.onAttachSource, onAck: opts.onAck, onAddCheck: opts.onAddCheck,
       onRerunChecks: opts.onRerunChecks, onStepCorrected: opts.onStepCorrected,
       onReviewModel: opts.onReviewModel, reviewEnabled: Boolean(opts.reviewEnabled),
-      onSaveFinding: opts.onSaveFinding || opts.onPromoteStep || ((s) => globalThis.__reSearchPromoteStep?.(opts.sessionId || '', s, opts.projectId || null)),
+      onSaveFinding: opts.onSaveFinding
+        || opts.onPromoteStep
+        || (opts.sessionId ? (s) => globalThis.__reSearchPromoteStep?.(opts.sessionId, s, opts.projectId || null) : null),
       connectedModels: Array.isArray(view?.connected_models) ? view.connected_models : opts.connectedModels,
       onOpenSource: opts.onOpenSource, onOpenPageImage: opts.onOpenPageImage,
     };

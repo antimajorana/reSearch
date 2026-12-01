@@ -351,22 +351,37 @@ test('Pkg5C-5: Plain wording hides criterion ids, event names, and max_turns in 
       }
       assert.ok(!pausedLabel.includes('stopped_at_cap') && !pausedLabel.includes('end_turn'), `leaked raw reason: ${pausedLabel}`);
     }
-    const barEl = renderRunBar({ state: 'paused', reason: 'max_turns' });
+    const barEl = renderRunBar({ state: 'done_open_items', reason: 'max_turns', detail: 'solve.done', openItems: ['final_different_model_review'] });
     assert.ok(!barEl.textContent.includes('max_turns'));
+    assert.ok(!barEl.textContent.includes('solve.done'));
+    assert.ok(!barEl.textContent.includes('final_different_model_review'));
+
+    // Empty sessionId without callback disables Save Finding in Solve workspace.
+    const emptyWsHost = doc.createElement('div');
+    const emptyStep = { entry_id: 'e-9', entry_type: 'derivation', summary: 'No session', badge: { own: 'unchecked', effective: 'unchecked' } };
+    const emptyWs = createSolveWorkspace(emptyWsHost, { steps: [emptyStep], checks: [], receipts: [], handles: [], graph: { nodes: [], edges: [], legend: [] } }, { document: doc });
+    emptyWs.openWhy('e-9');
+    assert.equal(emptyWsHost.querySelector('[data-why-action="save_finding"]')?.disabled, true);
 
     // Solve formatCriterionLabel never falls back to raw criterion.id.
     const unknownCrit = formatCriterionLabel({ id: 'final_different_model_review', kind: 'custom_unknown_kind', params: {} });
     assert.ok(!unknownCrit.includes('final_different_model_review'));
 
-    // Why? formats snake_case entry_type and placeholders cleanly.
+    // Why? formats snake_case entry_type, check names, and placeholders cleanly.
     const whyHost = doc.createElement('div');
     createSolveWhyPopover(whyHost, {
       document: doc,
       sessionId: 's1',
-      step: { entry_id: 'e-4', entry_type: 'final_answer', summary: 'Result', badge: { own: 'unchecked', effective: 'unchecked' } },
-      view: { steps: [], checks: [], receipts: [], handles: [] },
+      step: { entry_id: 'e-4', entry_type: 'final_answer', summary: 'Result', claim_sha256: 'c4', badge: { own: 'unchecked', effective: 'unchecked' } },
+      view: {
+        steps: [],
+        checks: [{ check_id: 'k1', entry_id: 'e-4', claim_sha256: 'c4', name: 'identity_symbolic', outcome: 'pass', evidence: {} }],
+        receipts: [],
+        handles: [],
+      },
     });
     assert.equal(whyHost.querySelector('.solve-why-title-wrap').textContent.trim(), 'e-4 · final answer');
+    assert.equal(whyHost.querySelector('.solve-why-check-name').textContent.trim(), 'Symbolic identity');
     whyHost.querySelector('[data-why-action="attach_source"]').click();
     const srcInput = whyHost.querySelector('[name="source"]');
     assert.ok(!srcInput.placeholder.includes('library_key') && !srcInput.placeholder.includes('source_id'));
@@ -381,7 +396,7 @@ test('Pkg5C-5: Plain wording hides criterion ids, event names, and max_turns in 
         nodes: [{ id: 'k-1', kind: 'known_result', label: 'Spectral bound', relation_to_idea: 'other_name', papers: [] }],
         edges: [],
       },
-      notes: [{ node_id: 'k-1', action: 'not_relevant', comment: 'Different regime' }],
+      notes: [{ target_kind: 'node', target_id: 'k-1', action: 'not_relevant', comment: 'Different regime' }],
     }, { selectedNodeId: 'k-1' });
     const mapText = mapHost.textContent;
     assert.ok(!mapText.includes('known_result'), `Map leaked raw kind: ${mapText}`);
@@ -404,18 +419,22 @@ test('Pkg5C-6: Explore controls styled with tokens, RunBar owns status, accessib
       sessionId: 'exp-1',
       hasModel: true,
       view: {
-        idea_text: 'Test idea on topological bands',
+        statement: { text: 'Test idea on topological bands', rev: 1 },
         preset: 'standard',
-        stages: [{ name: 'sharpen', state: 'done' }, { name: 'triage', state: 'done' }],
+        stages: [
+          { id: 'sharpen', stored_state: 'done', run_state: 'done' },
+          { id: 'triage', stored_state: 'done', run_state: 'done' },
+        ],
         run_bar: { state: 'done', modelCallsUsed: 2, modelCallsMax: 24 },
         budget: { preset_label: 'Standard', queries_used: 1, max_queries: 10, papers_read: 0, max_papers: 5 },
         sharpened_idea: {
           restatement: 'Topological band idea',
           subclaims: [{ id: 'sc-1', text: 'Chern number is quantized' }],
-          perspectives: [{ id: 'p-1', kind: 'other_names', question: 'Equivalent terms?', queries: [{ provider: 'arxiv', query: 'chern' }] }],
+          perspectives: [{ id: 'p-1', kind: 'other_names', question: 'Equivalent terms?', queries: [{ provider: 'arxiv', q: 'chern' }] }],
           clarifying_questions: [{ id: 'cq-1', question: 'Which dimension?', options: ['2D', '3D'], answer: '2D' }],
         },
-        candidates: [{ paper_key: 'arxiv:2401.00001', title: 'Band topology', authors: ['A. Author'], year: 2024, triage: { bucket: 'core' }, in_reading_list: true }],
+        triage: { items: [{ key: 'arxiv:2401.00001', relevance: 'core' }], reading_list: ['arxiv:2401.00001'] },
+        candidates: [{ key: 'arxiv:2401.00001', title: 'Band topology', authors: ['A. Author'], year: 2024, in_library: true }],
       },
     });
     const cqSelect = sessHost.querySelector('select');

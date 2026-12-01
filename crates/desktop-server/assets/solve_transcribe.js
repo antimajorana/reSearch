@@ -283,6 +283,7 @@ export function createSolveTranscribeView(host, initialView = {}, opts = {}) {
 
     const fileInput = el(doc, 'input', 'solve-transcribe-file', null, {
       type: 'file', accept: '.tex,.ltx,text/x-tex', 'data-testid': 'solve-transcribe-file',
+      'aria-label': 'Upload TeX file to check',
     });
     fileInput.addEventListener('change', () => handlePickedFile(fileInput.files?.[0], fileInput));
 
@@ -311,7 +312,7 @@ export function createSolveTranscribeView(host, initialView = {}, opts = {}) {
 
     const texArea = el(doc, 'textarea', 'solve-transcribe-input', null, {
       name: 'tex', rows: '4', placeholder: 'Drop or paste LaTeX derivation (.tex only; PDF is not supported yet)',
-      'data-testid': 'solve-transcribe-tex',
+      'data-testid': 'solve-transcribe-tex', 'aria-label': 'Derivation TeX source',
     });
     texArea.value = draftTex;
     texArea.addEventListener('input', () => { draftTex = texArea.value; });
