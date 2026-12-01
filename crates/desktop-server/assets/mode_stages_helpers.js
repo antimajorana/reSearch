@@ -85,3 +85,63 @@ export async function resolveStageConnectedModels(deps = {}, { customFetch, apiM
   }
   return [];
 }
+
+export const solveDagSig = (v) => `${(Array.isArray(v?.steps) ? v.steps : []).map((s) => `${s?.entry_id || ''}:${s?.badge?.label || ''}:${s?.badge?.own || ''}`).join(',')}|${Array.isArray(v?.checks) ? v.checks.length : 0}|${v?.done ? `${v.done.seq || ''}:${v.done.status || ''}:${v.done.final_entry_id || ''}` : ''}`;
+
+export function mapPendingApprovalGrants(v) {
+  const pending = Array.isArray(v?.approval_grants?.pending_approvals) ? v.approval_grants.pending_approvals : [];
+  return pending.map((p) => ({
+    id: p.call_id, call_id: p.call_id, digest: p.digest, caller: p.caller,
+    tool_id: p.tool_id || p.tool, effect: p.effect, status: 'pending',
+    kind: p.allow_session_approve ? 'session_capability' : 'worker_session',
+    label: `${p.tool_id || p.tool || 'tool'} (${p.caller || 'solver'})`,
+  }));
+}
+
+export async function submitSolveStepCorrection({ payload, currentView, deps = {}, postAndRefresh, encSid }) {
+  if (typeof deps.onStepCorrected === 'function') return deps.onStepCorrected(payload);
+  if (currentView?.model_connected || detectModelConnected(deps)) {
+    return postAndRefresh(`/api/sessions/${encSid}/solve/continue`, {
+      correct_entry_id: payload?.entryId,
+      note: payload?.correctionText || payload?.text || '',
+    });
+  }
+  return { ok: false, error: 'Connect a model before requesting a correction.' };
+}
+
+export async function openSolveSessionSource(sessionId, target, deps = {}) {
+  if (!sessionId || !target?.source_id) return false;
+  if (typeof deps.onOpenSource === 'function') return deps.onOpenSource(target, sessionId);
+  if (typeof deps.openSessionSource === 'function') {
+    return deps.openSessionSource(sessionId, target.source_id, target.path, target);
+  }
+  const mod = await import('./canvas_sources.js');
+  return mod.openSessionSource?.(sessionId, target.source_id, target.path, target);
+}
+
+export function navigateLessonOrigin(origin, deps = {}, doc = null) {
+  if (typeof deps.onNavigateOrigin === 'function') return deps.onNavigateOrigin(origin);
+  const sid = String(origin?.session_id || origin?.session || '').trim();
+  if (!sid) return false;
+  const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
+  if (typeof rail?.selectById === 'function') {
+    rail.selectById(sid);
+    return true;
+  }
+  const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+  const escapedSid = sid.replace(/["\\]/g, '\\$&');
+  const row = typeof targetDoc?.querySelector === 'function'
+    ? targetDoc.querySelector(`[data-session-id="${escapedSid}"]`)
+    : null;
+  if (row && typeof row.click === 'function') {
+    row.click();
+    return true;
+  }
+  return false;
+}
+
+export async function fileAndRefreshSession(rail, id) {
+  if (!id || typeof rail?.fileAndRefresh !== 'function') return;
+  try { await rail.fileAndRefresh(id); } catch { /* ignore */ }
+}
+

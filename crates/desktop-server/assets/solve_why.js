@@ -128,7 +128,7 @@ export function createSolveWhyPopover(host, props = {}) {
   let currentProps = { ...props };
   const doc = currentProps.document || host?.ownerDocument || document;
   const root = el(doc, 'section', 'solve-why-popover', null, { role: 'dialog', 'data-testid': 'solve-why-popover' });
-  let activeForm = null, recheckWarning = null, errorMessage = null, rememberContext = null, lastEntryId = currentProps.step?.entry_id ?? null;
+  let activeForm = null, recheckWarning = null, errorMessage = null, rememberContext = null, correctionDraft = '', lastEntryId = currentProps.step?.entry_id ?? null;
   const expandedCodes = new Set();
   if (host && typeof host.appendChild === 'function') host.appendChild(root);
 
@@ -275,6 +275,7 @@ export function createSolveWhyPopover(host, props = {}) {
           errorMessage = 'Source, positive start line, and quote are required.'; render(); return;
         }
         const payload = {
+          ...(step?.entry_id ? { entry_id: step.entry_id } : {}),
           ...parseSourceIdentifier(source), source, start_line: startLine,
           end_line: Number.isInteger(endLine) && endLine >= startLine ? endLine : startLine, quote,
           ...(pathIn.value.trim() ? { path: pathIn.value.trim() } : {}),
@@ -311,20 +312,29 @@ export function createSolveWhyPopover(host, props = {}) {
     if (activeForm === 'correct_step') {
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-correct-form' });
       const input = fieldEl(doc, 'textarea', 'text-input solve-why-textarea', {
-        name: 'correction', placeholder: 'Describe what is wrong or how this step should be corrected',
+        name: 'correction', value: correctionDraft, placeholder: 'Describe what is wrong or how this step should be corrected',
       }, { 'data-testid': 'solve-correct-input', 'aria-label': 'Step correction' });
+      input.addEventListener('input', () => { correctionDraft = input.value; });
       form.append(input, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Submit correction', {
         type: 'submit', 'data-action': 'submit-correction',
       }));
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const correctionText = input.value.trim();
+        correctionDraft = input.value;
+        const correctionText = correctionDraft.trim();
         if (!correctionText) { errorMessage = 'Please enter a correction before submitting.'; render(); return; }
         invokeCallback(() => currentProps.onStepCorrected?.({
           sessionId: currentProps.sessionId, session: currentProps.sessionId,
           entryId: step.entry_id, entrySha256: step.entry_sha256,
           step, correctionText, text: correctionText, originalSummary: step.summary,
-        }), () => {
+        }), (res) => {
+          if (res && typeof res === 'object' && ('ok' in res ? !res.ok : Boolean(res.error))) {
+            activeForm = 'correct_step';
+            errorMessage = String(res.error || 'Could not submit correction.');
+            render();
+            return;
+          }
+          correctionDraft = '';
           activeForm = null;
           rememberContext = {
             from: {
@@ -468,7 +478,12 @@ export function createSolveWhyPopover(host, props = {}) {
       actionsBar.appendChild(btn);
       return btn;
     };
-    const toggleForm = (name) => () => { activeForm = activeForm === name ? null : name; errorMessage = null; render(); };
+    const toggleForm = (name) => () => {
+      activeForm = activeForm === name ? null : name;
+      if (activeForm !== 'correct_step') correctionDraft = '';
+      errorMessage = null;
+      render();
+    };
     const emitAck = (kind) => () => invokeCallback(() => currentProps.onAck?.(step, {
       entry_id: step.entry_id, kind, entry_sha256: step.entry_sha256,
     }));
@@ -544,7 +559,7 @@ export function createSolveWhyPopover(host, props = {}) {
       currentProps = { ...currentProps, ...nextProps };
       const nextId = currentProps.step?.entry_id ?? null;
       if (nextId !== lastEntryId) {
-        lastEntryId = nextId; activeForm = null; recheckWarning = null; errorMessage = null; rememberContext = null; expandedCodes.clear();
+        lastEntryId = nextId; activeForm = null; recheckWarning = null; errorMessage = null; rememberContext = null; correctionDraft = ''; expandedCodes.clear();
       }
       render();
     },

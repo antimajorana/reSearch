@@ -313,22 +313,32 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
   }
 
   function syncWriteupExport(container) {
-    const hasContent = Boolean((view.done && typeof view.done === 'object') || (Array.isArray(view.steps) && view.steps.length > 0));
+    const hasDone = Boolean(view.done && typeof view.done === 'object');
+    const steps = Array.isArray(view.steps) ? view.steps : [];
+    const hasContent = hasDone || steps.length > 0;
     if (!hasContent) {
       if (writeupCtrl) { writeupCtrl.destroy(); writeupCtrl = null; }
       writeupHost.remove?.();
       return;
     }
+    const hasFinalTarget = hasDone || steps.some(
+      (s) => s && !s.superseded_by && (s.entry_type === 'final_answer' || s.entry_type === 'result'),
+    );
     if (!writeupCtrl) {
       writeupCtrl = mountWriteupButton(writeupHost, {
         document: doc, sessionId: opts.sessionId || '', token: opts.token, getToken: opts.getToken,
-        fetchFn: opts.fetch, urlApi: opts.urlApi, scheduleRevoke: opts.scheduleRevoke,
+        fetchFn: opts.fetch, urlApi: opts.urlApi, scheduleRevoke: opts.scheduleRevoke, disabled: !hasFinalTarget,
       });
-    } else writeupCtrl.update({ sessionId: opts.sessionId || '' });
+    } else writeupCtrl.update({ sessionId: opts.sessionId || '', disabled: !hasFinalTarget });
     writeupHost.remove?.();
     const box = el(doc, 'div', 'solve-result-export');
     box.setAttribute('data-testid', 'solve-result-export');
     box.append(el(doc, 'span', 'solve-result-export-label', 'Export write-up'), writeupHost);
+    if (!hasFinalTarget) {
+      const note = el(doc, 'p', 'solve-muted', 'Available once a final answer or completed result is recorded.');
+      note.setAttribute('data-testid', 'solve-writeup-unavailable-note');
+      box.append(note);
+    }
     container.append(box);
   }
 
