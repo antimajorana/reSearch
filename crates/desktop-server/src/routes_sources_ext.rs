@@ -132,11 +132,22 @@ fn valid_bibtex_citekey(raw: &str) -> Option<String> {
     let s = raw.trim();
     let after_at = s.strip_prefix('@')?;
     let brace = after_at.find('{')?;
-    if brace == 0 || !after_at[..brace].bytes().all(|b| b.is_ascii_alphabetic()) {
+    let entry_type = &after_at[..brace];
+    if brace == 0
+        || !entry_type.bytes().all(|b| b.is_ascii_alphabetic())
+        || matches!(
+            entry_type.to_ascii_lowercase().as_str(),
+            "comment" | "preamble" | "string"
+        )
+    {
         return None;
     }
     let body = &after_at[brace + 1..];
     let comma = body.find(',')?;
+    let raw_key = &body[..comma];
+    if raw_key.contains(['{', '}', '\r', '\n']) || raw_key.trim().is_empty() {
+        return None;
+    }
     let mut depth: i32 = 0;
     for (idx, ch) in s[1 + brace..].char_indices() {
         match ch {
@@ -156,7 +167,7 @@ fn valid_bibtex_citekey(raw: &str) -> Option<String> {
     if depth != 0 {
         return None;
     }
-    let cleaned = sanitize_cite_key(&body[..comma]);
+    let cleaned = sanitize_cite_key(raw_key);
     (!cleaned.is_empty()).then_some(cleaned)
 }
 

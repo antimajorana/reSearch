@@ -7,10 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const assetsDir = path.resolve(__dirname, '../assets');
 const HEX_64_RE = /\b[0-9a-f]{64}\b/i;
-
-function moduleUrl(code) {
-  return `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
-}
+const moduleUrl = (code) => `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
 
 function makeNode(tag = 'div', id = '') {
   let text = '';
@@ -18,30 +15,12 @@ function makeNode(tag = 'div', id = '') {
   const attrs = new Map();
   const listeners = new Map();
   const node = {
-    tagName: String(tag).toUpperCase(),
-    id,
-    children: [],
-    parentNode: null,
-    dataset: {},
-    style: {},
-    value: '',
-    title: '',
-    hidden: false,
-    disabled: false,
-    open: false,
-    type: '',
-    href: '',
-    download: '',
-    rel: '',
-    get textContent() {
-      return text + this.children.map((c) => (typeof c === 'string' ? c : (c?.textContent ?? ''))).join('');
-    },
+    tagName: String(tag).toUpperCase(), id, children: [], parentNode: null, dataset: {}, style: {},
+    value: '', title: '', hidden: false, disabled: false, open: false, type: '', href: '', download: '', rel: '',
+    get textContent() { return text + this.children.map((c) => (typeof c === 'string' ? c : (c?.textContent ?? ''))).join(''); },
     set textContent(v) { this.children = []; text = String(v ?? ''); },
     get className() { return [...classes].join(' '); },
-    set className(v) {
-      classes.clear();
-      for (const part of String(v || '').split(/\s+/).filter(Boolean)) classes.add(part);
-    },
+    set className(v) { classes.clear(); for (const p of String(v || '').split(/\s+/).filter(Boolean)) classes.add(p); },
     classList: {
       add: (...xs) => xs.forEach((x) => classes.add(x)),
       remove: (...xs) => xs.forEach((x) => classes.delete(x)),
@@ -51,10 +30,10 @@ function makeNode(tag = 'div', id = '') {
     setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'title') this.title = String(v); if (k === 'class') this.className = v; },
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
     removeAttribute(k) { attrs.delete(k); },
-    addEventListener(type, fn) { (listeners.has(type) ? listeners : listeners.set(type, [])).get(type).push(fn); },
-    async trigger(type, ev = {}) {
+    addEventListener(t, fn) { (listeners.has(t) ? listeners : listeners.set(t, [])).get(t).push(fn); },
+    async trigger(t, ev = {}) {
       const event = { currentTarget: this, target: this, preventDefault() {}, ...ev };
-      for (const fn of listeners.get(type) || []) await fn(event);
+      for (const fn of listeners.get(t) || []) await fn(event);
     },
     click() { this.clicked = (this.clicked || 0) + 1; return this.trigger('click'); },
     remove() {
@@ -63,12 +42,7 @@ function makeNode(tag = 'div', id = '') {
       if (i >= 0) this.parentNode.children.splice(i, 1);
       this.parentNode = null;
     },
-    append(...items) {
-      for (const it of items) {
-        if (it && typeof it === 'object') it.parentNode = this;
-        this.children.push(it);
-      }
-    },
+    append(...items) { for (const it of items) { if (it && typeof it === 'object') it.parentNode = this; this.children.push(it); } },
     appendChild(it) { this.append(it); return it; },
     replaceChildren(...items) { this.children = []; text = ''; this.append(...items); },
     focus() { if (globalThis.document) globalThis.document.activeElement = this; },
@@ -84,13 +58,7 @@ function makeNode(tag = 'div', id = '') {
         if (sel === '[role="tab"]') return el.getAttribute?.('role') === 'tab';
         return el.tagName === sel.toUpperCase();
       };
-      const walk = (root) => {
-        for (const c of root.children || []) {
-          if (!c || typeof c === 'string') continue;
-          if (match(c)) out.push(c);
-          walk(c);
-        }
-      };
+      const walk = (root) => { for (const c of root.children || []) { if (!c || typeof c === 'string') continue; if (match(c)) out.push(c); walk(c); } };
       walk(this);
       return out;
     },
@@ -99,18 +67,10 @@ function makeNode(tag = 'div', id = '') {
   return node;
 }
 
-function flatten(node) {
-  if (!node || typeof node === 'string') return [];
-  return [node, ...(node.children || []).flatMap(flatten)];
-}
+const flatten = (n) => (!n || typeof n === 'string' ? [] : [n, ...(n.children || []).flatMap(flatten)]);
 
 test('QA-19: downloadSessionExport handles errors without navigating and downloads blobs cleanly', async (t) => {
-  const prev = {
-    document: globalThis.document,
-    window: globalThis.window,
-    fetch: globalThis.fetch,
-    URL: globalThis.URL,
-  };
+  const prev = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch, URL: globalThis.URL };
   t.after(() => Object.assign(globalThis, prev));
 
   const body = makeNode('body');
@@ -119,21 +79,14 @@ test('QA-19: downloadSessionExport handles errors without navigating and downloa
   let navigated = 0;
   globalThis.document = {
     body,
-    createElement: (tag) => {
-      const n = makeNode(tag);
-      if (tag === 'a') createdAnchors.push(n);
-      return n;
-    },
+    createElement: (tag) => { const n = makeNode(tag); if (tag === 'a') createdAnchors.push(n); return n; },
     getElementById: () => null,
   };
   globalThis.window = { location: { assign: () => { navigated += 1; } } };
-  globalThis.URL = {
-    createObjectURL: () => 'blob:qa19-test-url',
-    revokeObjectURL: (u) => revoked.push(u),
-  };
+  globalThis.URL = { createObjectURL: () => 'blob:qa19-test-url', revokeObjectURL: (u) => revoked.push(u) };
 
   const apiStub = moduleUrl('export const getCsrfToken = () => "csrf-qa19"; export const exportUrl = (s, f) => `/api/sessions/${s}/export?format=${f}`;');
-  const draftStub = moduleUrl('export const createLatexDraftStore = () => ({ rememberDraft(){}, getDraft(){}, hasRecoveredFor(){}, recoveryStatus(){}, renderRecoveryOptions(){}, restoreSelectedDraft(){}, bindDetachedDraft(){}, discardSelectedDraft(){}, deleteDraft(){}, queueRecovery(){}, receiveRecovery(){}, migrateScratchDraft(){}, showBindingOptions(){}, hasDraft(){}, syncAfterSave(){} });');
+  const draftStub = moduleUrl('export const createLatexDraftStore = () => new Proxy({}, { get: () => () => {} });');
   const richStub = moduleUrl('export const renderLatexPreview = () => {};');
   const latexCode = fs.readFileSync(path.join(assetsDir, 'canvas_latex.js'), 'utf8')
     .replace("'/assets/api.js'", JSON.stringify(apiStub))
@@ -147,11 +100,7 @@ test('QA-19: downloadSessionExport handles errors without navigating and downloa
   const seenHeaders = [];
   globalThis.fetch = async (_url, init) => {
     seenHeaders.push(init.headers);
-    return {
-      ok: false,
-      status: 400,
-      async text() { return JSON.stringify({ error: 'Session has no recorded turns to export yet.' }); },
-    };
+    return { ok: false, status: 400, async text() { return JSON.stringify({ error: 'Session has no recorded turns to export yet.' }); } };
   };
   const errOk = await downloadSessionExport('/api/sessions/s-1/export?format=tex', 's-1-report.tex', (m) => notes.push(m));
   assert.equal(errOk, false);
@@ -161,8 +110,7 @@ test('QA-19: downloadSessionExport handles errors without navigating and downloa
 
   // 200 OK downloads via Blob anchor and revokes object URL cleanly.
   globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
+    ok: true, status: 200,
     headers: { get: (k) => (k.toLowerCase() === 'content-disposition' ? 'attachment; filename="s-1-report.tex"' : null) },
     async blob() { return new Blob(['\\documentclass{article}'], { type: 'application/x-tex' }); },
   });
@@ -174,7 +122,6 @@ test('QA-19: downloadSessionExport handles errors without navigating and downloa
   assert.equal(createdAnchors[0].clicked, 1);
   assert.deepEqual(revoked, ['blob:qa19-test-url']);
 
-  // Explain export buttons in canvas_sources.js delegate to downloadSessionExport (zero window.location.assign).
   const sourcesSrc = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8');
   assert.doesNotMatch(sourcesSrc, /window\.location\.assign/, 'canvas_sources.js must not call window.location.assign');
   assert.match(sourcesSrc, /downloadSessionExport/, 'canvas_sources.js must use downloadSessionExport');
@@ -189,19 +136,13 @@ test('QA-20: library_send_back sets accessible path input and sends fallback_sou
   const calls = [];
   const slot = makeNode('div');
   const projectPaper = {
-    key: 'arxiv:2501.00042',
-    version: 'v2',
-    ids: { arxiv: '2501.00042' },
-    title: 'Synthetic Oscillator Bounds',
-    citekey: 'synth2025',
+    key: 'arxiv:2501.00042', version: 'v2', ids: { arxiv: '2501.00042' },
+    title: 'Synthetic Oscillator Bounds', citekey: 'synth2025',
     url: 'https://arxiv.org/abs/2501.00042v2',
     bibtex: '@article{synth2025,\n  title={Synthetic Oscillator Bounds}\n}',
     fallback_source: {
-      paper_key: 'arxiv:2501.00042',
-      title: 'Synthetic Oscillator Bounds',
-      arxiv_id: '2501.00042v2',
-      url: 'https://arxiv.org/abs/2501.00042v2',
-      bibtex: '@article{synth2025,\n  title={Synthetic Oscillator Bounds}\n}',
+      paper_key: 'arxiv:2501.00042', title: 'Synthetic Oscillator Bounds', arxiv_id: '2501.00042v2',
+      url: 'https://arxiv.org/abs/2501.00042v2', bibtex: '@article{synth2025,\n  title={Synthetic Oscillator Bounds}\n}',
     },
   };
   const mounted = mountPaperSendBackActions(slot, projectPaper, {
@@ -231,23 +172,15 @@ test('QA-20: library_send_back sets accessible path input and sends fallback_sou
   assert.equal(calls[1].body.title, 'Synthetic Oscillator Bounds');
   assert.equal(calls[1].body.user_initiated, true);
 
-  // HTTPS-only project paper without arXiv/DOI still enables Send to Kandinsky.
-  const httpsSlot = makeNode('div');
-  const httpsMounted = mountPaperSendBackActions(httpsSlot, {
-    key: '',
-    ids: {},
-    title: 'Web Reference Paper',
-    url: 'https://example.org/papers/web-ref',
+  const httpsMounted = mountPaperSendBackActions(makeNode('div'), {
+    key: '', ids: {}, title: 'Web Reference Paper', url: 'https://example.org/papers/web-ref',
   }, { postJson: async (_ep, body) => ({ ok: true, target: body.target, deep_link: `kandinsky://capture-paper?target=${encodeURIComponent(body.target)}` }) });
   assert.equal(httpsMounted.kandinskyCtrl.querySelector('.send-back-kandinsky-btn').disabled, false);
 });
 
 test('QA-21 & QA-24: non-ingested literature hits save without source_id/session_id and SHA-256 digests are truncated', async (t) => {
   const prevDoc = globalThis.document;
-  t.after(() => {
-    globalThis.document = prevDoc;
-    delete globalThis.qaSlice2Mock;
-  });
+  t.after(() => { globalThis.document = prevDoc; delete globalThis.qaSlice2Mock; });
 
   const byId = new Map([
     ['used-sources-list', makeNode('div', 'used-sources-list')],
@@ -269,11 +202,7 @@ test('QA-21 & QA-24: non-ingested literature hits save without source_id/session
   formalSubmit.type = 'submit';
   byId.get('formal-library-form').append(formalSubmit);
 
-  globalThis.document = {
-    createElement: (tag) => makeNode(tag),
-    getElementById: (id) => byId.get(id) || null,
-    querySelector: () => null,
-  };
+  globalThis.document = { createElement: (tag) => makeNode(tag), getElementById: (id) => byId.get(id) || null, querySelector: () => null };
 
   const fileSha = 'a'.repeat(64);
   const srcSha = 'c'.repeat(64);
@@ -297,16 +226,9 @@ test('QA-21 & QA-24: non-ingested literature hits save without source_id/session
     async searchPaperPassages() {
       return {
         passages: [{
-          source_id: 'src-internal-99',
-          path: 'src-internal-99/section_two.tex',
-          source_seq: 4,
-          start_line: 10,
-          end_line: 12,
-          start_byte: 100,
-          end_byte: 150,
-          excerpt: 'Let $E = mc^2$.',
-          file_sha256: fileSha,
-          source_sha256: srcSha,
+          source_id: 'src-internal-99', path: 'src-internal-99/section_two.tex', source_seq: 4,
+          start_line: 10, end_line: 12, start_byte: 100, end_byte: 150,
+          excerpt: 'Let $E = mc^2$.', file_sha256: fileSha, source_sha256: srcSha,
         }],
         coverage: { files_searched: 1, matching_passages: 1 },
       };
@@ -315,39 +237,27 @@ test('QA-21 & QA-24: non-ingested literature hits save without source_id/session
       return {
         status: 'lexical_unverified',
         results: [{
-          qualified_name: 'Physlib.Demo.thm',
-          name: 'thm',
-          signature: 'theorem thm : True',
-          path: 'Physlib/Demo.lean',
-          line: 12,
-          module: 'Physlib.Demo',
-          source_sha256: formalSha,
+          qualified_name: 'Physlib.Demo.thm', name: 'thm', signature: 'theorem thm : True',
+          path: 'Physlib/Demo.lean', line: 12, module: 'Physlib.Demo', source_sha256: formalSha,
         }],
       };
     },
   };
 
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
-  const linksCode = fs.readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8')
-    .replace("'/assets/math.js'", mathUrl);
-  const linksUrl = JSON.stringify(moduleUrl(linksCode));
+  const linksUrl = JSON.stringify(moduleUrl(fs.readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8').replace("'/assets/math.js'", mathUrl)));
   const apiUrl = JSON.stringify(moduleUrl('export const { getSession, getSidetalk, searchLiterature, searchPaperPassages, searchFormalLibrary } = globalThis.qaSlice2Mock;'));
   const searchCode = fs.readFileSync(path.join(assetsDir, 'canvas_sources_search.js'), 'utf8')
-    .replace("'/assets/api.js'", apiUrl)
-    .replace("'/assets/math.js'", mathUrl)
-    .replace("'/assets/source_links.js'", linksUrl);
+    .replace("'/assets/api.js'", apiUrl).replace("'/assets/math.js'", mathUrl).replace("'/assets/source_links.js'", linksUrl);
   const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const sourcesCode = fs.readFileSync(path.join(assetsDir, 'canvas_sources.js'), 'utf8')
-    .replace("'/assets/api.js'", apiUrl)
-    .replace("'/assets/rich_render.js'", richUrl)
+    .replace("'/assets/api.js'", apiUrl).replace("'/assets/rich_render.js'", richUrl)
     .replace("'/assets/model_picker.js'", JSON.stringify(moduleUrl('export const getModelChoice = () => null;')))
     .replace("'/assets/source_links.js'", linksUrl)
     .replace("'/assets/canvas_sources_search.js'", JSON.stringify(moduleUrl(searchCode)));
 
   const sourcesMod = await import(moduleUrl(sourcesCode));
-  sourcesMod.initSourcesAndSidetalk({
-    onAddToProjectLibrary: async (pid, payload) => { savedPayloads.push({ pid, payload }); },
-  });
+  sourcesMod.initSourcesAndSidetalk({ onAddToProjectLibrary: async (pid, payload) => { savedPayloads.push({ pid, payload }); } });
   sourcesMod.setProjectLibraryTarget('proj-qa21');
   await sourcesMod.refreshSourcesAndSidetalk('sess-qa21');
 
@@ -375,26 +285,21 @@ test('QA-21 & QA-24: non-ingested literature hits save without source_id/session
   byId.get('paper-passage-query').value = 'E = mc^2';
   await byId.get('paper-passage-form').trigger('submit');
   const [hit] = byId.get('paper-passage-results').children;
-  assert.equal(hit.children[0].textContent, 'section_two.tex', 'passage header must prefer path basename over raw source_id');
-  assert.equal(HEX_64_RE.test(hit.textContent), false, 'passage card must not display raw 64-hex SHA-256');
+  assert.equal(hit.children[0].textContent, 'section_two.tex');
+  assert.equal(HEX_64_RE.test(hit.textContent), false);
   assert.equal(hit.children[3].children[1].textContent, `File SHA-256 ${fileSha.slice(0, 14)}…`);
   assert.equal(hit.children[3].children[1].getAttribute('title'), fileSha);
   assert.equal(hit.children[3].children[2].textContent, `Original SHA-256 ${srcSha.slice(0, 14)}…`);
   assert.equal(hit.children[3].children[2].getAttribute('title'), srcSha);
 
   // QA-24 (2): canvas_dag_detail.js truncates 64-hex SHA-256 with full digest in title.
-  const dagCode = fs.readFileSync(path.join(assetsDir, 'canvas_dag_detail.js'), 'utf8')
-    .replace("'/assets/math.js'", mathUrl);
+  const dagCode = fs.readFileSync(path.join(assetsDir, 'canvas_dag_detail.js'), 'utf8').replace("'/assets/math.js'", mathUrl);
   const { renderProofEvidence } = await import(moduleUrl(dagCode));
   const mount = makeNode('div');
   renderProofEvidence(mount, { entry_id: 'e-1' }, {
-    support: [{
-      kind: 'citation',
-      status: 'verified',
-      source: { title: 'Paper', path: 'p/main.tex', raw_sha256: srcSha, file_sha256: fileSha },
-    }],
+    support: [{ kind: 'citation', status: 'verified', source: { title: 'Paper', path: 'p/main.tex', raw_sha256: srcSha, file_sha256: fileSha } }],
   });
-  assert.equal(HEX_64_RE.test(mount.textContent), false, 'DAG evidence must not render raw 64-hex SHA-256');
+  assert.equal(HEX_64_RE.test(mount.textContent), false);
   const pres = flatten(mount).filter((n) => n.tagName === 'PRE');
   assert.equal(pres[0].textContent, `${srcSha.slice(0, 14)}…`);
   assert.equal(pres[0].getAttribute('title'), srcSha);
@@ -402,15 +307,13 @@ test('QA-21 & QA-24: non-ingested literature hits save without source_id/session
   assert.equal(pres[1].getAttribute('title'), fileSha);
 
   // QA-24 (3): formal_library.js truncates 64-hex source_sha256 with full digest in title.
-  const formalCode = fs.readFileSync(path.join(assetsDir, 'formal_library.js'), 'utf8')
-    .replace("'/assets/api.js'", apiUrl);
-  const formalMod = await import(moduleUrl(formalCode));
+  const formalMod = await import(moduleUrl(fs.readFileSync(path.join(assetsDir, 'formal_library.js'), 'utf8').replace("'/assets/api.js'", apiUrl)));
   formalMod.initFormalLibrary();
   formalMod.setFormalLibraryWorkspace('sess-qa21', '/ws');
   byId.get('formal-library-query').value = 'thm';
   await byId.get('formal-library-form').trigger('submit');
   const [fCard] = byId.get('formal-library-results').children;
-  assert.equal(HEX_64_RE.test(fCard.textContent), false, 'formal library card must not render raw 64-hex SHA-256');
+  assert.equal(HEX_64_RE.test(fCard.textContent), false);
   const codeNode = flatten(fCard).find((n) => n.tagName === 'CODE');
   assert.equal(codeNode.textContent, `${formalSha.slice(0, 14)}…`);
   assert.equal(codeNode.getAttribute('title'), formalSha);
@@ -425,9 +328,7 @@ test('QA-23: projects.js auto-opens create form when promoting with 0 projects a
   el('project-edit-form').hidden = true;
   el('project-promote-form').hidden = true;
   el('project-edit-conflicts').append(makeNode('dl'));
-  for (const id of ['project-finding-form', 'project-open-question-form']) {
-    const s = makeNode('button'); s.type = 'submit'; el(id).append(s);
-  }
+  for (const id of ['project-finding-form', 'project-open-question-form']) { const s = makeNode('button'); s.type = 'submit'; el(id).append(s); }
   const headerActions = makeNode('div');
   headerActions.className = 'project-actions';
   headerActions.append(el('project-select'), el('project-create-btn'), el('project-backup-btn'), el('project-restore-btn'), el('project-restore-file'));
@@ -437,9 +338,7 @@ test('QA-23: projects.js auto-opens create form when promoting with 0 projects a
 
   globalThis.document = {
     getElementById: (id) => byId.get(id) || flatten(headerActions).find((n) => n.id === id) || flatten(el('project-tabs')).find((n) => n.id === id) || null,
-    createElement: (tag) => makeNode(tag),
-    addEventListener: () => {},
-    activeElement: null,
+    createElement: (tag) => makeNode(tag), addEventListener: () => {}, activeElement: null,
   };
   globalThis.window = { localStorage: { getItem: () => null, setItem() {} }, confirm: () => true };
 
@@ -468,30 +367,21 @@ test('QA-23: projects.js auto-opens create form when promoting with 0 projects a
   for (const [k, v] of Object.entries(stubs)) projSrc = projSrc.replace(`'/assets/${k}'`, JSON.stringify(moduleUrl(v)));
 
   const ui = await import(moduleUrl(projSrc));
-  ui.initProjects({
-    getActiveProjectId: () => null,
-    getSessions: () => [],
-    onNotify: () => {},
-    onSessionsChanged: () => {},
-    onOpenSession: () => {},
-  });
+  ui.initProjects({ getActiveProjectId: () => null, getSessions: () => [], onNotify: () => {}, onSessionsChanged: () => {}, onOpenSession: () => {} });
 
-  // 1. Promoting with 0 projects auto-opens #project-edit-form with guidance status.
   await ui.promoteProjectStep('s-1', null, { entry_id: 'e-7', summary: 'Key energy bound.' });
   assert.equal(el('project-overview').hidden, false);
-  assert.equal(el('project-edit-form').hidden, false, 'must auto-open #project-edit-form when 0 projects exist');
+  assert.equal(el('project-edit-form').hidden, false);
   assert.equal(el('project-page-status').textContent, 'Create a project to save this proof finding.');
 
-  // 2. Saving the new project flows directly into Findings with promote form visible.
   el('project-title-input').value = 'Bounds Project';
   await el('project-edit-form').trigger('submit');
   assert.equal(el('project-edit-form').hidden, true);
   assert.equal(el('project-findings-panel').hidden, false);
   assert.equal(el('project-promote-form').hidden, false);
 
-  // 3. Closing Projects clears stale promotion so reopening does not leak it.
   ui.closeProjects();
   assert.equal(el('project-promote-form').hidden, true);
   await ui.openProjects('p-new', 'findings');
-  assert.equal(el('project-promote-form').hidden, true, 'stale promotion must not reappear after closeProjects + reopen');
+  assert.equal(el('project-promote-form').hidden, true);
 });

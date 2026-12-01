@@ -442,7 +442,7 @@ export async function promoteProjectStep(sessionId, projectId, entry) {
   if (promotion === draft && !byId('overview').hidden) {
     if (currentProject && !byId('findings-panel').hidden) {
       byId('promote-text').focus();
-    } else if (!currentProject) {
+    } else if (!currentProject && byId('page-status')?.dataset?.error !== 'true') {
       editProject(null);
       showStatus('Create a project to save this proof finding.');
     }

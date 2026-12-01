@@ -275,7 +275,8 @@ export function createPassageSearchController(opts) {
     const result = el('article', 'paper-passage-result');
     const title = el('strong');
     const fallbackName = String(passage.path || '').split(/[\\/]/).filter(Boolean).pop();
-    renderMathTextInto(title, passage.title || fallbackName || passage.source_id);
+    const cleanTitle = String(passage.title || '').trim();
+    renderMathTextInto(title, cleanTitle || fallbackName || passage.source_id);
     const lines = passage.start_line === passage.end_line
       ? `L${passage.start_line}`
       : `L${passage.start_line}–L${passage.end_line}`;
@@ -455,7 +456,7 @@ export function createLiteratureController(opts) {
         saveBtn.hidden = true;
         actions.append(saveBtn);
         onWireProjectLibrary(saveBtn, sessionId, ingestedId || null, {
-          title: item.title || 'Untitled paper',
+          title: String(item.title || '').trim() || 'Untitled paper',
           url: links[0]?.url,
           doi: extractDoi(item.doi) || undefined,
           bibtex: bibtex || undefined,

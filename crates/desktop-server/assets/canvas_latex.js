@@ -459,15 +459,18 @@ export async function downloadSessionExport(url, fallbackFilename, notify = noti
     const blob = await resp.blob();
     if (typeof URL?.createObjectURL === 'function' && typeof document?.createElement === 'function') {
       const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = filename;
-      a.rel = 'noopener noreferrer';
-      document.body?.appendChild?.(a);
-      a.click?.();
-      a.remove?.();
-      await Promise.resolve();
-      URL.revokeObjectURL?.(objUrl);
+      try {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename;
+        a.rel = 'noopener noreferrer';
+        document.body?.appendChild?.(a);
+        a.click?.();
+        a.remove?.();
+        await Promise.resolve();
+      } finally {
+        URL.revokeObjectURL?.(objUrl);
+      }
     }
     return true;
   } catch (err) {

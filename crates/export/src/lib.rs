@@ -43,14 +43,21 @@ use std::path::Path;
 const NO_TURNS_EXPORT_MSG: &str = "Session has no recorded turns to export yet.";
 
 fn sanitize_ledger_error(data_dir: &Path, err: &ledger::Error) -> String {
-    let raw = err.to_string();
-    let db_str = data_dir.join("ledger.db").display().to_string();
-    let dir_str = data_dir.display().to_string();
-    let mut cleaned = raw.replace(&db_str, "ledger.db");
-    if !dir_str.is_empty() {
-        cleaned = cleaned.replace(&dir_str, "<data_dir>");
+    match err {
+        ledger::Error::Sqlite(_) | ledger::Error::Io(_) => {
+            "failed to read session ledger".to_string()
+        }
+        other => {
+            let raw = other.to_string();
+            let dir_str = data_dir.display().to_string();
+            let db_str = data_dir.join("ledger.db").display().to_string();
+            let mut cleaned = raw.replace(&db_str, "session ledger");
+            if !dir_str.is_empty() {
+                cleaned = cleaned.replace(&dir_str, "<data_dir>");
+            }
+            cleaned
+        }
     }
-    cleaned
 }
 
 pub(crate) fn open_ledger_readonly(data_dir: &Path) -> Result<Ledger, String> {
