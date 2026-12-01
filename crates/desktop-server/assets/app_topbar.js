@@ -475,3 +475,58 @@ export function wirePostMessageBridge({ onSelectTab, onSetPrompt, onSetTheme }) 
     else if (msg.type === 're-search:set-theme' && (msg.theme === 'light' || msg.theme === 'dark')) onSetTheme?.(msg.theme);
   });
 }
+
+const EXPLICIT_WORKSPACE_KEY = 're-search-explicit-workspaces';
+
+function readExplicitWorkspaces() {
+  try {
+    const raw = window?.localStorage?.getItem?.(EXPLICIT_WORKSPACE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function markExplicitWorkspace(sessionId, wsRoot) {
+  const sid = String(sessionId || '').trim();
+  const root = String(wsRoot || '').trim();
+  if (!sid || !root) return;
+  try {
+    const map = readExplicitWorkspaces();
+    delete map[sid];
+    map[sid] = root;
+    const keys = Object.keys(map);
+    if (keys.length > 200) {
+      for (const oldKey of keys.slice(0, keys.length - 200)) delete map[oldKey];
+    }
+    window?.localStorage?.setItem?.(EXPLICIT_WORKSPACE_KEY, JSON.stringify(map));
+  } catch { /* ignore */ }
+}
+
+export function isExplicitWorkspace(sessionId, wsRoot) {
+  const sid = String(sessionId || '').trim();
+  const root = String(wsRoot || '').trim();
+  if (!sid || !root) return false;
+  const map = readExplicitWorkspaces();
+  const saved = typeof map[sid] === 'string' ? map[sid].trim() : '';
+  return Boolean(saved && saved === root);
+}
+
+export function wireModeStageEvents({ onNewExploreMode, onSessionActivated } = {}) {
+  document.addEventListener('re-search:new-mode', (ev) => {
+    if (ev?.detail?.mode === 'explore') onNewExploreMode?.(ev.detail);
+  });
+  document.addEventListener('re-search:session-activated', (ev) => {
+    const detail = ev?.detail || {};
+    if (detail.id) onSessionActivated?.(detail);
+  });
+}
+
+export function topbarMenuEls(el) {
+  return {
+    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn,
+    titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn,
+  };
+}

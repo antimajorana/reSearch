@@ -57,6 +57,8 @@ function setStageState(stageId, stateStr) {
 }
 
 export function startLivePipeline(opts = {}) {
+  const mode = document.getElementById('app-shell')?.getAttribute?.('data-session-mode') || 'research';
+  if (mode !== 'research') return;
   livePipelineActive = true;
   const bar = document.getElementById('pipeline-bar');
   if (bar) bar.hidden = false;
@@ -443,13 +445,18 @@ export function setDrawerOpen(drawer, open) {
   const shell = document.getElementById('app-shell');
   const pane = document.getElementById(drawer === 'rail' ? 'left-rail' : 'canvas-drawer');
   const toggle = document.getElementById(`${drawer}-toggle`);
+  if (drawer === 'canvas' && open) {
+    const mode = shell?.getAttribute?.('data-session-mode') || 'research';
+    const stage = shell?.getAttribute?.('data-mode-stage') || '';
+    if (mode !== 'research' || stage) open = false;
+  }
   if (open && window.innerWidth <= 960) {
     setDrawerOpen(drawer === 'rail' ? 'canvas' : 'rail', false);
   }
   shell?.setAttribute(`data-${drawer}-open`, String(open));
   toggle?.setAttribute('aria-expanded', String(open));
   if (pane) {
-    if (!open && pane.contains(document.activeElement)) toggle?.focus();
+    if (!open && pane.contains(document.activeElement) && toggle && !toggle.hidden) toggle.focus();
     pane.inert = !open;
   }
 }
@@ -502,8 +509,9 @@ function wireKeyboardShortcuts() {
     } else if (ev.key === '\\') {
       const shell = document.getElementById('app-shell');
       const mode = shell?.getAttribute('data-session-mode') || 'research';
+      const stage = shell?.getAttribute('data-mode-stage') || '';
       const t = document.getElementById('canvas-toggle');
-      if (t && !t.hidden && mode === 'research' && shell?.getAttribute('data-project-overview') !== 'true') {
+      if (t && !t.hidden && mode === 'research' && !stage && shell?.getAttribute('data-project-overview') !== 'true') {
         ev.preventDefault();
         t.click();
       }
