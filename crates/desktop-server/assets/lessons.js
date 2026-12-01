@@ -71,9 +71,15 @@ export function formatScopeLabel(scope) {
   return 'Global';
 }
 
-export function formatOriginLabel(from) {
+export function formatOriginLabel(from, sessionTitle = '') {
   if (!from || typeof from !== 'object') return 'origin unknown';
-  const parts = [from.mode || 'session', from.session || '', from.id || ''].filter(Boolean);
+  const sid = from.session || from.session_id || '';
+  const railTitle = sid && typeof globalThis !== 'undefined'
+    ? globalThis.__reSearchSessionRail?.getSessionTitle?.(sid)
+    : '';
+  const resolvedTitle = String(sessionTitle || from.session_title || railTitle || '').trim();
+  const sessionLabel = resolvedTitle || sid;
+  const parts = [from.mode || 'session', sessionLabel, from.id || ''].filter(Boolean);
   if (from.paper?.key) parts.push(`(${from.paper.key})`);
   return parts.join(' / ');
 }
@@ -84,12 +90,22 @@ function formatCreatedDate(ms) {
   try { return new Date(n).toISOString().slice(0, 10); } catch { return '—'; }
 }
 
-function defaultNavigateOrigin(from) {
+function defaultNavigateOrigin(from, onClose) {
+  onClose?.();
   if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent('re-search:open-node', { detail: from }));
   }
-  if (typeof document !== 'undefined' && from?.session && typeof document.querySelector === 'function') {
-    const row = document.querySelector(`[data-session-id="${String(from.session).replace(/"/g, '\\"')}"]`);
+  const sid = from?.session || from?.session_id || '';
+  if (!sid) return;
+  const rail = typeof globalThis !== 'undefined' ? globalThis.__reSearchSessionRail : null;
+  if (rail && typeof rail.selectById === 'function') {
+    rail.selectById(sid, { focus: true });
+    return;
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const escaped = String(sid).replace(/"/g, '\\"');
+    const row = document.querySelector(`button[data-session-id="${escaped}"]`)
+      || document.querySelector(`[data-session-id="${escaped}"]`);
     if (row && typeof row.click === 'function') row.click();
   }
 }
@@ -116,11 +132,11 @@ export function createLessonsManager(hostEl, deps = {}) {
     statusTone = tone;
   }
 
-  async function refresh() {
+  async function refresh(opts = {}) {
     try {
       const res = await fetchJson('GET', '/api/lessons/notes');
       lessons = Array.isArray(res?.lessons) ? res.lessons : [];
-      setStatus('');
+      if (!opts?.preserveStatus) setStatus('');
     } catch (err) {
       setStatus(err?.message || 'Failed to load lessons.', 'error');
     }
@@ -153,7 +169,7 @@ export function createLessonsManager(hostEl, deps = {}) {
       const res = await fetchJson('POST', '/api/lessons/notes/restore', { backup: parsed, replace: Boolean(replace) });
       showRestore = false;
       setStatus(`Restored ${res?.restored ?? 0} lessons.`, 'ok');
-      await refresh();
+      await refresh({ preserveStatus: true });
     } catch (err) {
       setStatus(err?.message || 'Restore failed.', 'error');
       render();
@@ -165,12 +181,14 @@ export function createLessonsManager(hostEl, deps = {}) {
     if (editingId === lesson.id) {
       const curKind = editingDraft?.kind || lesson.scope?.kind || 'global';
       const form = el(doc, 'form', 'lesson-edit-form', null, { 'data-testid': 'lesson-edit-form' });
-      const textarea = el(doc, 'textarea', 'lesson-edit-input', null, {
-        'data-testid': 'lesson-edit-input', rows: '3',
+      const textarea = el(doc, 'textarea', 'text-input lesson-edit-input', null, {
+        'data-testid': 'lesson-edit-input', rows: '3', 'aria-label': 'Lesson text',
       });
       textarea.value = editingDraft ? editingDraft.text : (lesson.text || '');
 
-      const scopeSelect = el(doc, 'select', 'lesson-scope-select', null, { 'data-testid': 'lesson-edit-scope' });
+      const scopeSelect = el(doc, 'select', 'compact-select lesson-scope-select', null, {
+        'data-testid': 'lesson-edit-scope', 'aria-label': 'Lesson scope',
+      });
       const kindChoices = [
         ['global', 'Global'],
         ['mode', 'Mode only'],
@@ -186,16 +204,16 @@ export function createLessonsManager(hostEl, deps = {}) {
       }
       scopeSelect.value = curKind;
 
-      const modeInput = el(doc, 'input', 'lesson-meta-input', null, {
-        type: 'text', placeholder: 'mode (solve/explore/investigate)', 'data-testid': 'lesson-edit-mode',
+      const modeInput = el(doc, 'input', 'text-input lesson-meta-input', null, {
+        type: 'text', placeholder: 'mode (solve/explore/investigate)', 'data-testid': 'lesson-edit-mode', 'aria-label': 'Lesson mode',
       });
       modeInput.value = editingDraft ? editingDraft.mode : (lesson.scope?.mode || lesson.from?.mode || 'solve');
-      const fieldInput = el(doc, 'input', 'lesson-meta-input', null, {
-        type: 'text', placeholder: 'field (e.g. qft)', 'data-testid': 'lesson-edit-field',
+      const fieldInput = el(doc, 'input', 'text-input lesson-meta-input', null, {
+        type: 'text', placeholder: 'field (e.g. qft)', 'data-testid': 'lesson-edit-field', 'aria-label': 'Lesson field',
       });
       fieldInput.value = editingDraft ? editingDraft.field : (lesson.scope?.field || '');
-      const paperInput = el(doc, 'input', 'lesson-meta-input', null, {
-        type: 'text', placeholder: 'paper_key (e.g. arxiv:2401.00001)', 'data-testid': 'lesson-edit-paper',
+      const paperInput = el(doc, 'input', 'text-input lesson-meta-input', null, {
+        type: 'text', placeholder: 'paper_key (e.g. arxiv:2401.00001)', 'data-testid': 'lesson-edit-paper', 'aria-label': 'Lesson paper key',
       });
       paperInput.value = editingDraft ? editingDraft.paper : (lesson.scope?.paper_key || lesson.from?.paper?.key || '');
 
@@ -251,7 +269,7 @@ export function createLessonsManager(hostEl, deps = {}) {
           editingId = null;
           editingDraft = null;
           setStatus('Saved lesson update.', 'ok');
-          await refresh();
+          await refresh({ preserveStatus: true });
         } catch (err) {
           setStatus(err?.message || 'Failed to update lesson.', 'error');
           render();
@@ -278,12 +296,12 @@ export function createLessonsManager(hostEl, deps = {}) {
     const body = el(doc, 'p', 'lesson-text', lesson.text || '', { 'data-testid': 'lesson-text' });
 
     const foot = el(doc, 'div', 'lesson-card-foot');
-    const originBtn = el(doc, 'button', 'lesson-origin-link', `From: ${formatOriginLabel(lesson.from)}`, {
+    const originBtn = el(doc, 'button', 'pill-btn sm lesson-origin-link', `From: ${formatOriginLabel(lesson.from, lesson.session_title)}`, {
       type: 'button', 'data-testid': 'lesson-origin-link',
     });
     originBtn.addEventListener('click', () => {
       if (typeof deps.onNavigateOrigin === 'function') deps.onNavigateOrigin(lesson.from);
-      else defaultNavigateOrigin(lesson.from);
+      else defaultNavigateOrigin(lesson.from, deps.onClose);
     });
     foot.appendChild(originBtn);
 
@@ -303,7 +321,7 @@ export function createLessonsManager(hostEl, deps = {}) {
           await fetchJson('DELETE', `/api/lessons/notes/${encodeURIComponent(lesson.id)}`);
           confirmDeleteId = null;
           setStatus('Deleted lesson.', 'ok');
-          await refresh();
+          await refresh({ preserveStatus: true });
         } catch (err) {
           setStatus(err?.message || 'Delete failed.', 'error');
           render();
@@ -359,8 +377,8 @@ export function createLessonsManager(hostEl, deps = {}) {
 
     if (exportedBackupText) {
       const box = el(doc, 'div', 'lessons-backup-box', null, { 'data-testid': 'lessons-backup-box' });
-      const area = el(doc, 'textarea', 'lessons-backup-json', null, {
-        readonly: 'readonly', rows: '4', 'data-testid': 'lessons-backup-json',
+      const area = el(doc, 'textarea', 'text-input lessons-backup-json', null, {
+        readonly: 'readonly', rows: '4', 'data-testid': 'lessons-backup-json', 'aria-label': 'Exported lessons backup JSON',
       });
       area.value = exportedBackupText;
       box.append(el(doc, 'div', 'lessons-backup-label', 'Portable checksummed JSON backup (opt-in):'), area);
@@ -369,8 +387,8 @@ export function createLessonsManager(hostEl, deps = {}) {
 
     if (showRestore) {
       const form = el(doc, 'form', 'lessons-restore-form', null, { 'data-testid': 'lessons-restore-form' });
-      const area = el(doc, 'textarea', 'lessons-restore-input', null, {
-        rows: '4', placeholder: 'Paste checksummed lessons backup JSON', 'data-testid': 'lessons-restore-input',
+      const area = el(doc, 'textarea', 'text-input lessons-restore-input', null, {
+        rows: '4', placeholder: 'Paste checksummed lessons backup JSON', 'data-testid': 'lessons-restore-input', 'aria-label': 'Lessons backup JSON to restore',
       });
       const replaceChk = el(doc, 'input', null, null, { type: 'checkbox', 'data-testid': 'lessons-restore-replace' });
       const replaceLbl = el(doc, 'label', 'lessons-restore-opt');
@@ -406,25 +424,53 @@ export function createLessonsManager(hostEl, deps = {}) {
 export function openLessonsDialog(deps = {}) {
   const doc = deps.document || (typeof document !== 'undefined' ? document : null);
   if (!doc || !doc.body) return null;
+  const opener = doc.activeElement && doc.activeElement !== doc.body
+    ? doc.activeElement
+    : doc.getElementById('open-lessons-btn');
   let overlay = doc.getElementById('lessons-dialog-overlay');
   if (!overlay) {
-    overlay = el(doc, 'div', 'lessons-modal-overlay', null, {
+    overlay = el(doc, 'dialog', 'workbench-dialog', null, {
       id: 'lessons-dialog-overlay',
-      role: 'dialog',
       'aria-label': LESSONS_PAGE_TITLE,
-      style: 'position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:24px;',
     });
-    const panel = el(doc, 'div', 'lessons-modal-panel', null, {
-      style: 'background:var(--surface,#fff);color:var(--ink,#111);max-width:780px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.28);',
-    });
+    const panel = el(doc, 'div', 'modal-card modal-wide lessons-modal-panel');
     overlay.appendChild(panel);
     doc.body.appendChild(overlay);
   }
-  const panel = overlay.firstElementChild || overlay;
-  const close = () => {
-    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+  const restoreFocus = () => {
+    const target = overlay.__lessonsOpener || doc.getElementById('open-lessons-btn');
+    if (target && typeof target.focus === 'function') target.focus();
   };
+  overlay.__lessonsOpener = opener;
+  const close = () => {
+    if (overlay.open && typeof overlay.close === 'function') overlay.close();
+    else {
+      overlay.open = false;
+      overlay.removeAttribute?.('open');
+      restoreFocus();
+    }
+  };
+  overlay.__lessonsClose = close;
+  if (!overlay.__lessonsDialogBound) {
+    overlay.__lessonsDialogBound = true;
+    overlay.addEventListener('close', restoreFocus);
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target === overlay) overlay.__lessonsClose?.();
+    });
+  }
+  const panel = overlay.firstElementChild || overlay;
   const mgr = createLessonsManager(panel, { ...deps, document: doc, onClose: close });
+  if (!overlay.open) {
+    if (typeof overlay.showModal === 'function') overlay.showModal();
+    else {
+      overlay.open = true;
+      overlay.setAttribute('open', '');
+    }
+  }
+  const focusTarget = panel.querySelector?.('button')
+    || panel.querySelector?.('[data-action="close-lessons"]')
+    || panel.querySelector?.('[data-action="refresh-lessons"]');
+  if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
   if (!deps.initialLessons) mgr.refresh();
   return mgr;
 }
