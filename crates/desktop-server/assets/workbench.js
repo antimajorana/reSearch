@@ -23,6 +23,7 @@ let maxRounds = 3;
 let currentConventions = '';
 let conventionsRequest = 0;
 let connectedCount = 0;
+let connectionsKnown = false;
 let sympyWorker = null;
 let livePipelineActive = false;
 let callbacks = {};
@@ -42,6 +43,7 @@ export function initWorkbench(opts = {}) {
 export function getWorkbenchSnapshot() {
   return {
     connectedCount,
+    connectionsKnown,
     sympyWorker,
     hasConventions: Boolean(currentConventions && currentConventions.trim()),
     conventions: currentConventions,
@@ -428,6 +430,8 @@ export async function refreshConnectionBadge(refresh = false) {
     sympyWorker = data?.capabilities?.sympy_worker || null;
   } catch {
     // Keep prior count
+  } finally {
+    connectionsKnown = true;
   }
   const btn = document.getElementById('settings-btn');
   if (btn) {

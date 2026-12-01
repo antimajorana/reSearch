@@ -159,9 +159,9 @@ def check_pkg4(browser, binary):
             expect(page.locator(".session-row.is-active .session-item-title")).to_contain_text("Compute the Berry curvature")
             _assert_all_visible_buttons_named(page, "solve view")
 
-            # Rename via ⋯ menu
-            page.get_by_role("button", name="Session actions").click()
-            page.locator("#topbar-rename-btn").click()
+            # Rename via title pencil button (#topbar-title-rename-btn); #topbar-rename-btn is removed (N17)
+            expect(page.locator("#topbar-rename-btn")).to_have_count(0)
+            page.locator("#topbar-title-rename-btn").click()
             expect(page.locator("#rename-session-dialog")).to_be_visible()
             page.locator("#rename-session-input").fill("Berry curvature notes")
             with page.expect_response("**/title"):
@@ -237,7 +237,7 @@ def check_pkg4(browser, binary):
                 _assert_all_visible_buttons_named(page, f"projects {ptab}")
             page.locator("#project-tab-overview").click()
 
-            # 6. #21 & #22 Live Chromium check: Settings > Agents & Models + route-locked model picker filtering
+            # 6. #21 & #22 Live Chromium check: Settings > Agents + route-locked model picker filtering
             mock_models = {
                 "providers": [
                     {

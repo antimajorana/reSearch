@@ -155,9 +155,14 @@ export function renderSessionRailList(containerEl, opts = {}) {
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'padding:10px 12px;font-size:12px;color:var(--ink-muted);';
-    empty.textContent = query
-      ? 'No chats match filter.'
-      : (showArchived ? 'No archived chats.' : (opts.folderFiltered ? 'No chats in this folder.' : 'No active chats yet.'));
+    if (sessions.length === 0 && opts.loading) {
+      empty.setAttribute('aria-busy', 'true');
+      empty.textContent = 'Loading chats…';
+    } else {
+      empty.textContent = query
+        ? 'No chats match filter.'
+        : (showArchived ? 'No archived chats.' : (opts.folderFiltered ? 'No chats in this folder.' : 'No active chats yet.'));
+    }
     containerEl.appendChild(empty);
     return;
   }

@@ -1,4 +1,4 @@
-// Node tests for #21: Settings -> Agents & Models shares catalog rules with the composer picker.
+// Node tests for #21: Settings -> Agents shares catalog rules with the composer picker.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,7 +82,7 @@ function collectOptionValues(selectEl) {
   return values;
 }
 
-test('#21 Settings > Agents & Models shows newest-per-family by default, collapses Antigravity families, and live-updates from Settings > Models', async (t) => {
+test('#21 Settings > Agents shows newest-per-family by default, collapses Antigravity families, and live-updates from Settings > Model list', async (t) => {
   const catalogPath = path.join(assetsDir, 'model_catalog_client.js');
   const catalogUrl = pathToFileURL(catalogPath).href;
   const mathUrl = pathToFileURL(path.join(assetsDir, 'math.js')).href;
@@ -205,12 +205,12 @@ test('#21 Settings > Agents & Models shows newest-per-family by default, collaps
   assert.equal(orchSel.value, 'antigravity::gemini-4-neon-medium');
   assert.equal(collectOptionLabels(orchSel).some((l) => l.includes('(saved)')), false);
 
-  // Settings > Models disabling o4-mini removes it live from Agents & Models dropdowns.
+  // Settings > Model list disabling o4-mini removes it live from Agents dropdowns.
   catalogMod.setPickerSettings({ show_older: false, enabled: { 'openai::o4-mini': false } });
   assert.equal(collectOptionValues(byId.get('agent-model-compute_worker')).includes('openai::o4-mini'), false);
   assert.equal(collectOptionValues(subSel).includes('openai::o4-mini'), false);
 
-  // Toggling "Show older versions" adds GPT-4.1 live to Agents & Models dropdowns.
+  // Toggling "Show older versions" adds GPT-4.1 live to Agents dropdowns.
   catalogMod.setPickerSettings({ show_older: true, enabled: { 'openai::o4-mini': false } });
   assert.equal(collectOptionValues(byId.get('agent-model-compute_worker')).includes('openai::gpt-4.1'), true);
   assert.equal(collectOptionValues(subSel).includes('openai::gpt-4.1'), true);

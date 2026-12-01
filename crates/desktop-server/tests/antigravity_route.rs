@@ -101,7 +101,8 @@ fn model_list_comes_from_agy_models_and_carries_the_label() {
     assert!(g.get("confinement").is_none());
     assert_eq!((g["route"].as_str(), g["source"].as_str(), g["stale"].as_bool()), (Some("antigravity"), Some("live"), Some(false)));
     let list = g["models"].as_array().unwrap();
-    assert_eq!(list.len(), 27);
+    assert_eq!(list.len(), 24);
+    assert!(!list.iter().any(|m| m["id"].as_str().unwrap_or("").to_ascii_lowercase().contains("orchestrator")));
     let default: Vec<&Value> = list.iter().filter(|m| m["default"] == true).collect();
     assert_eq!(default.len(), 1);
     assert_eq!(default[0]["id"], "gemini-4-neon-medium");

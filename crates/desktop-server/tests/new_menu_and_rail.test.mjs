@@ -312,6 +312,20 @@ test('session_rail.js renders mode rail tags for all modes, falls back legacy se
     assert.equal(listEl.children[0].textContent, 'No chats in this folder.');
     rail.renderSessionRailList(listEl, { sessions: [], folderFiltered: false });
     assert.equal(listEl.children[0].textContent, 'No active chats yet.');
+
+    // N16: startup loading state shows 'Loading chats…' (aria-busy="true") until sessionsLoaded settles.
+    rail.renderSessionRailList(listEl, { sessions: [], loading: true });
+    assert.equal(listEl.children[0].textContent, 'Loading chats…');
+    assert.equal(listEl.children[0].getAttribute('aria-busy'), 'true');
+    rail.renderSessionRailList(listEl, { sessions: [], loading: false });
+    assert.equal(listEl.children[0].textContent, 'No active chats yet.');
+    assert.equal(listEl.children[0].getAttribute('aria-busy'), null);
+
+    // Verify app.js wires sessionsLoaded in finally so a failed fetch never hangs on 'Loading chats…'.
+    const appSrc = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
+    assert.match(appSrc, /sessionsLoaded:\s*false/);
+    assert.match(appSrc, /finally\s*\{\s*if\s*\(request === sessionListRequest\)\s*state\.sessionsLoaded\s*=\s*true;\s*\}/);
+    assert.match(appSrc, /loading:\s*!state\.sessionsLoaded/);
   } finally {
     dom.restore();
   }

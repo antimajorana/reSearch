@@ -30,7 +30,7 @@ pub(crate) use crate::solve_live_sheet::{
 pub const D16_CLI_REVIEW_UNAVAILABLE_NOTICE: &str =
     "Solve runs on this subscription-CLI route with host algebraic and numeric checks. \
      Automatic model review needs an in-core API, ChatGPT, or Ollama provider configured \
-     under Settings -> Providers or Agents & Models; until then, prose steps stay Unchecked.";
+     under Settings -> Providers or Agents; until then, prose steps stay Unchecked.";
 
 /// Plain D16 notice when `roles.verifier` names a subscription-CLI provider (disallowed by
 /// `agent_models.rs`'s helper-role guard).

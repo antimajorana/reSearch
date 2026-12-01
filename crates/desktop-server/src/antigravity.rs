@@ -163,6 +163,10 @@ fn model_json(id: &str, label: &str, is_default: bool) -> Value {
     json!({ "id": id, "label": label, "provider": ANTIGRAVITY_ROUTE, "default": is_default })
 }
 
+fn is_agy_orchestrator(id: &str) -> bool {
+    id.to_ascii_lowercase().contains("orchestrator")
+}
+
 /// The model group, when the CLI is available.
 /// `agy models` makes no model call; it is run at most once per [`CACHE_TTL`] (30 s after
 /// a failure), never while holding the cache lock.
@@ -206,7 +210,7 @@ pub fn model_group(state: &DesktopState, refresh: bool) -> Option<Value> {
             (e, "live")
         }
     };
-    let (models, source, stale): (Vec<AgyModel>, &str, bool) = match (&entry.error, entry.models.is_empty()) {
+    let (mut models, source, stale): (Vec<AgyModel>, &str, bool) = match (&entry.error, entry.models.is_empty()) {
         (None, false) => (entry.models.clone(), how, false),
         (Some(_), false) => (entry.models.clone(), "cache", true),
         (_, true) => (
@@ -215,6 +219,7 @@ pub fn model_group(state: &DesktopState, refresh: bool) -> Option<Value> {
             true,
         ),
     };
+    models.retain(|m| !is_agy_orchestrator(&m.id));
     let ui = state.load_ui_settings();
     if state.agy_models.lock().ok()?.0 != generation {
         return None;
@@ -421,5 +426,45 @@ mod tests {
         let defaults: Vec<&Value> = list.iter().filter(|m| m["default"] == true).collect();
         assert_eq!(defaults.len(), 1);
         assert_eq!(defaults[0]["id"], "gemini-4-neon-medium");
+    }
+
+    #[test]
+    fn model_group_filters_agy_orchestrators_and_falls_back_saved_orchestrator_default() {
+        assert!(is_agy_orchestrator("gemini-pro-orchestrator"));
+        assert!(is_agy_orchestrator("gemini-pro-orchestrator-neon"));
+        assert!(is_agy_orchestrator("GEMINI-PRO-ORCHESTRATOR-ARGON"));
+        assert!(!is_agy_orchestrator("gemini-4-neon-medium"));
+        assert!(!is_agy_orchestrator("claude-opus-5-5-high"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = cli_route::testkit::FakeCli::new_agy(tmp.path(), "agy");
+        fake.write("version.txt", "1.5.14");
+        fake.write("models.txt", include_str!("../../cli-route/fixtures/agy_models_1_5_13.txt"));
+        let mut cfg = test_cfg(tmp.path());
+        cfg.agy_exe = Some(fake.exe);
+        let chatgpt = crate::chatgpt::ChatGptHub::new(&cfg).unwrap();
+        let state = DesktopState::new(cfg, AuthGuard::new(1).unwrap(), std::sync::Arc::new(SseHub::new()), chatgpt);
+        state.update_ui_settings(|ui| {
+            ui.default_provider = Some(ANTIGRAVITY_ROUTE.to_string());
+            ui.default_model = Some("gemini-pro-orchestrator".to_string());
+        }).unwrap();
+
+        let grp = model_group(&state, true).expect("antigravity group");
+        let list = grp["models"].as_array().unwrap();
+        assert_eq!(list.len(), 24);
+        assert!(!list.iter().any(|m| is_agy_orchestrator(m["id"].as_str().unwrap_or(""))));
+        assert!(list.iter().any(|m| m["id"] == DEFAULT_AGY_MODEL && m["default"] == true));
+        let defaults: Vec<&Value> = list.iter().filter(|m| m["default"] == true).collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0]["id"], DEFAULT_AGY_MODEL);
+
+        let catalog = grp["catalog"].as_array().unwrap();
+        assert!(!catalog.iter().any(|e| {
+            is_agy_orchestrator(e["id"].as_str().unwrap_or(""))
+                || is_agy_orchestrator(e["base_id"].as_str().unwrap_or(""))
+        }));
+        let neon = catalog.iter().find(|e| e["base_id"] == "gemini-4-neon").expect("gemini-4-neon family");
+        assert_eq!(neon["id"], DEFAULT_AGY_MODEL);
+        assert_eq!(neon["default"], true);
     }
 }

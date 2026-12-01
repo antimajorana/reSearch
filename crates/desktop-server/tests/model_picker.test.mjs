@@ -450,3 +450,59 @@ test('matchCatalogEntry maps retired Antigravity effort suffix back to family en
   const exact = matchCatalogEntry(agyGroup, 'gemini-4-neon-low');
   assert.equal(exact?.effort, 'low');
 });
+
+test('N16 model_picker shows Loading models… before first fetch and clears on rejection or empty result', async (t) => {
+  const source = await readFile(new URL('../assets/model_picker.js', import.meta.url), 'utf8');
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldSetInterval = globalThis.setInterval;
+  const runCase = async ({ threeStep, mode }) => {
+    const providerEl = makePickerEl('select');
+    const modelEl = makePickerEl('select');
+    const effortEl = makePickerEl('select');
+    const connectBtn = makePickerEl('button');
+    globalThis.window = { localStorage: { getItem: () => null, setItem() {} }, addEventListener() {} };
+    globalThis.document = {
+      hidden: false,
+      getElementById: (id) => (
+        id === 'composer-model' ? modelEl
+          : id === 'composer-connect' ? connectBtn
+            : threeStep && id === 'composer-provider' ? providerEl
+              : threeStep && id === 'composer-effort' ? effortEl
+                : null
+      ),
+      createElement: makePickerEl,
+      addEventListener() {},
+      dispatchEvent() {},
+    };
+    globalThis.setInterval = () => ({ unref() {} });
+    let settle;
+    globalThis.modelPickerN16Fixture = () => new Promise((res, rej) => { settle = { res, rej }; });
+    const code = rewritePickerImports(source, `const api = { getModels: globalThis.modelPickerN16Fixture }; // ${threeStep}-${mode}`);
+    const mp = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+    mp.initModelPicker({ onNotify() {} });
+
+    assert.equal(connectBtn.hidden, true, 'connectBtn stays hidden while models are pending');
+    assert.equal(modelEl.children[0]?.textContent, 'Loading models…');
+    if (threeStep) assert.equal(providerEl.children[0]?.textContent, 'Loading models…');
+
+    const p = mp.loadModels(false);
+    if (mode === 'reject') settle.rej(new Error('network down'));
+    else settle.res({ providers: [] });
+    await p;
+
+    assert.equal(connectBtn.hidden, false, 'connectBtn shows once loadModels settles empty/failed');
+    assert.equal(modelEl.children[0]?.textContent, 'No model connected');
+    if (threeStep) assert.equal(providerEl.children[0]?.textContent, 'No provider connected');
+  };
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.setInterval = oldSetInterval;
+    delete globalThis.modelPickerN16Fixture;
+  });
+
+  await runCase({ threeStep: false, mode: 'reject' });
+  await runCase({ threeStep: true, mode: 'reject' });
+  await runCase({ threeStep: true, mode: 'empty' });
+});

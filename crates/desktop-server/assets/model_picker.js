@@ -45,6 +45,7 @@ let currentEffort = '';
 let sessionId = null;
 let sessionRouteNote = '';
 let loading = null;
+let modelsAttempted = false;
 let loadRevision = 0;
 let connectBtn = null;
 let newModelKeys = new Set();
@@ -271,7 +272,10 @@ export function loadModels(refresh = false) {
     } catch (err) {
       if (revision === loadRevision) notify(`Could not load models: ${err.message}`);
     } finally {
-      if (revision === loadRevision) loading = null;
+      if (revision === loadRevision) {
+        loading = null;
+        modelsAttempted = true;
+      }
     }
     if (revision !== loadRevision) return;
     const pref = groups.length > 0 ? pendingPreferred : null;
@@ -410,22 +414,24 @@ function makeOption(label, value) {
 function render() {
   if (!selectEl) return;
   const hasModels = groups.some((g) => (g.catalog || g.models || []).length > 0);
-  if (connectBtn) connectBtn.hidden = hasModels;
+  const pending = !modelsAttempted && groups.length === 0;
+  if (connectBtn) connectBtn.hidden = hasModels || pending;
   if (threeStep) {
-    threeStep.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
-    if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
+    threeStep.update({ providers: groups, routeLock, loading: pending, value: choice || { provider: '', model: '', effort: '' } });
+    if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, loading: pending, value: choice || { provider: '', model: '', effort: '' } });
     updateNote();
     return;
   }
   selectEl.replaceChildren();
   const current = findModel(choice);
   if (!hasModels || !current) {
-    const placeholder = makeOption(hasModels ? 'No model for this session' : 'No model connected', PLACEHOLDER_VALUE);
+    const label = pending ? 'Loading models…' : (hasModels ? 'No model for this session' : 'No model connected');
+    const placeholder = makeOption(label, PLACEHOLDER_VALUE);
     placeholder.disabled = true;
     placeholder.selected = true;
     selectEl.append(placeholder);
   }
-  selectEl.classList.toggle('is-empty', !hasModels);
+  selectEl.classList.toggle('is-empty', !hasModels && !pending);
   groups.forEach((g, gi) => {
     const models = g.models || [];
     const usable = allowed(g);
@@ -484,7 +490,7 @@ if (typeof globalThis !== 'undefined') {
         getChoice: () => choice || undefined,
         setChoice: (sel) => applyUserSelection(sel, { notifySelect: false }),
       });
-      if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, value: choice || { provider: '', model: '', effort: '' } });
+      if (invSetupPicker) invSetupPicker.update({ providers: groups, routeLock, loading: !modelsAttempted && groups.length === 0, value: choice || { provider: '', model: '', effort: '' } });
       return invSetupPicker;
     },
     syncInvestigationSetupPicker(locked) {

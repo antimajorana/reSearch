@@ -10,6 +10,7 @@ import {
   initTopbarSessionMenu,
   syncModeChrome,
   syncTopbarSessionMenu,
+  topbarMenuEls,
 } from '../assets/app_topbar.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -130,10 +131,12 @@ test('index.html & assets.rs: WP5-A removals, session overflow menu, and split m
   assert.doesNotMatch(indexHtml, /id="home-explore-card"/, '#home-explore-card must be removed');
   assert.doesNotMatch(indexHtml, /id="topbar-stop-btn"/, 'redundant #topbar-stop-btn must be removed');
 
-  // Top-bar overflow menu groups Archive + Delete
+  // Top-bar overflow menu groups Archive + Delete; single rename control lives beside title
   const menuMatch = indexHtml.match(/<details id="topbar-session-menu"[\s\S]*?<\/details>/);
   assert.ok(menuMatch, '#topbar-session-menu disclosure must exist');
   assert.match(menuMatch[0], /id="topbar-session-menu-btn"[\s\S]*?>⋯</);
+  assert.doesNotMatch(indexHtml, /id="topbar-rename-btn"/, 'duplicate #topbar-rename-btn must be removed');
+  assert.match(indexHtml, /id="topbar-title-rename-btn"/, 'single #topbar-title-rename-btn must remain');
   assert.match(menuMatch[0], /id="topbar-archive-btn"/);
   assert.match(menuMatch[0], /id="topbar-delete-btn"/);
 
@@ -236,7 +239,7 @@ test('#7 layout.css and app.js keep Canvas closed by default and hide it in Solv
   assert.match(appJs, /if\s*\(next\s*!==\s*'research'\)\s*canvasManuallySet\s*=\s*false;/);
 });
 
-test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support', (t) => {
+test('topbar ⋯ session menu groups Archive & Delete with single rename control and Escape/focus support', (t) => {
   const prevDoc = globalThis.document;
   const { doc, makeEl } = makeFakeDom();
   globalThis.document = doc;
@@ -244,35 +247,34 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
 
   const menuEl = makeEl('details', 'topbar-session-menu');
   const triggerEl = makeEl('summary', 'topbar-session-menu-btn');
-  const renameBtn = makeEl('button', 'topbar-rename-btn');
   const titleRenameBtn = makeEl('button', 'topbar-title-rename-btn');
   const archiveBtn = makeEl('button', 'topbar-archive-btn');
   const deleteBtn = makeEl('button', 'topbar-delete-btn');
   const outsideBtn = makeEl('button', 'outside-btn');
-  menuEl.append(triggerEl, renameBtn, archiveBtn, deleteBtn);
+  menuEl.append(triggerEl, archiveBtn, deleteBtn);
 
-  let renamed = 0;
+  const wiredEls = topbarMenuEls({
+    topbarSessionMenu: menuEl, topbarSessionMenuBtn: triggerEl,
+    topbarTitleRenameBtn: titleRenameBtn, topbarArchiveBtn: archiveBtn, topbarDeleteBtn: deleteBtn,
+  });
+  assert.equal('renameBtn' in wiredEls, false, 'topbarMenuEls must expose only titleRenameBtn');
+  assert.equal(wiredEls.titleRenameBtn, titleRenameBtn);
+
   let archived = 0;
   let deleted = 0;
   initTopbarSessionMenu({
-    menuEl,
-    triggerEl,
-    renameBtn,
-    titleRenameBtn,
-    archiveBtn,
-    deleteBtn,
-    onRename: () => { renamed += 1; },
+    menuEl, triggerEl, archiveBtn, deleteBtn,
     onArchive: () => { archived += 1; },
     onDelete: () => { deleted += 1; },
   });
 
-  // Blank state hides menu and disables title rename button
-  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, null);
+  // Blank state hides menu and title rename button
+  syncTopbarSessionMenu(wiredEls, null);
   assert.equal(menuEl.hidden, true);
   assert.equal(titleRenameBtn.hidden, true);
 
-  // Active session shows menu with Rename/Archive/Delete items
-  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: false });
+  // Active session shows menu with Archive/Delete items and single title rename button
+  syncTopbarSessionMenu(wiredEls, { id: 's1', archived: false });
   assert.equal(menuEl.hidden, false);
   assert.equal(titleRenameBtn.hidden, false);
   assert.equal(archiveBtn.textContent, 'Archive chat');
@@ -305,12 +307,7 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   doc.dispatchDoc('click', { target: outsideBtn });
   assert.equal(menuEl.open, false);
 
-  // Clicking Rename/Archive/Delete closes menu and invokes handlers
-  menuEl.open = true;
-  renameBtn.dispatch('click');
-  assert.equal(menuEl.open, false);
-  assert.equal(renamed, 1);
-
+  // Clicking Archive/Delete closes menu and invokes handlers
   menuEl.open = true;
   archiveBtn.dispatch('click');
   assert.equal(menuEl.open, false);
@@ -322,7 +319,7 @@ test('topbar ⋯ session menu groups Archive & Delete with Escape/focus support'
   assert.equal(deleted, 1);
 
   // Archived session shows Restore label
-  syncTopbarSessionMenu({ menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn }, { id: 's1', archived: true });
+  syncTopbarSessionMenu(wiredEls, { id: 's1', archived: true });
   assert.equal(archiveBtn.textContent, 'Restore chat');
 });
 
@@ -555,4 +552,30 @@ test('#14 topbar rawTitle survives KaTeX rendering, skipTitle respects revisions
   dom.get('rename-session-form').dispatchEvent({ type: 'submit', preventDefault() {} });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(savedSecond, 'Renamed second');
+});
+
+test('N20 Settings tabs use distinct Model list / Agents labels and zero stale Agents & Models strings remain', () => {
+  const indexHtml = fs.readFileSync(path.join(assetsDir, 'index.html'), 'utf8');
+  const tabMatches = [...indexHtml.matchAll(/<button\b[^>]*data-settings-tab="([^"]+)"[^>]*>([^<]+)<\/button>/g)];
+  assert.ok(tabMatches.length >= 5, 'expected Settings tabs in index.html');
+  const labels = tabMatches.map((m) => m[2].replace(/&amp;/g, '&').trim());
+  assert.equal(new Set(labels).size, labels.length, `Settings tab labels must be unique: ${labels.join(', ')}`);
+  const modelLabels = labels.filter((l) => /model/i.test(l));
+  assert.ok(modelLabels.length <= 1, `at most one Settings tab may mention Model, got: ${modelLabels.join(', ')}`);
+  const byTab = Object.fromEntries(tabMatches.map((m) => [m[1], m[2].trim()]));
+  assert.equal(byTab.models, 'Model list');
+  assert.equal(byTab.subagents, 'Agents');
+
+  const scanDir = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) scanDir(full);
+      else if (/\.(js|mjs|html|css|rs)$/.test(ent.name)) {
+        const text = fs.readFileSync(full, 'utf8');
+        assert.doesNotMatch(text, /Agents\s*&(?:amp;)?\s*Models/, `stale "Agents & Models" in ${full}`);
+      }
+    }
+  };
+  scanDir(assetsDir);
+  scanDir(path.join(crateRoot, 'src'));
 });

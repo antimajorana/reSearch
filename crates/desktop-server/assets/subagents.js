@@ -1,4 +1,4 @@
-// Settings -> Agents & Models tab: Built-in Agents + per-agent models, AI Subagent Builder,
+// Settings -> Agents tab: Built-in Agents + per-agent models, AI Subagent Builder,
 // and user Custom Subagents manager + composer active-subagent selector.
 import * as api from '/assets/api.js';
 import { escapeHtml } from '/assets/math.js';
@@ -142,7 +142,7 @@ function syncComposerBadge() {
   btn.textContent = active ? `Agent: ${active.name}` : 'Agent: Orchestrator';
   btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   btn.title = active
-    ? `Active custom subagent "${active.name}" — click to switch or clear in Settings -> Agents & Models`
+    ? `Active custom subagent "${active.name}" — click to switch or clear in Settings -> Agents`
     : 'Using built-in Orchestrator — click to choose or create a custom specialist subagent';
 }
 

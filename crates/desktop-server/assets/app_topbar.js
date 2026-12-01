@@ -225,7 +225,7 @@ export function renderTopbarSessionTitle(titleEl, rawTitle, opts = {}) {
 }
 
 export function syncTopbarSessionMenu(els, sess) {
-  const { menuEl, triggerEl, renameBtn, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts, skipTitle } = els || {};
+  const { menuEl, triggerEl, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts, skipTitle } = els || {};
   const headerEl = titleEl || (typeof document !== 'undefined'
     ? (document.getElementById('active-session-title') || document.getElementById('session-title'))
     : null);
@@ -238,7 +238,6 @@ export function syncTopbarSessionMenu(els, sess) {
       menuEl.hidden = true;
       closeTopbarSessionMenu(menuEl, triggerEl);
     }
-    if (renameBtn) renameBtn.hidden = true;
     if (titleRenameBtn) titleRenameBtn.hidden = true;
     if (archiveBtn) archiveBtn.hidden = true;
     if (deleteBtn) deleteBtn.hidden = true;
@@ -247,12 +246,6 @@ export function syncTopbarSessionMenu(els, sess) {
   if (menuEl) {
     menuEl.hidden = false;
     closeTopbarSessionMenu(menuEl, triggerEl);
-  }
-  if (renameBtn) {
-    renameBtn.hidden = false;
-    renameBtn.textContent = 'Rename chat';
-    renameBtn.title = 'Rename this chat';
-    renameBtn.setAttribute('aria-label', 'Rename this chat');
   }
   if (titleRenameBtn) {
     titleRenameBtn.hidden = false;
@@ -272,19 +265,13 @@ export function syncTopbarSessionMenu(els, sess) {
   }
 }
 
-export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn, deleteBtn, onRename, onArchive, onDelete }) {
+export function initTopbarSessionMenu({ menuEl, triggerEl, archiveBtn, deleteBtn, onArchive, onDelete }) {
   const close = (restoreFocus = false) => {
     if (!menuEl || !menuEl.open) return;
     closeTopbarSessionMenu(menuEl, triggerEl);
     if (restoreFocus) triggerEl?.focus();
   };
 
-  if (renameBtn) {
-    renameBtn.addEventListener('click', () => {
-      close(true);
-      onRename?.();
-    });
-  }
   if (archiveBtn) {
     archiveBtn.addEventListener('click', () => {
       close(false);
@@ -302,7 +289,7 @@ export function initTopbarSessionMenu({ menuEl, triggerEl, renameBtn, archiveBtn
   syncMenuExpanded(menuEl, triggerEl);
   menuEl.addEventListener('toggle', () => syncMenuExpanded(menuEl, triggerEl));
 
-  const menuItems = () => [renameBtn, archiveBtn, deleteBtn].filter((btn) => btn && !btn.hidden);
+  const menuItems = () => [archiveBtn, deleteBtn].filter((btn) => btn && !btn.hidden);
 
   menuEl.addEventListener('keydown', (ev) => {
     if (!menuEl.open) return;
@@ -461,8 +448,8 @@ export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch,
   el.topbarTitleRenameBtn?.addEventListener('click', () => onRename?.());
   el.sessionTitle?.addEventListener('dblclick', () => { if (state?.activeSessionId) onRename?.(); });
   initTopbarSessionMenu({
-    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn,
-    archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn, onRename, onArchive, onDelete,
+    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn,
+    archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn, onArchive, onDelete,
   });
   el.grantsPill?.addEventListener('click', () => { void onRevokeGrants?.(); });
 }
@@ -521,7 +508,7 @@ export function wireModeStageEvents({ onNewExploreMode, onSessionActivated } = {
 
 export function topbarMenuEls(el) {
   return {
-    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn, renameBtn: el.topbarRenameBtn,
+    menuEl: el.topbarSessionMenu, triggerEl: el.topbarSessionMenuBtn,
     titleRenameBtn: el.topbarTitleRenameBtn, archiveBtn: el.topbarArchiveBtn, deleteBtn: el.topbarDeleteBtn,
   };
 }
