@@ -98,7 +98,7 @@ impl ServerHandler for CoreServer {
             .defs()
             .into_iter()
             .map(|d| {
-                let schema = d.input_schema.as_object().cloned().unwrap_or_default();
+                let schema = mcp_server::schema::normalize_mcp_input_schema(&d.input_schema);
                 Tool::new(d.id.clone(), d.description.clone(), Arc::new(schema))
             })
             .collect();
