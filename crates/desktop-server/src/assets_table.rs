@@ -36,6 +36,11 @@ pub const EXTENDED_CORE_ASSETS: &[AssetEntry] = &[
         bytes: include_bytes!("../assets/workbench_canvas.js"),
     },
     AssetEntry {
+        path: "/assets/library_dialog.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/library_dialog.js"),
+    },
+    AssetEntry {
         path: "/assets/components_hitl.css",
         content_type: "text/css; charset=utf-8",
         bytes: include_bytes!("../assets/components_hitl.css"),

@@ -1,0 +1,121 @@
+// Global Paper Library & Synced Sources modal controller (QA-52).
+// Plain ES module; zero innerHTML writes.
+import { mountLibraryPane } from './library.js';
+
+let docRef = null;
+let dialogEl = null;
+let hostEl = null;
+let openBtnEl = null;
+let closeBtnEl = null;
+let moreMenuEl = null;
+let mountedPane = null;
+let lastFocus = null;
+let mountPaneFn = mountLibraryPane;
+let getRailFn = () => globalThis.__reSearchSessionRail;
+
+function resolveOpener() {
+  const active = docRef?.activeElement;
+  if (
+    active &&
+    moreMenuEl &&
+    (active === moreMenuEl || active.closest?.('#rail-more-menu') === moreMenuEl || moreMenuEl.contains?.(active))
+  ) {
+    return moreMenuEl.querySelector?.('summary') || docRef.querySelector?.('#rail-more-menu > summary') || openBtnEl;
+  }
+  return active || openBtnEl;
+}
+
+function restoreFocus() {
+  if (!dialogEl || dialogEl.open) return;
+  const summary = moreMenuEl?.querySelector?.('summary') || docRef?.querySelector?.('#rail-more-menu > summary');
+  for (const node of [lastFocus, summary, openBtnEl, docRef?.getElementById?.('composer-input')]) {
+    if (!node || typeof node.focus !== 'function' || node.isConnected === false) continue;
+    node.focus();
+    if (!docRef || docRef.activeElement === node) break;
+  }
+  lastFocus = null;
+}
+
+export function closeLibraryDialog() {
+  if (!dialogEl) return;
+  if (typeof dialogEl.close === 'function') {
+    if (dialogEl.open) dialogEl.close();
+    return;
+  }
+  dialogEl.open = false;
+  dialogEl.removeAttribute?.('open');
+  restoreFocus();
+}
+
+export function openLibraryDialog() {
+  if (!dialogEl) return;
+  const opener = resolveOpener();
+  if (moreMenuEl) {
+    moreMenuEl.open = false;
+    moreMenuEl.removeAttribute?.('open');
+  }
+  if (!dialogEl.open) {
+    lastFocus = opener;
+    if (typeof dialogEl.showModal === 'function') {
+      dialogEl.showModal();
+    } else {
+      dialogEl.open = true;
+      dialogEl.setAttribute?.('open', '');
+    }
+  }
+  if (closeBtnEl && typeof closeBtnEl.focus === 'function') closeBtnEl.focus();
+
+  if (!mountedPane && hostEl) {
+    mountedPane = mountPaneFn(hostEl, {
+      getSessionTitle: (sid) => getRailFn()?.getSessionTitle?.(sid) || '',
+      getActiveSessionId: () => getRailFn()?.getActiveSessionId?.() || '',
+      getActiveSessionMode: () => getRailFn()?.getActiveSessionMode?.() || '',
+      onOpenSession: (sid) => {
+        closeLibraryDialog();
+        getRailFn()?.selectById?.(sid, { focus: true });
+      },
+    });
+  } else if (mountedPane && typeof mountedPane.loadPapers === 'function') {
+    void mountedPane.loadPapers().catch(() => {});
+  }
+}
+
+export function initLibraryDialog(deps = {}) {
+  docRef = deps.document || (typeof document !== 'undefined' ? document : null);
+  mountPaneFn = typeof deps.mountLibraryPane === 'function' ? deps.mountLibraryPane : mountLibraryPane;
+  getRailFn = typeof deps.getRail === 'function' ? deps.getRail : () => globalThis.__reSearchSessionRail;
+  mountedPane = null;
+  lastFocus = null;
+  if (!docRef || typeof docRef.getElementById !== 'function') return null;
+
+  dialogEl = docRef.getElementById('library-dialog');
+  hostEl = docRef.getElementById('library-dialog-host');
+  openBtnEl = docRef.getElementById('open-library-btn');
+  closeBtnEl = docRef.getElementById('library-close-btn');
+  moreMenuEl = docRef.getElementById('rail-more-menu');
+
+  if (openBtnEl && !openBtnEl.__libraryDialogBound) {
+    openBtnEl.__libraryDialogBound = true;
+    openBtnEl.addEventListener('click', () => openLibraryDialog());
+  }
+  if (closeBtnEl && !closeBtnEl.__libraryDialogBound) {
+    closeBtnEl.__libraryDialogBound = true;
+    closeBtnEl.addEventListener('click', () => closeLibraryDialog());
+  }
+  if (dialogEl && !dialogEl.__libraryDialogBound) {
+    dialogEl.__libraryDialogBound = true;
+    dialogEl.addEventListener('click', (ev) => {
+      if (ev.target === dialogEl) closeLibraryDialog();
+    });
+    dialogEl.addEventListener('close', () => restoreFocus());
+  }
+  return { open: openLibraryDialog, close: closeLibraryDialog };
+}
+
+if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+  if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', () => initLibraryDialog(), { once: true });
+  } else {
+    initLibraryDialog();
+  }
+}

@@ -98,7 +98,10 @@ export function createOcrStatusBanner(status) {
 
 function makeTextField(name, labelText, placeholder) {
   const label = el('label', 'ocr-settings-field');
-  const input = el('input', 'ocr-settings-input', null, { 'data-ocr-field': name });
+  const input = el('input', 'text-input ocr-settings-input', null, {
+    'data-ocr-field': name,
+    'aria-label': labelText,
+  });
   input.type = 'text';
   input.name = name;
   input.placeholder = placeholder;
@@ -124,12 +127,15 @@ export function createOcrSettingsPanel(options = {}) {
 
   const statusRow = el('div', 'ocr-settings-status-row');
   const bannerSlot = el('div', 'ocr-settings-banner-slot');
-  const refreshBtn = el('button', 'ocr-settings-refresh', 'Refresh status', { 'data-ocr-action': 'refresh' });
+  const refreshBtn = el('button', 'pill-btn sm ocr-settings-refresh', 'Refresh status', { 'data-ocr-action': 'refresh' });
   refreshBtn.type = 'button';
   statusRow.append(bannerSlot, refreshBtn);
 
   const toggleLabel = el('label', 'ocr-settings-toggle');
-  const enabledInput = el('input', null, null, { 'data-ocr-field': 'enabled' });
+  const enabledInput = el('input', null, null, {
+    'data-ocr-field': 'enabled',
+    'aria-label': 'Enable automatic local OCR for scanned PDFs',
+  });
   enabledInput.type = 'checkbox';
   enabledInput.name = 'enabled';
   enabledInput.checked = DEFAULT_OCR_ENABLED;
@@ -153,7 +159,7 @@ export function createOcrSettingsPanel(options = {}) {
   detectedList.append(detPath.row, detTessdata.row, detLangs.row, detVersion.row);
 
   const actions = el('div', 'ocr-settings-actions');
-  const saveBtn = el('button', 'ocr-settings-save', 'Save OCR settings', { 'data-ocr-action': 'save' });
+  const saveBtn = el('button', 'pill-btn sm primary ocr-settings-save', 'Save OCR settings', { 'data-ocr-action': 'save' });
   saveBtn.type = 'button';
   const feedbackEl = el('p', 'ocr-settings-feedback', '', { role: 'status', 'aria-live': 'polite' });
   actions.append(saveBtn, feedbackEl);
