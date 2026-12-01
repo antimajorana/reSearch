@@ -278,6 +278,8 @@ def check_pkg5a_shell(browser, binary):
             assert sol_box and sol_box["width"] > 200 and sol_box["height"] > 100, f"Solve hidden/collapsed: {sol_box}"
 
             _open_new_research(page)
+            expect(shell).to_have_attribute("data-session-mode", "research")
+            expect(page.locator("#canvas-toggle")).to_be_visible()
             page.keyboard.press("Control+Backslash")
             expect(shell).to_have_attribute("data-canvas-open", "true")
             page.locator("#tab-latex").focus()
