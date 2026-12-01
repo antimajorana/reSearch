@@ -136,11 +136,16 @@ body {
 
 .rail-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 10px 10px;
   border-top: 1px solid var(--border-subtle);
+}
+.rail-footer > .pill-btn {
+  padding: 0 9px;
+  font-size: 12px;
 }
 
 /* Center Stage */
