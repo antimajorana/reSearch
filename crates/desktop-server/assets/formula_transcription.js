@@ -300,7 +300,7 @@ export function mountFormulaTranscriptionPanel(container, opts = {}) {
   optInLabel.appendChild(optInCheckbox);
   optInLabel.appendChild(el(doc, 'span', null, TRANSCRIPTION_OPT_IN_LABEL));
 
-  const transcribeBtn = el(doc, 'button', 'formula-transcription-btn', 'Transcribe equation');
+  const transcribeBtn = el(doc, 'button', 'pill-btn sm formula-transcription-btn', 'Transcribe equation');
   transcribeBtn.type = 'button';
   transcribeBtn.setAttribute('data-action', 'transcribe-equation');
 

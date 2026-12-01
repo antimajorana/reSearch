@@ -21,6 +21,12 @@ export const CHECK_OUTCOMES = Object.freeze({
   trivial: Object.freeze({ text: 'Identical sides (nothing checked)', icon: 'warn', tone: 'warn' }),
 });
 
+export function formatEntryTypeLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return 'step';
+  return clean.replace(/_/g, ' ');
+}
+
 export function formatMetricValue(val) {
   if (val == null) return '';
   if (typeof val !== 'object') return String(val);

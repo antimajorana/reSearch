@@ -18,6 +18,7 @@ import {
   SOLVE_CHECK_NAMES,
   collectProducingCodeEntries,
   detectIdenticalSides,
+  formatEntryTypeLabel,
   formatEvidenceSummary,
   formatMetricValue,
   getClaimHandleProvenance,
@@ -220,14 +221,14 @@ export function createSolveWhyPopover(host, props = {}) {
     const codeKey = String(check.check_id || `${isStale ? 's' : 'c'}-${idx}`);
     const expanded = expandedCodes.has(codeKey);
     const controls = el(doc, 'div', 'solve-why-check-controls');
-    const codeBtn = el(doc, 'button', 'solve-why-btn', expanded ? 'Hide check record' : 'Show check record', {
+    const codeBtn = el(doc, 'button', 'pill-btn sm solve-why-btn', expanded ? 'Hide check record' : 'Show check record', {
       type: 'button', 'data-action': 'toggle-code', 'aria-expanded': expanded ? 'true' : 'false',
     });
     codeBtn.addEventListener('click', () => {
       if (expandedCodes.has(codeKey)) expandedCodes.delete(codeKey); else expandedCodes.add(codeKey);
       render();
     });
-    const rerunBtn = el(doc, 'button', 'solve-why-btn', 'Re-run', { type: 'button', 'data-action': 'recheck-one' });
+    const rerunBtn = el(doc, 'button', 'pill-btn sm solve-why-btn', 'Re-run', { type: 'button', 'data-action': 'recheck-one' });
     rerunBtn.addEventListener('click', () => invokeCallback(
       () => currentProps.onRerunChecks?.({ entry_id: step.entry_id, check_id: check.check_id }), handleRecheckResult,
     ));
@@ -257,12 +258,12 @@ export function createSolveWhyPopover(host, props = {}) {
   function renderInlineForm(step) {
     if (activeForm === 'attach_source') {
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-attach-source-form' });
-      const srcIn = fieldEl(doc, 'input', 'solve-why-input', { name: 'source', placeholder: 'library_key, arxiv_id, or source_id' });
-      const pathIn = fieldEl(doc, 'input', 'solve-why-input', { name: 'path', placeholder: 'Path (optional)' });
-      const startIn = fieldEl(doc, 'input', 'solve-why-input', { name: 'start_line', type: 'number', min: '1', placeholder: 'Start line' });
-      const endIn = fieldEl(doc, 'input', 'solve-why-input', { name: 'end_line', type: 'number', min: '1', placeholder: 'End line' });
-      const quoteIn = fieldEl(doc, 'textarea', 'solve-why-textarea', { name: 'quote', placeholder: 'Exact quote from source' });
-      form.append(srcIn, pathIn, startIn, endIn, quoteIn, el(doc, 'button', 'solve-why-btn solve-why-btn--primary', 'Attach', { type: 'submit' }));
+      const srcIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'source', placeholder: 'Paper title, arXiv ID, or source key' }, { 'aria-label': 'Source identifier' });
+      const pathIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'path', placeholder: 'Path (optional)' }, { 'aria-label': 'Source file path' });
+      const startIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'start_line', type: 'number', min: '1', placeholder: 'Start line' }, { 'aria-label': 'Start line' });
+      const endIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'end_line', type: 'number', min: '1', placeholder: 'End line' }, { 'aria-label': 'End line' });
+      const quoteIn = fieldEl(doc, 'textarea', 'text-input solve-why-textarea', { name: 'quote', placeholder: 'Exact quote from source' }, { 'aria-label': 'Exact quote from source' });
+      form.append(srcIn, pathIn, startIn, endIn, quoteIn, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Attach', { type: 'submit' }));
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
         const source = srcIn.value.trim();
@@ -270,7 +271,7 @@ export function createSolveWhyPopover(host, props = {}) {
         const startLine = Number.parseInt(startIn.value, 10);
         const endLine = endIn.value.trim() ? Number.parseInt(endIn.value, 10) : startLine;
         if (!source || !quote || !Number.isInteger(startLine) || startLine < 1) {
-          errorMessage = 'Source, positive start_line, and quote are required.'; render(); return;
+          errorMessage = 'Source, positive start line, and quote are required.'; render(); return;
         }
         const payload = {
           ...parseSourceIdentifier(source), source, start_line: startLine,
@@ -284,11 +285,11 @@ export function createSolveWhyPopover(host, props = {}) {
 
     if (activeForm === 'add_check') {
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-add-check-form' });
-      const select = fieldEl(doc, 'select', 'solve-why-select', { name: 'name' });
+      const select = fieldEl(doc, 'select', 'compact-select solve-why-select', { name: 'name' }, { 'aria-label': 'Check type' });
       for (const name of SOLVE_CHECK_NAMES) select.appendChild(fieldEl(doc, 'option', '', { value: name, textContent: name }));
-      const idxIn = fieldEl(doc, 'input', 'solve-why-input', { name: 'claim_index', type: 'number', min: '0', value: '0' });
-      const paramsIn = fieldEl(doc, 'textarea', 'solve-why-textarea', { name: 'params', placeholder: 'Optional JSON params (e.g. {"digits": 50})' });
-      form.append(select, idxIn, paramsIn, el(doc, 'button', 'solve-why-btn solve-why-btn--primary', 'Run check', { type: 'submit' }));
+      const idxIn = fieldEl(doc, 'input', 'text-input solve-why-input', { name: 'claim_index', type: 'number', min: '0', value: '0' }, { 'aria-label': 'Claim index' });
+      const paramsIn = fieldEl(doc, 'textarea', 'text-input solve-why-textarea', { name: 'params', placeholder: 'Optional JSON params (e.g. {"digits": 50})' }, { 'aria-label': 'Check JSON parameters' });
+      form.append(select, idxIn, paramsIn, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Run check', { type: 'submit' }));
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
         let params = {};
@@ -308,10 +309,10 @@ export function createSolveWhyPopover(host, props = {}) {
 
     if (activeForm === 'correct_step') {
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-correct-form' });
-      const input = fieldEl(doc, 'textarea', 'solve-why-textarea', {
+      const input = fieldEl(doc, 'textarea', 'text-input solve-why-textarea', {
         name: 'correction', placeholder: 'Describe what is wrong or how this step should be corrected',
-      }, { 'data-testid': 'solve-correct-input' });
-      form.append(input, el(doc, 'button', 'solve-why-btn solve-why-btn--primary', 'Submit correction', {
+      }, { 'data-testid': 'solve-correct-input', 'aria-label': 'Step correction' });
+      form.append(input, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Submit correction', {
         type: 'submit', 'data-action': 'submit-correction',
       }));
       form.addEventListener('submit', (ev) => {
@@ -346,7 +347,7 @@ export function createSolveWhyPopover(host, props = {}) {
     if (activeForm === 'review_model') {
       const models = Array.isArray(currentProps.connectedModels) ? currentProps.connectedModels : [];
       const form = el(doc, 'form', 'solve-why-form', null, { 'data-testid': 'solve-review-model-form' });
-      const select = fieldEl(doc, 'select', 'solve-why-select', { name: 'verifier' }, {
+      const select = fieldEl(doc, 'select', 'compact-select solve-why-select', { name: 'verifier' }, {
         'data-testid': 'solve-review-verifier-select',
         'aria-label': 'Reviewer model',
       });
@@ -361,7 +362,7 @@ export function createSolveWhyPopover(host, props = {}) {
         const label = m.label ? String(m.label) : `${m.provider} / ${m.model}`;
         select.appendChild(fieldEl(doc, 'option', '', { value: val, textContent: label }));
       }
-      form.append(select, el(doc, 'button', 'solve-why-btn solve-why-btn--primary', 'Run review', {
+      form.append(select, el(doc, 'button', 'pill-btn sm primary solve-why-btn solve-why-btn--primary', 'Run review', {
         type: 'submit', 'data-action': 'submit-review-model',
       }));
       form.addEventListener('submit', (ev) => {
@@ -389,8 +390,11 @@ export function createSolveWhyPopover(host, props = {}) {
     const header = el(doc, 'header', 'solve-why-header');
     const titleWrap = el(doc, 'div', 'solve-why-title-wrap');
     titleWrap.appendChild(el(doc, 'code', 'solve-step-id', step?.entry_id ? String(step.entry_id) : '—'));
-    if (step?.entry_type) titleWrap.appendChild(el(doc, 'span', 'solve-why-entry-type', String(step.entry_type)));
-    const closeBtn = el(doc, 'button', 'solve-why-close', 'Close', { type: 'button', 'data-action': 'close-why' });
+    if (step?.entry_type) {
+      titleWrap.appendChild(el(doc, 'span', 'solve-why-title-sep', ' · ', { 'aria-hidden': 'true' }));
+      titleWrap.appendChild(el(doc, 'span', 'solve-why-entry-type', formatEntryTypeLabel(step.entry_type)));
+    }
+    const closeBtn = el(doc, 'button', 'pill-btn sm solve-why-close', 'Close', { type: 'button', 'data-action': 'close-why' });
     closeBtn.addEventListener('click', () => currentProps.onClose?.());
     header.append(titleWrap, closeBtn);
     root.appendChild(header);
@@ -455,10 +459,10 @@ export function createSolveWhyPopover(host, props = {}) {
     }
     root.appendChild(checksSection);
 
-    // 5. All 7 actions
+    // 5. Actions
     const actionsBar = el(doc, 'div', 'solve-why-actions');
     const addBtn = (action, label, onClick, extraAttrs) => {
-      const btn = el(doc, 'button', 'solve-why-btn', label, { type: 'button', 'data-why-action': action, ...extraAttrs });
+      const btn = el(doc, 'button', 'pill-btn sm solve-why-btn', label, { type: 'button', 'data-why-action': action, ...extraAttrs });
       if (onClick) btn.addEventListener('click', onClick);
       actionsBar.appendChild(btn);
       return btn;
@@ -490,6 +494,20 @@ export function createSolveWhyPopover(host, props = {}) {
       rerunAllBtn.setAttribute('aria-disabled', 'true');
     }
     addBtn('correct_step', 'Correct this step', toggleForm('correct_step'));
+    const saveFindingHandler = currentProps.onSaveFinding
+      || currentProps.onPromoteStep
+      || (currentProps.sessionId && typeof globalThis.__reSearchPromoteStep === 'function'
+        ? (s) => globalThis.__reSearchPromoteStep(currentProps.sessionId, s, currentProps.projectId || null)
+        : null);
+    const saveFindingBtn = addBtn(
+      'save_finding',
+      'Save Finding',
+      saveFindingHandler ? () => invokeCallback(() => saveFindingHandler(step)) : null,
+    );
+    if (!saveFindingHandler && !currentProps.sessionId) {
+      saveFindingBtn.disabled = true;
+      saveFindingBtn.setAttribute('aria-disabled', 'true');
+    }
 
     const canReview = currentProps.reviewEnabled === true && typeof currentProps.onReviewModel === 'function';
     const hasReviewChoices = Array.isArray(currentProps.connectedModels) && currentProps.connectedModels.length > 0;

@@ -90,6 +90,10 @@ export function initProjects(opts) {
     onLoadValidation: loadProjectValidation,
     onLoadExperiments: loadProjectExperiments,
   });
+  if (typeof globalThis !== 'undefined') {
+    globalThis.__reSearchPromoteStep = (sessionId, entry, projectId = null) =>
+      promoteProjectStep(sessionId, projectId, entry);
+  }
 }
 
 export async function openProjects(preferredId = null, section = 'overview') {
@@ -414,18 +418,32 @@ async function removeNote(projectId, note) {
 
 export async function promoteProjectStep(sessionId, projectId, entry) {
   if (!sessionId || !entry?.entry_id) return;
-  const failed = entry.status === 'rejected' || entry.status === 'superseded';
-  const draft = { sessionId, projectId, entryId: entry.entry_id, kind: failed ? 'failed_approach' : 'finding' };
+  const resolvedProjectId = projectId || callbacks.getActiveProjectId?.() || null;
+  const failed = entry.status === 'rejected'
+    || entry.status === 'superseded'
+    || Boolean(entry.superseded_by)
+    || entry.badge?.effective === 'failed'
+    || entry.badge?.own === 'failed';
+  const draft = {
+    sessionId,
+    projectId: resolvedProjectId,
+    entryId: entry.entry_id,
+    kind: failed ? 'failed_approach' : 'finding',
+  };
   promotion = draft;
   byId('promote-text').value = (entry.summary || entry.details || entry.entry_id).slice(0, 4000);
   byId('promote-source').value = '';
   byId('promote-location').value = '';
   byId('promote-quote').value = '';
   byId('promote-evidence').open = false;
-  await openProjects(projectId, 'findings');
+  await openProjects(resolvedProjectId, 'findings');
   if (promotion === draft && currentProject && !byId('overview').hidden && !byId('findings-panel').hidden) {
     byId('promote-text').focus();
   }
+}
+
+export function promoteFindingStep(sessionId, entry, projectId = null) {
+  return promoteProjectStep(sessionId, projectId, entry);
 }
 
 function renderPromotion() {

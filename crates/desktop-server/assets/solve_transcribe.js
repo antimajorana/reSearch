@@ -286,8 +286,9 @@ export function createSolveTranscribeView(host, initialView = {}, opts = {}) {
     });
     fileInput.addEventListener('change', () => handlePickedFile(fileInput.files?.[0], fileInput));
 
-    const nameInput = el(doc, 'input', 'solve-why-input', null, {
+    const nameInput = el(doc, 'input', 'text-input solve-why-input', null, {
       name: 'file_name', placeholder: 'derivation.tex', 'data-testid': 'solve-transcribe-filename',
+      'aria-label': 'File name',
     });
     nameInput.value = draftFileName;
     nameInput.addEventListener('input', () => { draftFileName = nameInput.value; });
