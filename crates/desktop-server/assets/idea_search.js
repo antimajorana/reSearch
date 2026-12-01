@@ -6,6 +6,8 @@ import {
   BADGE_NOT_READ,
   BADGE_OWNED_LIBRARY,
   TRIAGE_BASIS_LABEL,
+  formatProviderName,
+  formatTokenLabel,
   highlightTermsSegments,
 } from './idea_state.js';
 import { createApprovalCard } from './approval_card.js';
@@ -60,12 +62,17 @@ function providerStateTone(state) {
 }
 
 function formatQueryStatus(raw) {
-  const s = String(raw || '').toLowerCase();
-  if (s === 'rate_limited') return 'rate limited';
-  if (s === 'skipped_budget') return 'skipped (budget)';
-  if (s === 'not_configured') return 'not configured';
-  if (s === 'disabled') return 'disabled';
-  return s || 'planned';
+  const s = String(raw || '').trim().toLowerCase();
+  const map = {
+    rate_limited: 'rate limited',
+    skipped_budget: 'skipped (budget)',
+    not_configured: 'not configured',
+    disabled: 'disabled',
+    stopped_at_cap: 'budget limit reached',
+    not_attempted: 'not attempted',
+    zero_hits: 'no hits',
+  };
+  return map[s] || (s ? formatTokenLabel(s) : 'planned');
 }
 
 const TRIAGE_GROUPS = [
@@ -77,11 +84,11 @@ const TRIAGE_GROUPS = [
 
 function renderSingleCandidateCard(cand, terms, triageCtx) {
   const card = el('article', 'idea-candidate-card');
-  const key = String(cand.key || '');
+  const key = String(cand.key || cand.paper_key || '');
   card.setAttribute('data-candidate-key', key);
 
-  const tItem = triageCtx?.byKey?.get(key) || null;
-  if (tItem) card.setAttribute('data-triage-relevance', String(tItem.relevance || ''));
+  const tItem = triageCtx?.byKey?.get(key) || cand.triage || null;
+  if (tItem) card.setAttribute('data-triage-relevance', String(tItem.relevance || tItem.bucket || ''));
 
   const rowHead = el('div', 'idea-candidate-head');
   const titleEl = el('h4', 'idea-candidate-title');
@@ -139,9 +146,9 @@ function renderSingleCandidateCard(cand, terms, triageCtx) {
       );
       card.append(qBox);
     }
-    if (triageCtx?.onToggleReading) {
+    if (triageCtx?.onToggleReading || tItem) {
       const rlLabel = el('label', 'idea-offline-label');
-      const cb = el('input');
+      const cb = el('input', 'idea-checkbox');
       cb.type = 'checkbox';
       cb.setAttribute('data-action', 'toggle-reading-list');
       cb.setAttribute('data-candidate-key', key);
@@ -151,9 +158,11 @@ function renderSingleCandidateCard(cand, terms, triageCtx) {
         triageCtx.maxPapers > 0 &&
         triageCtx.readingSet.size >= triageCtx.maxPapers;
       cb.checked = !quickOnly && triageCtx.readingSet.has(key);
-      cb.disabled = quickOnly || atCap;
+      cb.disabled = quickOnly || atCap || !triageCtx?.onToggleReading;
       triageCtx.checkboxes.push({ cb, key });
-      cb.addEventListener('change', () => triageCtx.onToggleReading(key, Boolean(cb.checked)));
+      if (triageCtx?.onToggleReading) {
+        cb.addEventListener('change', () => triageCtx.onToggleReading(key, Boolean(cb.checked)));
+      }
       rlLabel.append(
         cb,
         el('span', '', quickOnly ? 'Quick preset — abstracts only (0 papers read)' : 'Read full paper'),
@@ -213,7 +222,8 @@ export function renderCandidateCards(candidates, terms = [], opts = {}) {
 
   const triage = opts?.triage && typeof opts.triage === 'object' ? opts.triage : null;
   const triageItems = Array.isArray(triage?.items) ? triage.items : [];
-  if (triageItems.length === 0) {
+  const hasInlineTriage = triageItems.length === 0 && list.some((c) => c?.triage && (c.triage.relevance || c.triage.bucket));
+  if (triageItems.length === 0 && !hasInlineTriage) {
     const flatCtx =
       papersByKey.size > 0 || onAttachPdf || onCitedSince ? { papersByKey, onAttachPdf, onCitedSince } : null;
     for (const cand of list) wrap.append(renderSingleCandidateCard(cand, terms, flatCtx));
@@ -224,12 +234,20 @@ export function renderCandidateCards(candidates, terms = [], opts = {}) {
   for (const item of triageItems) {
     if (item?.key) byKey.set(String(item.key), item);
   }
+  if (hasInlineTriage) {
+    for (const c of list) {
+      const k = String(c.key || c.paper_key || '');
+      if (k && c.triage) byKey.set(k, { key: k, relevance: c.triage.relevance || c.triage.bucket, ...c.triage });
+    }
+  }
   const maxPapers = Math.max(0, Number(opts?.maxPapers ?? 6));
   const quickAbstractOnly = Boolean(triage?.quick_abstract_only) || maxPapers === 0;
   const readingSet = new Set(
     quickAbstractOnly
       ? []
-      : (Array.isArray(triage?.reading_list) ? triage.reading_list : []).map(String),
+      : (hasInlineTriage
+        ? list.filter((c) => c?.in_reading_list).map((c) => String(c.key || c.paper_key || ''))
+        : (Array.isArray(triage?.reading_list) ? triage.reading_list : []).map(String)),
   );
   const onSaveReadingList =
     typeof opts?.onSaveReadingList === 'function' ? opts.onSaveReadingList : null;
@@ -270,7 +288,7 @@ export function renderCandidateCards(candidates, terms = [], opts = {}) {
   };
 
   for (const grp of TRIAGE_GROUPS) {
-    const members = list.filter((c) => byKey.get(String(c.key || ''))?.relevance === grp.id);
+    const members = list.filter((c) => byKey.get(String(c.key || c.paper_key || ''))?.relevance === grp.id);
     if (members.length === 0) continue;
     if (grp.collapsed) {
       const details = el('details', 'idea-triage-group');
@@ -288,7 +306,7 @@ export function renderCandidateCards(candidates, terms = [], opts = {}) {
     }
   }
 
-  const untriaged = list.filter((c) => !byKey.has(String(c.key || '')));
+  const untriaged = list.filter((c) => !byKey.has(String(c.key || c.paper_key || '')));
   if (untriaged.length > 0) {
     const box = el('div', 'idea-triage-group');
     box.setAttribute('data-triage-group', 'untriaged');
@@ -326,39 +344,57 @@ export function renderCandidateList(candidates, opts = {}) {
   head.append(countEl, el('span', 'idea-card-meta', subtitle));
   section.append(head);
 
-  if (onFilterChange || onTogglePause) {
+  const showFilterBar = Boolean(onFilterChange || opts.filters !== undefined || list.length > 0 || hasTriage);
+  const showPause = Boolean(onTogglePause || opts.pauseBeforeReading !== undefined || list.length > 0 || hasTriage);
+  if (showFilterBar || showPause) {
     const bar = el('div', 'idea-controls-row');
-    if (onFilterChange) {
+    if (showFilterBar) {
       const searchInput = el('input', 'text-input');
       searchInput.type = 'search';
       searchInput.placeholder = 'Filter candidates...';
       searchInput.value = String(filters.searchText || '');
       searchInput.setAttribute('aria-label', 'Filter candidates');
       searchInput.setAttribute('data-idea-filter-input', 'true');
-      searchInput.addEventListener('input', () => onFilterChange({ searchText: searchInput.value }));
+      if (onFilterChange) {
+        searchInput.addEventListener('input', () => onFilterChange({ searchText: searchInput.value }));
+      } else {
+        searchInput.disabled = true;
+      }
 
       const libLabel = el('label', 'idea-offline-label');
-      const libCb = el('input');
+      const libCb = el('input', 'idea-checkbox');
       libCb.type = 'checkbox';
       libCb.checked = Boolean(filters.libraryOnly);
-      libCb.addEventListener('change', () => onFilterChange({ libraryOnly: Boolean(libCb.checked) }));
+      if (onFilterChange) {
+        libCb.addEventListener('change', () => onFilterChange({ libraryOnly: Boolean(libCb.checked) }));
+      } else {
+        libCb.disabled = true;
+      }
       libLabel.append(libCb, el('span', '', 'In your library'));
 
       const ownedLabel = el('label', 'idea-offline-label');
-      const ownedCb = el('input');
+      const ownedCb = el('input', 'idea-checkbox');
       ownedCb.type = 'checkbox';
       ownedCb.checked = Boolean(filters.ownedOnly);
-      ownedCb.addEventListener('change', () => onFilterChange({ ownedOnly: Boolean(ownedCb.checked) }));
+      if (onFilterChange) {
+        ownedCb.addEventListener('change', () => onFilterChange({ ownedOnly: Boolean(ownedCb.checked) }));
+      } else {
+        ownedCb.disabled = true;
+      }
       ownedLabel.append(ownedCb, el('span', '', 'Owned locally'));
       bar.append(searchInput, libLabel, ownedLabel);
     }
-    if (onTogglePause) {
+    if (showPause) {
       const pauseLabel = el('label', 'idea-offline-label');
-      const pauseCb = el('input');
+      const pauseCb = el('input', 'idea-checkbox');
       pauseCb.type = 'checkbox';
       pauseCb.checked = Boolean(opts.pauseBeforeReading);
       pauseCb.setAttribute('data-action', 'toggle-pause-before-reading');
-      pauseCb.addEventListener('change', () => onTogglePause(Boolean(pauseCb.checked)));
+      if (onTogglePause) {
+        pauseCb.addEventListener('change', () => onTogglePause(Boolean(pauseCb.checked)));
+      } else {
+        pauseCb.disabled = true;
+      }
       pauseLabel.append(pauseCb, el('span', '', 'Pause before reading'));
       bar.append(pauseLabel);
     }
@@ -400,7 +436,7 @@ export function renderSearchPlanApproval(planApproval, opts = {}) {
       'p',
       'idea-card-meta',
       services.length > 0
-        ? `Services: ${services.join(', ')} · ${queries.length} planned quer${queries.length === 1 ? 'y' : 'ies'}`
+        ? `Services: ${services.map(formatProviderName).join(', ')} · ${queries.length} planned quer${queries.length === 1 ? 'y' : 'ies'}`
         : `${queries.length} planned quer${queries.length === 1 ? 'y' : 'ies'}`,
     ),
   );
@@ -410,7 +446,7 @@ export function renderSearchPlanApproval(planApproval, opts = {}) {
     for (const q of queries) {
       const row = el('div', 'idea-query-chip');
       row.append(
-        el('span', 'idea-query-provider', `${q.qid || ''} ${q.provider || ''}`.trim()),
+        el('span', 'idea-query-provider', `${q.qid || ''} ${formatProviderName(q.provider)}`.trim()),
         el('span', 'idea-query-text', q.q || ''),
       );
       qList.append(row);
@@ -456,7 +492,7 @@ export function renderWhereILooked(whereILooked, opts = {}) {
     for (const p of providers) {
       const cell = el('div', 'idea-provider-cell');
       const provName = String(p.name || '');
-      const provLabel = String(p.label || provName);
+      const provLabel = String(p.label || formatProviderName(provName) || provName);
       cell.setAttribute('data-provider', provName);
       const badgeSpec = providerStateTone(p.state);
       cell.append(
@@ -514,7 +550,7 @@ export function renderWhereILooked(whereILooked, opts = {}) {
     for (const q of queries) {
       const row = el('div', 'idea-query-chip');
       row.append(
-        el('span', 'idea-query-provider', `${q.qid || ''} ${q.provider || ''}`.trim()),
+        el('span', 'idea-query-provider', `${q.qid || ''} ${formatProviderName(q.provider)}`.trim()),
         el('span', 'idea-query-text', q.q || ''),
         el('span', 'idea-card-meta', `${formatQueryStatus(q.status)} (${Number(q.count || 0)})`),
       );

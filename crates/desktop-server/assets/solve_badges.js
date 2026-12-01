@@ -346,6 +346,13 @@ export function createSolveLegend(graphLegend = [], steps = [], opts = {}) {
         { tier: 'given', label: `${SOLVE_TIER_LABELS.given} / ${SOLVE_TIER_LABELS.checked_by_you} (${PROVENANCE_TAG_YOU})`, icon: 'user', tone: 'neutral', dashed: false },
       ];
 
+  const disclosure = makeEl(doc, 'details', 'solve-legend-disclosure');
+  disclosure.setAttribute('data-testid', 'solve-legend-disclosure');
+  const summary = makeEl(doc, 'summary', 'solve-legend-summary', '? Legend');
+  summary.setAttribute('aria-label', 'Badge legend');
+  summary.setAttribute('data-testid', 'solve-legend-toggle');
+  disclosure.appendChild(summary);
+
   const box = makeEl(doc, 'div', 'solve-legend');
   box.setAttribute('data-testid', 'solve-legend');
   const row = makeEl(doc, 'div', 'solve-legend-row');
@@ -369,7 +376,8 @@ export function createSolveLegend(graphLegend = [], steps = [], opts = {}) {
     note.setAttribute('data-testid', 'solve-legend-verified-note');
     box.appendChild(note);
   }
-  return box;
+  disclosure.appendChild(box);
+  return disclosure;
 }
 
 export function findFinalAnswerEntryId(solveView) {

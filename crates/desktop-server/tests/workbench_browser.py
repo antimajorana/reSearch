@@ -21,6 +21,7 @@ from pkg3_browser import check_pkg3
 from pkg4_browser import check_pkg4
 from pkg5a_shell_browser import check_pkg5a_shell
 from pkg5b_investigate_browser import check_pkg5b_investigate
+from pkg5c_solve_explore_browser import check_pkg5c
 
 
 def check_workbench(browser, binary, width, height):
@@ -173,6 +174,7 @@ def main():
         ("pkg4 shell polish accessibility rename folders", lambda b: check_pkg4(b, binary)),
         ("pkg5a shell simplification and polish", lambda b: check_pkg5a_shell(b, binary)),
         ("pkg5b investigate cleanup explain menus polish", lambda b: check_pkg5b_investigate(b, binary)),
+        ("pkg5c solve why legend artifacts explore polish", lambda b: check_pkg5c(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:

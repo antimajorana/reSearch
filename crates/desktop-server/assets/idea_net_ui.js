@@ -2,6 +2,7 @@
 // "Who cited this since" control (with open-question caveat), and Thorough Round 2 progress (X16).
 // Zero innerHTML writes: every title, author, key, and status uses textContent / createTextNode.
 // Rule S8: zero "verified", "new", "novel", or "proved" strings in any rendered label.
+import { sanitizeRunReason } from './idea_state.js';
 import { createBadge } from './ui_badge.js';
 
 // Named constants for owner-accepted on-screen wording (`explore.md` 3, 12 risk 12; `00-overview.md` 3.2/3.3).
@@ -245,7 +246,7 @@ export function renderRound2Progress(round2, opts = {}) {
   box.append(el('p', 'idea-card-meta', capSummary));
 
   if (round2.reason) {
-    box.append(el('p', 'idea-card-meta', String(round2.reason)));
+    box.append(el('p', 'idea-card-meta', sanitizeRunReason(round2.reason)));
   }
 
   if (thin.length > 0) {

@@ -350,6 +350,8 @@ export function renderVerdictTable(view, callbacks = {}) {
     tbody.append(tr);
   }
   table.append(tbody);
-  section.append(table);
+  const tableWrap = el('div', 'idea-table-wrap');
+  tableWrap.append(table);
+  section.append(tableWrap);
   return section;
 }

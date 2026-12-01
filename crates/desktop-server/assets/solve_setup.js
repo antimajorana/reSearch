@@ -247,8 +247,11 @@ export function createSolveSetupView(host, options = {}) {
 
     // Statement input + live KaTeX preview.
     const stmtField = el('div', 'solve-field');
-    stmtField.append(el('label', 'solve-label', 'Problem statement (TeX supported, max 16,000 chars)'));
+    const stmtLabel = el('label', 'solve-label', 'Problem statement (TeX supported, max 16,000 chars)');
+    stmtLabel.setAttribute('for', 'solve-statement-input');
+    stmtField.append(stmtLabel);
     const stmtIn = el('textarea', 'text-input solve-statement-input');
+    stmtIn.id = 'solve-statement-input';
     stmtIn.rows = 4;
     stmtIn.value = state.statement;
     stmtIn.placeholder = 'State the calculation, proof, or derivation to check…';

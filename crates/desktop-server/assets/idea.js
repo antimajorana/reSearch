@@ -17,6 +17,7 @@ import {
   createInitialIdeaState,
   highlightSubclaimQuotes,
   ideaReducer,
+  sanitizeRunReason,
   selectEmptyState,
   selectFilteredCandidates,
   selectRunBarModel,
@@ -146,7 +147,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     noteBanner.setAttribute('role', 'status');
     noteBanner.append(
       createBadge({ text: 'Status', icon: 'info', tone: 'info' }),
-      el('span', '', String(state.notice)),
+      el('span', '', sanitizeRunReason(state.notice)),
     );
     shell.append(noteBanner);
   }
@@ -155,7 +156,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     errBanner.setAttribute('role', 'alert');
     errBanner.append(
       createBadge({ text: 'Error', icon: 'error', tone: 'err' }),
-      el('span', '', String(state.error)),
+      el('span', '', sanitizeRunReason(state.error)),
     );
     shell.append(errBanner);
   }

@@ -206,7 +206,21 @@ export function renderSolveArtifacts(container, viewOrArtifacts, opts = {}) {
       container.replaceChildren();
     }
     if (items.length === 0) {
-      container.hidden = true;
+      const hideWhenEmpty = opts.hideWhenEmpty === true
+        || (opts.hideWhenEmpty === undefined && container.getAttribute?.('data-solve-artifacts') === 'true');
+      if (hideWhenEmpty) {
+        container.hidden = true;
+        return;
+      }
+      container.hidden = false;
+      const emptyEl = el(
+        doc,
+        'p',
+        'solve-muted solve-artifacts-empty',
+        'No artifacts yet. Plots, tables, and exported files from calculations appear here.',
+      );
+      emptyEl.setAttribute('data-testid', 'solve-artifacts-empty');
+      container.appendChild(emptyEl);
       return;
     }
     container.hidden = false;
@@ -282,7 +296,7 @@ export function renderSolveArtifacts(container, viewOrArtifacts, opts = {}) {
 
       const footer = el(doc, 'div', 'solve-artifact-actions');
       const statusMsg = el(doc, 'span', 'solve-artifact-action-status', '');
-      const dlBtn = el(doc, 'button', 'solve-btn solve-artifact-download', 'Download');
+      const dlBtn = el(doc, 'button', 'pill-btn sm solve-artifact-download', 'Download');
       dlBtn.type = 'button';
       dlBtn.addEventListener('click', async () => {
         if (destroyed || !sessionId) return;
@@ -348,6 +362,7 @@ export function mountSolveArtifactsSection(host, viewOrArtifacts, opts = {}) {
   }
   const renderer = renderSolveArtifacts(section, viewOrArtifacts, {
     ...opts,
+    hideWhenEmpty: true,
     document: doc,
   });
   return {

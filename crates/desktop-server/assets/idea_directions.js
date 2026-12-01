@@ -144,7 +144,7 @@ function renderDirectionCard(dir, nodesById, statusByOrigin, callbacks) {
       border: isConcrete ? BORDER_SOLID : BORDER_DASHED,
     }),
   );
-  const effort = String(dir?.first_calculation?.effort || '').trim();
+  const effort = String(dir?.first_calculation?.effort || '').trim().replace(/_/g, ' ');
   if (effort) {
     metaBadges.append(createBadge({ text: `effort: ${effort}`, icon: 'info', tone: 'neutral', border: BORDER_SOLID }));
   }
@@ -206,7 +206,7 @@ function renderDirectionCard(dir, nodesById, statusByOrigin, callbacks) {
   fcSec.setAttribute('data-direction-field', 'first-calculation');
   const fcHead = el('div', 'idea-chip-row');
   fcHead.append(el('span', 'idea-field-label', 'First calculation'));
-  const methodStr = METHOD_LABELS[String(fc.method || '')] || String(fc.method || '');
+  const methodStr = METHOD_LABELS[String(fc.method || '')] || String(fc.method || '').replace(/_/g, ' ');
   if (methodStr) {
     fcHead.append(createBadge({ text: methodStr, icon: 'code', tone: 'info', border: BORDER_SOLID }));
   }
@@ -247,7 +247,7 @@ function renderDirectionCard(dir, nodesById, statusByOrigin, callbacks) {
       const rRow = el('div', 'idea-direction-item');
       const rHead = el('div', 'idea-chip-row');
       rHead.append(createBadge({
-        text: RISK_KIND_LABELS[String(r.kind || '')] || String(r.kind || 'risk'),
+        text: RISK_KIND_LABELS[String(r.kind || '')] || String(r.kind || 'risk').replace(/_/g, ' '),
         icon: 'warn',
         tone: 'warn',
         border: BORDER_DASHED,

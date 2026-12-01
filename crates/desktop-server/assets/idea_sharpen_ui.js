@@ -1,6 +1,6 @@
 // Explore "Sharpened idea" card renderer (split from idea.js to keep both <= 600 lines).
 // Zero innerHTML writes.
-import { SHARPENED_IDEA_TITLE } from './idea_state.js';
+import { SHARPENED_IDEA_TITLE, formatProviderName } from './idea_state.js';
 import { createBadge } from './ui_badge.js';
 
 function el(tag, className, text) {
@@ -8,6 +8,19 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = String(text);
   return node;
+}
+
+const PERSPECTIVE_KIND_LABELS = Object.freeze({
+  other_names: 'Other names',
+  exact: 'Exact',
+  broader: 'Broader',
+  analogous: 'Analogous',
+});
+
+function formatPerspectiveKind(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  if (!k) return 'Exact';
+  return PERSPECTIVE_KIND_LABELS[k] || k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }
 
 /**
@@ -91,15 +104,16 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
     for (const p of editedPerspectives) {
       const card = el('div', 'idea-preview-box');
       card.setAttribute('data-perspective-id', p.id);
-      card.append(el('strong', '', `${p.id} · ${p.kind}: ${p.question}`));
+      card.append(el('strong', '', `${p.id} · ${formatPerspectiveKind(p.kind)}: ${p.question}`));
       for (const q of p.queries) {
         const qRow = el('div', 'idea-query-chip');
         const qInput = el('input', 'text-input');
         qInput.type = 'text';
         qInput.value = q.q;
-        qInput.setAttribute('aria-label', `${p.id} ${q.provider} query`);
+        const provLabel = formatProviderName(q.provider);
+        qInput.setAttribute('aria-label', `${p.id} ${provLabel} query`);
         qInput.addEventListener('input', () => { q.q = qInput.value; });
-        qRow.append(el('span', 'idea-query-provider', q.provider), qInput);
+        qRow.append(el('span', 'idea-query-provider', provLabel), qInput);
         card.append(qRow);
       }
       pWrap.append(card);
@@ -107,17 +121,17 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
     section.append(el('span', 'idea-field-label', 'Search perspectives and editable queries'), pWrap);
   }
 
-  const questions = Array.isArray(sharpened.questions) ? sharpened.questions : [];
+  const questions = Array.isArray(sharpened.questions) ? sharpened.questions : (Array.isArray(sharpened.clarifying_questions) ? sharpened.clarifying_questions : []);
   const currentAnswers = { ...answersMap };
   if (questions.length > 0) {
     const qWrap = el('div', 'idea-query-list');
     qWrap.setAttribute('data-sharpen-section', 'questions');
     for (const q of questions) {
       const qid = String(q.id || '');
-      const selected = currentAnswers[qid] ?? String(q.default || '');
+      const selected = currentAnswers[qid] ?? String(q.answer ?? q.default ?? '');
       currentAnswers[qid] = selected;
       const qRow = el('div', 'idea-query-chip');
-      const sel = el('select', 'text-input');
+      const sel = el('select', 'compact-select idea-select');
       sel.setAttribute('aria-label', String(q.question || qid));
       sel.setAttribute('data-question-id', qid);
       for (const opt of Array.isArray(q.options) ? q.options : []) {
