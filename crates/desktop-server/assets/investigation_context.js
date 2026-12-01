@@ -30,6 +30,7 @@ import {
   formatShortRef,
   nonNegInt,
   renderErrorCard,
+  renderSafeInline,
   renderSafeText,
 } from './investigation_context_helpers.js';
 
@@ -72,6 +73,7 @@ export function createInvestigationContextDrawer(host, opts = {}) {
   root.append(budgetBar, citedSlot, overlaySlot, sectionsSlot);
   if (host) host.replaceChildren(root);
 
+  let modelConnected = Boolean(opts.modelConnected);
   let activeResult = null;
   let overlayOpen = false;
   let returnRef = null;
@@ -85,6 +87,11 @@ export function createInvestigationContextDrawer(host, opts = {}) {
     used: nonNegInt(opts.fetchBudget?.used, 0),
     limit: nonNegInt(opts.fetchBudget?.limit, DEFAULT_FETCH_BUDGET_LIMIT),
   };
+
+  function setModelConnected(next) {
+    modelConnected = Boolean(next);
+    return modelConnected;
+  }
 
   function setFetchBudget(next = {}) {
     if (!next || typeof next !== 'object') return { ...fetchBudget };
@@ -187,8 +194,11 @@ export function createInvestigationContextDrawer(host, opts = {}) {
       btn.setAttribute('role', 'listitem');
       btn.setAttribute('data-candidate-tag', String(c?.tag ?? ''));
 
+      const allowCandMath = !c?.ocr && c?.render_math !== false && !result?.ocr && result?.render_math !== false;
       const top = el('div', 'inv-cited-candidate-top');
-      top.appendChild(el('span', 'inv-cited-candidate-label', sanitizeVisibleLabel(c?.label || c?.title || c?.tag, 'Candidate statement')));
+      const labelEl = el('span', 'inv-cited-candidate-label');
+      renderSafeInline(labelEl, sanitizeVisibleLabel(c?.label || c?.title || c?.tag, 'Candidate statement'), { allowMath: allowCandMath, katex: opts.katex });
+      top.appendChild(labelEl);
       if (c?.start_page != null) {
         const pageLabel = c.end_page != null && c.end_page !== c.start_page
           ? `p. ${c.start_page}–${c.end_page}` : `p. ${c.start_page}`;
@@ -200,7 +210,11 @@ export function createInvestigationContextDrawer(host, opts = {}) {
       btn.appendChild(top);
       const spanText = formatSpanSummary(c?.spans);
       if (spanText) btn.appendChild(el('div', 'inv-cited-candidate-spans', spanText));
-      if (c?.excerpt) btn.appendChild(el('p', 'inv-cited-candidate-excerpt', String(c.excerpt)));
+      if (c?.excerpt) {
+        const excEl = el('p', 'inv-cited-candidate-excerpt');
+        renderSafeInline(excEl, String(c.excerpt), { allowMath: allowCandMath, katex: opts.katex });
+        btn.appendChild(excEl);
+      }
 
       btn.addEventListener('click', async () => {
         if (typeof opts.onPick !== 'function' || btn.disabled) return;
@@ -290,7 +304,7 @@ export function createInvestigationContextDrawer(host, opts = {}) {
         renderMath: allowMath,
         katex: opts.katex,
         hasPdf: Boolean(isOcr || citedView?.builder === 'pdf-1'),
-        modelConnected: Boolean(opts.modelConnected),
+        modelConnected,
         onSelectNode: async (nextTag) => {
           const tok = ++inspectToken;
           selectedTag = nextTag;
@@ -367,7 +381,7 @@ export function createInvestigationContextDrawer(host, opts = {}) {
       const isOcr = Boolean(stmt.ocr ?? result.ocr);
       const allowMath = !isOcr && stmt.render_math !== false && result.render_math !== false;
       const stmtEl = el('div', 'inv-cited-statement');
-      renderSafeText(stmtEl, stmtText, { allowMath, katex: opts.katex });
+      renderSafeText(stmtEl, stmtText, { allowMath, katex: opts.katex, stripEnv: true });
       card.appendChild(stmtEl);
 
       const firstSpan = Array.isArray(stmt.spans) ? stmt.spans[0] : null;
@@ -405,13 +419,14 @@ export function createInvestigationContextDrawer(host, opts = {}) {
         card.appendChild(actions);
       }
     } else {
-      appendBibBlock(card, result);
+      appendBibBlock(card, result, { katex: opts.katex });
       const rc = String(result.reason || '').trim();
+      if (rc) card.setAttribute('data-reason', rc);
       const explanation = status === CITED_STATUSES.no_tex
         ? (rc === NO_TEX_NEEDS_FILE_REASON
-          ? 'No open TeX or PDF source is available automatically (needs_file). Attach a local PDF or TeX file.'
+          ? 'No open TeX or PDF source is available automatically. Attach a local PDF or TeX file.'
           : rc === NO_TEX_EMPTY_TEXT_REASON
-            ? 'This PDF has an empty text layer (empty_text_layer — scanned pages without OCR). Attach a TeX source or searchable PDF.'
+            ? 'This PDF has no searchable text layer. Attach a TeX source or searchable PDF.'
             : (rc || 'No usable TeX or text-layer PDF source was found for this citation.'))
         : (rc || 'No resolvable arXiv ID, DOI, or matching library paper was found for this citation.');
       card.appendChild(el('p', 'inv-cited-reason', explanation));
@@ -495,11 +510,11 @@ export function createInvestigationContextDrawer(host, opts = {}) {
   }
 
   return {
-    element: root, openCitedLookup: openLookup, renderResult, setFetchBudget,
+    element: root, openCitedLookup: openLookup, renderResult, setFetchBudget, setModelConnected,
     openCitedOverlay, closeCitedOverlay, mountContextSection, unmountContextSection,
     getState() {
       return {
-        activeResult, overlayOpen, returnRef,
+        activeResult, overlayOpen, returnRef, modelConnected,
         fetchBudget: { ...fetchBudget },
         mountedSections: [...mountedSections.keys()],
       };

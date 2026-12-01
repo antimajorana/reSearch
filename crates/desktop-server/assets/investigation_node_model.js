@@ -14,6 +14,7 @@ import {
 import { createRunBar, normalizeRunState } from './run_bar.js';
 import { createQuoteChip } from './quote_chip.js';
 import { humanNodeLabel } from './investigation_labels.js';
+import { renderRichInline } from './rich_render.js';
 
 // Named wording constants (investigate.md §3, §13 #18; 00-overview.md §3.2-3.3).
 export const NO_MODEL_EXPLANATION_TEXT = 'Connect a model to get an explanation';
@@ -30,6 +31,18 @@ function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function richEl(tag, className, text, allowMath, katexOpt) {
+  const node = el(tag, className);
+  const raw = String(text ?? '');
+  const katexImpl = katexOpt ?? globalThis.window?.katex;
+  if (allowMath && typeof katexImpl?.renderToString === 'function') {
+    renderRichInline(node, raw, { katex: katexImpl });
+  } else {
+    node.textContent = raw;
+  }
   return node;
 }
 
@@ -59,6 +72,7 @@ export function buildNodeBreadcrumb(mapview, tag) {
       id: cur.id,
       label: humanNodeLabel(cur, isModelNode ? 'Explanation step' : 'Statement'),
       isModelNode,
+      renderMath: cur.render_math !== false,
     });
     const parentId = cur.attach_to || (cur.model_node ? cur.parent : null);
     if (!parentId || !byId.has(parentId)) break;
@@ -101,6 +115,7 @@ export function collectModelChildren(mapview, parentTag) {
       childCount,
       hasSavedSteps,
       pageBasis: n.page_basis || byId.get(pid)?.page_basis || null,
+      renderMath: n.render_math !== false,
     };
     if (kind === 'open_question') openQuestions.push(entry);
     else steps.push(entry);
@@ -248,6 +263,8 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
       return;
     }
 
+    const allowMath = node.render_math !== false && props.renderMath !== false;
+
     // 1. Breadcrumb trail when inspecting a nested model step (or when trail has >1 entries).
     const trail = buildNodeBreadcrumb(mapview, node.id);
     if (trail.length > 1) {
@@ -256,11 +273,11 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
       trail.forEach((crumb, idx) => {
         const isLast = idx === trail.length - 1;
         if (isLast) {
-          const cur = el('span', 'inv-v8-crumb inv-v8-crumb--current', crumb.label);
+          const cur = richEl('span', 'inv-v8-crumb inv-v8-crumb--current', crumb.label, allowMath && crumb.renderMath, props.katex);
           cur.setAttribute('aria-current', 'page');
           nav.appendChild(cur);
         } else {
-          const btn = el('button', 'pill-btn sm inv-v8-crumb', crumb.label);
+          const btn = richEl('button', 'pill-btn sm inv-v8-crumb', crumb.label, allowMath && crumb.renderMath, props.katex);
           btn.type = 'button';
           btn.setAttribute('data-crumb-id', crumb.id);
           btn.addEventListener('click', () => props.onSelectNode?.(crumb.id));
@@ -294,7 +311,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
         tone: 'info',
         border: BORDER_DASHED,
       }));
-      streamBox.appendChild(el('p', 'inv-v8-stream-text', formatModelText(trimmedStream)));
+      streamBox.appendChild(richEl('p', 'inv-v8-stream-text', formatModelText(trimmedStream), allowMath, props.katex));
       parts.push(streamBox);
     }
 
@@ -333,10 +350,10 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
 
     // 5. Gist & purpose (always suffixed with "(model)").
     if (gist) {
-      parts.push(el('p', 'inv-v8-gist', formatModelText(gist)));
+      parts.push(richEl('p', 'inv-v8-gist', formatModelText(gist), allowMath, props.katex));
     }
     if (purpose) {
-      parts.push(el('p', 'inv-v8-purpose', formatModelText(purpose)));
+      parts.push(richEl('p', 'inv-v8-purpose', formatModelText(purpose), allowMath, props.katex));
     }
 
     // 6. Hypotheses checklist with F6 quote chips.
@@ -346,7 +363,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
       const list = el('ul', 'inv-v8-hyp-list');
       for (const h of hypotheses) {
         const li = el('li', 'inv-v8-hyp-item');
-        li.appendChild(el('div', 'inv-v8-hyp-text', formatModelText(h.text)));
+        li.appendChild(richEl('div', 'inv-v8-hyp-text', formatModelText(h.text), allowMath, props.katex));
         if (h.anchor && h.anchor.quote) {
           li.appendChild(createQuoteChip({
             quote: h.anchor.quote,
@@ -406,7 +423,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
         header.appendChild(stepBtn);
         li.appendChild(header);
 
-        if (step.gist) li.appendChild(el('p', 'inv-v8-step-gist', formatModelText(step.gist)));
+        if (step.gist) li.appendChild(richEl('p', 'inv-v8-step-gist', formatModelText(step.gist), allowMath && step.renderMath, props.katex));
         const qList = renderQuoteList(step.anchors, step.pageBasis, props);
         if (qList) li.appendChild(qList);
         list.appendChild(li);
@@ -421,7 +438,7 @@ export function renderInvestigationNodeModel(host, initialProps = {}) {
       sec.appendChild(el('h4', 'inv-v8-section-title', OPEN_QUESTIONS_HEADING));
       const list = el('ul', 'inv-v8-oq-list');
       for (const q of openQuestions) {
-        const li = el('li', 'inv-v8-oq-item', formatModelText(q.gist || q.label));
+        const li = richEl('li', 'inv-v8-oq-item', formatModelText(q.gist || q.label), allowMath && q.renderMath, props.katex);
         list.appendChild(li);
       }
       sec.appendChild(list);

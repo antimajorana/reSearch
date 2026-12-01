@@ -271,8 +271,10 @@ test('constants, budget counter formatting, and all 5 cited statuses render clea
       bib: { key: 'paywall2024', title: 'Closed Journal Paper', doi: '10.1000/closed', raw: 'Paywall, Closed Journal Paper, 2024.' },
     });
     assert.equal(noTexNeedsFile.getAttribute('data-status'), 'no_tex');
+    assert.equal(noTexNeedsFile.getAttribute('data-reason'), 'needs_file');
     assert.ok(noTexNeedsFile.textContent.includes('Closed Journal Paper'));
-    assert.ok(noTexNeedsFile.textContent.includes('needs_file'));
+    assert.ok(noTexNeedsFile.textContent.includes('Attach a local PDF or TeX file'));
+    assert.equal(noTexNeedsFile.textContent.includes('needs_file'), false);
     const attach1 = noTexNeedsFile.querySelector('[data-action="attach-file"]');
     assert.equal(attach1.textContent, ATTACH_FILE_LABEL);
     attach1.click();
@@ -285,7 +287,9 @@ test('constants, budget counter formatting, and all 5 cited statuses render clea
       reason: 'empty_text_layer',
       bib: { key: 'scan1970', title: 'Old Scanned Volume', raw: 'Scan, 1970.' },
     });
-    assert.ok(noTexEmpty.textContent.includes('empty_text_layer'));
+    assert.equal(noTexEmpty.getAttribute('data-reason'), 'empty_text_layer');
+    assert.ok(noTexEmpty.textContent.includes('no searchable text layer'));
+    assert.equal(noTexEmpty.textContent.includes('empty_text_layer'), false);
     assertNoVerifiedWord(host, 'no_tex');
 
     // 5. unresolved

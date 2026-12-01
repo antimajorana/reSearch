@@ -4,6 +4,8 @@
 // conventions, and relabelling legacy "Find main results" -> "Rebuild earlier map".
 
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
+import { renderRichInline } from './rich_render.js';
+import { renderStatementProse } from './investigation_labels.js';
 
 export const LEGACY_SECTION_TITLE = 'Earlier map';
 export const LEGACY_UNPLACED_TITLE = 'Unplaced (older map)';
@@ -22,6 +24,19 @@ function el(tag, className, text) {
   return node;
 }
 
+function richEl(tag, className, text, { block = false, allowMath = true, katex } = {}) {
+  const node = el(tag, className);
+  const raw = String(text ?? '');
+  const katexImpl = katex ?? globalThis.window?.katex;
+  if (!allowMath || typeof katexImpl?.renderToString !== 'function') {
+    node.textContent = raw;
+    return node;
+  }
+  if (block) renderStatementProse(node, raw, { katex: katexImpl });
+  else renderRichInline(node, raw, { katex: katexImpl });
+  return node;
+}
+
 function formatAnchorLine(anchor) {
   if (!anchor || typeof anchor !== 'object') return '';
   const path = String(anchor.path || '').trim();
@@ -35,6 +50,7 @@ function formatAnchorLine(anchor) {
 }
 
 function buildLegacyNodeCard(item, opts = {}) {
+  const allowMath = item?.render_math !== false && opts.renderMath !== false;
   const card = el('article', 'inv-legacy-node-card');
   card.setAttribute('data-legacy-id', String(item?.id || ''));
   card.setAttribute('data-grade', 'model');
@@ -52,7 +68,7 @@ function buildLegacyNodeCard(item, opts = {}) {
   head.appendChild(el('span', 'ui-node-card-flag', kindLabel));
   card.appendChild(head);
 
-  card.appendChild(el('p', 'inv-legacy-sentence', String(item?.sentence || '')));
+  card.appendChild(richEl('p', 'inv-legacy-sentence', String(item?.sentence || ''), { allowMath, katex: opts.katex }));
 
   if (Array.isArray(item?.anchors) && item.anchors.length > 0) {
     const anchorsList = el('ul', 'inv-legacy-anchors');
@@ -103,7 +119,7 @@ function buildLegacyNodeCard(item, opts = {}) {
         text: 'Note (older map)',
         border: BORDER_SOLID,
       }));
-      box.appendChild(el('p', 'inv-legacy-correction-text', String(note?.text || '')));
+      box.appendChild(richEl('p', 'inv-legacy-correction-text', String(note?.text || ''), { allowMath, katex: opts.katex }));
       corrWrap.appendChild(box);
     }
     card.appendChild(corrWrap);
@@ -185,12 +201,13 @@ export function relabelOldSessionButtons(root, legacyPayload) {
   return updated;
 }
 
-function renderSummaryBlock(summary) {
+function renderSummaryBlock(summary, opts = {}) {
   if (!summary || typeof summary !== 'object') return null;
+  const allowMath = summary.render_math !== false && opts.renderMath !== false;
   const block = el('section', 'inv-legacy-subsection inv-legacy-overview');
   block.setAttribute('aria-label', LEGACY_OVERVIEW_TITLE);
   block.appendChild(el('h4', 'inv-legacy-heading', LEGACY_OVERVIEW_TITLE));
-  if (summary.title) block.appendChild(el('div', 'inv-legacy-overview-title', String(summary.title)));
+  if (summary.title) block.appendChild(richEl('div', 'inv-legacy-overview-title', String(summary.title), { allowMath, katex: opts.katex }));
   for (const [key, label] of [['what', 'What'], ['why', 'Why'], ['how', 'How']]) {
     const part = summary[key];
     if (!part || typeof part !== 'object') continue;
@@ -198,14 +215,15 @@ function renderSummaryBlock(summary) {
     if (!text) continue;
     const row = el('div', 'inv-legacy-overview-row');
     row.appendChild(el('strong', 'inv-legacy-overview-key', `${label}: `));
-    row.appendChild(el('span', 'inv-legacy-overview-text', text));
+    row.appendChild(richEl('span', 'inv-legacy-overview-text', text, { allowMath, katex: opts.katex }));
     block.appendChild(row);
   }
   return block;
 }
 
-function renderConventionsBlock(conventions) {
+function renderConventionsBlock(conventions, opts = {}) {
   if (!conventions || typeof conventions !== 'object') return null;
+  const allowMath = conventions.render_math !== false && opts.renderMath !== false;
   const items = Array.isArray(conventions.items) ? conventions.items : [];
   const lims = Array.isArray(conventions.limitations) ? conventions.limitations : [];
   if (!items.length && !lims.length) return null;
@@ -221,7 +239,7 @@ function renderConventionsBlock(conventions) {
       const head = String(item.symbol || item.term || item.name || item.id || '').trim();
       const desc = String(item.meaning || item.definition || item.statement || item.text || '').trim();
       const line = head && desc ? `${head}: ${desc}` : (head || desc);
-      if (line) ul.appendChild(el('li', 'inv-legacy-convention-item', line));
+      if (line) ul.appendChild(richEl('li', 'inv-legacy-convention-item', line, { allowMath, katex: opts.katex }));
     }
     block.appendChild(ul);
   }
@@ -231,7 +249,8 @@ function renderConventionsBlock(conventions) {
   return block;
 }
 
-function renderActivitiesAndAnswers(legacyPayload) {
+function renderActivitiesAndAnswers(legacyPayload, opts = {}) {
+  const allowMath = legacyPayload?.render_math !== false && opts.renderMath !== false;
   const answers = Array.isArray(legacyPayload.answers) ? legacyPayload.answers : [];
   const activities = Array.isArray(legacyPayload.activities) ? legacyPayload.activities : [];
   const unattachedNotes = (Array.isArray(legacyPayload.corrections) ? legacyPayload.corrections : [])
@@ -243,24 +262,26 @@ function renderActivitiesAndAnswers(legacyPayload) {
   block.appendChild(el('h4', 'inv-legacy-heading', LEGACY_ACTIVITY_TITLE));
 
   for (const ans of answers) {
+    const ansAllow = allowMath && ans?.render_math !== false;
     const item = el('div', 'inv-legacy-history-item');
-    item.appendChild(el('div', 'inv-legacy-history-q', `Q: ${String(ans?.question || '').trim()}`));
+    item.appendChild(richEl('div', 'inv-legacy-history-q', `Q: ${String(ans?.question || '').trim()}`, { allowMath: ansAllow, katex: opts.katex }));
     const body = String(ans?.text || ans?.error || ans?.status || '').trim();
-    if (body) item.appendChild(el('div', 'inv-legacy-history-a', body));
+    if (body) item.appendChild(richEl('div', 'inv-legacy-history-a', body, { block: true, allowMath: ansAllow, katex: opts.katex }));
     block.appendChild(item);
   }
   for (const act of activities) {
+    const actAllow = allowMath && act?.render_math !== false;
     const item = el('div', 'inv-legacy-history-item');
     const q = String(act?.question || act?.prompt || act?.kind || 'Check').trim();
-    item.appendChild(el('div', 'inv-legacy-history-q', q));
+    item.appendChild(richEl('div', 'inv-legacy-history-q', q, { allowMath: actAllow, katex: opts.katex }));
     const res = String(act?.result || act?.status || '').trim();
-    if (res) item.appendChild(el('div', 'inv-legacy-history-a', res));
+    if (res) item.appendChild(richEl('div', 'inv-legacy-history-a', res, { block: true, allowMath: actAllow, katex: opts.katex }));
     block.appendChild(item);
   }
   for (const note of unattachedNotes) {
     const item = el('div', 'inv-legacy-correction');
     item.appendChild(createBadge({ grade: 'user', text: 'Note (older map)', border: BORDER_SOLID }));
-    item.appendChild(el('p', 'inv-legacy-correction-text', String(note.text)));
+    item.appendChild(richEl('p', 'inv-legacy-correction-text', String(note.text), { allowMath, katex: opts.katex }));
     block.appendChild(item);
   }
   return block;
@@ -306,13 +327,13 @@ export function mountLegacyPanel(shellHost, legacyPayload, opts = {}) {
     panel.appendChild(sec);
   }
 
-  const overview = renderSummaryBlock(legacyPayload.summary);
+  const overview = renderSummaryBlock(legacyPayload.summary, opts);
   if (overview) panel.appendChild(overview);
 
-  const conventions = renderConventionsBlock(legacyPayload.conventions);
+  const conventions = renderConventionsBlock(legacyPayload.conventions, opts);
   if (conventions) panel.appendChild(conventions);
 
-  const history = renderActivitiesAndAnswers(legacyPayload);
+  const history = renderActivitiesAndAnswers(legacyPayload, opts);
   if (history) panel.appendChild(history);
 
   if (opts.replaceHost) {

@@ -1,6 +1,8 @@
 // Shared badge, evidence-grade, provenance, and node-card shell components (overview 2.6, 2.10, 3.2).
 // Every badge is text plus icon, never colour alone. All model/paper/ledger text uses textContent.
 
+import { renderRichInline } from './rich_render.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Named constants for owner-accepted decisions (overview 0.1, 3.2, 8.1-8.3).
@@ -304,7 +306,14 @@ export function createNodeCardShell(spec = {}) {
   headerEl.className = 'ui-node-card-header';
   const titleEl = document.createElement('h3');
   titleEl.className = 'ui-node-card-title';
-  titleEl.textContent = String(spec.title ?? spec.label ?? '').trim() || 'Untitled node';
+  const titleText = String(spec.title ?? spec.label ?? '').trim() || 'Untitled node';
+  const allowMath = spec.renderMath !== false && spec.render_math !== false;
+  const katexImpl = spec.katex ?? globalThis.window?.katex;
+  if (allowMath && typeof katexImpl?.renderToString === 'function') {
+    renderRichInline(titleEl, titleText, { katex: katexImpl });
+  } else {
+    titleEl.textContent = titleText;
+  }
   headerEl.appendChild(titleEl);
 
   if (spec.tag) {
