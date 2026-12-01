@@ -6,7 +6,7 @@ use ledger::{Event, SessionProjection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run_budget::{ModelCallBreakdown, IDEA_EXCHANGE_EVENT};
+use crate::run_budget::{is_cli_route, ModelCallBreakdown, IDEA_EXCHANGE_EVENT};
 
 /// Pure incremental accumulator equivalent to [`crate::run_budget::count_model_calls_breakdown`]
 /// over `RunScope::All`.
@@ -20,6 +20,10 @@ pub struct ModelCallCounter {
     delegate_calls: BTreeMap<String, (u64, u64)>,
     explore_calls: BTreeMap<String, (u64, u64)>,
     unkeyed_delegated: u64,
+    #[serde(default)]
+    cli_turn: bool,
+    #[serde(default)]
+    cli_steps_this_turn: u64,
 }
 
 impl SessionProjection for ModelCallCounter {
@@ -34,8 +38,25 @@ impl SessionProjection for ModelCallCounter {
 
 impl ModelCallCounter {
     pub fn apply_event(&mut self, ev: &Event) {
+        if matches!(ev.kind.as_str(), "session.start" | "session.resume") {
+            self.cli_turn = is_cli_route(&ev.payload);
+            self.cli_steps_this_turn = 0;
+            return;
+        }
         match ev.kind.as_str() {
             "model.request" => self.main_loop = self.main_loop.saturating_add(1),
+            "model.tool_use" if self.cli_turn => {
+                self.main_loop = self.main_loop.saturating_add(1);
+                self.cli_steps_this_turn = self.cli_steps_this_turn.saturating_add(1);
+            }
+            "cli.result" if self.cli_turn => {
+                let num_turns = payload_u64(&ev.payload, "num_turns");
+                let target = num_turns.max(self.cli_steps_this_turn.saturating_add(1));
+                self.main_loop = self
+                    .main_loop
+                    .saturating_add(target.saturating_sub(self.cli_steps_this_turn));
+                self.cli_steps_this_turn = 0;
+            }
             "verifier.request" => self.verifier = self.verifier.saturating_add(1),
             "strategist.request" => self.strategist = self.strategist.saturating_add(1),
             "narrator.request" => self.narrator = self.narrator.saturating_add(1),

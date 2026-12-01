@@ -238,7 +238,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
   let renderedClosureOnly = closureOnly;
   let closureCheckbox = null;
   let showSuperseded = false;
-  let runBarApi = null, graphViewApi = null, exprsViewApi = null, whyPopoverApi = null, activeExtApi = null, activeExtDestroy = null, writeupCtrl = null;
+  let runBarApi = null, confinementNoteEl = null, graphViewApi = null, exprsViewApi = null, whyPopoverApi = null, activeExtApi = null, activeExtDestroy = null, writeupCtrl = null;
 
   const localTabs = new Map();
   for (const t of Array.isArray(opts.extraTabs) ? opts.extraTabs : []) {
@@ -310,6 +310,17 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     const cbs = { onStop: opts.onStop, onContinue: opts.onContinue, onRetry: opts.onRetry };
     if (!runBarApi) runBarApi = createRunBar(runBarHost, props, cbs);
     else runBarApi.update(props, cbs);
+    const noteText = typeof view.confinement_note === 'string' ? view.confinement_note.trim() : '';
+    if (noteText) {
+      if (!confinementNoteEl) {
+        confinementNoteEl = el(doc, 'p', 'solve-confinement-note');
+        confinementNoteEl.setAttribute('data-testid', 'solve-confinement-note');
+      }
+      confinementNoteEl.textContent = noteText;
+      runBarHost.append(confinementNoteEl);
+    } else if (confinementNoteEl) {
+      confinementNoteEl.remove?.();
+    }
   }
 
   function syncWriteupExport(container) {

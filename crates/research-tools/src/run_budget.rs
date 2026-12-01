@@ -56,7 +56,7 @@ pub enum RunScope<'a> {
 /// `model.request` sends no request to the provider.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCallBreakdown {
-    /// Main loop requests (`model.request`).
+    /// Main loop requests (`model.request`, or `model.tool_use` / `cli.result` on CLI routes).
     pub main_loop: u64,
     /// Verifier requests (`verifier.request`).
     pub verifier: u64,
@@ -123,23 +123,51 @@ fn add_call_turns<'a>(
     }
 }
 
+pub(crate) fn is_cli_route(payload: &Value) -> bool {
+    matches!(
+        payload.get("route").and_then(Value::as_str),
+        Some("antigravity" | "claude-code-cli")
+    )
+}
+
 /// Count provider model calls within `scope`, broken down by emitter family.
 ///
-/// Events are filtered by `scope` first; per-`call_id` deduplication for delegated workers then
-/// runs strictly over the matching events.
+/// Turn-route state (`session.start` / `session.resume`) is inspected before `scope` filtering so
+/// scoped queries (`AfterSeq`, `SeqRange`, `RunId`) know whether in-scope CLI-route events belong
+/// to an active CLI turn. Per-`call_id` deduplication for delegated workers runs strictly over the
+/// matching events.
 pub fn count_model_calls_breakdown(events: &[Event], scope: RunScope<'_>) -> ModelCallBreakdown {
     let mut out = ModelCallBreakdown::default();
     // Per `call_id`: `(observed_turns, reported_end_turns)`.
     let mut delegate_calls: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     let mut explore_calls: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     let mut unkeyed_delegated = 0u64;
+    let mut cli_turn = false;
+    let mut cli_steps_this_turn = 0u64;
 
     for ev in events {
+        if matches!(ev.kind.as_str(), "session.start" | "session.resume") {
+            cli_turn = is_cli_route(&ev.payload);
+            cli_steps_this_turn = 0;
+            continue;
+        }
         if !matches_scope(ev, scope) {
             continue;
         }
         match ev.kind.as_str() {
             "model.request" => out.main_loop = out.main_loop.saturating_add(1),
+            "model.tool_use" if cli_turn => {
+                out.main_loop = out.main_loop.saturating_add(1);
+                cli_steps_this_turn = cli_steps_this_turn.saturating_add(1);
+            }
+            "cli.result" if cli_turn => {
+                let num_turns = payload_u64(&ev.payload, "num_turns");
+                let target = num_turns.max(cli_steps_this_turn.saturating_add(1));
+                out.main_loop = out
+                    .main_loop
+                    .saturating_add(target.saturating_sub(cli_steps_this_turn));
+                cli_steps_this_turn = 0;
+            }
             "verifier.request" => out.verifier = out.verifier.saturating_add(1),
             "strategist.request" => out.strategist = out.strategist.saturating_add(1),
             "narrator.request" => out.narrator = out.narrator.saturating_add(1),

@@ -360,14 +360,32 @@ fn drive_turn_stream<R: BufRead>(
         for (kind, data) in vendor.map_line(&value) {
             match kind.as_str() {
                 "model.text" => last_text = data["text"].as_str().unwrap_or("").to_string(),
+                "cli.core_tool_unavailable" if abort.is_none() => {
+                    let tool = data["tool"].as_str().unwrap_or("?");
+                    abort = Some(format!(
+                        "Antigravity did not load core tool `{tool}`; this Solve run cannot record steps"
+                    ));
+                }
+                "vendor.builtin_tool" if abort.is_none() => {
+                    let state_upper = data["state"].as_str().unwrap_or("").to_ascii_uppercase();
+                    if data["denied_or_failed"].as_bool() == Some(false)
+                        && matches!(state_upper.as_str(), "DONE" | "COMPLETED")
+                    {
+                        let tool = data["tool_name"].as_str().unwrap_or("?");
+                        abort = Some(format!(
+                            "Vendor built-in tool `{tool}` executed unexpectedly during a confined turn"
+                        ));
+                    }
+                }
                 "cli.result" => {
                     result_received = true;
                     result_text = data["result"].as_str().unwrap_or("").to_string();
                     if data["is_error"].as_bool() == Some(true) && abort.is_none() {
-                        abort = Some(data["error"].as_str()
-                            .filter(|error| !error.trim().is_empty())
-                            .unwrap_or("CLI reported a failed turn")
-                            .to_string());
+                        let raw_err = data["error"]
+                            .as_str()
+                            .filter(|e| !e.trim().is_empty())
+                            .or_else(|| data["result"].as_str().filter(|r| !r.trim().is_empty()));
+                        abort = Some(format_cli_result_error(vendor.route(), raw_err));
                     }
                 }
                 _ => {}
@@ -408,6 +426,27 @@ fn drive_turn_stream<R: BufRead>(
     }
     rec.emit_into(sink, "session.end", json!({ "cli_exit_code": exit_code, "init_verified": true }), None)?;
     Ok(TurnReport { end: TurnEnd::Completed { exit_code, init_verified: true }, final_text })
+}
+
+fn format_cli_result_error(route: &str, raw: Option<&str>) -> String {
+    let Some(msg) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return "CLI reported a failed turn".to_string();
+    };
+    let clipped: String = msg.chars().take(500).collect();
+    let lower = clipped.to_ascii_lowercase();
+    let is_auth = lower.contains("failed to authenticate")
+        || lower.contains("oauth")
+        || lower.contains("not logged in")
+        || lower.contains("/login")
+        || lower.contains("authentication required")
+        || lower.contains("you are not logged into");
+    if is_auth && route == "claude-code-cli" {
+        return format!("Claude Code: sign-in expired — run `claude` in a terminal to sign in again ({clipped})");
+    }
+    if is_auth && route == "antigravity" {
+        return format!("Antigravity CLI: sign-in required — run `agy` in a terminal to sign in again ({clipped})");
+    }
+    clipped
 }
 
 fn join(writer: Option<std::thread::JoinHandle<()>>) {

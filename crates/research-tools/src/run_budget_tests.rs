@@ -1,4 +1,5 @@
 use super::*;
+use crate::run_budget_fold::ModelCallCounter;
 use serde_json::json;
 
 fn ev(seq: u64, kind: &str, payload: Value) -> Event {
@@ -394,4 +395,146 @@ fn solve_pause_reasons_and_run_states_map_totally_and_never_fail() {
         // Solve runs never use RunState::Failed ("Failed" is a step tier in Solve).
         assert_ne!(mapped, RunState::Failed);
     }
+}
+
+fn assert_counter_prefix_parity(events: &[Event]) -> ModelCallBreakdown {
+    let mut counter = ModelCallCounter::default();
+    for (idx, event) in events.iter().enumerate() {
+        counter.apply_event(event);
+        let expected = count_model_calls_breakdown(&events[..=idx], RunScope::All);
+        assert_eq!(counter.breakdown(), expected, "parity mismatch at prefix {}", idx + 1);
+        assert_eq!(counter.total(), expected.total());
+    }
+    counter.breakdown()
+}
+
+#[test]
+fn cli_route_antigravity_counts_tool_uses_and_final_result_with_fold_parity() {
+    let events = vec![
+        ev(1, "session.start", json!({ "route": "antigravity" })),
+        ev(2, "model.tool_use", json!({ "id": "t1", "name": "sympy_eval" })),
+        ev(3, "model.tool_use", json!({ "id": "t2", "name": "sympy_eval" })),
+        ev(4, "model.tool_use", json!({ "id": "t3", "name": "step_record" })),
+        ev(5, "cli.result", json!({ "num_turns": 1 })),
+    ];
+
+    let breakdown = assert_counter_prefix_parity(&events);
+    assert_eq!(breakdown.main_loop, 4);
+    assert_eq!(breakdown.total(), 4);
+    assert_eq!(count_model_calls(&events, RunScope::All), 4);
+}
+
+#[test]
+fn cli_route_claude_code_cli_uses_max_of_num_turns_and_tool_uses_plus_one() {
+    let events = vec![
+        ev(1, "session.start", json!({ "route": "claude-code-cli" })),
+        ev(2, "model.tool_use", json!({ "id": "t1", "name": "sympy_eval" })),
+        ev(3, "model.tool_use", json!({ "id": "t2", "name": "step_record" })),
+        ev(4, "cli.result", json!({ "num_turns": 5 })),
+    ];
+
+    let breakdown = assert_counter_prefix_parity(&events);
+    assert_eq!(breakdown.main_loop, 5);
+    assert_eq!(breakdown.total(), 5);
+    assert_eq!(count_model_calls(&events, RunScope::All), 5);
+}
+
+#[test]
+fn cli_route_leg_scope_after_session_start_tracks_in_flight_calls_with_parity() {
+    let events = vec![
+        ev(1, "solve.started", json!({})),
+        ev(2, "session.start", json!({ "route": "antigravity" })),
+        ev(3, "model.tool_use", json!({ "id": "t1", "name": "sympy_eval" })),
+        ev(4, "model.tool_use", json!({ "id": "t2", "name": "step_record" })),
+    ];
+
+    let leg = count_model_calls_breakdown(&events, RunScope::AfterSeq(2));
+    let folded = assert_counter_prefix_parity(&events);
+    assert_eq!(leg.main_loop, 2);
+    assert_eq!(leg.total(), 2);
+    assert_eq!(leg, folded);
+
+    // Multi-leg resume: leg 2 scoped strictly after `session.resume` counts only leg 2 calls.
+    let multi = vec![
+        ev(1, "session.start", json!({ "route": "antigravity" })),
+        ev(2, "model.tool_use", json!({ "id": "t1" })),
+        ev(3, "cli.result", json!({ "num_turns": 1 })),
+        ev(4, "session.resume", json!({ "route": "claude-code-cli" })),
+        ev(5, "model.tool_use", json!({ "id": "t2" })),
+        ev(6, "model.tool_use", json!({ "id": "t3" })),
+    ];
+    let leg2 = count_model_calls_breakdown(&multi, RunScope::AfterSeq(4));
+    assert_eq!(leg2.main_loop, 2);
+    let mut leg2_fold = ModelCallCounter::default();
+    for event in &multi[3..] {
+        leg2_fold.apply_event(event);
+    }
+    assert_eq!(leg2_fold.breakdown(), leg2);
+    assert_eq!(assert_counter_prefix_parity(&multi).main_loop, 4);
+}
+
+#[test]
+fn cli_route_seq_range_and_run_id_scopes_inherit_earlier_session_start() {
+    let events = vec![
+        ev(1, "session.start", json!({ "route": "antigravity" })),
+        ev(2, "model.tool_use", json!({ "id": "t1", "run_id": "run-a" })),
+        ev(3, "model.tool_use", json!({ "id": "t2", "run_id": "run-a" })),
+        ev(4, "cli.result", json!({ "num_turns": 1, "run_id": "run-a" })),
+        ev(5, "session.resume", json!({ "route": "claude-code-cli" })),
+        ev(6, "model.tool_use", json!({ "id": "t3", "run_id": "run-b" })),
+        ev(7, "cli.result", json!({ "num_turns": 4, "run_id": "run-b" })),
+    ];
+
+    // SeqRange excludes seq 1 (`session.start`) and seq 4 (`cli.result`), still counts seq 2..=3.
+    let mid = count_model_calls_breakdown(
+        &events,
+        RunScope::SeqRange { start_exclusive: 1, end_inclusive: 3 },
+    );
+    assert_eq!(mid.main_loop, 2);
+    assert_eq!(mid.total(), 2);
+
+    // SeqRange over resumed turn excludes `session.resume` at seq 5, counts seq 6..=7 -> 4.
+    let resumed = count_model_calls_breakdown(
+        &events,
+        RunScope::SeqRange { start_exclusive: 5, end_inclusive: 7 },
+    );
+    assert_eq!(resumed.main_loop, 4);
+    assert_eq!(resumed.total(), 4);
+
+    // RunId("run-a"): `session.start` has no `run_id` yet sets cli_turn before scope filtering.
+    let run_a = count_model_calls_breakdown(&events, RunScope::RunId("run-a"));
+    assert_eq!(run_a.main_loop, 3);
+    assert_eq!(run_a.total(), 3);
+
+    let run_b = count_model_calls_breakdown(&events, RunScope::RunId("run-b"));
+    assert_eq!(run_b.main_loop, 4);
+    assert_eq!(run_b.total(), 4);
+}
+
+#[test]
+fn api_route_does_not_double_count_model_tool_use_and_resets_after_cli_turn() {
+    let api_events = vec![
+        ev(1, "session.start", json!({ "route": "api" })),
+        ev(2, "model.request", json!({ "turn": 1 })),
+        ev(3, "model.tool_use", json!({ "id": "t1", "name": "sympy_eval" })),
+        ev(4, "model.request", json!({ "turn": 2 })),
+        ev(5, "model.tool_use", json!({ "id": "t2", "name": "step_record" })),
+        ev(6, "cli.result", json!({ "num_turns": 10 })),
+    ];
+    let api_bd = assert_counter_prefix_parity(&api_events);
+    assert_eq!(api_bd.main_loop, 2);
+    assert_eq!(api_bd.total(), 2);
+
+    // Switching from a CLI turn to an API resume resets `cli_turn` to false.
+    let mixed = vec![
+        ev(1, "session.start", json!({ "route": "antigravity" })),
+        ev(2, "model.tool_use", json!({ "id": "t1" })),
+        ev(3, "cli.result", json!({ "num_turns": 1 })),
+        ev(4, "session.resume", json!({ "route": "api" })),
+        ev(5, "model.request", json!({ "turn": 1 })),
+        ev(6, "model.tool_use", json!({ "id": "t2" })),
+    ];
+    let mixed_bd = assert_counter_prefix_parity(&mixed);
+    assert_eq!(mixed_bd.main_loop, 3);
+    assert_eq!(count_model_calls(&mixed, RunScope::AfterSeq(4)), 1);
 }

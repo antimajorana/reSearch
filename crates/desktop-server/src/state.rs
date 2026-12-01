@@ -126,10 +126,14 @@ pub struct DesktopState {
     pub catalog: crate::model_catalog::Catalog,
     /// `claude --version` output once a probe succeeded (a failed probe is not kept).
     pub claude_version: std::sync::OnceLock<String>,
+    /// Last authentication error reported by a Claude CLI turn; cleared on turn completion.
+    pub claude_auth_error: Mutex<Option<String>>,
     /// Sign in with ChatGPT: tokens, sign-in attempts and the browser opener.
     pub chatgpt: crate::chatgpt::ChatGptHub,
     /// `agy --version` output once a probe succeeded (a failed probe is not kept).
     pub agy_version: std::sync::OnceLock<String>,
+    /// Last authentication error reported by an Antigravity CLI turn; cleared on turn completion.
+    pub agy_auth_error: Mutex<Option<String>>,
     /// Generation-tagged `agy models` cache, kept for [`crate::model_catalog::CACHE_TTL`].
     pub agy_models: Mutex<(u64, Option<crate::antigravity::AgyModelCache>)>,
     /// Stage 15 Human-in-the-Loop steer queue and pending checkpoint slots.
@@ -154,8 +158,10 @@ impl DesktopState {
             session_capability_grants: Mutex::new(HashMap::new()),
             catalog: crate::model_catalog::Catalog::default(),
             claude_version: std::sync::OnceLock::new(),
+            claude_auth_error: Mutex::new(None),
             chatgpt,
             agy_version: std::sync::OnceLock::new(),
+            agy_auth_error: Mutex::new(None),
             agy_models: Mutex::new((0, None)),
             hitl: crate::hitl::HitlHub::default(),
             projections: crate::projection_cache::DesktopProjections::default(),

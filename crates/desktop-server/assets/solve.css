@@ -570,3 +570,4 @@
 .solve-result-export { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle, #dce1e8); }
 .solve-result-export-label { font-size: 12px; font-weight: 600; color: var(--ink-secondary, #444746); }
 .solve-result-sheet .writeup-btn-bar { background: var(--bg-surface, #f8fafd); }
+.solve-confinement-note { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--ink-muted, #606569); }

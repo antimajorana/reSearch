@@ -164,3 +164,37 @@ test('#30: run_bar and solve_steps surface solver/verifier/delegated model_calls
     dom.restore();
   }
 });
+
+test('N2 & N4: solve_steps renders Antigravity confinement_note and interrupted run_state.detail', () => {
+  const dom = makeFakeDom();
+  try {
+    const wsHost = dom.makeEl('div');
+    const note = 'Antigravity advertises 3 built-in CLI tools in init; re:Search denies them via session settings and aborts the turn fail-closed if any execute.';
+    const ws = createSolveWorkspace(wsHost, {
+      steps: [],
+      confinement_note: note,
+      run_state: {
+        state: 'interrupted',
+        reason: 'interrupted',
+        detail: 'Failed to authenticate: OAuth session expired',
+        running: false,
+        model_calls_used: 1,
+        model_calls_max: 24,
+      },
+    }, { katex: null });
+
+    assert.equal(wsHost.querySelector('[data-testid="solve-confinement-note"]')?.textContent, note);
+    assert.equal(wsHost.querySelector('.ui-run-bar-detail')?.textContent, 'Failed to authenticate: OAuth session expired');
+
+    // Clearing confinement_note removes the note element.
+    ws.update({
+      steps: [],
+      run_state: { state: 'done', running: false, model_calls_used: 4, model_calls_max: 24 },
+    });
+    assert.equal(wsHost.querySelector('[data-testid="solve-confinement-note"]'), null);
+    assert.equal(wsHost.querySelector('.ui-run-bar-detail'), null);
+    ws.destroy();
+  } finally {
+    dom.restore();
+  }
+});

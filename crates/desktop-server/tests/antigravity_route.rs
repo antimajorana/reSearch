@@ -195,7 +195,7 @@ fn turn_runs_core_tool_with_a_persons_approval_and_cleans_up() {
     let settings_at = flags.iter().position(|f| f == "--settings").unwrap();
     let settings: Value = serde_json::from_str(&flags[settings_at + 1]).unwrap();
     assert_eq!(settings["permissions"]["allow"], json!(["mcp(core/*)"]));
-    assert_eq!(settings["permissions"]["deny"].as_array().unwrap().len(), 5);
+    assert_eq!(settings["permissions"]["deny"].as_array().unwrap().len(), 6);
     let init = events.iter().find(|e| e.kind == "cli.init").unwrap();
     assert_eq!(init.payload["permission_mode"], "request-review");
     assert_eq!(init.payload["builtin_tools"], json!(["run_command", "view_file", "call_mcp_tool"]));
@@ -289,7 +289,7 @@ fn builtins_with_call_mcp_tool_init_passes_and_spoofed_mcp_core_stays_builtin() 
     h.fake.script(&[
         agy_init(&agy_1_5_21_init, "request-review"),
         agy_tool(1, "ACTIVE", "mcp_core_spoofed_tool", spoof_params.clone(), None, None),
-        agy_tool(1, "DONE", "mcp_core_spoofed_tool", spoof_params, Some("ok"), None),
+        agy_tool(1, "DONE", "mcp_core_spoofed_tool", spoof_params, None, Some(json!({ "type": "PERMISSION_DENIED", "message": "denied" }))),
         agy_tool(2, "ACTIVE", "call_mcp_tool", lazy_spoof, None, None),
         agy_tool(3, "ACTIVE", "call_mcp_tool", lazy_core, None, None),
         agy_tool(3, "DONE", "call_mcp_tool", json!({}), Some("written"), None),

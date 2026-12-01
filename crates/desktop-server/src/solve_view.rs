@@ -43,33 +43,6 @@ pub fn graph_grade_key(grade: DisplayGrade) -> &'static str {
     }
 }
 
-fn badge_icon_and_tone(effective: Tier, stale: bool) -> (&'static str, &'static str) {
-    if stale || effective == Tier::Stale {
-        return ("warn", "muted");
-    }
-    match effective {
-        Tier::Verified => ("check", "ok"),
-        Tier::CheckedNumerically => ("numeric", "ok"),
-        Tier::Cited => ("quote", "ok"),
-        Tier::Given | Tier::CheckedByYou => ("user", "neutral"),
-        Tier::ModelAgreed => ("model", "info"),
-        Tier::ModelAgreedSameModel => ("model", "warn"),
-        Tier::AssumedByModel => ("warn", "warn"),
-        Tier::Unchecked => ("info", "muted"),
-        Tier::Failed => ("error", "err"),
-        Tier::Stale => ("warn", "muted"),
-    }
-}
-
-fn border_str(border: BorderStyle) -> &'static str {
-    match border {
-        BorderStyle::Solid => "solid",
-        BorderStyle::Dashed => "dashed",
-        BorderStyle::Plain => "plain",
-        BorderStyle::None => "none",
-    }
-}
-
 fn run_state_key(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
@@ -144,25 +117,13 @@ fn build_run_state_json(
         "state": state_key,
         "label": label,
         "reason": reason,
+        "detail": proj.last_abort_reason(),
         "running": running,
         "model_calls_used": model_calls_used,
         "model_calls_max": model_calls_max,
         "model_calls_breakdown": model_calls_breakdown,
         "open_items": open_items,
     })
-}
-
-fn clip_label(s: &str, max_chars: usize) -> String {
-    let trimmed = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    for (idx, ch) in trimmed.chars().enumerate() {
-        if idx >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn build_step_json(
@@ -249,7 +210,7 @@ fn build_graph_view(
             let label_text = badge
                 .map(|b| b.label.clone())
                 .unwrap_or_else(|| wording::BADGE_UNCHECKED.to_string());
-            let (icon, tone) = badge_icon_and_tone(effective, stale);
+            let (icon, tone) = helpers::badge_icon_and_tone(effective, stale);
 
             // `graph_view.js` automatically appends a `Stale` badge whenever `node.stale` is true;
             // avoid duplicating `"Stale"` while keeping `steps[].badge.label` exact from S2.
@@ -262,7 +223,7 @@ fn build_graph_view(
                 "text": primary_text,
                 "icon": icon,
                 "tone": tone,
-                "border": border_str(border),
+                "border": helpers::border_str(border),
             })];
             if let Some(own_line) = badge.and_then(|b| b.own_check_line.as_deref()) {
                 node_badges.push(json!({
@@ -280,7 +241,7 @@ fn build_graph_view(
                 }));
             }
             let flags = badge.map(|b| b.flags.clone()).unwrap_or_default();
-            let summary_clip = clip_label(&entry.summary, 64);
+            let summary_clip = helpers::clip_label(&entry.summary, 64);
 
             json!({
                 "id": entry.entry_id,
@@ -290,7 +251,7 @@ fn build_graph_view(
                 "parent": Value::Null,
                 "grade": graph_grade_key(grade_enum),
                 "display_grade": grade_enum,
-                "border": border_str(border),
+                "border": helpers::border_str(border),
                 "badges": node_badges,
                 "flags": flags,
                 "stale": stale,
@@ -484,7 +445,7 @@ pub fn build_solve_view_from_projection(
     }
     let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(state, live_done.as_ref());
 
-    json!({
+    let mut out = json!({
         "setup": setup_json,
         "run_state": build_run_state_json(proj, running, pending_count, live_done.as_ref()),
         "steps": steps,
@@ -506,7 +467,13 @@ pub fn build_solve_view_from_projection(
             "disclosure": supplied_disclosure,
             "records": supplied_records,
         },
-    })
+    });
+    if let Some(note) = helpers::confinement_note(proj.antigravity_init_builtin_count) {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("confinement_note".into(), Value::String(note));
+        }
+    }
+    out
 }
 
 /// Note displayed beside worker-session grants (`solve.md` D5, `00-overview.md` 3.1 row 13).

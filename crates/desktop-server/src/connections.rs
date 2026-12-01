@@ -238,10 +238,26 @@ pub fn claude_status(state: &DesktopState) -> ClaudeStatus {
             let _ = state.claude_version.set(v.clone());
         }),
     };
-    let mut status = match &version {
-        Ok(v) => format!("Claude Code {v} found; it uses the account you signed into by running claude."),
-        Err(e) => format!("Claude Code found, but its version check failed ({e})."),
+    let v = match version {
+        Ok(v) => v,
+        Err(e) => {
+            return ClaudeStatus {
+                connected: false,
+                status: format!("Claude Code found, but its version check failed ({e})."),
+                how_to: Some(CLAUDE_HOW_TO.to_string()),
+                version: None,
+            };
+        }
     };
+    if let Some(err) = state.claude_auth_error.lock().ok().and_then(|g| g.clone()) {
+        return ClaudeStatus {
+            connected: false,
+            status: format!("Claude Code is installed but its last turn could not sign in: {err}"),
+            how_to: Some("Run `claude` in a terminal and sign in again (/login).".to_string()),
+            version: Some(v),
+        };
+    }
+    let mut status = format!("Claude Code {v} found; it uses the account you signed into by running claude.");
     if !allowed.is_empty() {
         let (list, verb) = names_verb(&allowed);
         status.push_str(&format!(" {list} {verb} set and allowed by {ALLOW_ENV_AUTH_VAR}: it may be billed instead of your subscription."));
@@ -249,7 +265,7 @@ pub fn claude_status(state: &DesktopState) -> ClaudeStatus {
     if env("CLAUDE_CODE_SIMPLE").is_some_and(|v| !v.is_empty() && v != "0") {
         status.push_str(" CLAUDE_CODE_SIMPLE is set, which makes Claude Code ignore your subscription login.");
     }
-    ClaudeStatus { connected: true, status, how_to: None, version: version.ok() }
+    ClaudeStatus { connected: true, status, how_to: None, version: Some(v) }
 }
 
 /// `claude --version` with a timeout (the same bounded probe as a turn's:

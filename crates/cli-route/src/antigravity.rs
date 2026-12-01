@@ -47,12 +47,32 @@ pub const CORE_SERVER: &str = "core";
 pub const TOOL_CONFIG_REL: &str = ".agents/mcp_config.json";
 /// `permission_mode` the headless `init` event reports when nothing auto-approves.
 pub const EXPECTED_PERMISSION_MODE: &str = "request-review";
+/// Per-session workspace custom agent written under `<work>/.agents/agents/` to disable
+/// command auto-execution, subagent delegation, and global skill/plugin prompt injection.
+pub const CONFINED_AGENT_NAME: &str = "re-search-solve";
+const CONFINED_AGENT_MD: &str = "---\n\
+name: re-search-solve\n\
+description: Confined re:Search agent using only core MCP tools.\n\
+mainAgent: true\n\
+subagent: false\n\
+commandExecutionPolicy: off\n\
+skills: []\n\
+plugins: []\n\
+---\n\
+Use only the `core` MCP tools provided by re:Search. Never call built-in shell, file, browser, web, subagent, or image tools.\n";
 
 /// Built-in permission kinds denied for the whole session (the "Permissions" page lists
-/// `read_file`, `write_file`, `read_url`, `execute_url`, `command`, `unsandboxed`, `mcp`;
-/// `unsandboxed` is honoured for business accounts only and `command` covers both sides of
-/// the terminal sandbox, so it is not repeated).
-pub const DENIED_KINDS: [&str; 5] = ["command", "read_file", "write_file", "read_url", "execute_url"];
+/// `read_file`, `write_file`, `read_url`, `execute_url`, `download_url`, `command`,
+/// `unsandboxed`, `mcp`; `unsandboxed` is honoured for business accounts only and `command`
+/// covers both sides of the terminal sandbox, so it is not repeated).
+pub const DENIED_KINDS: [&str; 6] = [
+    "command",
+    "read_file",
+    "write_file",
+    "read_url",
+    "execute_url",
+    "download_url",
+];
 
 /// The `--settings` object for one session (never saved by the CLI): Default agent mode
 /// (nothing auto-approved; `auto` would approve edits and safe commands), `request-review`
@@ -96,6 +116,8 @@ pub fn agy_args(model: &str) -> Vec<String> {
         model.into(),
         "--sandbox".into(),
         "--disable-slash-commands".into(),
+        "--agent".into(),
+        CONFINED_AGENT_NAME.into(),
         "--settings".into(),
         session_settings().to_string(),
     ]
@@ -218,6 +240,13 @@ fn is_terminal_state(state: &str) -> bool {
     matches!(state.to_ascii_uppercase().as_str(), "DONE" | "COMPLETED") || is_failure_state(state)
 }
 
+fn is_missing_core_tool_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains(&format!("is not enabled for server {CORE_SERVER}"))
+        || lower.contains(&format!("not found on server {CORE_SERVER}"))
+        || (lower.contains("unknown tool") && lower.contains(CORE_SERVER))
+}
+
 /// Per-turn state for joining streamed steps (text deltas, first sighting of a tool step,
 /// verified core tool allowlist).
 #[derive(Default)]
@@ -320,15 +349,27 @@ impl Antigravity {
                         None => as_text(&info["output"]),
                     };
                     let (text, truncated) = clip(&raw);
+                    let is_err = error.is_some() || failed_state;
                     out.push((
                         "model.tool_result".to_string(),
                         json!({
                             "tool_use_id": id,
-                            "is_error": error.is_some() || failed_state,
+                            "is_error": is_err,
                             "text": text,
                             "truncated": truncated,
                         }),
                     ));
+                    if is_err && is_missing_core_tool_error(&text) {
+                        let missing = params
+                            .get("ToolName")
+                            .and_then(Value::as_str)
+                            .or_else(|| name.strip_prefix(&format!("mcp_{CORE_SERVER}_")))
+                            .unwrap_or("?");
+                        out.push((
+                            "cli.core_tool_unavailable".to_string(),
+                            json!({ "tool": missing, "error": text }),
+                        ));
+                    }
                 }
             } else if first || terminal || error.is_some() {
                 // Outside re:Search's router: never hidden, recorded as its own kind.
@@ -423,6 +464,11 @@ impl VendorCli for Antigravity {
         }}});
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+            let agents_dir = dir.join("agents");
+            std::fs::create_dir_all(&agents_dir)
+                .map_err(|e| format!("could not create {}: {e}", agents_dir.display()))?;
+            let agent_path = agents_dir.join(format!("{CONFINED_AGENT_NAME}.md"));
+            crate::recorder::write_private_file(&agent_path, CONFINED_AGENT_MD.as_bytes())?;
         }
         let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
         crate::recorder::write_private_file(path, &bytes)

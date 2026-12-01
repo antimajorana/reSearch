@@ -6,6 +6,7 @@ use ledger::Ledger;
 use research_tools::proof_closure::closure_for_target;
 use research_tools::solve_done::unacked_solver_assumptions_outside_closure;
 use research_tools::solve_state::SolveState;
+use research_tools::solve_status::{BorderStyle, Tier};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -129,4 +130,53 @@ pub fn run_calls_breakdown_json_from_breakdown(
         "verifier": b.verifier,
         "delegated": b.delegated,
     })
+}
+
+pub fn badge_icon_and_tone(effective: Tier, stale: bool) -> (&'static str, &'static str) {
+    if stale || effective == Tier::Stale {
+        return ("warn", "muted");
+    }
+    match effective {
+        Tier::Verified => ("check", "ok"),
+        Tier::CheckedNumerically => ("numeric", "ok"),
+        Tier::Cited => ("quote", "ok"),
+        Tier::Given | Tier::CheckedByYou => ("user", "neutral"),
+        Tier::ModelAgreed => ("model", "info"),
+        Tier::ModelAgreedSameModel => ("model", "warn"),
+        Tier::AssumedByModel => ("warn", "warn"),
+        Tier::Unchecked => ("info", "muted"),
+        Tier::Failed => ("error", "err"),
+        Tier::Stale => ("warn", "muted"),
+    }
+}
+
+pub fn border_str(border: BorderStyle) -> &'static str {
+    match border {
+        BorderStyle::Solid => "solid",
+        BorderStyle::Dashed => "dashed",
+        BorderStyle::Plain => "plain",
+        BorderStyle::None => "none",
+    }
+}
+
+pub fn clip_label(s: &str, max_chars: usize) -> String {
+    let trimmed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for (idx, ch) in trimmed.chars().enumerate() {
+        if idx >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Plain-language confinement note when Antigravity CLI init advertises built-in tools.
+pub fn confinement_note(antigravity_init_builtin_count: Option<usize>) -> Option<String> {
+    let n = antigravity_init_builtin_count.filter(|&n| n > 0)?;
+    let noun = if n == 1 { "tool" } else { "tools" };
+    Some(format!(
+        "Antigravity advertises {n} built-in CLI {noun} in init; re:Search denies them via session settings and aborts the turn fail-closed if any execute."
+    ))
 }

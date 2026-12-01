@@ -10,12 +10,159 @@
 
 use serde_json::{json, Map, Value};
 
+const COMPACT_STEP_RECORD_DESC: &str =
+    "Record a Solve derivation step with dependencies, tool_call_refs, and optional claims over handles (no raw LaTeX).";
+
+/// Normalize a [`tools::ToolDef`] (`description`, `input_schema`) for MCP `tools/list`.
+///
+/// For `step_record`, emits a compact (< 1.2 KiB, 2-level) Gemini-compatible wire schema
+/// so `agy 1.5.21` loads it alongside the other 16 `solve/1` tools without mutating
+/// `step_record_def().def_hash()`. Companion [`denormalize_mcp_tool_args`] expands the
+/// flattened fields back into the canonical internal schema before `Router::call`.
+pub fn normalize_mcp_tool_for_wire(
+    id: &str,
+    description: &str,
+    schema: &Value,
+) -> (String, Map<String, Value>) {
+    if id == "step_record" {
+        let compact = compact_step_record_schema(schema);
+        return (COMPACT_STEP_RECORD_DESC.to_string(), compact);
+    }
+    (description.to_string(), normalize_mcp_input_schema(schema))
+}
+
 /// Normalize a [`tools::ToolDef::input_schema`] for MCP `tools/list` output.
 pub fn normalize_mcp_input_schema(schema: &Value) -> Map<String, Value> {
     match normalize_value(schema) {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+fn compact_step_record_schema(schema: &Value) -> Map<String, Value> {
+    let entry_enum = schema
+        .pointer("/properties/entry_type/enum")
+        .cloned()
+        .unwrap_or_else(|| {
+            json!([
+                "assumption",
+                "derivation",
+                "result",
+                "symbolic_computation",
+                "numerical_computation",
+                "reference_lookup",
+                "verification",
+                "correction",
+                "final_answer"
+            ])
+        });
+    let mut props = Map::new();
+    props.insert("entry_type".into(), json!({ "type": "string", "enum": entry_enum }));
+    props.insert("summary".into(), json!({ "type": "string" }));
+    props.insert("details".into(), json!({ "type": "string" }));
+    props.insert("depends_on".into(), json!({ "type": "array", "items": { "type": "string" } }));
+    props.insert(
+        "tool_call_refs".into(),
+        json!({ "type": "array", "items": { "type": "string" } }),
+    );
+    props.insert("plan".into(), json!({ "type": "array", "items": { "type": "string" } }));
+    props.insert(
+        "source_ref".into(),
+        json!({
+            "type": "string",
+            "description": "JSON {source_id,path,start_line,end_line,file_sha256,quote_sha256,evidence_seq}"
+        }),
+    );
+    props.insert(
+        "claims".into(),
+        json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["form", "lhs", "rhs", "relation"],
+                "properties": {
+                    "form": { "type": "string", "enum": ["equation", "inequality", "value", "series"] },
+                    "lhs": { "type": "string" },
+                    "rhs": { "type": "string" },
+                    "relation": { "type": "string", "enum": ["eq", "le", "ge", "approx"] },
+                    "domain": { "type": "string" },
+                    "how": { "type": "string" },
+                    "order": { "type": "string", "description": "variable,point,n" }
+                }
+            }
+        }),
+    );
+    if let Some(br) = schema.pointer("/properties/blocked_reason") {
+        if br.is_object() {
+            props.insert("blocked_reason".into(), json!({ "type": "string" }));
+        }
+    }
+    let mut root = Map::new();
+    root.insert("type".into(), json!("object"));
+    root.insert("required".into(), json!(["entry_type", "summary", "details"]));
+    root.insert("properties".into(), Value::Object(props));
+    root
+}
+
+/// Expand compact wire-normalized MCP tool arguments back into the canonical internal schema.
+///
+/// Accepts both the flattened wire form (used by Antigravity / Gemini) and the full nested
+/// object form (used by Claude Code or direct callers), leaving full objects untouched.
+pub fn denormalize_mcp_tool_args(id: &str, args: &mut Map<String, Value>) {
+    if id != "step_record" {
+        return;
+    }
+    if let Some(Value::Array(items)) = args.get_mut("plan") {
+        for item in items.iter_mut() {
+            if let Value::String(title) = item {
+                let t = title.clone();
+                *item = json!({ "title": t });
+            }
+        }
+    }
+    if let Some(Value::String(raw)) = args.get("source_ref") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            args.remove("source_ref");
+        } else if let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(trimmed) {
+            args.insert("source_ref".into(), Value::Object(parsed));
+        }
+    }
+    if let Some(Value::Array(claims)) = args.get_mut("claims") {
+        for claim in claims.iter_mut() {
+            let Some(obj) = claim.as_object_mut() else {
+                continue;
+            };
+            if let Some(Value::String(raw_order)) = obj.get("order") {
+                if let Some(expanded) = parse_flat_series_order(raw_order) {
+                    obj.insert("order".into(), expanded);
+                } else if raw_order.trim().is_empty() {
+                    obj.remove("order");
+                }
+            }
+        }
+    }
+}
+
+fn parse_flat_series_order(raw: &str) -> Option<Value> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+        return Some(Value::Object(map));
+    }
+    let parts: Vec<&str> = trimmed.rsplitn(3, ',').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let n = parts[0].trim().parse::<i64>().ok()?;
+    let point = parts[1].trim();
+    let variable = parts[2].trim();
+    if variable.is_empty() || point.is_empty() {
+        return None;
+    }
+    Some(json!({ "variable": variable, "point": point, "n": n }))
 }
 
 fn is_array_schema(map: &Map<String, Value>) -> bool {
@@ -120,5 +267,58 @@ mod tests {
         let issues_items = &rv_wire["properties"]["verdicts"]["items"]["properties"]["issues"]["items"];
         assert!(issues_items.get("anyOf").is_some(), "report_verdict issues.items should use anyOf");
         assert!(issues_items.get("oneOf").is_none());
+    }
+
+    #[test]
+    fn step_record_wire_schema_is_compact_under_1200_bytes_and_preserves_def_hash() {
+        use super::{denormalize_mcp_tool_args, normalize_mcp_tool_for_wire};
+        let def = research_tools::solve_defs::step_record_def();
+        let before_hash = def.def_hash();
+        let (wire_desc, wire_schema) =
+            normalize_mcp_tool_for_wire(&def.id, &def.description, &def.input_schema);
+        assert_wire_schema_valid(&def.id, &Value::Object(wire_schema.clone()), "$");
+        let envelope = serde_json::json!({
+            "name": def.id,
+            "description": wire_desc,
+            "parameters": wire_schema,
+        });
+        let wire_bytes = envelope.to_string().len();
+        assert!(
+            wire_bytes < 1200,
+            "compact step_record MCP wire envelope must stay well under 2 KiB, got {wire_bytes} B"
+        );
+        assert_eq!(def.def_hash(), before_hash);
+        assert_eq!(
+            before_hash,
+            "241aaf6b2ffb79aa21082fcacded252385eec25260323dc480ca5a75f7b1e5f8"
+        );
+
+        let mut flat_args = serde_json::json!({
+            "entry_type": "derivation",
+            "summary": "Expand around 0",
+            "details": "Taylor expansion",
+            "plan": ["Compute integral", {"title": "Verify result"}],
+            "source_ref": r#"{"source_id":"src-1","path":"p.tex","start_line":1,"end_line":2,"file_sha256":"aa","quote_sha256":"bb","evidence_seq":3}"#,
+            "claims": [
+                {
+                    "form": "series",
+                    "lhs": "f_lhs",
+                    "rhs": "f_rhs",
+                    "relation": "eq",
+                    "order": "x, 0, 3"
+                }
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        denormalize_mcp_tool_args("step_record", &mut flat_args);
+        assert_eq!(flat_args["plan"][0], serde_json::json!({ "title": "Compute integral" }));
+        assert_eq!(flat_args["plan"][1], serde_json::json!({ "title": "Verify result" }));
+        assert_eq!(flat_args["source_ref"]["source_id"], "src-1");
+        assert_eq!(
+            flat_args["claims"][0]["order"],
+            serde_json::json!({ "variable": "x", "point": "0", "n": 3 })
+        );
     }
 }
