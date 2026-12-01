@@ -165,6 +165,21 @@ const INVESTIGATE_ASSETS: &[AssetEntry] = &[
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/investigation_legacy.js"),
     },
+    AssetEntry {
+        path: "/assets/investigation_origin_ui.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/investigation_origin_ui.js"),
+    },
+    AssetEntry {
+        path: "/assets/investigation_v3_entry.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/investigation_v3_entry.js"),
+    },
+    AssetEntry {
+        path: "/assets/investigation_context_helpers.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/investigation_context_helpers.js"),
+    },
 ];
 
 impl ModeDriver for InvestigateModeDriver {
