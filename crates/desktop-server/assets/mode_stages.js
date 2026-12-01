@@ -1,6 +1,6 @@
 // Mode-specific center-stage mounter for Solve (`solve_setup.js` + `solve_steps.js` + `solve_transcribe.js`
-// + `solve_artifacts.js`) and Explore (`idea.js`, X3/X4). Keeps `app.js` untouched and keeps left-rail
-// Explore disabled ("not built yet", F5) until Explore ships. Zero `innerHTML` writes; race-guarded by syncSeq.
+// + `solve_artifacts.js`) and Explore (`idea_setup.js` + `idea.js`, X3/X4). Keeps `app.js` isolated;
+// zero `innerHTML` writes; race-guarded by syncSeq.
 import * as api from './api.js';
 import {
   detectModelConnected,
@@ -12,6 +12,7 @@ import {
 } from './mode_stages_helpers.js';
 import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
+import { renderIdeaSetupCard } from './idea_setup.js';
 import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
 import {
@@ -431,7 +432,14 @@ export function createModeStagesController(deps = {}) {
     if (Array.isArray(sessions)) {
       for (const s of sessions) if (s?.id && s?.mode) modeBySession.set(s.id, normalizeMode(s.mode));
     }
-    if (!activeSessionId) { syncSeq += 1; resetStages(null, null); return null; }
+    if (!activeSessionId) {
+      if (mountedMode === 'explore-setup' && getEl('app-shell')?.getAttribute?.('data-session-mode') === 'explore') {
+        return null;
+      }
+      syncSeq += 1;
+      resetStages(null, null);
+      return null;
+    }
     const cachedMode = modeBySession.get(activeSessionId) || null;
     if (!inFlightMount && activeSessionId === mountedSessionId && mountedMode && (!cachedMode || cachedMode === mountedMode)) {
       return mountedMode === 'solve' ? activeSolveView : mountedMode === 'explore' ? activeExploreCtrl : null;
@@ -497,6 +505,39 @@ export function createModeStagesController(deps = {}) {
     }
   }
 
+  function openNewExploreSetup(opts = {}) {
+    const exploreHost = getEl('explore-session-stage');
+    if (!exploreHost) return null;
+    syncSeq += 1;
+    desiredSessionId = null;
+    mountedSessionId = null;
+    mountedMode = 'explore-setup';
+    destroySolveWidgets();
+    activeSolveView = null;
+    activeExploreCtrl?.destroy?.();
+    activeExploreCtrl = null;
+    clearStage(getEl('solve-session-stage'));
+    const projEl = getEl('project-overview');
+    if (projEl) projEl.hidden = true;
+    const homeCard = getEl('home-explore-card');
+    if (homeCard) homeCard.hidden = true;
+    ensureIdeaStylesheet();
+    setShellStageAttr('explore');
+    const shell = getEl('app-shell');
+    if (shell && typeof shell.setAttribute === 'function') shell.setAttribute('data-session-mode', 'explore');
+    exploreHost.hidden = false;
+    const onFocusInvestigate = () => {
+      const target = getEl('investigation-v4-entry-input') || getEl('new-investigation-btn');
+      if (target && typeof target.focus === 'function') target.focus();
+    };
+    return renderIdeaSetupCard(exploreHost, {
+      hasModel: detectModelConnected(deps),
+      onFocusInvestigate,
+      ...opts,
+      onCreated: (res) => openExploreCreated(res),
+    });
+  }
+
   async function openExploreCreated(res) {
     const id = res?.id || res?.session?.id || res?.session_id;
     if (!id) return null;
@@ -510,11 +551,17 @@ export function createModeStagesController(deps = {}) {
     const initialChoice = res?.default_provider && res?.default_model
       ? { provider: res.default_provider, model: res.default_model, effort: res.reasoning_effort || '' }
       : null;
-    return mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
+    const ctrl = await mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
+    if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+      document.dispatchEvent(new CustomEvent('re-search:session-activated', {
+        detail: { id, mode: 'explore', session: res?.session || res },
+      }));
+    }
+    return ctrl;
   }
 
   return {
-    syncFromRail, openNewSolveSession, openExploreCreated,
+    syncFromRail, openNewSolveSession, openNewExploreSetup, openExploreCreated,
     getActiveMode: () => mountedMode, getActiveSessionId: () => mountedSessionId,
     getSolveView: () => activeSolveView, getSolveWorkspace: () => activeSolveWorkspace,
     getExploreController: () => activeExploreCtrl,
