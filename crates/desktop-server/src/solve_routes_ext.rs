@@ -65,8 +65,12 @@ pub fn handle_attach_source(state: &DesktopState, session_id: &str, body: &[u8])
     let ledger = state.open_ledger().map_err(internal)?;
     if let Some(ref eid) = entry_id {
         let pre_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
-        if SolveState::from_events(&pre_events).entry(eid).is_none() {
-            return Err(not_found(format!("unknown step `{eid}`")));
+        let target = SolveState::from_events(&pre_events)
+            .entry(eid)
+            .cloned()
+            .ok_or_else(|| not_found(format!("unknown step `{eid}`")))?;
+        if target.superseded_by.is_some() {
+            return Err(conflict(format!("cannot attach source to superseded step `{eid}`")));
         }
     }
     let source_id = ensure_session_source(state, &env, session_id, &val)?;

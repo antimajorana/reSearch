@@ -205,8 +205,8 @@ def _check_no_model_correction_and_layout(browser, binary, root):
         solve_stage.locator('[role="tab"][data-tab-id="graph"]').click()
 
         # QA-49: Collapsed setup bar Re-run checks posts /solve/recheck.
-        solve_stage.locator('[data-testid="solve-collapsed-bar"] [data-action="recheck"]').click()
-        page.wait_for_timeout(150)
+        with page.expect_response(f"**/api/sessions/{sid}/solve/recheck"):
+            solve_stage.locator('[data-testid="solve-collapsed-bar"] [data-action="recheck"]').click()
         assert len(recheck_hits) >= 1, "QA-49 failed: collapsed bar Re-run checks did not POST /solve/recheck"
 
         # QA-43: Submitting correction with no connected model keeps form open, shows inline error, no Remember card.
@@ -303,7 +303,7 @@ def _check_connected_model_remember_and_source(browser, binary, root):
         af.locator('[name="end_line"]').fill("2")
         af.locator('[name="quote"]').fill("Gaussian integral identity holds for a > 0.")
         af.locator('button[type="submit"]').click()
-        page.wait_for_timeout(150)
+        expect(af).to_be_hidden()
         assert attach_bodies and attach_bodies[0].get("entry_id") == "e-2", f"QA-48 failed: {attach_bodies}"
 
         # QA-54 & QA-55: Step correction with connected model opens Remember card with ARIA names + styled Light/Dark CSS.

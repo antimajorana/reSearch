@@ -353,8 +353,11 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
             false,
         );
     }
-    if let Some(quote) = matched_cited_quote(state, entry) {
-        return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
+    let cited_quote = matched_cited_quote(state, entry);
+    if entry.entry_type == StepEntryType::ReferenceLookup {
+        if let Some(quote) = cited_quote {
+            return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
+        }
     }
 
     // Rule 3: Verified (4) or Checked numerically (3).
@@ -370,6 +373,9 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
         &mut check_note,
     ) {
         return mk(computed_tier, sublabels, series_flags, None, false);
+    }
+    if let Some(quote) = cited_quote {
+        return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
     }
 
     // Rule 4: Checked by you / Model agreed / Model agreed (same model).

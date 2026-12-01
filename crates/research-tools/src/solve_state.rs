@@ -176,22 +176,24 @@ impl SolveState {
             }
             event_kinds::EVIDENCE_QUOTE => {
                 if let Some(rec) = parse_evidence_quote(ev.seq, p) {
-                    if let Some(target_id) = p
-                        .get("target_entry_id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        if let Some(&idx) = self.entry_index.get(target_id) {
-                            self.entries[idx].source_ref = Some(QuoteRef {
-                                source_id: rec.source_id.clone(),
-                                path: rec.path.clone(),
-                                start_line: rec.start_line,
-                                end_line: rec.end_line,
-                                file_sha256: rec.file_sha256.clone(),
-                                quote_sha256: rec.quote_sha256.clone(),
-                                evidence_seq: Some(rec.seq),
-                            });
+                    if rec.user_attached {
+                        if let Some(target_id) = p
+                            .get("target_entry_id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            if let Some(&idx) = self.entry_index.get(target_id) {
+                                self.entries[idx].source_ref = Some(QuoteRef {
+                                    source_id: rec.source_id.clone(),
+                                    path: rec.path.clone(),
+                                    start_line: rec.start_line,
+                                    end_line: rec.end_line,
+                                    file_sha256: rec.file_sha256.clone(),
+                                    quote_sha256: rec.quote_sha256.clone(),
+                                    evidence_seq: Some(rec.seq),
+                                });
+                            }
                         }
                     }
                     self.quotes.insert(ev.seq, rec);

@@ -100,7 +100,12 @@ export function mapPendingApprovalGrants(v) {
 
 export async function submitSolveStepCorrection({ payload, currentView, deps = {}, postAndRefresh, encSid }) {
   if (typeof deps.onStepCorrected === 'function') return deps.onStepCorrected(payload);
-  if (currentView?.model_connected || detectModelConnected(deps)) {
+  const hasConnected = Boolean(
+    currentView?.model_connected
+    || (Array.isArray(currentView?.connected_models) && currentView.connected_models.length > 0)
+    || detectModelConnected(deps),
+  );
+  if (hasConnected) {
     return postAndRefresh(`/api/sessions/${encSid}/solve/continue`, {
       correct_entry_id: payload?.entryId,
       note: payload?.correctionText || payload?.text || '',
@@ -130,9 +135,14 @@ export function navigateLessonOrigin(origin, deps = {}, doc = null) {
   }
   const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
   const escapedSid = sid.replace(/["\\]/g, '\\$&');
-  const row = typeof targetDoc?.querySelector === 'function'
-    ? targetDoc.querySelector(`[data-session-id="${escapedSid}"]`)
-    : null;
+  let row = null;
+  try {
+    row = typeof targetDoc?.querySelector === 'function'
+      ? targetDoc.querySelector(`[data-session-id="${escapedSid}"]`)
+      : null;
+  } catch {
+    return false;
+  }
   if (row && typeof row.click === 'function') {
     row.click();
     return true;

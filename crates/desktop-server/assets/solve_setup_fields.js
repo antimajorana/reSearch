@@ -102,6 +102,11 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
     return '';
   }
   const cleaned = stripOuterTexEnvWrappers(text);
+  if (!cleaned.trim()) {
+    container.replaceChildren();
+    container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
+    return '';
+  }
   if (katexImpl && typeof katexImpl.renderToString === 'function') {
     return renderRichBlock(container, cleaned, { katex: katexImpl });
   }

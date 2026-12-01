@@ -184,9 +184,67 @@ fn qa48_attach_source_binds_target_entry_validates_404_and_preserves_anticheat()
     let view: Value = serde_json::from_slice(&view_raw).unwrap();
     let step_e2 = view["steps"].as_array().unwrap().iter()
         .find(|s| s["entry_id"] == "e-2").expect("e-2 in view.steps");
+    assert_eq!(step_e2["source_ref"], Value::Null, "non-user quote must not bind source_ref");
     assert_ne!(step_e2["badge"]["effective"], "cited");
     assert_ne!(step_e2["badge"]["label"], wording::BADGE_CITED);
     assert_eq!(step_e2["badge"]["effective"], "unchecked");
+
+    // 4. Superseded target step returns 409 conflict.
+    ledger.append_with_hash(sid, event_kinds::PROOF_SUPERSEDE, 1, &json!({
+        "entry_id": "e-2", "replaced_by": "e-1"
+    })).unwrap();
+    let sup_req = serde_json::to_vec(&json!({
+        "source_id": ing.source_id, "start_line": 2, "end_line": 2,
+        "quote": "Theorem 2.1: the series converges.", "entry_id": "e-2"
+    })).unwrap();
+    let (st, _, _) = raw_http(port, "POST", "/api/sessions/s-qa48/solve/attach-source", &auth, &sup_req);
+    assert_eq!(st, 409);
+
+    // 5. User-attached source on an already-Verified step preserves Tier::Verified while binding source_ref.
+    let math_sha = minimal_setup()["math_sha256"].as_str().unwrap().to_string();
+    for (name, sha) in [("L", "sha-l"), ("R", "sha-r")] {
+        ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &json!({
+            "name": name, "version": 1, "srepr_blob": format!("b-{name}"), "srepr_sha256": sha,
+            "latex": name, "str_preview": name, "free_symbols": [],
+            "produced_by": { "call_id": "c-v", "result_seq": 1 }, "portable": true
+        })).unwrap();
+    }
+    let claims = vec![research_tools::solve_model::Claim {
+        form: research_tools::solve_model::ClaimForm::Equation,
+        lhs: research_tools::solve_model::HandleRef::new("L", 1).unwrap(),
+        rhs: research_tools::solve_model::HandleRef::new("R", 1).unwrap(),
+        relation: research_tools::solve_model::ClaimRelation::Eq,
+        order: None, domain: None, how: None,
+    }];
+    let claim_sha = research_tools::solve_model::compute_claim_sha256(&claims, |h| {
+        Some(if h.name == "L" { "sha-l" } else { "sha-r" })
+    }).unwrap();
+    let esha = compute_entry_sha256(Some(&claim_sha), "Verified step", "details");
+    ledger.append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
+        "entry_id": "e-3", "entry_type": StepEntryType::Derivation.as_str(),
+        "summary": "Verified step", "details": "details", "depends_on": [],
+        "claims": claims, "claim_sha256": claim_sha, "entry_sha256": esha,
+        "origin": StepOrigin::Solver,
+    })).unwrap();
+    ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
+        "check_id": "chk-v1", "claim_sha256": claim_sha, "claim_index": 0,
+        "entry_id": "e-3", "math_sha256": math_sha, "name": "identity_symbolic",
+        "registry_sha256": "reg-1", "params": {}, "outcome": "pass",
+        "asked_by": "host", "receipt": { "call_id": "c-chk-v1", "result_seq": 1 },
+        "evidence": { "residual": "0" }, "evidence_sha256": "ev-v1"
+    })).unwrap();
+    let ver_req = serde_json::to_vec(&json!({
+        "source_id": ing.source_id, "start_line": 2, "end_line": 2,
+        "quote": "Theorem 2.1: the series converges.", "entry_id": "e-3"
+    })).unwrap();
+    let (st, _, raw) = raw_http(port, "POST", "/api/sessions/s-qa48/solve/attach-source", &auth, &ver_req);
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
+    let v_val: Value = serde_json::from_slice(&raw).unwrap();
+    let step_e3 = v_val["view"]["steps"].as_array().unwrap().iter()
+        .find(|s| s["entry_id"] == "e-3").expect("e-3 in view.steps");
+    assert_eq!(step_e3["source_ref"], v_val["quote_ref"]);
+    assert_eq!(step_e3["badge"]["effective"], "verified");
+    assert_eq!(step_e3["badge"]["label"], wording::BADGE_VERIFIED);
     srv.shutdown();
 }
 
