@@ -175,16 +175,18 @@ def check_qa_slice1(browser, binary):
             expect(page.locator("#rename-session-dialog")).to_be_hidden()
             assert page.evaluate("() => document.activeElement?.id") == "topbar-title-rename-btn"
 
-            # QA-09: #canvas-wide-btn enabled at 1440px, disabled with tooltip at 1100px with rail open.
+            # QA-09: #canvas-wide-btn enabled at 1440px, disabled with tooltip at 1180px with rail open (maxCanvas <= 520).
             page.locator("#canvas-toggle").click()
             expect(shell).to_have_attribute("data-canvas-open", "true")
             expect(page.locator("#canvas-wide-btn")).to_be_enabled()
-            page.set_viewport_size({"width": 1100, "height": 800})
+            page.set_viewport_size({"width": 1180, "height": 800})
+            expect(page.locator("#canvas-wide-btn")).to_be_visible()
             expect(page.locator("#canvas-wide-btn")).to_be_disabled()
             assert "unavailable" in (page.locator("#canvas-wide-btn").get_attribute("title") or "").lower()
             page.set_viewport_size({"width": 1440, "height": 900})
             expect(page.locator("#canvas-wide-btn")).to_be_enabled()
-            page.locator("#canvas-close-btn").click()
+            if shell.get_attribute("data-canvas-open") == "true":
+                page.locator("#canvas-toggle").click()
 
             # QA-02: Narrow rail open focuses #new-investigation-btn (not hidden #new-research-btn).
             page.set_viewport_size({"width": 740, "height": 820})
