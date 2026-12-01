@@ -10,7 +10,7 @@ import { createModeStagesController } from '../assets/mode_stages.js';
 import { MODE_MENU_ENTRIES, NOT_BUILT_YET_LABEL, mountExploreCard } from '../assets/new_menu.js';
 import { assetsDir, crateRoot, importSessionRail, makeStageDom } from './stage_dom_fixture.mjs';
 
-test('index.html and assets.rs wire solve.css, #explore-session-stage, #solve-session-stage, and mode_stages.js with Solve enabled and Explore not built yet', () => {
+test('index.html and assets.rs wire solve.css, #explore-session-stage, #solve-session-stage, and mode_stages.js with Solve and Explore enabled', () => {
   const indexHtml = fs.readFileSync(path.join(assetsDir, 'index.html'), 'utf8');
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
   assert.match(indexHtml, /href="\/assets\/solve\.css"/);
@@ -21,9 +21,9 @@ test('index.html and assets.rs wire solve.css, #explore-session-stage, #solve-se
 
   const exploreEntry = MODE_MENU_ENTRIES.find((e) => e.id === 'explore');
   const solveEntry = MODE_MENU_ENTRIES.find((e) => e.id === 'solve');
-  assert.equal(exploreEntry.built, false);
+  assert.equal(exploreEntry.built, true);
   assert.equal(solveEntry.built, true);
-  assert.ok(exploreEntry.title.includes(NOT_BUILT_YET_LABEL));
+  assert.ok(!exploreEntry.title.includes(NOT_BUILT_YET_LABEL));
   assert.ok(!solveEntry.title.includes(NOT_BUILT_YET_LABEL));
 });
 

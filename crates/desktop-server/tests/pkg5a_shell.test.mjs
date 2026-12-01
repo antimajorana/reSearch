@@ -7,7 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   activateCanvasTab,
+  isExplicitWorkspace,
   isPipelineAllowedForMode,
+  markExplicitWorkspace,
   syncModeChrome,
   wirePostMessageBridge,
 } from '../assets/app_topbar.js';
@@ -110,6 +112,7 @@ function setupSimpleDom(t) {
         return out;
       },
       focus() { doc.activeElement = node; },
+      click() { node.dispatch('click'); },
     };
     if (id) byId.set(id, node);
     return node;
@@ -267,13 +270,14 @@ test('pkg5-a #3: rail footer button says "Lessons" with full phrase tooltip & Ex
   assert.match(navBtn.title, /What I have learnt/i);
 });
 
-test('pkg5-a #4: #active-workspace-pill shows basename with long path in title and hides outside Research unless explicitly attached', async () => {
+test('pkg5-a #4: #active-workspace-pill shows basename with long path in title and hides outside Research unless explicitly attached', async (t) => {
+  setupSimpleDom(t);
   const mathUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'math.js')).href);
   const richUrl = JSON.stringify(pathToFileURL(path.join(assetsDir, 'rich_render.js')).href);
   const railSrc = fs.readFileSync(path.join(assetsDir, 'session_rail.js'), 'utf8')
     .replace("'/assets/math.js'", mathUrl)
     .replace("'/assets/rich_render.js'", richUrl);
-  const { updateWorkspaceBadges } = await import(dataUrl(railSrc));
+  const { normalizeWorkspacePath, updateWorkspaceBadges } = await import(dataUrl(railSrc));
 
   const pill = { hidden: true, textContent: '', title: '', _attrs: {}, setAttribute(k, v) { this._attrs[k] = v; } };
   const btn = { textContent: '', title: '', _attrs: {}, setAttribute(k, v) { this._attrs[k] = v; } };
@@ -288,6 +292,20 @@ test('pkg5-a #4: #active-workspace-pill shows basename with long path in title a
   updateWorkspaceBadges(pill, btn, 'C:\\Users\\antimajorana\\Documents\\GaugePaper', { mode: 'solve', explicit: true });
   assert.equal(pill.hidden, false, 'Non-Research mode with explicit attach shows basename');
   assert.equal(pill.textContent, 'GaugePaper');
+
+  assert.equal(normalizeWorkspacePath('\\\\?\\C:\\Papers\\'), 'C:\\Papers');
+  assert.equal(normalizeWorkspacePath('\\\\?\\UNC\\srv\\share\\dir\\'), '\\\\srv\\share\\dir');
+  for (const mode of ['investigate', 'explore', 'solve']) {
+    updateWorkspaceBadges(pill, btn, '\\\\?\\C:\\Papers\\', { mode, explicit: false });
+    assert.equal(pill.hidden, true, `${mode} without explicit must hide pill`);
+    updateWorkspaceBadges(pill, btn, '\\\\?\\C:\\Papers\\', { mode, explicit: true });
+    assert.equal(pill.hidden, false);
+    assert.equal(pill.textContent, 'Papers');
+  }
+  assert.equal(isExplicitWorkspace('s1', '/tmp/ws'), false);
+  markExplicitWorkspace('s1', '/tmp/ws');
+  assert.equal(isExplicitWorkspace('s1', '/tmp/ws'), true);
+  assert.equal(isExplicitWorkspace('s1', '/tmp/other'), false);
 });
 
 test('pkg5-a #6: subagents.js shows Orchestrator, Verifier, Strategist up front and collapses remaining workers under "Advanced worker overrides"', async (t) => {
@@ -372,6 +390,20 @@ test('pkg5-a #2 & #5: Research #pipeline-bar hides when not running, Ctrl+\\ ign
   wbMod.applySessionTelemetry({ proof_entries: 3 }, true);
   assert.equal(pipelineBar.hidden, true, 'applySessionTelemetry must keep #pipeline-bar hidden outside active run');
 
+  shell.setAttribute('data-session-mode', 'solve');
+  wbMod.setDrawerOpen('canvas', true);
+  assert.equal(shell.getAttribute('data-canvas-open'), 'false');
+  shell.setAttribute('data-session-mode', 'research');
+  shell.setAttribute('data-mode-stage', 'explore');
+  wbMod.setDrawerOpen('canvas', true);
+  assert.equal(shell.getAttribute('data-canvas-open'), 'false');
+  shell.removeAttribute('data-mode-stage');
+  wbMod.setDrawerOpen('canvas', true);
+  assert.equal(shell.getAttribute('data-canvas-open'), 'true');
+  syncModeChrome('solve', { shell, setDrawerOpen: wbMod.setDrawerOpen });
+  syncModeChrome('research', { shell, setDrawerOpen: wbMod.setDrawerOpen });
+  assert.equal(shell.getAttribute('data-canvas-open'), 'false');
+
   const keydownFn = docListeners.get('keydown')[1];
   shell.setAttribute('data-session-mode', 'solve');
   keydownFn({ ctrlKey: true, key: '\\', defaultPrevented: false, preventDefault() {} });
@@ -391,4 +423,24 @@ test('pkg5-a #2 & #5: Research #pipeline-bar hides when not running, Ctrl+\\ ign
   effMod.applySessionEffort('sess-a', null);
   assert.equal(effMod.getReasoningEffort(), 'high');
   assert.equal(synced, 'high');
+
+  const histEl = makeEl('details', 'session-literature');
+  histEl.append(makeEl('summary'), makeEl('div', 'session-literature-list'));
+  const srcLinks = fs.readFileSync(path.join(assetsDir, 'source_links.js'), 'utf8').replace("'/assets/math.js'", mathUrl);
+  const linkUrl = JSON.stringify(dataUrl(srcLinks));
+  const litSrc = fs.readFileSync(path.join(assetsDir, 'canvas_sources_search.js'), 'utf8')
+    .replace("'/assets/api.js'", JSON.stringify(apiUrl))
+    .replace("'/assets/math.js'", mathUrl)
+    .replace("'/assets/source_links.js'", linkUrl);
+  const { createLiteratureController } = await import(dataUrl(litSrc));
+  const lit = createLiteratureController({
+    getSessionId: () => 's1', getSessionRevision: () => 1,
+    onAfterSearch: async () => {}, onOpenSource: () => {}, onWireProjectLibrary: () => {}, onNotify: () => {},
+  });
+  histEl.hidden = false; histEl.open = true;
+  lit.renderSearchHistory([], 's1');
+  assert.equal(histEl.hidden, true);
+  assert.equal(histEl.open, false);
+  lit.renderSearchHistory([{ title: 'Paper A', id: '2401.00001' }], 's1');
+  assert.equal(histEl.hidden, false);
 });

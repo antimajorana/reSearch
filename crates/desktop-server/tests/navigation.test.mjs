@@ -85,6 +85,11 @@ async function startApp(t, { listSessions, createSession, loadModels, waitForSes
     },
     setDrawerOpen: (drawer, open) => shell.setAttribute('data-' + drawer + '-open', String(open)),
     applySession: (id) => modelSelections.push(id),
+    isCanvasAllowedForMode: (m) => !m || String(m).toLowerCase() === 'research',
+    normalizeSessionMode: (m) => {
+      const n = String(m || '').toLowerCase();
+      return n === 'investigation' ? 'investigate' : (['solve', 'investigate', 'explore'].includes(n) ? n : 'research');
+    },
   };
   globalThis[mockKey] = mock;
   t.after(() => {
@@ -152,12 +157,12 @@ test('Creating a linked session keeps a project selected during the request open
   assert.deepEqual(app.sessionReads, []);
 });
 
-test('Startup opens the desktop Canvas for a returning session while model loading continues', async (t) => {
+test('Startup keeps the desktop Canvas closed by default for a returning Research session while model loading continues', async (t) => {
   const models = deferred();
   const app = await startApp(t, { listSessions: async () => [returningSession], loadModels: () => models.promise });
   await new Promise(setImmediate);
   assert.deepEqual(app.sessionReads, [returningSession.id]);
-  assert.equal(app.canvasOpen(), 'true');
+  assert.equal(app.canvasOpen(), 'false');
   models.resolve();
   await app.booted;
 });

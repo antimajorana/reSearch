@@ -132,7 +132,7 @@ async function importSessionRail() {
   return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
 }
 
-test('new_menu.js enables Solve by default, disables Explore with "not built yet", and keeps Research under More', () => {
+test('new_menu.js enables Solve and Explore by default, tests unbuilt guard, and keeps Research under More', () => {
   const dom = makeFakeDom();
   try {
     const mount = dom.makeEl('div');
@@ -158,38 +158,49 @@ test('new_menu.js enables Solve by default, disables Explore with "not built yet
     assert.ok(res && !res.disabled, 'New research button inside More must be enabled');
 
     assert.ok(exp, 'Explore button must be listed');
-    assert.equal(exp.disabled, true, 'Explore must be disabled');
-    assert.equal(exp.getAttribute('aria-disabled'), 'true', 'Explore must set aria-disabled');
+    assert.equal(exp.disabled, false, 'Explore must be enabled by default');
+    assert.equal(exp.getAttribute('aria-disabled'), null, 'Explore must not set aria-disabled');
     assert.ok(
-      exp.textContent.includes(NOT_BUILT_YET_LABEL),
-      `Explore button must include "${NOT_BUILT_YET_LABEL}", got "${exp.textContent}"`
+      !exp.textContent.includes(NOT_BUILT_YET_LABEL),
+      `Explore button must not include "${NOT_BUILT_YET_LABEL}", got "${exp.textContent}"`
     );
-    // Even if a caller forces click dispatch after clearing disabled, Explore starts nothing.
-    exp.disabled = false;
-    const ev = exp.dispatch('click');
-    assert.equal(ev.prevented, true, 'click on unbuilt Explore must be prevented');
-    assert.equal(selected.length, 0, 'click on unbuilt Explore must start nothing');
 
     inv.dispatch('click');
+    exp.dispatch('click');
     sol.dispatch('click');
     res.dispatch('click');
-    assert.deepEqual(selected, ['investigation', 'solve', 'research']);
+    assert.deepEqual(selected, ['investigation', 'explore', 'solve', 'research']);
 
-    // Opting out of Solve via buildModeMenuEntries({ solveBuilt: false }) preserves unbuilt guard.
+    // Opting out via buildModeMenuEntries({ solveBuilt: false, exploreBuilt: false }) preserves unbuilt guard.
     const optedOutMount = dom.makeEl('div');
-    renderNewMenu(optedOutMount, { entries: buildModeMenuEntries({ solveBuilt: false }) });
+    const optedOutClicks = [];
+    renderNewMenu(optedOutMount, {
+      entries: buildModeMenuEntries({ solveBuilt: false, exploreBuilt: false }),
+      onSelect: (m) => optedOutClicks.push(m),
+    });
     const solOptOut = optedOutMount.querySelector('#new-solve-btn');
+    const expOptOut = optedOutMount.querySelector('#new-explore-btn');
     assert.equal(solOptOut.disabled, true);
     assert.ok(solOptOut.textContent.includes(NOT_BUILT_YET_LABEL));
+    assert.equal(expOptOut.disabled, true);
+    assert.equal(expOptOut.getAttribute('aria-disabled'), 'true');
+    assert.ok(expOptOut.textContent.includes(NOT_BUILT_YET_LABEL));
+    expOptOut.disabled = false;
+    const ev = expOptOut.dispatch('click');
+    assert.equal(ev.prevented, true, 'click on unbuilt Explore must be prevented');
+    assert.deepEqual(optedOutClicks, [], 'click on unbuilt modes must start nothing');
     assert.equal(isSolveMenuEnabled({ solveEnabled: false }), false);
 
-    // bindNewMenu guards statically rendered markup identically.
+    // bindNewMenu guards statically rendered markup identically when entries mark modes unbuilt.
     const staticRoot = dom.makeEl('div');
     const staticExplore = dom.makeEl('button');
     staticExplore.id = 'new-explore-btn';
     staticRoot.append(staticExplore);
     const boundClicks = [];
-    bindNewMenu(staticRoot, { onSelect: (m) => boundClicks.push(m) });
+    bindNewMenu(staticRoot, {
+      entries: buildModeMenuEntries({ solveBuilt: false, exploreBuilt: false }),
+      onSelect: (m) => boundClicks.push(m),
+    });
     assert.equal(staticExplore.disabled, true);
     assert.equal(staticExplore.getAttribute('aria-disabled'), 'true');
     staticExplore.dispatch('click');
@@ -306,19 +317,21 @@ test('session_rail.js renders mode rail tags for all modes, falls back legacy se
   }
 });
 
-test('index.html and assets.rs wire /assets/new_menu.js, enable Solve, and keep Explore disabled', () => {
+test('index.html and assets.rs wire /assets/new_menu.js and enable Solve and Explore', () => {
   const indexHtml = fs.readFileSync(path.join(assetsDir, 'index.html'), 'utf8');
   const assetsRs = fs.readFileSync(path.join(crateRoot, 'src', 'assets.rs'), 'utf8');
 
   assert.ok(assetsRs.includes('"/assets/new_menu.js"'), 'assets.rs must register /assets/new_menu.js');
   assert.match(indexHtml, /id="rail-new-menu"/);
   assert.match(indexHtml, /id="new-investigation-btn"/);
-  assert.match(indexHtml, /id="new-explore-btn"[^>]*disabled/);
+  const exploreBtnMatch = indexHtml.match(/<button\s+id="new-explore-btn"[^>]*>/);
+  assert.ok(exploreBtnMatch, 'index.html must contain #new-explore-btn');
+  assert.ok(!/\bdisabled\b/.test(exploreBtnMatch[0]), '#new-explore-btn must be enabled by default');
   const solveBtnMatch = indexHtml.match(/<button\s+id="new-solve-btn"[^>]*>/);
   assert.ok(solveBtnMatch, 'index.html must contain #new-solve-btn');
   assert.ok(!/\bdisabled\b/.test(solveBtnMatch[0]), '#new-solve-btn must be enabled by default');
   assert.match(indexHtml, /id="rail-more-menu"/);
   assert.match(indexHtml, /id="new-research-btn"/);
-  assert.match(indexHtml, /not built yet/);
+  assert.doesNotMatch(indexHtml, /not built yet/i);
   assert.match(indexHtml, /src="\/assets\/new_menu\.js"/);
 });
