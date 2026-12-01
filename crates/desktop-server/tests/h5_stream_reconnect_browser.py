@@ -58,11 +58,12 @@ class _SseDropProxy:
             client.close()
             return
 
+        src_host = f"127.0.0.1:{self.port}".encode()
+        dst_host = f"127.0.0.1:{self.target_port}".encode()
+
         def _forward_client() -> None:
             buf = b""
             header_done = False
-            src_host = f"127.0.0.1:{self.port}".encode()
-            dst_host = f"127.0.0.1:{self.target_port}".encode()
             try:
                 while True:
                     chunk = client.recv(65536)
@@ -75,10 +76,21 @@ class _SseDropProxy:
                             continue
                         header_done = True
                         head, rest = buf[: idx + 4], buf[idx + 4 :]
-                        if b"/events" in head.split(b"\r\n", 1)[0]:
+                        req_line = head.split(b"\r\n", 1)[0]
+                        is_sse = b"/events" in req_line
+                        if is_sse:
                             with self._lock:
                                 self._sse_sockets.append((client, upstream))
-                        upstream.sendall(head.replace(src_host, dst_host) + rest)
+                        rewritten = head.replace(src_host, dst_host)
+                        if not is_sse:
+                            rewritten = re.sub(
+                                rb"(?i)\r\nConnection:\s*keep-alive",
+                                b"\r\nConnection: close",
+                                rewritten,
+                            )
+                            if not re.search(rb"(?i)\r\nConnection:", rewritten):
+                                rewritten = rewritten[:-4] + b"\r\nConnection: close\r\n\r\n"
+                        upstream.sendall(rewritten + rest)
                         buf = b""
                     else:
                         upstream.sendall(chunk)
@@ -90,7 +102,8 @@ class _SseDropProxy:
                 except Exception:
                     pass
 
-        threading.Thread(target=_forward_client, daemon=True).start()
+        t_req = threading.Thread(target=_forward_client, daemon=True)
+        t_req.start()
         try:
             while True:
                 data = upstream.recv(65536)
@@ -100,6 +113,11 @@ class _SseDropProxy:
         except Exception:
             pass
         finally:
+            try:
+                client.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+            t_req.join(timeout=1.0)
             for sock in (client, upstream):
                 try:
                     sock.close()
