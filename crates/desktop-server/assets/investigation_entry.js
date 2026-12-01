@@ -185,6 +185,18 @@ export function renderOpenProgress(host, snapshot, opts = {}) {
     const fileBtn = el('button', 'inv-progress-file-btn', DROP_OR_CHOOSE_FILE_LABEL);
     fileBtn.type = 'button';
     fileBtn.addEventListener('click', () => opts.onRequestFile?.());
+    box.addEventListener('dragover', (ev) => {
+      ev?.preventDefault?.();
+      box.classList.add('is-drag-over');
+    });
+    box.addEventListener('dragleave', () => { box.classList.remove('is-drag-over'); });
+    box.addEventListener('drop', (ev) => {
+      ev?.preventDefault?.();
+      ev?.stopPropagation?.();
+      box.classList.remove('is-drag-over');
+      const file = ev?.dataTransfer?.files?.[0];
+      if (file) opts.onUploadFile?.(file);
+    });
     box.appendChild(fileBtn);
     panel.appendChild(box);
   } else if (status === 'failed') {
@@ -200,10 +212,13 @@ export function renderInvestigationEntry(host, opts = {}) {
 
   const card = el('section', 'inv-entry-card');
   card.appendChild(el('h2', 'inv-entry-title', INVESTIGATE_CARD_TITLE));
-  if (!opts.modelConnected) card.appendChild(el('p', 'inv-entry-no-model', NO_MODEL_NOTE));
+  const noModelEl = el('p', 'inv-entry-no-model', NO_MODEL_NOTE);
+  noModelEl.hidden = Boolean(opts.modelConnected);
+  card.appendChild(noModelEl);
 
   const form = el('form', 'inv-entry-form');
   const input = el('input', 'inv-entry-input');
+  input.id = 'investigation-v4-entry-input';
   input.type = 'text';
   input.placeholder = INVESTIGATE_PLACEHOLDER;
   input.setAttribute('aria-label', INVESTIGATE_PLACEHOLDER);
@@ -274,23 +289,47 @@ export function renderInvestigationEntry(host, opts = {}) {
 
   const handleFileClick = () => { if (!isBusy) opts.onRequestFile?.(); };
 
+  const handleDragOver = (ev) => {
+    ev?.preventDefault?.();
+    if (!isBusy) card.classList.add('is-drag-over');
+  };
+
+  const handleDragLeave = () => {
+    card.classList.remove('is-drag-over');
+  };
+
+  const handleDrop = (ev) => {
+    ev?.preventDefault?.();
+    card.classList.remove('is-drag-over');
+    if (isBusy) return;
+    const file = ev?.dataTransfer?.files?.[0];
+    if (file) opts.onUploadFile?.(file);
+  };
+
   form.addEventListener('submit', handleSubmit);
   input.addEventListener('paste', handlePaste);
   fileBtn.addEventListener('click', handleFileClick);
+  card.addEventListener('dragover', handleDragOver);
+  card.addEventListener('dragleave', handleDragLeave);
+  card.addEventListener('drop', handleDrop);
 
   renderLibrary(opts.recentPapers);
   host.replaceChildren(card);
 
   return {
-    setSnapshot(snapshot) { renderOpenProgress(progressEl, snapshot, { onRequestFile: opts.onRequestFile }); },
+    setSnapshot(snapshot) { renderOpenProgress(progressEl, snapshot, { onRequestFile: opts.onRequestFile, onUploadFile: opts.onUploadFile }); },
     setMetadata(metadata) { renderMetadataCard(metaEl, metadata); },
     setRecentPapers(papers) { renderLibrary(papers); },
+    setModelConnected(connected) { noModelEl.hidden = Boolean(connected); },
     setBusy(busy) { isBusy = Boolean(busy); syncBusy(); },
     focusInput() { input.focus?.(); },
     destroy() {
       form.removeEventListener('submit', handleSubmit);
       input.removeEventListener('paste', handlePaste);
       fileBtn.removeEventListener('click', handleFileClick);
+      card.removeEventListener('dragover', handleDragOver);
+      card.removeEventListener('dragleave', handleDragLeave);
+      card.removeEventListener('drop', handleDrop);
       host.replaceChildren();
     },
   };

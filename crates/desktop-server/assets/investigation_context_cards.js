@@ -7,6 +7,7 @@ import { createQuoteChip } from './quote_chip.js';
 import { createRunBar, describeRunError, normalizeRunState } from './run_bar.js';
 import { BORDER_DASHED, BORDER_SOLID, PROVENANCE_STYLES, createBadge } from './ui_badge.js';
 import { humanNodeLabel } from './investigation_labels.js';
+import { renderRichInline } from './rich_render.js';
 
 export const PREREQUISITES_FOCUS = 'prerequisites';
 export const COMPARE_HYPOTHESES_FOCUS = 'compare_hypotheses';
@@ -27,6 +28,18 @@ function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function richEl(tag, className, text, allowMath, katexOpt) {
+  const node = el(tag, className);
+  const raw = String(text ?? '');
+  const katexImpl = katexOpt ?? globalThis.window?.katex;
+  if (allowMath && typeof katexImpl?.renderToString === 'function') {
+    renderRichInline(node, raw, { katex: katexImpl });
+  } else {
+    node.textContent = raw;
+  }
   return node;
 }
 
@@ -118,7 +131,7 @@ function buildQuoteSpec(anchor, paperTitle) {
   };
 }
 
-function renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage }) {
+function renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage, allowMath = true, katex }) {
   const prov = resolveCardProvenance(card);
   const border = prov.border === BORDER_DASHED ? BORDER_DASHED : BORDER_SOLID;
   const article = el(
@@ -156,9 +169,10 @@ function renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage }
   }
   article.appendChild(header);
 
-  article.appendChild(el('h4', 'inv-ctx-card-title', card?.title || 'Context note'));
+  const cardAllowMath = allowMath && !card?.ocr && card?.render_math !== false;
+  article.appendChild(richEl('h4', 'inv-ctx-card-title', card?.title || 'Context note', cardAllowMath, katex));
   if (card?.body) {
-    article.appendChild(el('p', 'inv-ctx-card-body', card.body));
+    article.appendChild(richEl('p', 'inv-ctx-card-body', card.body, cardAllowMath, katex));
   }
 
   const chipOpts = { onOpen: onOpenQuote, onOpenPageImage };
@@ -167,7 +181,7 @@ function renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage }
     const hypList = el('ul', 'inv-ctx-card-hypotheses');
     for (const hyp of hyps) {
       const li = el('li', 'inv-ctx-card-hypothesis');
-      li.appendChild(el('span', 'inv-ctx-card-hyp-text', hyp?.text || ''));
+      li.appendChild(richEl('span', 'inv-ctx-card-hyp-text', hyp?.text || '', cardAllowMath, katex));
       if (hyp?.anchor?.quote) {
         li.appendChild(createQuoteChip(buildQuoteSpec(hyp.anchor, paperTitle), chipOpts));
       }
@@ -198,10 +212,12 @@ export function renderContextCardsSection(opts = {}) {
     onStopTask = null,
     onOpenQuote = null,
     onOpenPageImage = null,
+    katex = undefined,
   } = opts;
 
   const nodes = Array.isArray(mv?.nodes) ? mv.nodes : [];
   const selectedNode = selectedTag ? nodes.find((n) => n.id === selectedTag) || null : null;
+  const allowNodeMath = selectedNode?.render_math !== false && opts.renderMath !== false;
   const allCards = Array.isArray(selectedNode?.context_cards) ? selectedNode.context_cards : [];
   const paperTitle = mv?.paper?.title || '';
 
@@ -212,7 +228,7 @@ export function renderContextCardsSection(opts = {}) {
   const titleWrap = el('div', 'inv-ctx-cards-heading');
   titleWrap.appendChild(el('strong', 'inv-ctx-cards-title', 'Context cards'));
   if (selectedNode) {
-    titleWrap.appendChild(el('span', 'inv-ctx-cards-node', humanNodeLabel(selectedNode)));
+    titleWrap.appendChild(richEl('span', 'inv-ctx-cards-node', humanNodeLabel(selectedNode), allowNodeMath, katex));
   }
   top.appendChild(titleWrap);
 
@@ -312,7 +328,7 @@ export function renderContextCardsSection(opts = {}) {
         ));
       }
       for (const card of visible) {
-        kids.push(renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage }));
+        kids.push(renderOneContextCard(card, { paperTitle, onOpenQuote, onOpenPageImage, allowMath: allowNodeMath, katex }));
       }
     }
     listHost.replaceChildren(...kids);

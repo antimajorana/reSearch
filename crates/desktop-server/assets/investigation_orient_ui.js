@@ -48,7 +48,7 @@ export function buildOrientPayload(hooks) {
   return buildTaskPayload(hooks, { task: 'orient' });
 }
 
-export function watchModelConnection(isConnectedFn, onChange) {
+export function watchModelConnection(isConnectedFn, onChange, onModelsEvent) {
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return () => {};
   const modelEl = document.getElementById('composer-model');
   const connectEl = document.getElementById('composer-connect');
@@ -60,7 +60,15 @@ export function watchModelConnection(isConnectedFn, onChange) {
       onChange?.(next);
     }
   };
+  const onUpdated = () => {
+    const next = Boolean(isConnectedFn?.());
+    const changed = next !== last;
+    last = next;
+    if (changed) onChange?.(next);
+    onModelsEvent?.(next, changed);
+  };
   modelEl?.addEventListener?.('change', check);
+  document.addEventListener?.('research:models-updated', onUpdated);
   let obs = null;
   if (typeof MutationObserver === 'function' && (modelEl || connectEl)) {
     obs = new MutationObserver(check);
@@ -69,11 +77,24 @@ export function watchModelConnection(isConnectedFn, onChange) {
   }
   return () => {
     modelEl?.removeEventListener?.('change', check);
+    document.removeEventListener?.('research:models-updated', onUpdated);
     obs?.disconnect?.();
   };
 }
 
-export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh }) {
+function formatRejectionCause(latest) {
+  const direct = String(
+    latest?.rejection_reason ?? latest?.rejected_reason ?? latest?.rejection_cause ?? '',
+  ).trim();
+  if (direct) return direct;
+  const list = Array.isArray(latest?.rejected_reasons)
+    ? latest.rejected_reasons
+    : (Array.isArray(latest?.rejection_causes) ? latest.rejection_causes : []);
+  const joined = list.map((x) => String(x || '').trim()).filter(Boolean).join('; ');
+  return joined;
+}
+
+export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh, onModelChange }) {
   const isConnected = () => Boolean(hooks?.isModelConnected?.());
   const latest = findLatestOrientTask(mv);
   const running = isOrientTaskRunning(latest);
@@ -119,12 +140,17 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
     const callsMax = mc ? mc.cap : (latest.cap ?? latest.model_calls_max);
     const continueCap = Number(mv?.orient_call_cap) || Number(callsMax) || ORIENT_CAP_DEFAULT;
     const unresolvedRejected = Math.floor(Number(latest.unresolved_rejected_items) || 0);
+    const specificCause = formatRejectionCause(latest);
     const extras = unresolvedRejected > 0
-      ? [`${unresolvedRejected} section(s) not saved (quote outside section)`]
+      ? [
+        specificCause
+          ? `${unresolvedRejected} ${unresolvedRejected === 1 ? 'section' : 'sections'} not saved (${specificCause})`
+          : `${unresolvedRejected} section(s) not saved (quote outside section)`,
+      ]
       : [];
     const detail = latest.detail || latest.focus || (
       typeof latest.saved_items === 'number' && latest.saved_items > 0
-        ? `Orient (${latest.saved_items} readings)`
+        ? `Orient (${latest.saved_items} ${latest.saved_items === 1 ? 'reading' : 'readings'})`
         : 'Orient'
     );
     statusHost.hidden = false;
@@ -226,6 +252,15 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
   renderStatusBar();
 
   maybeAutoOrient();
-  const stopWatch = watchModelConnection(isConnected, maybeAutoOrient);
+  const stopWatch = watchModelConnection(
+    isConnected,
+    (connected) => {
+      maybeAutoOrient();
+      onModelChange?.(connected);
+    },
+    (connected, changed) => {
+      if (!changed) onModelChange?.(connected);
+    },
+  );
   return { running, stopWatch };
 }

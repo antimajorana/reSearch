@@ -5,6 +5,7 @@ import { DEFAULT_FOLD_THRESHOLD } from './graph_layout.js';
 import { createGraphView } from './graph_view.js';
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
 import { humanNodeLabel } from './investigation_labels.js';
+import { renderRichInline } from './rich_render.js';
 import {
   AUTHORS_CLAIM_OPTIONS, VIEW_MODES, WHOLEMAP_LABELS,
   collectFocusedNeighborhood, extractVisibleNodes, inspectMapviewCapabilities,
@@ -16,6 +17,15 @@ export { VIEW_MODES, AUTHORS_CLAIM_OPTIONS, WHOLEMAP_LABELS };
 
 const VALID_MODES = new Set(Object.values(VIEW_MODES));
 const F6_FILTER_KEYS = ['showStatementUses', 'showProofUses', 'showModelEdges', 'showModelNodes', 'hideDimmed', 'search'];
+
+function setInlineLabel(el, text, node) {
+  const raw = String(text ?? '');
+  if (node?.render_math !== false && typeof globalThis.window?.katex?.renderToString === 'function') {
+    renderRichInline(el, raw);
+  } else {
+    el.textContent = raw;
+  }
+}
 
 function isEditableTarget(target) {
   if (!target) return false;
@@ -56,6 +66,7 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
   let mapview = (isOptsFirst ? opts.mapview : mapviewOrOptions) || { nodes: [], edges: [], legend: [] };
   let capabilities = inspectMapviewCapabilities(mapview);
   const foldThreshold = Number.isFinite(opts.foldThreshold) ? opts.foldThreshold : DEFAULT_FOLD_THRESHOLD;
+  const lookupVisibleNode = (id) => (id == null ? null : extractVisibleNodes(mapview).find((n) => n?.id === id) || null);
 
   let mode = VALID_MODES.has(opts.initialMode) ? opts.initialMode : VIEW_MODES.RESULTS;
   let previousMode = mode === VIEW_MODES.WHOLE ? VIEW_MODES.RESULTS : mode;
@@ -63,7 +74,14 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
   let focusId = mode === VIEW_MODES.FOCUSED
     ? (selectedId ?? pickDefaultFocusNode(mapview, capabilities)?.id ?? null)
     : selectedId;
-  let trail = mode === VIEW_MODES.FOCUSED && focusId ? pushBreadcrumb([], focusId) : [];
+  const seedTrail = Array.isArray(opts.initialTrail)
+    ? opts.initialTrail.filter((id) => id != null && lookupVisibleNode(id) != null)
+    : [];
+  let trail = seedTrail.length > 0
+    ? (mode === VIEW_MODES.FOCUSED && focusId && seedTrail[seedTrail.length - 1] !== focusId
+      ? pushBreadcrumb(seedTrail, focusId)
+      : [...seedTrail])
+    : (mode === VIEW_MODES.FOCUSED && focusId ? pushBreadcrumb([], focusId) : []);
 
   let graphFilter = {
     showStatementUses: true, showProofUses: true, showModelEdges: true,
@@ -104,7 +122,6 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
   root.append(header, skipBar, v7Bar, sectionsBar, focusPanel, graphHost);
   if (host) host.replaceChildren(root);
 
-  const lookupVisibleNode = (id) => (id == null ? null : extractVisibleNodes(mapview).find((n) => n?.id === id) || null);
   const resolveTargetId = (tag) => {
     const rawId = typeof tag === 'object' && tag !== null ? tag.id : (tag ?? null);
     if (rawId == null) return null;
@@ -157,6 +174,11 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
   }
 
   function renderSkipBar() {
+    if (opts.hideSkipBar) {
+      skipBar.hidden = true;
+      skipBar.replaceChildren();
+      return;
+    }
     const summary = capabilities.skipPlanSummary;
     skipBar.setAttribute('data-basis', summary.basis);
     skipBar.setAttribute('data-active', String(Boolean(summary.active)));
@@ -279,7 +301,8 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
           type: 'button', 'data-node-id': item.id, 'data-role': item.role || '',
           'data-basis': item.basis || '', 'data-dashed': String(Boolean(item.dashed)),
           'data-stroke-width': String(item.strokeWidth), ...(item.heuristic ? { 'data-heuristic': 'true' } : {}),
-        }, `${item.label}${suffix}`);
+        });
+        setInlineLabel(btn, `${item.label}${suffix}`, lookupVisibleNode(item.id));
         btn.addEventListener('click', () => focusNode(item.id, { notify: true, recordTrail: true }));
         const li = document.createElement('li');
         li.appendChild(btn);
@@ -305,10 +328,12 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
     }
     trail.forEach((id, idx) => {
       if (idx > 0) nav.appendChild(makeEl('span', 'inv-wm-crumb-sep', { 'aria-hidden': 'true' }, '›'));
+      const crumbNode = lookupVisibleNode(id);
       const crumb = makeEl('button', 'inv-wm-crumb-btn', {
         type: 'button', 'data-wm-crumb-index': String(idx), 'data-node-id': id,
         ...(idx === trail.length - 1 ? { 'aria-current': 'step' } : {}),
-      }, humanNodeLabel(lookupVisibleNode(id), 'Statement'));
+      });
+      setInlineLabel(crumb, humanNodeLabel(crumbNode, 'Statement'), crumbNode);
       crumb.addEventListener('click', () => goToBreadcrumb(idx));
       nav.appendChild(crumb);
     });
@@ -381,7 +406,7 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
     if (mode === VIEW_MODES.FOCUSED) {
       if (!focusId) {
         const def = pickDefaultFocusNode(mapview, capabilities);
-        if (def) { focusId = def.id; selectedId = def.id; trail = pushBreadcrumb(trail, focusId); }
+        if (def) { focusId = def.id; selectedId = def.id; trail = pushBreadcrumb(trail, focusId); opts.onTrailChange?.([...trail]); }
       }
       projected = projectFocusedGraph(mapview, focusId, v7Filter, capabilities);
     } else if (mode === VIEW_MODES.WHOLE) {
@@ -408,7 +433,10 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
       const def = pickDefaultFocusNode(mapview, capabilities);
       if (def) { focusId = def.id; selectedId = def.id; }
     }
-    if (mode === VIEW_MODES.FOCUSED && focusId && trail.length === 0) trail = pushBreadcrumb([], focusId);
+    if (mode === VIEW_MODES.FOCUSED && focusId && trail.length === 0) {
+      trail = pushBreadcrumb([], focusId);
+      opts.onTrailChange?.([...trail]);
+    }
     renderAll({ recreateGraph: true });
     opts.onModeChange?.(mode, prevMode);
   }
@@ -424,7 +452,10 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
     const prevMode = mode;
     focusId = nextId;
     selectedId = nextId;
-    if (recordTrail) trail = pushBreadcrumb(trail, nextId);
+    if (recordTrail) {
+      trail = pushBreadcrumb(trail, nextId);
+      opts.onTrailChange?.([...trail]);
+    }
     mode = VIEW_MODES.FOCUSED;
     renderAll({ recreateGraph: true });
     if (prevMode !== VIEW_MODES.FOCUSED) opts.onModeChange?.(mode, prevMode);
@@ -442,6 +473,7 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
   function goToBreadcrumb(index) {
     if (!trail.length) return;
     trail = truncateBreadcrumb(trail, index);
+    opts.onTrailChange?.([...trail]);
     const targetId = trail[trail.length - 1] ?? null;
     if (targetId == null) return;
     const prevMode = mode;

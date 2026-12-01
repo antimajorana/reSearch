@@ -10,7 +10,7 @@ import { latestRequestEvent, paperViewState, renderInvestigationOrigin, setupBut
 
 let callbacks, paperMap, conventionCatalog, answerCard, scopeChip, sessionId, session, view, readRevision = 0, submitting = false, creating = false;
 let summaryTimer = null, statusTimer = null, uploadingKind = null, runStartedAt = null;
-let approvalWaiting = false, localStatus = '', orientRunBarVisible = false;
+let approvalWaiting = false, localStatus = '', orientRunBarVisible = false, pendingEntryFilePick = false;
 const byId = id => document.getElementById(id);
 const setupDrafts = new Map();
 
@@ -72,9 +72,18 @@ export function initInvestigation(options) {
   byId('show-paper-map').addEventListener('click', () => selectView('map'));
   byId('show-investigation-chat').addEventListener('click', () => selectView('chat'));
   byId('investigation-question').addEventListener('input', syncSetupButton);
+  byId('investigation-file').addEventListener('cancel', () => { pendingEntryFilePick = false; });
   byId('investigation-file').addEventListener('change', () => {
-    if (byId('investigation-file').files.length) byId('investigation-existing').value = '';
+    const fromEntry = pendingEntryFilePick;
+    pendingEntryFilePick = false;
+    const fileInput = byId('investigation-file');
+    if (fileInput.files.length) byId('investigation-existing').value = '';
     syncPdfButton();
+    if (fromEntry && fileInput.files.length) {
+      const setupForm = byId('investigation-setup');
+      if (typeof setupForm?.requestSubmit === 'function') setupForm.requestSubmit();
+      else setupForm?.dispatchEvent?.(new Event('submit', { cancelable: true }));
+    }
   });
   byId('investigation-existing').addEventListener('change', () => {
     if (byId('investigation-existing').value) byId('investigation-file').value = '';
@@ -240,7 +249,7 @@ export function showInvestigationSession(id, data) {
     submitting = false;
     uploadingKind = null;
     runStartedAt = null;
-    approvalWaiting = false; orientRunBarVisible = false;
+    approvalWaiting = false; orientRunBarVisible = false; pendingEntryFilePick = false;
     localStatus = '';
     clearStatusTimer();
     paperMap.reset();
@@ -261,7 +270,7 @@ export function showInvestigationSession(id, data) {
   renderOrigin(data?.investigation?.origin);
   if (data?.mode !== 'investigation') {
     globalThis.__reSearchInvestigationV3?.syncSession(null, null);
-    orientRunBarVisible = false; clearStatusTimer();
+    orientRunBarVisible = false; pendingEntryFilePick = false; clearStatusTimer();
     answerCard.reset(); scopeChip.reset();
     byId('app-shell').setAttribute('data-investigation-has-paper', 'false');
     byId('app-shell').setAttribute('data-investigation-v3', 'false');
@@ -310,12 +319,14 @@ export function showInvestigationSession(id, data) {
   void globalThis.__reSearchInvestigationV3?.syncSession(id, data, {
     openSource: callbacks.openSource,
     openPdf: anchor => {
-      const src = data.sources?.find(s => s.source_id === anchor.source_id && s.format === 'pdf');
-      if (src) openOriginalPdf({ sessionId: id, sourceId: src.source_id, path: anchor.path, startLine: anchor.start_line, label: anchor.label || src.title || src.origin });
+      if (!anchor?.source_id) return;
+      const src = data.sources?.find(s => s.source_id === anchor.source_id);
+      openOriginalPdf({ sessionId: id, sourceId: anchor.source_id, path: anchor.path, startLine: anchor.start_line, page: anchor.page, label: anchor.label || src?.title || src?.origin });
     },
     isModelConnected: () => { const m = byId('composer-model'); return Boolean(m && !m.hidden && !m.classList?.contains?.('is-empty') && m.value && m.value !== '__none__' && m.value !== '__connect__' && m.value !== '__refresh__'); },
     getTaskModelOptions: () => { try { const o = callbacks.requestOptions?.(); return o?.provider && o?.model && !['claude-cli', 'claude-code-cli', 'antigravity'].includes(o.provider) ? { provider: o.provider, model: o.model } : null; } catch { return null; } },
     onOrientRunBarChange: (visible) => { orientRunBarVisible = Boolean(visible); syncStatus(); },
+    markEntryFilePick: () => { pendingEntryFilePick = true; },
     refresh: refreshInvestigation, showStatus, openSession: callbacks?.open,
   });
 }

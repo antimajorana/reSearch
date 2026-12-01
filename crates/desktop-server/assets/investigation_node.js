@@ -31,6 +31,7 @@ export const NODE_ACTIONS = Object.freeze([
 const LOADING_STATEMENT_TEXT = 'Loading statement from source...';
 const MODEL_CONNECTED_EMPTY_TEXT = 'Open to generate an explanation (model)';
 const SHOW_RAW_TEX_LABEL = 'Show raw TeX';
+const SHOW_EXTRACTED_TEXT_LABEL = 'Show extracted text';
 const SHOW_RENDERED_LABEL = 'Show rendered';
 const HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
 
@@ -38,10 +39,10 @@ function renderNodeProse(el, text, katexOpt) {
   return renderStatementProse(el, text, { katex: katexOpt });
 }
 
-function renderChipLabel(el, text, katexOpt) {
+function renderChipLabel(el, text, katexOpt, allowMath = true) {
   const raw = String(text ?? '');
   const katexImpl = katexOpt ?? globalThis.window?.katex;
-  if (typeof katexImpl?.renderToString === 'function' && HAS_RICH_INLINE_RE.test(raw)) {
+  if (allowMath && typeof katexImpl?.renderToString === 'function' && HAS_RICH_INLINE_RE.test(raw)) {
     renderRichInline(el, raw, { katex: katexImpl });
   } else {
     el.textContent = raw;
@@ -99,6 +100,7 @@ function resolveUseEdge(edge, targetId, nodeById) {
     basis,
     rule: String(edge.rule || ''),
     dashed: basis !== 'code' && basis !== 'evidence',
+    renderMath: target?.render_math !== false,
   };
 }
 
@@ -191,7 +193,7 @@ function createChipRow(rowClass, label) {
   return { row, list };
 }
 
-function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode, katexOpt) {
+function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode, katexOpt, allowMath) {
   if (!items.length) return null;
   const { row, list } = createChipRow(rowClass, label);
   for (const item of items) {
@@ -202,7 +204,7 @@ function buildNodeChipRow(rowClass, chipRoleClass, label, items, onSelectNode, k
     btn.setAttribute('data-border', item.dashed ? BORDER_DASHED : BORDER_SOLID);
     btn.setAttribute('data-basis', item.basis);
     if (item.rule) btn.setAttribute('data-rule', item.rule);
-    renderChipLabel(btn, item.label, katexOpt);
+    renderChipLabel(btn, item.label, katexOpt, allowMath && item.renderMath !== false);
     btn.title = [item.label, item.kind, item.dashed ? `${item.basis} (not checked by code)` : `${item.basis} (by code)`]
       .filter(Boolean).join(' · ');
     btn.addEventListener('click', () => onSelectNode?.(item.id));
@@ -250,9 +252,10 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   blockAContent.className = 'inv-node-code-body';
 
   const allowMath = node.render_math !== false && opts.renderMath !== false;
+  const rawToggleLabel = opts.hasPdf === true ? SHOW_EXTRACTED_TEXT_LABEL : SHOW_RAW_TEX_LABEL;
 
   // 1. Verbatim statement rendered safely via rich_render.js (plain text on OCR per Rule 6.21),
-  // with a "Show raw TeX" toggle revealing the unrendered source on demand.
+  // with a "Show raw TeX" / "Show extracted text" toggle revealing the unrendered source on demand.
   const statementWrap = document.createElement('div');
   statementWrap.className = 'inv-node-statement-wrap';
   const statementEl = document.createElement('div');
@@ -282,14 +285,14 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
       texToggleBtn.className = 'pill-btn sm inv-node-tex-toggle';
       texToggleBtn.setAttribute('data-action', 'toggle-raw-tex');
       texToggleBtn.setAttribute('aria-pressed', 'false');
-      texToggleBtn.textContent = SHOW_RAW_TEX_LABEL;
+      texToggleBtn.textContent = rawToggleLabel;
       let rawOpen = false;
       texToggleBtn.addEventListener('click', () => {
         rawOpen = !rawOpen;
         rawTexEl.hidden = !rawOpen;
         statementEl.hidden = rawOpen;
         texToggleBtn.setAttribute('aria-pressed', String(rawOpen));
-        texToggleBtn.textContent = rawOpen ? SHOW_RENDERED_LABEL : SHOW_RAW_TEX_LABEL;
+        texToggleBtn.textContent = rawOpen ? SHOW_RENDERED_LABEL : rawToggleLabel;
       });
       const toggleRow = document.createElement('div');
       toggleRow.className = 'inv-node-statement-controls';
@@ -357,9 +360,9 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   // 3-6. Statement uses, Proof uses, Used by, and Citations chip rows.
   const chipKatex = allowMath ? opts.katex : null;
   const rows = [
-    buildNodeChipRow('inv-chip-row--statement', 'inv-chip--statement', STATEMENT_USES_LABEL, statementUses, opts.onSelectNode, chipKatex),
-    buildNodeChipRow('inv-chip-row--proof', 'inv-chip--proof', PROOF_USES_LABEL, proofUses, opts.onSelectNode, chipKatex),
-    buildNodeChipRow('inv-chip-row--used-by', 'inv-chip--used-by', USED_BY_LABEL, usedBy, opts.onSelectNode, chipKatex),
+    buildNodeChipRow('inv-chip-row--statement', 'inv-chip--statement', STATEMENT_USES_LABEL, statementUses, opts.onSelectNode, chipKatex, allowMath),
+    buildNodeChipRow('inv-chip-row--proof', 'inv-chip--proof', PROOF_USES_LABEL, proofUses, opts.onSelectNode, chipKatex, allowMath),
+    buildNodeChipRow('inv-chip-row--used-by', 'inv-chip--used-by', USED_BY_LABEL, usedBy, opts.onSelectNode, chipKatex, allowMath),
     buildCitationsRow(citations, opts.onSelectCitation),
   ];
   for (const row of rows) if (row) blockAContent.appendChild(row);
@@ -380,7 +383,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     if (action.id === 'pdf_page' && !opts.hasPdf) btn.disabled = true;
     if (action.id === 'proof') {
       proofActionBtn = btn;
-      btn.disabled = !proofNode && !hasProofText;
+      btn.disabled = !hasProofText;
       if (proofSection) btn.setAttribute('aria-expanded', 'false');
     }
     btn.addEventListener('click', () => {
@@ -418,7 +421,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   if (Array.isArray(legacyNodes) && legacyNodes.length > 0) {
     const legacySlot = document.createElement('div');
     legacySlot.className = 'inv-node-legacy-slot';
-    legacyCtrl = mountLegacyEarlierMap(legacySlot, legacyNodes, { onSelectNode: opts.onSelectNode });
+    legacyCtrl = mountLegacyEarlierMap(legacySlot, legacyNodes, { onSelectNode: opts.onSelectNode, renderMath: allowMath, katex: opts.katex });
     blockAContent.appendChild(legacySlot);
   }
 
@@ -448,6 +451,8 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
         task: nodeTask,
         streamingText: opts.streamingText,
         modelConnected: Boolean(opts.modelConnected),
+        renderMath: allowMath,
+        katex: opts.katex,
         onSelectNode: opts.onSelectNode,
         onOpenNode: opts.onOpenNode,
         onStopTask: opts.onStopTask,
@@ -470,6 +475,8 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     flags: node.flags,
     stale: Boolean(node.stale),
     dim: Boolean(node.dim),
+    renderMath: allowMath,
+    katex: opts.katex,
     codeBlock: { label: NODE_BLOCK_A_LABEL, content: blockAContent },
     modelBlock: {
       label: NODE_BLOCK_B_LABEL,

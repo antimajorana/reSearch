@@ -301,20 +301,37 @@ export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
 
 export function renderSymbolPopover(host, result, opts = {}) {
   const found = result?.found || null;
+  const triggerEl = opts.triggerEl || (typeof document !== 'undefined' ? document.activeElement : null);
   let closed = false;
-  const close = () => { if (closed) return; closed = true; host.replaceChildren(); opts.onClose?.(); };
+  const onKeyDown = (ev) => {
+    if (ev?.key !== 'Escape' || closed) return;
+    ev.preventDefault?.();
+    ev.stopPropagation?.();
+    close(true);
+  };
+  const close = (restoreFocus = false) => {
+    if (closed) return;
+    closed = true;
+    if (typeof document !== 'undefined') document.removeEventListener?.('keydown', onKeyDown, true);
+    host.replaceChildren();
+    if (restoreFocus && triggerEl && typeof triggerEl.focus === 'function') triggerEl.focus();
+    opts.onClose?.();
+  };
 
   const popover = el('div', 'inv-symbol-popover', undefined, {
     role: 'dialog', 'aria-label': 'Symbol definition', 'data-found': found ? 'true' : 'false',
+    tabindex: '-1',
     ...(found?.how ? { 'data-how': String(found.how) } : {}),
   });
+  popover.addEventListener?.('keydown', onKeyDown);
+  if (typeof document !== 'undefined') document.addEventListener?.('keydown', onKeyDown, true);
   const header = el('div', 'inv-symbol-popover-header');
   header.append(
     el('code', 'inv-symbol-query', String(result?.query ?? '')),
     createBadge(found
       ? { text: SYMBOL_FOUND_LABEL, icon: 'info', tone: 'info', border: BORDER_DASHED }
       : { text: 'Not found', icon: 'warn', tone: 'muted', border: BORDER_DASHED }),
-    makeButton('pill-btn sm inv-symbol-close', 'Close', { 'aria-label': 'Close' }, close),
+    makeButton('pill-btn sm inv-symbol-close', 'Close', { 'aria-label': 'Close' }, () => close(true)),
   );
 
   const body = el('div', 'inv-symbol-popover-body');

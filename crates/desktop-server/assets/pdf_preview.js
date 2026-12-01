@@ -3,7 +3,7 @@ import { getCsrfToken } from '/assets/api.js';
 let current = null;
 const vendor = '/vendor/pdfjs/';
 
-export async function openOriginalPdf({ sessionId, sourceId, path, startLine, label }) {
+export async function openOriginalPdf({ sessionId, sourceId, path, startLine, page, label }) {
   current?.close();
   const launchingElement = document.activeElement;
   const dialog = document.createElement('dialog');
@@ -13,7 +13,7 @@ export async function openOriginalPdf({ sessionId, sourceId, path, startLine, la
     <header><h2></h2><button type="button" class="pill-btn" data-action="close" autofocus>Close</button></header>
     <div class="pdf-toolbar">
       <button type="button" class="pill-btn" data-action="back" disabled>Previous page</button>
-      <label>Page <input type="number" min="1" step="1" value="1" disabled></label>
+      <label>Page <input type="number" class="text-input" min="1" step="1" value="1" disabled></label>
       <span class="pdf-count"></span>
       <button type="button" class="pill-btn" data-action="next" disabled>Next page</button>
       <label>Zoom <select disabled><option value="1">Fit width</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
@@ -122,9 +122,10 @@ export async function openOriginalPdf({ sessionId, sourceId, path, startLine, la
     input.max = String(pdf.numPages);
     input.disabled = zoom.disabled = false;
     dialog.querySelector('.pdf-count').textContent = `of ${pdf.numPages}`;
+    const hasExplicitPage = Number.isInteger(page) && page >= 1 && page <= pdf.numPages;
     const located = anchored >= 1 && anchored <= pdf.numPages;
-    if (startLine && !located) note = 'The exact page for this passage is unavailable. Browse the original pages.';
-    await show(located ? anchored : 1);
+    if (startLine && !located && !hasExplicitPage) note = 'The exact page for this passage is unavailable. Browse the original pages.';
+    await show(hasExplicitPage ? page : (located ? anchored : 1));
   } catch (err) {
     if (dialog.open) status.textContent = `Could not open the original PDF. ${err.message}`;
   }

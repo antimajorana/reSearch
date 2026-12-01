@@ -4,6 +4,13 @@
 import { renderInvestigationEntry } from './investigation_entry.js';
 import { filterResultNodes } from './investigation_results.js';
 
+function bufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -51,12 +58,37 @@ export function pickInitialNodeTag(mapview) {
   return first?.id || null;
 }
 
+function hasConnectedModels(detail) {
+  const providers = Array.isArray(detail?.providers) ? detail.providers : [];
+  return providers.some((p) => Array.isArray(p?.models) && p.models.length > 0);
+}
+
 export function createEntryCardHost({ apiMod, getActiveSessionId }) {
   let entryHost = null;
   let entryCtrl = null;
   let entrySessionId = null;
+  let latestHooks = null;
+  let stopModelsWatch = null;
+
+  const ensureModelsWatch = () => {
+    if (stopModelsWatch) return;
+    const onModelsUpdated = (ev) => {
+      if (!entryCtrl || entryHost?.hidden) return;
+      const connected = ev?.detail ? hasConnectedModels(ev.detail) : Boolean(latestHooks?.isModelConnected?.());
+      entryCtrl.setModelConnected?.(connected || Boolean(latestHooks?.isModelConnected?.()));
+    };
+    const docTarget = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null;
+    const winTarget = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : null;
+    docTarget?.addEventListener('research:models-updated', onModelsUpdated);
+    winTarget?.addEventListener('research:models-updated', onModelsUpdated);
+    stopModelsWatch = () => {
+      docTarget?.removeEventListener?.('research:models-updated', onModelsUpdated);
+      winTarget?.removeEventListener?.('research:models-updated', onModelsUpdated);
+    };
+  };
 
   return function ensureEntryCard(sessionId, show, hooks) {
+    latestHooks = hooks || latestHooks;
     if (typeof document === 'undefined') return;
     const setupEl = document.getElementById('investigation-setup');
     if (!setupEl || !setupEl.parentNode) return;
@@ -70,7 +102,11 @@ export function createEntryCardHost({ apiMod, getActiveSessionId }) {
       return;
     }
     entryHost.hidden = false;
-    if (entrySessionId === sessionId && entryCtrl) return;
+    ensureModelsWatch();
+    if (entrySessionId === sessionId && entryCtrl) {
+      entryCtrl.setModelConnected?.(Boolean(hooks?.isModelConnected?.()));
+      return;
+    }
     entrySessionId = sessionId;
     const pollJob = async (jobId) => {
       for (let i = 0; i < 120; i += 1) {
@@ -106,14 +142,43 @@ export function createEntryCardHost({ apiMod, getActiveSessionId }) {
         entryCtrl?.setSnapshot({ status: 'failed', error: err?.message || 'Could not open paper' });
       }
     };
+    const uploadAndOpen = async (file) => {
+      if (!file || getActiveSessionId() !== sessionId) return;
+      if (file.size > 10 * 1024 * 1024) {
+        entryCtrl?.setSnapshot({ status: 'failed', error: 'This paper exceeds 10 MiB. Choose a smaller file.' });
+        return;
+      }
+      entryCtrl?.setBusy(true);
+      entryCtrl?.setSnapshot({ status: 'running', step: 'ingest' });
+      try {
+        const content = bufferToBase64(await file.arrayBuffer());
+        if (getActiveSessionId() !== sessionId) return;
+        const upload = await apiMod.uploadFilesBase64(sessionId, [{ name: file.name, content_base64: content }]);
+        if (getActiveSessionId() !== sessionId) return;
+        const source = upload?.ingested?.[0];
+        if (!source?.source_id) throw new Error('Could not confirm ingestion. Check Sources before uploading again.');
+        await startOpen({ source_id: source.source_id });
+      } catch (err) {
+        entryCtrl?.setBusy(false);
+        entryCtrl?.setSnapshot({ status: 'failed', error: err?.message || 'Could not open paper' });
+      }
+    };
+    entryCtrl?.destroy?.();
     entryCtrl = renderInvestigationEntry(entryHost, {
       modelConnected: Boolean(hooks?.isModelConnected?.()),
       onOpenInput: (payload) => { void startOpen(payload); },
       onOpenLibraryKey: (key) => { void startOpen({ library_key: key }); },
-      onRequestFile: () => { document.getElementById('investigation-file')?.click?.(); },
+      onRequestFile: () => {
+        hooks?.markEntryFilePick?.();
+        document.getElementById('investigation-file')?.click?.();
+      },
+      onUploadFile: (file) => { void uploadAndOpen(file); },
     });
     void apiMod.listLibraryPapers?.({ limit: '5' })?.then((res) => {
-      if (entrySessionId === sessionId) entryCtrl?.setRecentPapers(res?.papers || res?.items || []);
+      if (entrySessionId === sessionId) {
+        const raw = res?.papers || res?.items || [];
+        entryCtrl?.setRecentPapers(raw.map((p) => p?.paper || p));
+      }
     }).catch(() => {});
   };
 }

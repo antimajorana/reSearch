@@ -2,7 +2,15 @@
 // (zero-behaviour split to keep modules <= 600 lines).
 
 import { PROVENANCE_STYLES, createBadge } from './ui_badge.js';
-import { renderMathTextInto } from './math.js';
+import { renderRichInline } from './rich_render.js';
+import { renderStatementProse } from './investigation_labels.js';
+
+const OUTER_THEOREM_ENV_RE = /^\s*\\begin\{([a-zA-Z]+)\*?\}(?:\s*\[[^\]]*\])?\s*([\s\S]*?)\s*\\end\{\1\*?\}\s*$/;
+const OUTER_THEOREM_ENVS = new Set([
+  'theorem', 'lemma', 'proposition', 'corollary', 'definition', 'remark', 'example',
+  'conjecture', 'assumption', 'claim', 'note', 'proof', 'abstract',
+  'thm', 'lem', 'prop', 'cor', 'defn', 'def', 'rem', 'conj', 'ex', 'exmp', 'assump', 'pf',
+]);
 
 // Named constants for owner-accepted decisions (2026-11-25: 00-overview.md 2.10, 8.1-8.2; investigate.md 6.9, 6.16, 6.21, 13 #6/#8).
 export const CITED_STATUSES = Object.freeze({
@@ -50,10 +58,31 @@ export function formatOutsideHeader(result) {
   return `${OUTSIDE_PAPER_HEADER_PREFIX}: ${formatShortRef(result)}`;
 }
 
-export function renderSafeText(target, text, { allowMath = true, katex = undefined } = {}) {
+export function stripOuterTheoremWrapper(raw) {
+  let out = String(raw ?? '').trim();
+  for (let i = 0; i < 4; i += 1) {
+    const m = OUTER_THEOREM_ENV_RE.exec(out);
+    if (!m || !OUTER_THEOREM_ENVS.has(m[1].toLowerCase())) break;
+    out = m[2].trim();
+  }
+  return out.replace(/\\label\{[^{}]*\}\s*/g, '').trim();
+}
+
+export function renderSafeInline(target, text, { allowMath = true, katex = undefined } = {}) {
+  const content = String(text ?? '');
+  const katexImpl = katex ?? globalThis.window?.katex;
+  if (!allowMath || typeof katexImpl?.renderToString !== 'function') {
+    target.textContent = content;
+    return;
+  }
+  renderRichInline(target, content, { katex: katexImpl });
+}
+
+export function renderSafeText(target, text, { allowMath = true, katex = undefined, stripEnv = false } = {}) {
   const content = String(text ?? '');
   if (!allowMath) { target.textContent = content; return; }
-  renderMathTextInto(target, content, { katex });
+  const prepared = stripEnv ? stripOuterTheoremWrapper(content) : content;
+  renderStatementProse(target, prepared, { katex });
 }
 
 export function createOutsideCardShell(result, status) {
@@ -76,7 +105,7 @@ export function createOutsideCardShell(result, status) {
   return card;
 }
 
-export function appendBibBlock(card, result) {
+export function appendBibBlock(card, result, opts = {}) {
   const bib = result?.bib && typeof result.bib === 'object' ? result.bib : {};
   const key = String(result?.bib_key ?? bib.key ?? '').trim();
   const title = String(bib.title ?? result?.title ?? '').trim();
@@ -84,14 +113,23 @@ export function appendBibBlock(card, result) {
   const arxivId = String(bib.arxiv_id ?? result?.resolved?.ids?.arxiv ?? '').trim();
   const doi = String(bib.doi ?? result?.resolved?.ids?.doi ?? '').trim();
   if (!key && !title && !raw && !arxivId && !doi) return;
+  const allowMath = !result?.ocr && result?.render_math !== false;
   const box = el('div', 'inv-cited-bib');
   if (key) box.appendChild(el('div', 'inv-cited-bib-key', `[${key}]`));
-  if (title) box.appendChild(el('div', 'inv-cited-bib-title', title));
+  if (title) {
+    const titleEl = el('div', 'inv-cited-bib-title');
+    renderSafeInline(titleEl, title, { allowMath, katex: opts.katex });
+    box.appendChild(titleEl);
+  }
   if (arxivId || doi) {
     const ids = [arxivId ? `arXiv:${arxivId}` : '', doi ? `DOI:${doi}` : ''].filter(Boolean).join(' · ');
     box.appendChild(el('div', 'inv-cited-bib-ids', ids));
   }
-  if (raw) box.appendChild(el('p', 'inv-cited-bib-raw', raw));
+  if (raw) {
+    const rawEl = el('p', 'inv-cited-bib-raw');
+    renderSafeInline(rawEl, raw, { allowMath, katex: opts.katex });
+    box.appendChild(rawEl);
+  }
   card.appendChild(box);
 }
 
