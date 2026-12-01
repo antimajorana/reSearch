@@ -2,6 +2,7 @@
 // Adapter ONLY: zero graph layout code, zero raw innerHTML writes, zero Rule S8 forbidden words.
 // Governance: explore.md 3, 4.1, 4.2, 6 (V5, V6, S4, S8), 13 (decisions 6, 13); 00-overview.md 2.6, 2.10, 3.2.
 import { createGraphView } from './graph_view.js';
+import { formatTokenLabel } from './idea_state.js';
 import {
   CONFIRM_SAME_LABEL,
   NOT_IN_CURRENT_MAP_LABEL,
@@ -174,7 +175,7 @@ function renderNodeDrawer(drawerEl, node, evidenceIndex, nodeNotes, callbacks, s
 
   // Block A (by code): strictly app/code-computed metadata, verbatim idea quote, and matched quote chips.
   const codeItems = [];
-  const codeMeta = [String(node.kind || '')];
+  const codeMeta = [formatTokenLabel(node.kind)];
   if (Array.isArray(node.papers) && node.papers.length > 0) codeMeta.push(`papers: ${node.papers.join(', ')}`);
   if (node.year != null) codeMeta.push(`year: ${node.year}`);
   if (node.stated_year != null) codeMeta.push(`stated year: ${node.stated_year}`);
@@ -208,7 +209,7 @@ function renderNodeDrawer(drawerEl, node, evidenceIndex, nodeNotes, callbacks, s
   const modelItems = [];
   if (node.statement) modelItems.push(el('p', 'ui-node-card-text', String(node.statement)));
   const modelProps = [];
-  if (node.relation_to_idea) modelProps.push(`relation: ${node.relation_to_idea}`);
+  if (node.relation_to_idea) modelProps.push(`relation: ${formatTokenLabel(node.relation_to_idea)}`);
   if (node.symbol) modelProps.push(`symbol: ${node.symbol}`);
   if (node.conventions) modelProps.push(`conventions: ${node.conventions}`);
   if (node.regime) modelProps.push(`regime: ${node.regime}`);
@@ -270,7 +271,8 @@ function renderNodeDrawer(drawerEl, node, evidenceIndex, nodeNotes, callbacks, s
     const list = el('ul', 'idea-not-searched');
     list.setAttribute('data-node-notes-list', String(node.id || ''));
     for (const n of nodeNotes) {
-      const label = n.comment ? `${n.action}: ${n.comment}` : String(n.action || '');
+      const actionLabel = formatTokenLabel(n.action);
+      const label = n.comment ? `${actionLabel}: ${n.comment}` : actionLabel;
       list.append(el('li', '', `${label} (${USER_TAG_WORD})`));
     }
     controls.append(list);
@@ -343,6 +345,8 @@ export function renderIdeaMapSection(view, callbacks = {}) {
   const layout = el('div', 'idea-map-layout');
   const listCol = el('div', 'idea-map-list');
   listCol.setAttribute('data-idea-map-list', 'true');
+  listCol.setAttribute('role', 'listbox');
+  listCol.setAttribute('aria-label', 'Map nodes');
   const graphCol = el('div', 'idea-map-graph-host');
   graphCol.setAttribute('data-idea-map-graph', 'true');
   const drawerCol = el('aside', 'idea-map-drawer');
@@ -376,6 +380,7 @@ export function renderIdeaMapSection(view, callbacks = {}) {
       const id = String(n.id || '');
       const btn = el('button', 'idea-map-node-row');
       btn.type = 'button';
+      btn.setAttribute('role', 'option');
       btn.setAttribute('data-map-list-node', id);
       btn.setAttribute('data-node-status', String(n.status || 'active'));
       btn.setAttribute('aria-selected', String(id === selectedId));

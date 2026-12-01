@@ -178,15 +178,21 @@ export function mountLibraryPane(container, options = {}) {
   const papersSection = el('div', 'library-papers-section');
   const filterForm = el('form', 'project-library-toolbar library-filter-form');
   const qInput = makeInput('search', 'text-input library-filter-q', 'Search title, abstract, full text, findings');
+  qInput.setAttribute('aria-label', 'Search title, abstract, full text, findings');
   const titleInput = makeInput('text', 'text-input library-filter-title', 'Title');
+  titleInput.setAttribute('aria-label', 'Filter by title');
   const authorInput = makeInput('text', 'text-input library-filter-author', 'Author');
+  authorInput.setAttribute('aria-label', 'Filter by author');
   const yearInput = makeInput('text', 'text-input library-filter-year', 'Year');
-  const statusSelect = makeSelect('text-input library-filter-status', [
+  yearInput.setAttribute('aria-label', 'Filter by year');
+  const statusSelect = makeSelect('compact-select library-filter-status', [
     ['', 'Any mark status'], ...MARK_STATUSES.map((s) => [s, s]),
   ]);
-  const roleSelect = makeSelect('text-input library-filter-role', [
+  statusSelect.setAttribute('aria-label', 'Filter by mark status');
+  const roleSelect = makeSelect('compact-select library-filter-role', [
     ['', 'Any session role'], ...SEEN_ROLES.map((r) => [r, r.replace(/_/g, ' ')]),
   ]);
+  roleSelect.setAttribute('aria-label', 'Filter by session role');
   const searchBtn = makeBtn('pill-btn sm primary library-search-btn', 'Search', null, 'submit');
   const clearBtn = makeBtn('pill-btn sm library-clear-btn', 'Clear', () => {
     for (const c of [qInput, titleInput, authorInput, yearInput, statusSelect, roleSelect]) c.value = '';
@@ -243,7 +249,7 @@ export function mountLibraryPane(container, options = {}) {
       const key = String(p.key || '');
       const card = el('article', 'paper-card library-paper-row');
       card.setAttribute('data-paper-key', key);
-      card.appendChild(makeBtn('library-paper-open-btn', p.title || key, () => { openPaperDetail(key).catch(() => {}); }));
+      card.appendChild(makeBtn('pill-btn sm library-paper-open-btn', p.title || key, () => { openPaperDetail(key).catch(() => {}); }));
       const authors = Array.isArray(p.authors) && p.authors.length ? p.authors.join(', ') : '';
       card.appendChild(el('p', 'project-library-locator', [authors, p.year || '', key].filter(Boolean).join(' · ')));
 
@@ -343,7 +349,7 @@ export function mountLibraryPane(container, options = {}) {
 
     const markForm = el('form', 'project-library-form library-mark-form');
     markForm.appendChild(el('h4', '', 'Your mark & notes'));
-    const markSelect = makeSelect('text-input library-mark-status', MARK_STATUSES.map((s) => [s, s]), detail.user_mark?.status || 'unread');
+    const markSelect = makeSelect('compact-select library-mark-status', MARK_STATUSES.map((s) => [s, s]), detail.user_mark?.status || 'unread');
     const tagsInput = makeInput('text', 'text-input library-mark-tags');
     tagsInput.value = Array.isArray(detail.user_mark?.tags) ? detail.user_mark.tags.join(', ') : '';
     const noteInput = el('textarea', 'text-input library-mark-note');
@@ -386,9 +392,10 @@ export function mountLibraryPane(container, options = {}) {
       }));
     }
 
-    const projSelect = makeSelect('text-input library-project-select', [
+    const projSelect = makeSelect('compact-select library-project-select', [
       ['', 'Select project...'], ...state.projects.map((p) => [p.id, p.title || p.id]),
     ]);
+    projSelect.setAttribute('aria-label', 'Target project');
     actionsRow.appendChild(projSelect);
     actionsRow.appendChild(makeBtn('pill-btn sm library-save-project-btn', SAVE_TO_PROJECT_LABEL, () => {
       saveDetailToProject(projSelect.value, detail).catch(() => {});

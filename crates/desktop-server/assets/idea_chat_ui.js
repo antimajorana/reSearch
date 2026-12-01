@@ -255,14 +255,20 @@ function buildCitationLookup(citations) {
 
 function parseInlineSegment(segment) {
   const trimmed = segment.trim();
+  const rangePattern = /^L\d+(?:[–-]\d+)?(?:,[ \t]*L\d+(?:[–-]\d+)?)*$/;
   const colon = trimmed.lastIndexOf(':');
-  if (colon <= 0) return null;
-  const paperRef = trimmed.slice(0, colon).trim();
-  const rangeList = trimmed.slice(colon + 1).trim();
-  if (!paperRef || !/^L\d+(?:[–-]\d+)?(?:,[ \t]*L\d+(?:[–-]\d+)?)*$/.test(rangeList)) {
-    return null;
+  if (colon > 0) {
+    const paperRef = trimmed.slice(0, colon).trim();
+    const rangeList = trimmed.slice(colon + 1).trim();
+    if (paperRef && rangePattern.test(rangeList)) {
+      return { paperRef, rangeList, separator: ': ' };
+    }
   }
-  return { paperRef, rangeList };
+  const spaceMatch = trimmed.match(/^(.+?)\s+(L\d+(?:[–-]\d+)?(?:,[ \t]*L\d+(?:[–-]\d+)?)*)$/);
+  if (spaceMatch) {
+    return { paperRef: spaceMatch[1].trim(), rangeList: spaceMatch[2].trim(), separator: ' ' };
+  }
+  return null;
 }
 
 function splitInlineBracketSegments(inner) {
@@ -292,8 +298,8 @@ function replaceTextWithMultiPaperCites(text, lookup, options) {
     let groupChanged = false;
     for (let sIdx = 0; sIdx < segments.length; sIdx += 1) {
       if (sIdx > 0) bracketPieces.push(document.createTextNode('; '));
-      const { paperRef, rangeList } = segments[sIdx];
-      bracketPieces.push(document.createTextNode(`${paperRef}: `));
+      const { paperRef, rangeList, separator } = segments[sIdx];
+      bracketPieces.push(document.createTextNode(`${paperRef}${separator || ': '}`));
       let partLast = 0;
       INLINE_RANGE_PART_RE.lastIndex = 0;
       for (const part of rangeList.matchAll(INLINE_RANGE_PART_RE)) {
@@ -306,6 +312,7 @@ function replaceTextWithMultiPaperCites(text, lookup, options) {
         if (entry && entry.matched) {
           const btn = el('button', 'line-cite idea-chat-inline-matched', part[0]);
           btn.type = 'button';
+          btn.setAttribute('aria-label', `Open matched lines ${part[0]} in ${entry.paper_ref}`);
           const pageSuffix = entry.page ? `, ${formatPageLabel(entry.page)}` : '';
           btn.title = entry.ocr
             ? `${CHAT_CITE_INLINE_TITLE} (OCR${pageSuffix})`
@@ -352,11 +359,19 @@ function replaceTextWithMultiPaperCites(text, lookup, options) {
 
 function walkAndLink(node, lookup, options) {
   if (!node || shouldSkipNode(node)) return;
-  const list = [...(node.childNodes || node.children || [])];
+  const kids = node.childNodes || node.children;
+  if ((!kids || kids.length === 0) && node.nodeType === 1 && typeof node.textContent === 'string' && node.textContent.includes('[')) {
+    const replacement = replaceTextWithMultiPaperCites(node.textContent, lookup, options);
+    if (replacement && typeof node.replaceChildren === 'function') {
+      node.replaceChildren(...replacement);
+    }
+    return;
+  }
+  const list = [...(kids || [])];
   for (const child of list) {
     if (child.nodeType === 3) {
       const value = child.nodeValue ?? child.textContent ?? '';
-      if (!value.includes('[') || !value.includes(':')) continue;
+      if (!value.includes('[') || (!value.includes(':') && !value.includes(' L'))) continue;
       const replacement = replaceTextWithMultiPaperCites(value, lookup, options);
       if (!replacement) continue;
       if (typeof child.replaceWith === 'function') {
@@ -375,11 +390,24 @@ function walkAndLink(node, lookup, options) {
  * Link matched multi-paper `[paper_ref: Lstart-end]` citations inline inside an Explore
  * Conversation answer container and tag unread citations with explicit inline warnings.
  */
-export function linkExploreChatCitations(container, citations, options = {}) {
+export function linkExploreChatCitations(container, citationsOrText, optionsOrCitations = {}, maybeOptions = {}) {
   if (!container) return;
+  let citations = citationsOrText;
+  let options = optionsOrCitations;
+  if (typeof citationsOrText === 'string') {
+    if (typeof container.textContent === 'string' || container.nodeType === 1) {
+      container.textContent = citationsOrText;
+    }
+    citations = optionsOrCitations;
+    options = maybeOptions;
+  }
+  const normOpts = options && typeof options === 'object' ? { ...options } : {};
+  if (!normOpts.onOpen && typeof normOpts.onOpenCitation === 'function') {
+    normOpts.onOpen = normOpts.onOpenCitation;
+  }
   const lookup = buildCitationLookup(citations);
   if (!lookup.size) return;
-  walkAndLink(container, lookup, options);
+  walkAndLink(container, lookup, normOpts);
 }
 
 /**

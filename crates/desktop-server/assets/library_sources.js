@@ -158,7 +158,8 @@ export function createLibrarySourcesPanel(container, options = {}) {
   // Add source form (preview first -> explicit accept, overview 2.11 sync rule 5).
   const form = el('form', 'project-library-form library-sources-form');
   const kindLabel = el('label', 'project-library-field', 'Source kind');
-  const kindSelect = el('select', 'text-input library-source-kind');
+  const kindSelect = el('select', 'compact-select library-source-kind');
+  kindSelect.setAttribute('aria-label', 'Source kind');
   for (const kind of SOURCE_KINDS) {
     const opt = el('option', '', SOURCE_KIND_LABELS[kind] || kind);
     opt.value = kind;

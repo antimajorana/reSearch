@@ -1,6 +1,7 @@
 // Explore reading-queue row status renderer, Attach PDF control, and live quote list (X9–X10).
 // Zero innerHTML writes: all labels, quotes, and filenames use textContent / createTextNode.
 // Rule S8: zero "verified", "new", "novel", or "proved" strings in any rendered label.
+import { sanitizeRunReason } from './idea_state.js';
 import { createBadge } from './ui_badge.js';
 
 // Named constants for owner-accepted reading-queue labels (`explore.md` 3 & Rule C8).
@@ -62,8 +63,10 @@ export function formatReadRowLabel(paper) {
       return READ_ROW_LABELS.nothing_relevant;
     case 'unavailable':
       return READ_ROW_LABELS.unavailable;
-    case 'failed':
-      return paper.reason ? `failed: ${paper.reason}` : 'failed';
+    case 'failed': {
+      const reason = sanitizeRunReason(paper.reason);
+      return reason ? `failed: ${reason}` : 'failed';
+    }
     default:
       return '';
   }

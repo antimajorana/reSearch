@@ -3,12 +3,30 @@
 // Rule S8: zero "verified", "new", "novel", or "proved" strings in any user-facing label constant.
 import { formatModelCallBudget, normalizeRunState } from './run_bar.js';
 
+export function sanitizeRunReason(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/max_turns|stopped_at_cap/i.test(s)) return /max_turns/i.test(s) ? 'model-call limit reached' : 'budget limit reached';
+  if (/^end_turn$/i.test(s)) return 'turn finished';
+  if (/solve\.done|proof\.entry|final_different_model_review/i.test(s)) return 'finished';
+  return s;
+}
+
+export function formatProviderName(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  const map = { semantic_scholar: 'Semantic Scholar', arxiv: 'arXiv', inspire: 'INSPIRE-HEP', openalex: 'OpenAlex', crossref: 'Crossref', library: 'Your library' };
+  return map[k] || (k ? k.replace(/_/g, ' ') : '');
+}
+
+export function formatTokenLabel(raw) {
+  return String(raw || '').trim().replace(/_/g, ' ');
+}
+
 // Named constants for owner-accepted decisions (`explore.md` 3 & 13, `00-overview.md` 3.3, 5.1, 8.2).
 export const EXPLORE_VISIBILITY_STORAGE_KEY = 're-search-explore-enabled';
 export const MAX_IDEA_CHARS = 4000;
 export const MAX_USER_PREVIEW_QUERIES = 6;
-export const NO_MODEL_NOTICE =
-  'Search and library work without a model. Sharpening, reading and mapping need one.';
+export const NO_MODEL_NOTICE = 'Search and library work without a model. Sharpening, reading and mapping need one.';
 export const BADGE_NOT_READ = 'not read';
 export const BADGE_IN_LIBRARY = 'in your library';
 export const BADGE_OWNED_LIBRARY = 'owned';
@@ -29,28 +47,13 @@ export const IDEA_STAGE_ORDER = Object.freeze([
 ]);
 
 export const IDEA_STAGE_LABELS = Object.freeze({
-  idea: 'Idea',
-  sharpen: 'Sharpen',
-  search: 'Search',
-  triage: 'Triage',
-  read: 'Read',
-  map: 'Map',
-  directions: 'Directions',
+  idea: 'Idea', sharpen: 'Sharpen', search: 'Search', triage: 'Triage', read: 'Read', map: 'Map', directions: 'Directions',
 });
 
 export const IDEA_PRESETS = Object.freeze([
-  Object.freeze({
-    id: 'quick', label: 'Quick', max_queries: 8, max_screened: 25,
-    max_papers: 0, calls_per_paper: 0, typical_model_calls: 3, max_model_calls: 5,
-  }),
-  Object.freeze({
-    id: 'standard', label: 'Standard', max_queries: 18, max_screened: 40,
-    max_papers: 6, calls_per_paper: 3, typical_model_calls: 15, max_model_calls: 24,
-  }),
-  Object.freeze({
-    id: 'thorough', label: 'Thorough', max_queries: 36, max_screened: 80,
-    max_papers: 12, calls_per_paper: 4, typical_model_calls: 35, max_model_calls: 55,
-  }),
+  Object.freeze({ id: 'quick', label: 'Quick', max_queries: 8, max_screened: 25, max_papers: 0, calls_per_paper: 0, typical_model_calls: 3, max_model_calls: 5 }),
+  Object.freeze({ id: 'standard', label: 'Standard', max_queries: 18, max_screened: 40, max_papers: 6, calls_per_paper: 3, typical_model_calls: 15, max_model_calls: 24 }),
+  Object.freeze({ id: 'thorough', label: 'Thorough', max_queries: 36, max_screened: 80, max_papers: 12, calls_per_paper: 4, typical_model_calls: 35, max_model_calls: 55 }),
 ]);
 
 // Paste detection (`00-overview.md` 5.1 & `explore.md` 3): matches Rust `parse_paper_input` / `split_arxiv_id`.
@@ -428,36 +431,29 @@ export function selectStageRail(state) {
 /** Build the F6 `run_bar.js`-compatible state object for an Explore session. */
 export function selectRunBarModel(state) {
   const rb = state?.view?.run_bar || {};
-  const budget = state?.view?.budget || {};
-  const presetLabel = String(rb.preset_label || budget.preset_label || 'Standard');
-  const qUsed = nonNegInt(rb.queries_used ?? budget.queries_used, 0);
-  const qMax = nonNegInt(rb.queries_max ?? budget.max_queries, 18);
-  const pUsed = nonNegInt(rb.papers_read ?? budget.papers_fetched, 0);
-  const pMax = nonNegInt(rb.papers_max ?? budget.max_papers, 6);
-  const modelCallsUsed = nonNegInt(rb.modelCallsUsed ?? rb.model_calls_used ?? budget.model_calls?.used, 0);
-  const modelCallsMax = nonNegInt(rb.modelCallsMax ?? rb.model_calls_max ?? budget.model_calls?.cap, 24);
-  const openItems = Array.isArray(rb.openItems)
-    ? rb.openItems
-    : Array.isArray(rb.open_items) ? rb.open_items : [];
+  const b = state?.view?.budget || {};
+  const presetLabel = String(rb.preset_label || b.preset_label || 'Standard');
+  const qUsed = nonNegInt(rb.queries_used ?? b.queries_used, 0);
+  const qMax = nonNegInt(rb.queries_max ?? b.max_queries, 18);
+  const pUsed = nonNegInt(rb.papers_read ?? b.papers_fetched, 0);
+  const pMax = nonNegInt(rb.papers_max ?? b.max_papers, 6);
+  const modelCallsUsed = nonNegInt(rb.modelCallsUsed ?? rb.model_calls_used ?? b.model_calls?.used, 0);
+  const modelCallsMax = nonNegInt(rb.modelCallsMax ?? rb.model_calls_max ?? b.model_calls?.cap, 24);
+  const openItems = Array.isArray(rb.openItems) ? rb.openItems : (Array.isArray(rb.open_items) ? rb.open_items : []);
+  const elapsedMs = rb.elapsedMs ?? rb.elapsed_ms ?? null;
+  const elapsedSec = rb.elapsedSec ?? rb.elapsed_sec ?? null;
   return {
     state: rb.state || 'idle',
-    reason: rb.reason || '',
-    extras: Array.isArray(rb.extras)
-      ? rb.extras
-      : [presetLabel, `${qUsed} of ${qMax} queries`, `${pUsed} of ${pMax} papers`],
+    reason: sanitizeRunReason(rb.reason),
+    detail: rb.detail ? sanitizeRunReason(rb.detail) : '',
+    ...(elapsedMs != null ? { elapsedMs } : {}),
+    ...(elapsedSec != null ? { elapsedSec } : {}),
+    extras: Array.isArray(rb.extras) ? rb.extras : [presetLabel, `${qUsed} of ${qMax} queries`, `${pUsed} of ${pMax} papers`],
     modelCallsUsed,
     modelCallsMax,
     openItems,
     busy: Boolean(state?.busy),
-    costLine: formatCostLine({
-      preset_label: presetLabel,
-      queries_used: qUsed,
-      queries_max: qMax,
-      papers_read: pUsed,
-      papers_max: pMax,
-      modelCallsUsed,
-      modelCallsMax,
-    }),
+    costLine: formatCostLine({ preset_label: presetLabel, queries_used: qUsed, queries_max: qMax, papers_read: pUsed, papers_max: pMax, modelCallsUsed, modelCallsMax }),
   };
 }
 
