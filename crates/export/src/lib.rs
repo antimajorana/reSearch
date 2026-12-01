@@ -40,15 +40,23 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+const NO_TURNS_EXPORT_MSG: &str = "Session has no recorded turns to export yet.";
+
+fn sanitize_ledger_error(data_dir: &Path, err: &ledger::Error) -> String {
+    let raw = err.to_string();
+    let db_str = data_dir.join("ledger.db").display().to_string();
+    let dir_str = data_dir.display().to_string();
+    let mut cleaned = raw.replace(&db_str, "ledger.db");
+    if !dir_str.is_empty() {
+        cleaned = cleaned.replace(&dir_str, "<data_dir>");
+    }
+    cleaned
+}
+
 pub(crate) fn open_ledger_readonly(data_dir: &Path) -> Result<Ledger, String> {
     Ledger::open_readonly(data_dir)
-        .map_err(|e| format!("failed to open ledger: {e}"))?
-        .ok_or_else(|| {
-            format!(
-                "ledger database not found: {}",
-                data_dir.join("ledger.db").display()
-            )
-        })
+        .map_err(|e| format!("failed to open ledger: {}", sanitize_ledger_error(data_dir, &e)))?
+        .ok_or_else(|| NO_TURNS_EXPORT_MSG.to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +175,13 @@ pub fn export_session_bytes_with_options(
     let ledger = open_ledger_readonly(data_dir)?;
     let (report, events) = ledger
         .read_verified_session(session)
-        .map_err(|e| format!("cannot export unverified session `{session}`: {e}"))?;
+        .map_err(|e| match e {
+            ledger::Error::UnknownSession(_) => NO_TURNS_EXPORT_MSG.to_string(),
+            other => format!(
+                "cannot export unverified session `{session}`: {}",
+                sanitize_ledger_error(data_dir, &other)
+            ),
+        })?;
     let mode = session_mode_from_events(&events);
 
     if format == ExportFormat::Notebook {
@@ -252,7 +266,12 @@ pub fn build_session_writeup(data_dir: &Path, session: &str) -> Result<writeup::
     let ledger = open_ledger_readonly(data_dir)?;
     let (_report, events) = ledger
         .read_verified_session(session)
-        .map_err(|e| format!("ledger verification failed for `{session}`: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "ledger verification failed for `{session}`: {}",
+                sanitize_ledger_error(data_dir, &e)
+            )
+        })?;
     match research_tools::tool_profile::session_mode_from_events(&events) {
         research_tools::paper_key::Mode::Solve => {
             writeup_solve::build_solve_writeup_from_verified(data_dir, session, &events)

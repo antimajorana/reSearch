@@ -420,10 +420,67 @@ function renderAuditReport(report) {
   auditResultsEl.replaceChildren(...nodes);
 }
 
+export async function downloadSessionExport(url, fallbackFilename, notify = notifyFn) {
+  const token = api.getCsrfToken?.() || '';
+  const headers = token ? { 'X-ReSearch-Token': token } : {};
+  let resp;
+  try {
+    resp = await fetch(url, { method: 'GET', credentials: 'same-origin', headers });
+  } catch (err) {
+    notify?.(`Export failed: ${err?.message || String(err)}`);
+    return false;
+  }
+  if (!resp.ok) {
+    let msg = '';
+    try {
+      if (typeof resp.text === 'function') {
+        const raw = await resp.text();
+        if (raw) {
+          try {
+            const data = JSON.parse(raw);
+            msg = data?.error || data?.message || '';
+          } catch {
+            const trimmed = raw.trim();
+            if (trimmed && !trimmed.startsWith('<')) msg = trimmed.slice(0, 300);
+          }
+        }
+      } else if (typeof resp.json === 'function') {
+        const data = await resp.json();
+        msg = data?.error || data?.message || '';
+      }
+    } catch { /* fallback to status */ }
+    notify?.(msg || `Export failed (HTTP ${resp.status})`);
+    return false;
+  }
+  try {
+    const disp = resp.headers?.get?.('Content-Disposition') || '';
+    const match = disp.match(/filename="([^"]+)"/i);
+    const filename = match?.[1] || fallbackFilename || 'export';
+    const blob = await resp.blob();
+    if (typeof URL?.createObjectURL === 'function' && typeof document?.createElement === 'function') {
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      a.rel = 'noopener noreferrer';
+      document.body?.appendChild?.(a);
+      a.click?.();
+      a.remove?.();
+      await Promise.resolve();
+      URL.revokeObjectURL?.(objUrl);
+    }
+    return true;
+  } catch (err) {
+    notify?.(`Export failed: ${err?.message || String(err)}`);
+    return false;
+  }
+}
+
 function triggerExport(format) {
   if (!currentSessionId) {
     notifyFn('Select or create a session before exporting.');
     return;
   }
-  window.location.assign(api.exportUrl(currentSessionId, format));
+  const suffix = format === 'zip' ? 'bundle.zip' : `report.${format}`;
+  return downloadSessionExport(api.exportUrl(currentSessionId, format), `${currentSessionId}-${suffix}`, notifyFn);
 }
