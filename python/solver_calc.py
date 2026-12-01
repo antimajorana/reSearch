@@ -110,10 +110,18 @@ def _caller_sympy_locals(depth: int = 2) -> dict[str, Any]:
         del frame
 
 
-def _lookup_ast_source(name: str) -> str | None:
+def _unpack_ast_entry(val: Any) -> tuple[str | None, str | None]:
+    if isinstance(val, tuple) and len(val) == 2:
+        return val[0], val[1]
+    if isinstance(val, str):
+        return val, None
+    return None, None
+
+
+def _lookup_ast_source(name: str) -> tuple[str | None, str | None]:
     ast_sources = _active_ast_sources.get()
     if not ast_sources:
-        return None
+        return None, None
     frame = inspect.currentframe()
     try:
         caller = frame.f_back.f_back if frame is not None and frame.f_back is not None else None
@@ -121,13 +129,13 @@ def _lookup_ast_source(name: str) -> str | None:
             lineno = caller.f_lineno
             by_ln_name = ast_sources.get("by_line_name", {})
             if (lineno, name) in by_ln_name:
-                return by_ln_name[(lineno, name)]
+                return _unpack_ast_entry(by_ln_name[(lineno, name)])
             by_ln_single = ast_sources.get("by_line_single", {})
             if lineno in by_ln_single:
-                return by_ln_single[lineno]
+                return _unpack_ast_entry(by_ln_single[lineno])
     finally:
         del frame
-    return ast_sources.get("by_name", {}).get(name)
+    return _unpack_ast_entry(ast_sources.get("by_name", {}).get(name))
 
 
 def save_expr(
@@ -175,9 +183,11 @@ def save_expr(
             entry: dict[str, str] = {"srepr": encoded}
             if unevaluated_srepr is not None:
                 entry["unevaluated_srepr"] = unevaluated_srepr
-            source_expr = _lookup_ast_source(name)
+            source_expr, source_var = _lookup_ast_source(name)
             if source_expr is not None:
                 entry["source_expr"] = source_expr
+            if source_var is not None:
+                entry["source_var"] = source_var
             meta_out[name] = entry
         return encoded
     target = _bus_path(bus_path)

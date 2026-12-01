@@ -140,6 +140,56 @@ class Wp1WorkerProvenanceTests(unittest.TestCase):
         )
         self.assertEqual(chk2["outcome"], "trivial")
 
+    def test_n15_resolves_variable_reassignments_and_preserves_source_var(self) -> None:
+        ns = worker.make_namespace()
+        code = (
+            "x = assumed_symbol('x', real=True)\n"
+            "s = Sum(1/x**2, (x, 1, oo))\n"
+            "save_expr('basel', s)\n"
+            "s = x + 1\n"
+            "save_expr('later', s)\n"
+            "t: object = x**2 - 1\n"
+            "save_expr('annotated', t)\n"
+        )
+        res = worker.evaluate(code, ns)
+        self.assertNotIn("error", res, msg=res)
+        meta = res["exprs_out_meta"]
+        self.assertEqual(meta["basel"]["source_expr"], "Sum(1/x**2, (x, 1, oo))")
+        self.assertEqual(meta["basel"]["source_var"], "s")
+        self.assertEqual(meta["later"]["source_expr"], "x + 1")
+        self.assertEqual(meta["later"]["source_var"], "s")
+        self.assertEqual(meta["annotated"]["source_expr"], "x**2 - 1")
+        self.assertEqual(meta["annotated"]["source_var"], "t")
+
+        # Same-line semicolon reassignment also resolves to the most recent prior assignment.
+        code_inline = (
+            "x = assumed_symbol('x', real=True)\n"
+            "s = Sum(1/x**2, (x, 1, oo)); save_expr('basel', s); s = x + 1; save_expr('later', s)\n"
+        )
+        res_inline = worker.evaluate(code_inline, worker.make_namespace())
+        self.assertNotIn("error", res_inline, msg=res_inline)
+        meta_inline = res_inline["exprs_out_meta"]
+        self.assertEqual(meta_inline["basel"]["source_expr"], "Sum(1/x**2, (x, 1, oo))")
+        self.assertEqual(meta_inline["basel"]["source_var"], "s")
+        self.assertEqual(meta_inline["later"]["source_expr"], "x + 1")
+        self.assertEqual(meta_inline["later"]["source_var"], "s")
+
+    def test_n15_nested_def_assignment_does_not_shadow_top_level_source_expr(self) -> None:
+        ns = worker.make_namespace()
+        code = (
+            "x = assumed_symbol('x', real=True)\n"
+            "s = x**2 + 1\n"
+            "def helper():\n"
+            "    s = 999\n"
+            "    return s\n"
+            "save_expr('out', s)\n"
+        )
+        res = worker.evaluate(code, ns)
+        self.assertNotIn("error", res, msg=res)
+        meta = res["exprs_out_meta"]
+        self.assertEqual(meta["out"]["source_expr"], "x**2 + 1")
+        self.assertEqual(meta["out"]["source_var"], "s")
+
 
 if __name__ == "__main__":
     unittest.main()

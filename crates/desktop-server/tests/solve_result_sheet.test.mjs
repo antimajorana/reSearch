@@ -422,3 +422,47 @@ test('#28: rests-on sections include colon and comma separators in result sheet 
     dom.restore();
   }
 });
+
+test('N13: Result sheet marks stale model narrative when narrative_stale is true and leaves fresh narrative unchanged', () => {
+  const dom = makeFakeDom();
+  try {
+    const staleView = loadFixture();
+    staleView.result_sheet = { done: true, status: 'finished', status_line: 'Done', criteria: [] };
+    staleView.done.status = 'finished';
+    staleView.done.effective_tier = 'verified';
+    staleView.done.narrative_stale = true;
+    staleView.done.narrative_tier = 'unchecked';
+    staleView.done.summary_markdown = 'Preliminary summary before symbolic verification.';
+    staleView.done.open_items = ['Run symbolic check on final answer'];
+
+    const staleSheet = renderSolveResultSheet(globalThis.document, staleView, new Map(), { katex: null });
+    const staleWrap = staleSheet.querySelector('[data-testid="solve-narrative-stale"]');
+    assert.ok(staleWrap, 'stale narrative wrapper must carry data-testid="solve-narrative-stale"');
+    assert.ok(staleWrap.classList.contains('solve-narrative-stale'));
+    const sumWrap = staleSheet.querySelector('.solve-result-summary-wrap');
+    assert.ok(sumWrap?.classList.contains('solve-narrative-stale'));
+    assert.equal(
+      sumWrap.querySelector('.solve-subhead')?.textContent,
+      'Summary (written by model when the result was Unchecked; the result has changed since)',
+    );
+    assert.ok(sumWrap.querySelector('[data-testid="solve-result-summary"]'));
+    const openSec = staleSheet.querySelector('[data-testid="solve-result-open-items"]');
+    assert.ok(openSec?.classList.contains('solve-narrative-stale'));
+    assert.equal(openSec.querySelector('.solve-subhead')?.textContent, 'Open items at that time (written by model)');
+
+    const freshView = loadFixture();
+    freshView.result_sheet = { done: true, status: 'finished', status_line: 'Done', criteria: [] };
+    freshView.done.narrative_stale = false;
+    freshView.done.narrative_tier = 'verified';
+    freshView.done.summary_markdown = 'Final verified summary.';
+    freshView.done.open_items = ['Optional follow-up'];
+
+    const freshSheet = renderSolveResultSheet(globalThis.document, freshView, new Map(), { katex: null });
+    assert.equal(freshSheet.querySelector('[data-testid="solve-narrative-stale"]'), null);
+    assert.equal(freshSheet.querySelector('.solve-result-summary-wrap')?.querySelector('.solve-subhead')?.textContent, 'Summary (written by model)');
+    assert.equal(freshSheet.querySelector('[data-testid="solve-result-open-items"]')?.querySelector('.solve-subhead')?.textContent, 'Open items (written by model)');
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});

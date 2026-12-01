@@ -89,6 +89,11 @@ fn build_run_state_json(
                 let items = if mapped == RunState::Done { json!([]) } else { helpers::done_open_items(state) };
                 (run_state_key(mapped), mapped.label(), None, items)
             }
+            SolveRunStatus::Paused(_)
+                if crate::solve_live_sheet::paused_but_live_finished(state, live_done) =>
+            {
+                (run_state_key(RunState::Done), RunState::Done.label(), None, json!([]))
+            }
             SolveRunStatus::Paused(r) => {
                 let mapped = if r == PauseReason::ApprovalNeeded {
                     RunState::Paused
@@ -435,14 +440,7 @@ pub fn build_solve_view_from_projection(
         research_tools::lessons_prompt::supplied_notes_disclosure(supplied_count);
 
     let live_done = crate::cli_turn_solve::project_live_done(state);
-    let mut done_json = serde_json::to_value(&state.done).unwrap_or(Value::Null);
-    if let (Some(obj), Some(live)) = (done_json.as_object_mut(), live_done.as_ref()) {
-        obj.insert("status".into(), json!(live.effective_status));
-        obj.insert("own_tier".into(), json!(live.own_tier));
-        obj.insert("effective_tier".into(), json!(live.effective_tier));
-        obj.insert("criteria".into(), live.criteria.clone());
-        obj.insert("rests_on".into(), live.rests_on.clone());
-    }
+    let done_json = helpers::overlay_live_done(state.done.as_ref(), live_done.as_ref());
     let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(state, live_done.as_ref());
 
     let mut out = json!({

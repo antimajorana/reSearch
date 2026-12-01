@@ -5,6 +5,7 @@
 use ledger::Ledger;
 use research_tools::proof_closure::closure_for_target;
 use research_tools::solve_done::unacked_solver_assumptions_outside_closure;
+use research_tools::solve_model::SolveDone;
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{BorderStyle, Tier};
 use serde_json::{json, Value};
@@ -179,4 +180,93 @@ pub fn confinement_note(antigravity_init_builtin_count: Option<usize>) -> Option
     Some(format!(
         "Antigravity advertises {n} built-in CLI {noun} in init; re:Search denies them via session settings and aborts the turn fail-closed if any execute."
     ))
+}
+
+/// Serialize `state.done`, overlaying live re-evaluated fields and flagging stale model narrative (`N13`).
+pub(crate) fn overlay_live_done(
+    done: Option<&SolveDone>,
+    live: Option<&crate::solve_live_sheet::LiveDoneProjection>,
+) -> Value {
+    let mut done_json = serde_json::to_value(done).unwrap_or(Value::Null);
+    let (Some(d), Some(obj), Some(live)) = (done, done_json.as_object_mut(), live) else {
+        return done_json;
+    };
+    let live_tier_str = serde_json::to_value(live.effective_tier)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string));
+    let narrative_stale = live_tier_str.as_deref() != Some(d.effective_tier.as_str())
+        || live.effective_status != d.status;
+    obj.insert("status".into(), json!(live.effective_status));
+    obj.insert("own_tier".into(), json!(live.own_tier));
+    obj.insert("effective_tier".into(), json!(live.effective_tier));
+    obj.insert("criteria".into(), live.criteria.clone());
+    obj.insert("rests_on".into(), live.rests_on.clone());
+    obj.insert("narrative_stale".into(), json!(narrative_stale));
+    obj.insert("narrative_tier".into(), json!(d.effective_tier));
+    done_json
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlay_live_done;
+    use crate::solve_live_sheet::LiveDoneProjection;
+    use research_tools::solve_model::{
+        ModelCallsBreakdown, RestsOnSummary, SolveDone, SolveDoneStatus,
+    };
+    use research_tools::solve_status::Tier;
+    use serde_json::json;
+
+    fn sample_done(tier: &str, status: SolveDoneStatus) -> SolveDone {
+        SolveDone {
+            seq: 130,
+            final_entry_id: "e-final".into(),
+            own_tier: tier.into(),
+            effective_tier: tier.into(),
+            criteria: vec![],
+            rests_on: RestsOnSummary::default(),
+            status,
+            model_calls: ModelCallsBreakdown::default(),
+            summary_markdown: "Written when unchecked.".into(),
+            open_items: vec!["Run symbolic check".into()],
+        }
+    }
+
+    fn sample_live(tier: Tier, status: SolveDoneStatus) -> LiveDoneProjection {
+        LiveDoneProjection {
+            final_entry_id: "e-final".into(),
+            effective_status: status,
+            status_line: match status {
+                SolveDoneStatus::Finished => "Done",
+                SolveDoneStatus::FinishedOpenItems => "Done with open items",
+            },
+            own_tier: tier,
+            effective_tier: tier,
+            badge_label: tier.label(),
+            criteria: json!([]),
+            rests_on: json!({ "given": [], "cited": [], "assumed_by_model": [], "weakest": [] }),
+            unchecked_steps: 0,
+            failed_steps: 0,
+            stale_steps: 0,
+        }
+    }
+
+    #[test]
+    fn overlay_live_done_flags_stale_narrative_after_late_verification() {
+        let done = sample_done("unchecked", SolveDoneStatus::FinishedOpenItems);
+        let live = sample_live(Tier::Verified, SolveDoneStatus::Finished);
+        let out = overlay_live_done(Some(&done), Some(&live));
+        assert_eq!(out["status"], "finished");
+        assert_eq!(out["effective_tier"], "verified");
+        assert_eq!(out["narrative_stale"], true);
+        assert_eq!(out["narrative_tier"], "unchecked");
+    }
+
+    #[test]
+    fn overlay_live_done_keeps_narrative_fresh_when_tier_and_status_match() {
+        let done = sample_done("verified", SolveDoneStatus::Finished);
+        let live = sample_live(Tier::Verified, SolveDoneStatus::Finished);
+        let out = overlay_live_done(Some(&done), Some(&live));
+        assert_eq!(out["narrative_stale"], false);
+        assert_eq!(out["narrative_tier"], "verified");
+    }
 }
