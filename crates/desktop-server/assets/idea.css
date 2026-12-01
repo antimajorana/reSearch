@@ -441,3 +441,77 @@
 .idea-chat-cite-loc { font-size: 11.5px; color: var(--ink-muted); }
 .idea-chat-cite-reason { margin: 0; font-size: 12px; color: var(--ink-secondary); }
 
+.idea-stage-pill[data-stage-state="offline"] { border-style: dashed; color: var(--ink-muted); }
+
+.idea-view-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.idea-view-tab {
+  min-height: 30px;
+  padding: 5px 12px;
+}
+.idea-view-tab.is-active,
+.idea-view-tab[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-weight: 600;
+}
+
+.idea-run-bar-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.idea-run-bar-host > .ui-run-bar { flex: 1 1 320px; min-width: 0; }
+.idea-start-stage-btn { min-height: 30px; padding: 5px 12px; }
+
+.idea-export-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.idea-writeup-host { min-width: 0; }
+.idea-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.idea-export-actions .pill-btn { min-height: 28px; }
+
+.idea-math-display { display: block; margin: 6px 0; overflow-x: auto; max-width: 100%; }
+.idea-math-inline { display: inline; }
+
+.idea-conversation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.idea-chat-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.idea-chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.idea-chat-msg--user { background: var(--bg-subtle); border-color: var(--border-strong); }
+.idea-chat-msg-body { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.idea-chat-composer { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.idea-chat-input { min-height: 72px; }
+.idea-chat-send-btn { min-height: 32px; padding: 6px 14px; }

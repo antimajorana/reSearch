@@ -40,9 +40,14 @@ export function normalizeChatCitation(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const startLine = Number(raw.start_line ?? raw.start);
   const endLine = Number(raw.end_line ?? raw.end ?? startLine);
-  const paperRef = String(raw.paper_ref ?? raw.paper_key ?? raw.source_id ?? '').trim();
+  const hasExplicitEmptyRef = (raw.paper_ref === '' || raw.raw_ref === '') && isPositiveInt(startLine);
+  const paperRef = String(raw.paper_ref ?? raw.raw_ref ?? raw.paper_key ?? raw.source_id ?? '').trim()
+    || (hasExplicitEmptyRef ? '(unqualified)' : '');
   if (!paperRef) return null;
-  const matched = raw.matched === true || String(raw.status || '').toLowerCase() === CHAT_CITE_MATCHED_WORD;
+  const matched =
+    raw.matched === true ||
+    raw.read === true ||
+    String(raw.status || '').toLowerCase() === CHAT_CITE_MATCHED_WORD;
   const status = matched ? CHAT_CITE_MATCHED_WORD : CHAT_CITE_UNREAD_WORD;
   const textBasis = raw.text_basis ? String(raw.text_basis) : null;
   const ocr = Boolean(raw.ocr_tag) || textBasis === 'scan_text_layer' || textBasis === 'ocr';
@@ -50,9 +55,10 @@ export function normalizeChatCitation(raw) {
   const linePart = isPositiveInt(startLine) && isPositiveInt(endLine)
     ? (startLine === endLine ? `L${startLine}` : `L${startLine}-${endLine}`)
     : 'L?';
+  const fallbackRaw = hasExplicitEmptyRef ? `[${linePart}]` : `[${paperRef}: ${linePart}]`;
 
   return {
-    raw: String(raw.raw || `[${paperRef}: ${linePart}]`),
+    raw: String(raw.raw || fallbackRaw),
     paper_ref: paperRef,
     paper_key: raw.paper_key ? String(raw.paper_key) : null,
     source_id: raw.source_id ? String(raw.source_id) : null,
@@ -84,7 +90,7 @@ export function partitionChatCitations(citations) {
 
 /**
  * Extract checked citation payloads from a session's `events` array (optionally filtered to one
- * `turn_seq`). Pure read-only helper; tolerates missing or unknown fields.
+ * `turn_seq`). Pure read-only helper; tolerates canonical and legacy `{ since_seq, cites }` payloads.
  */
 export function extractChatCitationsFromEvents(events, turnSeq = null) {
   if (!Array.isArray(events)) return [];
@@ -92,15 +98,19 @@ export function extractChatCitationsFromEvents(events, turnSeq = null) {
   for (const ev of events) {
     if (!ev || ev.kind !== EVENT_IDEA_CHAT_CITATIONS) continue;
     const payload = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
-    if (turnSeq != null && Number(payload.turn_seq) !== Number(turnSeq)) continue;
+    const evTurnSeq = payload.turn_seq ?? payload.since_seq ?? null;
+    if (turnSeq != null && Number(evTurnSeq) !== Number(turnSeq)) continue;
+    const list = Array.isArray(payload.citations)
+      ? payload.citations
+      : (Array.isArray(payload.cites) ? payload.cites : []);
     records.push({
       seq: ev.seq ?? null,
-      turn_seq: payload.turn_seq ?? null,
+      turn_seq: evTurnSeq,
       caller: payload.caller ?? null,
       node_id: payload.node_id ?? null,
       matched_count: Number(payload.matched_count || 0),
       unread_count: Number(payload.unread_count || 0),
-      citations: Array.isArray(payload.citations) ? payload.citations : [],
+      citations: list,
     });
   }
   return records;
@@ -447,10 +457,13 @@ export function mountExploreChatCitations(hostEl, initialSource = null, options 
         ? (kindOrEnvelope.payload ?? kindOrEnvelope.data ?? {})
         : (maybePayload || {});
     if (kind !== EVENT_IDEA_CHAT_CITATIONS) return null;
-    if (options.turnSeq != null && Number(payload.turn_seq) !== Number(options.turnSeq)) {
+    const evTurnSeq = payload.turn_seq ?? payload.since_seq ?? null;
+    if (options.turnSeq != null && Number(evTurnSeq) !== Number(options.turnSeq)) {
       return null;
     }
-    currentCitations = Array.isArray(payload.citations) ? payload.citations : [];
+    currentCitations = Array.isArray(payload.citations)
+      ? payload.citations
+      : (Array.isArray(payload.cites) ? payload.cites : []);
     return render();
   }
 
@@ -468,6 +481,7 @@ function resolveCitationsInput(source, turnSeq) {
   if (Array.isArray(source)) return source;
   if (!source || typeof source !== 'object') return [];
   if (Array.isArray(source.citations)) return source.citations;
+  if (Array.isArray(source.cites)) return source.cites;
   if (Array.isArray(source.events)) {
     const recs = extractChatCitationsFromEvents(source.events, turnSeq);
     if (recs.length === 0) return [];
