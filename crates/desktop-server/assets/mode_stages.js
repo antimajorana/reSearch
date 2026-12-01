@@ -479,7 +479,8 @@ export function createModeStagesController(deps = {}) {
   function dismissProjectsOverlay() {
     const projEl = getEl('project-overview');
     if (projEl && !projEl.hidden) {
-      getEl('projects-close-btn')?.click?.();
+      const toggle = getEl('projects-open-btn');
+      if (toggle && toggle.getAttribute?.('aria-expanded') === 'true') toggle.click?.();
       if (!projEl.hidden) projEl.hidden = true;
     }
     getEl('app-shell')?.removeAttribute?.('data-project-overview');
