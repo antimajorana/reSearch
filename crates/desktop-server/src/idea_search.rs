@@ -223,15 +223,17 @@ where
     let round = prior_rounds + 1;
     let request_id = format!("search-r{round}");
 
-    let stage_req = json!({
-        "stage": IdeaStage::Search.as_str(),
-        "state": ExploreStageState::Requested.as_str(),
-        "request_id": request_id,
-    });
-    ledger
-        .append(session_id, EVENT_IDEA_STAGE, EVENT_SCHEMA_VERSION, &stage_req)
-        .map_err(|e| e.to_string())?;
-    on_progress(EVENT_IDEA_STAGE, stage_req);
+    if !offline {
+        let stage_req = json!({
+            "stage": IdeaStage::Search.as_str(),
+            "state": ExploreStageState::Requested.as_str(),
+            "request_id": request_id,
+        });
+        ledger
+            .append(session_id, EVENT_IDEA_STAGE, EVENT_SCHEMA_VERSION, &stage_req)
+            .map_err(|e| e.to_string())?;
+        on_progress(EVENT_IDEA_STAGE, stage_req);
+    }
 
     let effective_planned: &[PlannedQuery] = if offline { &[] } else { planned };
     let plan_queries: Vec<Value> = effective_planned
@@ -360,25 +362,27 @@ where
         .map_err(|e| e.to_string())?;
     on_progress(EVENT_IDEA_CANDIDATES, cands_payload);
 
-    let (final_state, reason) = if cancelled {
-        (ExploreStageState::Cancelled, Some("Stopped by user".to_string()))
-    } else if hit_cap {
-        (ExploreStageState::StoppedAtCap, Some("Query budget cap reached".to_string()))
-    } else if all_online_failed {
-        (ExploreStageState::Failed, Some("All services failed: no result is shown".to_string()))
-    } else {
-        (ExploreStageState::Finished, None)
-    };
-    let stage_end = json!({
-        "stage": IdeaStage::Search.as_str(),
-        "state": final_state.as_str(),
-        "request_id": request_id,
-        "reason": reason,
-    });
-    ledger
-        .append(session_id, EVENT_IDEA_STAGE, EVENT_SCHEMA_VERSION, &stage_end)
-        .map_err(|e| e.to_string())?;
-    on_progress(EVENT_IDEA_STAGE, stage_end);
+    if !offline {
+        let (final_state, reason) = if cancelled {
+            (ExploreStageState::Cancelled, Some("Stopped by user".to_string()))
+        } else if hit_cap {
+            (ExploreStageState::StoppedAtCap, Some("Query budget cap reached".to_string()))
+        } else if all_online_failed {
+            (ExploreStageState::Failed, Some("All services failed: no result is shown".to_string()))
+        } else {
+            (ExploreStageState::Finished, None)
+        };
+        let stage_end = json!({
+            "stage": IdeaStage::Search.as_str(),
+            "state": final_state.as_str(),
+            "request_id": request_id,
+            "reason": reason,
+        });
+        ledger
+            .append(session_id, EVENT_IDEA_STAGE, EVENT_SCHEMA_VERSION, &stage_end)
+            .map_err(|e| e.to_string())?;
+        on_progress(EVENT_IDEA_STAGE, stage_end);
+    }
     Ok(candidates)
 }
 

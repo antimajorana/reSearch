@@ -47,6 +47,8 @@ export function buildScopeChoices(ctx = {}) {
   return choices;
 }
 
+let rememberCardSeq = 0;
+
 /**
  * Render the `"Remember this?"` card prefilled strictly with the user's own words
  * (zero automatic model calls, zero automatic DB writes).
@@ -55,6 +57,7 @@ export function createRememberThisCard(doc, context = {}, deps = {}) {
   if (!doc) throw new Error('createRememberThisCard requires document');
   const fetchJson = (method, path, body) => lessonsFetchJson(method, path, body, deps);
 
+  const scopeId = `remember-scope-select-${++rememberCardSeq}`;
   const initial = normalizeInitialUserWords(context.userWords || context.correctionText || '');
   let draftText = initial.text;
   let currentField = String(context.field || '').trim().toLowerCase();
@@ -98,6 +101,7 @@ export function createRememberThisCard(doc, context = {}, deps = {}) {
     const textarea = el(doc, 'textarea', 'remember-textarea', null, {
       rows: '3',
       'data-testid': 'remember-text-input',
+      'aria-label': 'Note to remember for future runs',
       placeholder: 'Your note to future runs (<= 300 characters)',
     });
     textarea.value = draftText;
@@ -109,7 +113,11 @@ export function createRememberThisCard(doc, context = {}, deps = {}) {
     const scopeRow = el(doc, 'div', 'remember-scope-row');
     const choices = buildScopeChoices({ mode, field: currentField, paperKey });
     if (!choices.some((c) => c.id === selectedScopeId)) selectedScopeId = choices[0].id;
-    const scopeSelect = el(doc, 'select', 'remember-scope-select', null, { 'data-testid': 'remember-scope-select' });
+    const scopeSelect = el(doc, 'select', 'remember-scope-select', null, {
+      id: scopeId,
+      'aria-label': 'Note scope',
+      'data-testid': 'remember-scope-select',
+    });
     for (const c of choices) {
       const opt = el(doc, 'option', null, c.label, { value: c.id });
       opt.value = c.id;
@@ -124,6 +132,7 @@ export function createRememberThisCard(doc, context = {}, deps = {}) {
     const fieldInput = el(doc, 'input', 'remember-field-input', null, {
       type: 'text',
       placeholder: 'field (optional, e.g. qft)',
+      'aria-label': 'Field (optional)',
       'data-testid': 'remember-field-input',
     });
     fieldInput.value = currentField;
@@ -133,7 +142,7 @@ export function createRememberThisCard(doc, context = {}, deps = {}) {
       render();
     });
 
-    scopeRow.append(el(doc, 'label', 'remember-scope-label', 'Scope:'), scopeSelect, fieldInput);
+    scopeRow.append(el(doc, 'label', 'remember-scope-label', 'Scope:', { for: scopeId }), scopeSelect, fieldInput);
 
     const actions = el(doc, 'div', 'remember-actions');
     const saveBtn = el(doc, 'button', 'pill-btn sm primary', 'Save note', {

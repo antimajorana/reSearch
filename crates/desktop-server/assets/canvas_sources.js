@@ -2,13 +2,8 @@
 import * as api from '/assets/api.js';
 import { renderLatexPreview, renderRichBlock, renderRichInline } from '/assets/rich_render.js';
 import { getModelChoice } from '/assets/model_picker.js';
-import {
-  linksForIngestedSource, resolveSourceTitle, sessionPaperReferences, sessionSourcesUsed,
-} from '/assets/source_links.js';
-import {
-  buildSourceLinkChips, createLiteratureController, createPassageSearchController,
-  createPillButton, el, mergeUnifiedSources, renderUnifiedSources, sourceFiles,
-} from '/assets/canvas_sources_search.js';
+import { linksForIngestedSource, resolveSourceTitle, sessionPaperReferences, sessionSourcesUsed } from '/assets/source_links.js';
+import { buildSourceLinkChips, createLiteratureController, createPassageSearchController, createPillButton, el, mergeUnifiedSources, renderUnifiedSources, sourceFiles } from '/assets/canvas_sources_search.js';
 
 function sideModelPayload() {
   const c = getModelChoice();
@@ -136,15 +131,17 @@ export function initSourcesAndSidetalk(opts = {}) {
     ev.preventDefault();
     await handleSidetalkSubmit();
   });
-  const triggerExplainExport = (format) => {
-    if (!currentSessionId) {
-      notifyFn('Select or create a session before exporting Explain.');
-      return;
-    }
-    window.location.assign(api.exportUrl(currentSessionId, format));
-  };
-  document.getElementById('explain-export-md-btn')?.addEventListener('click', () => triggerExplainExport('explain_md'));
-  document.getElementById('explain-export-html-btn')?.addEventListener('click', () => triggerExplainExport('explain_html'));
+  for (const [id, fmt] of [['explain-export-md-btn', 'explain_md'], ['explain-export-html-btn', 'explain_html']]) {
+    document.getElementById(id)?.addEventListener('click', () => (
+      currentSessionId
+        ? import('/assets/canvas_latex.js').then((m) => m.downloadSessionExport(
+          api.exportUrl(currentSessionId, fmt),
+          `${currentSessionId}-explain.${fmt === 'explain_html' ? 'html' : 'md'}`,
+          notifyFn,
+        )).catch((err) => notifyFn(`Export failed: ${err?.message || String(err)}`))
+        : notifyFn('Select or create a session before exporting Explain.')
+    ));
+  }
   wireSourceReaderModal();
 }
 
@@ -152,9 +149,7 @@ export async function refreshSourcesAndSidetalk(sessionId) {
   if (sessionId !== currentSessionId) {
     currentSessionId = sessionId;
     sessionRevision += 1;
-    for (const container of [sourcesListEl, usedSourcesListEl, sidetalkStreamEl]) {
-      container?.replaceChildren();
-    }
+    [sourcesListEl, usedSourcesListEl, sidetalkStreamEl].forEach((c) => c?.replaceChildren());
     passageController?.reset();
     literatureController?.reset();
     if (sidetalkInputEl) sidetalkInputEl.value = '';
@@ -173,11 +168,8 @@ export async function refreshSourcesAndSidetalk(sessionId) {
 
 export function setProjectLibraryTarget(projectId) {
   projectLibraryTarget = projectId;
-  const containers = [...(literatureController?.getContainers() || []), usedSourcesListEl, sourcesListEl];
-  for (const list of containers) {
-    for (const button of list?.querySelectorAll?.('.save-project-source') || []) {
-      button.hidden = !projectLibraryTarget;
-    }
+  for (const list of [...(literatureController?.getContainers() || []), usedSourcesListEl, sourcesListEl]) {
+    for (const btn of list?.querySelectorAll?.('.save-project-source') || []) btn.hidden = !projectLibraryTarget;
   }
 }
 
@@ -189,12 +181,12 @@ function wireProjectLibraryButton(button, sessionId, sourceId, paper) {
     if (!projectId || sessionId !== currentSessionId || !callbacks.onAddToProjectLibrary) return;
     button.disabled = true;
     try {
-      await callbacks.onAddToProjectLibrary(projectId, {
-        ...paper,
-        title: Array.from(paper.title).slice(0, 256).join(''),
-        session_id: sessionId,
-        source_id: sourceId,
-      });
+      const payload = { ...paper, title: Array.from(paper.title).slice(0, 256).join('') };
+      if (sourceId) {
+        payload.session_id = sessionId;
+        payload.source_id = sourceId;
+      }
+      await callbacks.onAddToProjectLibrary(projectId, payload);
     } catch (err) {
       notifyFn(`Could not save the paper. ${err.message}`);
     } finally {

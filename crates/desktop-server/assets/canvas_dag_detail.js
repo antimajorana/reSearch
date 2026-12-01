@@ -176,7 +176,11 @@ function addEvidenceText(parent, tag, value, className) {
 function addEvidenceField(parent, label, value, preformatted = false) {
   if (typeof value !== 'string' || !value.trim()) return;
   addEvidenceText(parent, 'div', label, 'dag-evidence-meta');
-  return addEvidenceText(parent, preformatted ? 'pre' : 'p', value, preformatted ? 'trace-io' : '');
+  const full = value.trim();
+  const isSha = preformatted && /^[0-9a-f]{64}$/i.test(full);
+  const node = addEvidenceText(parent, preformatted ? 'pre' : 'p', isSha ? `${full.slice(0, 14)}…` : value, preformatted ? 'trace-io' : '');
+  if (isSha) { node.title = full; node.setAttribute?.('title', full); }
+  return node;
 }
 
 function addEvidenceExcerpt(parent, label, value) {

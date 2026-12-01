@@ -143,6 +143,8 @@ export function bindNewMenu(rootEl, opts = {}) {
       btn.disabled = true;
       btn.setAttribute('disabled', '');
       btn.setAttribute('aria-disabled', 'true');
+      if (entry.title) btn.title = entry.title;
+      btn.classList?.add('mode-disabled');
       btn.addEventListener('click', (ev) => {
         if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
         if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();

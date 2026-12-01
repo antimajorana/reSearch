@@ -30,12 +30,32 @@ pub const EMPTY_ZERO_CANDIDATES_MESSAGE: &str =
 pub const BADGE_NOT_READ: &str = "not read";
 pub const BADGE_IN_LIBRARY: &str = "in your library";
 pub const STAGE_IDLE_LABEL: &str = "Idle";
+pub const STAGE_OFFLINE_LABEL: &str = "Offline";
 
 /// Pure projection of an Explore session's ledger events into the JSON payload attached
 /// under `"idea"` on `GET /api/sessions/{id}` (`explore.md` 5.4).
 pub fn view(events: &[Event], running: bool) -> Value {
     let proj = fold_events::<IdeaProjection>(events);
-    view_from_projection(&proj, running)
+    let mut out = view_from_projection(&proj, running);
+    attach_conversation(&mut out, events);
+    out
+}
+
+/// Attach reconstructed conversation messages and chat citations onto a projected `"idea"` view.
+pub fn attach_conversation(view: &mut Value, events: &[Event]) {
+    let Some(obj) = view.as_object_mut() else {
+        return;
+    };
+    let (messages, _, _) = crate::session_view::reconstruct_session_view(events);
+    obj.insert("conversation".into(), Value::Array(messages));
+    let cites_empty = obj
+        .get("chat_citations")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    if cites_empty {
+        let cites = crate::idea_chat_cites::chat_citations_from_events(events);
+        obj.insert("chat_citations".into(), Value::Array(cites));
+    }
 }
 
 /// Cached read-only projection lookup for `"idea"` view polling (`H3`).
@@ -73,8 +93,11 @@ pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
         &candidates,
     );
 
-    let run_bar = build_run_bar(&stage_records, &budget, running);
-    let stages_json: Vec<Value> = stage_records.iter().map(stage_record_to_json).collect();
+    let run_bar = build_run_bar(&stage_records, &budget, next, running);
+    let stages_json: Vec<Value> = stage_records
+        .iter()
+        .map(|rec| stage_record_to_json(rec, proj.offline))
+        .collect();
     let search_awaiting_approval = stage_records.iter().any(|r| {
         r.stage == IdeaStage::Search && r.stored_state == Some(ExploreStageState::PlanApproval)
     });
@@ -233,10 +256,28 @@ pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
         "map_stale": map_stale,
         "directions": proj.latest_directions,
         "notes": proj.notes,
+        "chat_citations": crate::idea_chat_cites::chat_citations_from_events(&proj.domain_events),
+        "conversation": json!([]),
     })
 }
 
-fn stage_record_to_json(rec: &StageRecord) -> Value {
+fn stage_record_to_json(rec: &StageRecord, offline: bool) -> Value {
+    if offline
+        && rec.stage == IdeaStage::Search
+        && matches!(rec.stored_state, None | Some(ExploreStageState::Finished))
+    {
+        return json!({
+            "id": rec.stage.as_str(),
+            "label": rec.stage.label(),
+            "stored_state": "offline",
+            "run_state": Value::Null,
+            "run_state_label": STAGE_OFFLINE_LABEL,
+            "action": Value::Null,
+            "reason": EMPTY_OFFLINE_MESSAGE,
+            "request_id": rec.request_id,
+            "updated_seq": rec.updated_seq,
+        });
+    }
     let run_state_str = rec.run_state.map(run_state_wire_key);
     let label = rec
         .run_state
@@ -274,6 +315,7 @@ fn run_state_wire_key(state: RunState) -> &'static str {
 fn build_run_bar(
     stages: &[StageRecord],
     budget: &IdeaBudgetSnapshot,
+    next: Option<IdeaStage>,
     running: bool,
 ) -> Value {
     // Priority order matches overview 3.3: active running/waiting > interrupted > failed > paused > done.
@@ -309,7 +351,13 @@ fn build_run_bar(
             None,
         )
     } else if budget.state == "idle" {
-        ("idle", "Not started", None, None, None)
+        (
+            "idle",
+            "Not started",
+            None,
+            next.map(|_| "continue"),
+            next.map(IdeaStage::as_str),
+        )
     } else {
         ("done", RUN_STATE_LABEL_DONE, None, None, None)
     };

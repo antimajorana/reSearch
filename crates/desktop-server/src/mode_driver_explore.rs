@@ -89,6 +89,11 @@ const EXPLORE_ASSETS: &[AssetEntry] = &[
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/idea_sharpen_ui.js"),
     },
+    AssetEntry {
+        path: "/assets/idea_actions.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/idea_actions.js"),
+    },
 ];
 
 impl ModeDriver for ExploreModeDriver {
@@ -221,11 +226,14 @@ impl ModeDriver for ExploreModeDriver {
         events: &[Event],
     ) -> Result<Option<Value>, (u16, String)> {
         let running = is_turn_running(state, session_id);
-        let view = if ledger.is_some() || events.is_empty() {
+        let mut view = if ledger.is_some() || events.is_empty() {
             crate::idea_view::view_cached(state, ledger, session_id, running).map_err(internal)?
         } else {
             crate::idea_view::view(events, running)
         };
+        if !events.is_empty() {
+            crate::idea_view::attach_conversation(&mut view, events);
+        }
         Ok(Some(view))
     }
 

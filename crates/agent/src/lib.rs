@@ -103,7 +103,10 @@ pub use runner::{
     run_agent_loop, AgentConfig, EventSink, NoopSink, SessionOutcome, DEFAULT_MAX_TOKENS, DEFAULT_MAX_TURNS,
     DEFAULT_SYSTEM_PROMPT, EVENT_VERSION,
 };
-pub use sidetalk::{ask_sidetalk, read_sidetalk_thread, sidetalk_session_key, SideTalkTurn};
+pub use sidetalk::{
+    ask_sidetalk, ask_sidetalk_cancellable, read_sidetalk_thread, sidetalk_session_key,
+    SideTalkTurn,
+};
 pub use solve_loop::{
     resume_solve_loop, run_solve_loop, NoopSolveHostHooks, SolveHostHooks, SolveLoopConfig,
     SolveWorkerRuntime, DEFAULT_SOLVE_BRIEF_BUDGET_CHARS, DEFAULT_SOLVE_CONTEXT_WINDOW_CHARS,

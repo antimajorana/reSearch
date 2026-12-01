@@ -171,6 +171,7 @@ export function createLibrarySourcesPanel(container, options = {}) {
   const rootLabel = el('label', 'project-library-field', 'Root path');
   const rootInput = el('input', 'text-input library-source-root');
   rootInput.type = 'text';
+  rootInput.setAttribute('aria-label', 'Root path');
   rootInput.placeholder = 'Path to Kandinsky vault, PDF folder, .bib file, or Zotero sqlite';
   rootLabel.appendChild(rootInput);
   form.appendChild(rootLabel);
@@ -178,6 +179,7 @@ export function createLibrarySourcesPanel(container, options = {}) {
   const idLabel = el('label', 'project-library-field', 'Optional source ID');
   const idInput = el('input', 'text-input library-source-id');
   idInput.type = 'text';
+  idInput.setAttribute('aria-label', 'Optional source ID');
   idInput.placeholder = 'Auto-generated if blank';
   idLabel.appendChild(idInput);
   form.appendChild(idLabel);
@@ -185,6 +187,7 @@ export function createLibrarySourcesPanel(container, options = {}) {
   const hashLabel = el('label', 'library-source-hash-label');
   const hashInput = el('input', 'library-source-hash');
   hashInput.type = 'checkbox';
+  hashInput.setAttribute('aria-label', 'Hash files during scan');
   hashLabel.appendChild(hashInput);
   hashLabel.appendChild(el('span', '', ' Hash files during scan'));
   form.appendChild(hashLabel);

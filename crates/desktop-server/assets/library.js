@@ -313,6 +313,7 @@ export function mountLibraryPane(container, options = {}) {
       drawerEl.appendChild(provSec);
     }
 
+    const sessionLabel = (sid) => (typeof options.getSessionTitle === 'function' ? String(options.getSessionTitle(sid) || '').trim() : '') || sid;
     const seenSec = el('div', 'library-detail-seen');
     seenSec.appendChild(el('h4', '', 'Sessions where seen'));
     const seenList = Array.isArray(detail.seen) ? detail.seen : [];
@@ -321,7 +322,7 @@ export function mountLibraryPane(container, options = {}) {
     } else {
       for (const s of seenList) {
         const row = el('div', 'project-library-actions');
-        row.appendChild(el('span', 'project-library-locator', `${s.session_id} (${s.role})`));
+        row.appendChild(el('span', 'project-library-locator', `${sessionLabel(s.session_id)} (${s.role})`));
         if (typeof options.onOpenSession === 'function') {
           row.appendChild(makeBtn('pill-btn sm', 'Open session', () => options.onOpenSession(s.session_id)));
         }
@@ -339,7 +340,7 @@ export function mountLibraryPane(container, options = {}) {
       for (const f of findings) {
         const box = el('div', 'paper-card library-finding-item');
         const range = Array.isArray(f.cited_range) ? `lines ${f.cited_range[0]}-${f.cited_range[1]}` : '';
-        box.appendChild(el('p', 'project-library-locator', [f.role, range, f.session_id].filter(Boolean).join(' · ')));
+        box.appendChild(el('p', 'project-library-locator', [f.role, range, f.session_id ? sessionLabel(f.session_id) : ''].filter(Boolean).join(' · ')));
         if (f.quote) box.appendChild(el('blockquote', '', String(f.quote)));
         if (f.gist) box.appendChild(el('p', 'project-library-status', `${f.gist} (model)`));
         findSec.appendChild(box);
@@ -350,9 +351,12 @@ export function mountLibraryPane(container, options = {}) {
     const markForm = el('form', 'project-library-form library-mark-form');
     markForm.appendChild(el('h4', '', 'Your mark & notes'));
     const markSelect = makeSelect('compact-select library-mark-status', MARK_STATUSES.map((s) => [s, s]), detail.user_mark?.status || 'unread');
+    markSelect.setAttribute('aria-label', 'Mark status');
     const tagsInput = makeInput('text', 'text-input library-mark-tags');
+    tagsInput.setAttribute('aria-label', 'Paper tags');
     tagsInput.value = Array.isArray(detail.user_mark?.tags) ? detail.user_mark.tags.join(', ') : '';
     const noteInput = el('textarea', 'text-input library-mark-note');
+    noteInput.setAttribute('aria-label', 'Paper notes');
     noteInput.value = String(detail.user_mark?.note || '');
     for (const [lbl, node] of [['Status', markSelect], ['Tags (comma-separated)', tagsInput], ['Notes', noteInput]]) {
       const f = el('label', 'project-library-field', lbl);

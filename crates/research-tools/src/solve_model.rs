@@ -172,6 +172,8 @@ pub struct EvidenceQuoteRecord {
     /// True when the quote was matched in OCR text extracted from a scanned page.
     #[serde(default)]
     pub ocr: bool,
+    #[serde(default)]
+    pub user_attached: bool,
 }
 
 impl EvidenceQuoteRecord {

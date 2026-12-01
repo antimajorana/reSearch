@@ -62,7 +62,7 @@ export function initAuxPanels(ctx) {
     },
     onModelSelected: (c) => {
       if (Array.isArray(c?.efforts)) setAllowedEfforts(c.efforts);
-      if (c && c.effort !== undefined) setReasoningEffort(c.effort, { silent: true, persist: true });
+      if (c && c.effort !== undefined) setReasoningEffort(c.effort, { silent: true, persist: false });
     },
   });
   initLatexCanvas({
@@ -150,6 +150,11 @@ export async function handleSteerTurnAction(ctx, sessionId, text) {
 export async function handleStopTurnAction(ctx) {
   const id = ctx.getActiveSessionId();
   if (!id) return false;
+  if (ctx.isSendingTurn?.(id)) {
+    ctx.requestStopDuringSend?.();
+    setStreamStatus('Stopping...', 'warn');
+    return true;
+  }
   const selection = ctx.getSelection();
   const revision = ctx.getTurnRevision();
   try {
@@ -319,7 +324,25 @@ export function connectSessionSse(ctx, id) {
     error: () => {
       if (!isAct()) return;
       interrupted = true;
-      setStreamStatus(source.readyState === EventSource.CLOSED ? 'Disconnected' : 'Reconnecting...', 'warn');
+      const closedState = typeof EventSource !== 'undefined' ? EventSource.CLOSED : 2;
+      if (source.readyState === closedState) {
+        setStreamStatus('Disconnected', 'warn');
+        const probe = typeof ctx.fetch === 'function' ? ctx.fetch : (typeof fetch === 'function' ? fetch : null);
+        if (probe) {
+          const tok = typeof api.getCsrfToken === 'function' ? api.getCsrfToken() : '';
+          const headers = tok ? { 'X-ReSearch-Token': tok } : {};
+          void Promise.resolve(probe(`/api/sessions/${encodeURIComponent(id)}`, { credentials: 'same-origin', headers }))
+            .then((resp) => {
+              if (!isAct() || resp?.status !== 401) return;
+              const msg = 'Session token expired — reopen from re-search desktop';
+              setStreamStatus(msg, 'err');
+              showToast(msg);
+            })
+            .catch(() => {});
+        }
+      } else {
+        setStreamStatus('Reconnecting...', 'warn');
+      }
     },
     text_delta: (d) => { if (!isAct()) return; setComposerBusy(true); setStreamStatus('Streaming...', 'accent'); updatePipeline('solver_stream', d); handleTextDelta(d); },
     thinking_delta: (d) => { if (!isAct()) return; setComposerBusy(true); handleThinkingDelta(d); },
@@ -392,6 +415,12 @@ export function connectSessionSse(ctx, id) {
         refreshInvestigation(id);
       } else if (d?.kind === 'model.request') {
         scheduleInvRefresh();
+      }
+      if (d?.kind?.startsWith('idea.') || d?.kind?.startsWith('evidence.')) {
+        globalThis.__reSearchModeStages?.getExploreController?.()?.handleSseEvent?.({
+          kind: d.kind,
+          payload: d.payload ?? d.data ?? {},
+        });
       }
       updatePipeline('session_event', d);
       if (d && d.kind === 'vendor.builtin_tool') appendWarningLine(formatBuiltinToolWarning(d.data || {}));

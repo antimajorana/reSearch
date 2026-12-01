@@ -82,6 +82,9 @@ export function derivePaperCaptureTarget(paper) {
   if (key.toLowerCase().startsWith('doi:')) {
     return `doi:${key.slice(4)}`;
   }
+  if (paper.url && String(paper.url).trim().startsWith('https://')) {
+    return String(paper.url).trim();
+  }
   return null;
 }
 
@@ -144,6 +147,9 @@ export function createExportBibtexControl(papers, options = {}) {
   const paperKeys = list
     .map((p) => (typeof p === 'string' ? p.trim() : String(p?.key ?? '').trim()))
     .filter(Boolean);
+  const fallbackSources = Array.isArray(options.fallbackSources)
+    ? options.fallbackSources
+    : list.map((p) => p?.fallback_source).filter((s) => s && typeof s === 'object' && s.paper_key);
 
   const wrap = document.createElement('div');
   wrap.className = 'send-back-control send-back-export-bibtex';
@@ -176,6 +182,8 @@ export function createExportBibtexControl(papers, options = {}) {
   pathInput.type = 'text';
   pathInput.className = 'text-input send-back-path-input';
   pathInput.placeholder = 'Output .bib file path (outside read-only sources)';
+  pathInput.setAttribute('aria-label', 'Output BibTeX file path');
+  if (pathInput.style) pathInput.style.minHeight = '30px';
   pathInput.value = String(options.defaultOutputPath ?? '');
   panel.appendChild(pathInput);
 
@@ -215,6 +223,9 @@ export function createExportBibtexControl(papers, options = {}) {
     const payload = { paper_keys: paperKeys };
     if (outPath) {
       payload.output_path = outPath;
+    }
+    if (fallbackSources.length > 0) {
+      payload.fallback_sources = fallbackSources;
     }
     confirmBtn.disabled = true;
     statusEl.textContent = 'Exporting BibTeX...';
@@ -272,14 +283,16 @@ export function createSendToKandinskyControl(paper, options = {}) {
     const payload = { mode, user_initiated: true };
     if (paperKey) {
       payload.paper_key = paperKey;
-    } else if (candidateTarget) {
+    }
+    if (candidateTarget) {
       const check = validateClientCaptureTarget(candidateTarget);
-      if (!check.ok) {
+      if (check.ok) {
+        payload.target = check.target;
+      } else if (!paperKey) {
         statusEl.textContent = `Cannot send: ${check.error}`;
         return;
       }
-      payload.target = check.target;
-    } else {
+    } else if (!paperKey) {
       statusEl.textContent = 'Paper has no arXiv id or DOI for Kandinsky.';
       return;
     }

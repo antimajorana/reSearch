@@ -173,7 +173,8 @@ pub fn build_investigation_handoff_request(
     let mut quote_texts = BTreeMap::new();
 
     let raw_stmt = extract_spans_text(&files, &node.spans).map_err(internal)?;
-    let stmt_text = clamp_chars(raw_stmt.trim(), MAX_STATEMENT_CHARS);
+    let clean_stmt = strip_outer_tex_env_wrappers(&raw_stmt);
+    let stmt_text = clamp_chars(clean_stmt.trim(), MAX_STATEMENT_CHARS);
     let stmt_quotes = build_verified_quotes_for_spans(
         &sandbox, session_id, &events, &rec.skeleton.source_id, &node.spans, &files, &mut quote_texts,
     );
@@ -189,7 +190,8 @@ pub fn build_investigation_handoff_request(
             continue;
         };
         let Ok(raw_ctx) = extract_spans_text(&files, &ctx_node.spans) else { continue; };
-        let ctx_text = clamp_chars(raw_ctx.trim(), MAX_CONTEXT_TEXT_CHARS);
+        let clean_ctx = strip_outer_tex_env_wrappers(&raw_ctx);
+        let ctx_text = clamp_chars(clean_ctx.trim(), MAX_CONTEXT_TEXT_CHARS);
         let ctx_quotes = build_verified_quotes_for_spans(
             &sandbox, session_id, &events, &rec.skeleton.source_id, &ctx_node.spans, &files, &mut quote_texts,
         );
@@ -292,4 +294,147 @@ pub fn build_investigation_handoff_request(
     };
     packet.validate().map_err(internal)?;
     Ok(HandoffRequest { packet, quote_texts, extra_source_ids: vec![rec.skeleton.source_id] })
+}
+
+const PRESERVED_OUTER_ENVS: &[&str] = &[
+    "equation", "equation*", "align", "align*", "gather", "gather*", "alignat", "alignat*",
+    "split", "aligned", "gathered", "cases", "dcases", "rcases", "matrix", "pmatrix", "bmatrix",
+    "Bmatrix", "vmatrix", "Vmatrix", "smallmatrix", "array", "CD", "flalign", "flalign*",
+    "multline", "multline*", "eqnarray", "eqnarray*", "subequations",
+    "enumerate", "itemize", "description", "tabular", "tikzpicture",
+];
+
+fn is_unescaped_tex_offset(text: &str, idx: usize) -> bool {
+    text[..idx].bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0
+}
+
+fn find_unescaped(text: &str, pat: &str, mut from: usize) -> Option<usize> {
+    while from <= text.len() {
+        let rel = text[from..].find(pat)?;
+        let idx = from + rel;
+        if is_unescaped_tex_offset(text, idx) {
+            return Some(idx);
+        }
+        from = idx + 1;
+    }
+    None
+}
+
+fn find_matching_tex_env_end(text: &str, env: &str, mut pos: usize) -> Option<usize> {
+    let open_tag = format!("\\begin{{{env}}}");
+    let close_tag = format!("\\end{{{env}}}");
+    let mut depth = 1usize;
+    while pos < text.len() {
+        let next_close = find_unescaped(text, &close_tag, pos)?;
+        let next_open = find_unescaped(text, &open_tag, pos);
+        if let Some(open_idx) = next_open.filter(|&o| o < next_close) {
+            depth += 1;
+            pos = open_idx + open_tag.len();
+        } else {
+            depth -= 1;
+            pos = next_close + close_tag.len();
+            if depth == 0 {
+                return Some(pos);
+            }
+        }
+    }
+    None
+}
+
+fn strip_leading_opt_and_labels(mut s: &str) -> &str {
+    let mut consumed_opt = false;
+    loop {
+        let trimmed = s.trim_start();
+        if let Some(after_cmd) = trimmed.strip_prefix("\\label") {
+            if let Some(rest) = after_cmd.trim_start_matches([' ', '\t']).strip_prefix('{') {
+                if let Some(end) = rest.find('}').filter(|&i| !rest[..i].contains('{')) {
+                    s = &rest[end + 1..];
+                    continue;
+                }
+            }
+        }
+        if !consumed_opt {
+            let inline = s.trim_start_matches([' ', '\t']);
+            if let Some(rest) = inline.strip_prefix('[') {
+                let bytes = rest.as_bytes();
+                let (mut b_depth, mut c_depth, mut i, mut closed) = (1usize, 0usize, 0usize, false);
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'\n' && (rest[i + 1..].starts_with('\n') || rest[i + 1..].starts_with("\r\n")) {
+                        break;
+                    }
+                    match bytes[i] {
+                        b'{' => c_depth += 1,
+                        b'}' => c_depth = c_depth.saturating_sub(1),
+                        b'[' if c_depth == 0 => b_depth += 1,
+                        b']' if c_depth == 0 => {
+                            b_depth -= 1;
+                            if b_depth == 0 {
+                                s = &rest[i + 1..];
+                                consumed_opt = true;
+                                closed = true;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if closed {
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    loop {
+        let trimmed = s.trim_end();
+        let Some(pos) = trimmed.rfind("\\label").filter(|&p| is_unescaped_tex_offset(trimmed, p)) else {
+            break;
+        };
+        let after = trimmed[pos + "\\label".len()..].trim_start_matches([' ', '\t']);
+        if let Some(rest) = after.strip_prefix('{') {
+            if rest.ends_with('}') && rest.find('}') == Some(rest.len() - 1) && !rest[..rest.len() - 1].contains('{') {
+                s = &trimmed[..pos];
+                continue;
+            }
+        }
+        break;
+    }
+    s.trim()
+}
+
+/// Strip outer non-math LaTeX wrappers (`\begin{theorem}[...]\label{...}...\end{theorem}`)
+/// while preserving math environments (`equation`, `align`, etc.) and consecutive blocks.
+pub fn strip_outer_tex_env_wrappers(raw: &str) -> String {
+    let mut cur = raw.trim();
+    let mut stripped = false;
+    for _ in 0..6 {
+        let Some(rest) = cur.strip_prefix("\\begin{") else { break; };
+        let Some(close_brace) = rest.find('}') else { break; };
+        let env = &rest[..close_brace];
+        if env.is_empty()
+            || !env.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'*' | b'-'))
+            || PRESERVED_OUTER_ENVS.contains(&env)
+        {
+            break;
+        }
+        let open_len = "\\begin{".len() + close_brace + 1;
+        let close_tag = format!("\\end{{{env}}}");
+        if !cur.ends_with(&close_tag)
+            || find_matching_tex_env_end(cur, env, open_len) != Some(cur.len())
+        {
+            break;
+        }
+        let inner = &cur[open_len..cur.len() - close_tag.len()];
+        cur = strip_leading_opt_and_labels(inner);
+        stripped = true;
+        if cur.is_empty() {
+            break;
+        }
+    }
+    if stripped { cur.to_string() } else { raw.to_string() }
 }

@@ -225,13 +225,43 @@ export function mountInvestigationShare({
     writeupHost.setAttribute('data-testid', 'inv-writeup-host');
     writeupCtrl = mountWriteupButton(writeupHost, {
       sessionId: sessionId || '',
+      format: st?.writeupFormat,
+      inlineMarks: st?.writeupInlineMarks,
       getToken: () => (typeof apiMod?.getCsrfToken === 'function' ? apiMod.getCsrfToken() : ''),
       fetchFn,
       urlApi,
       scheduleRevoke,
-      onStatus: (res) => hooks?.showStatus?.(`Saved ${res?.filename || 'write-up'}.`),
-      onError: (err) => hooks?.showStatus?.(err?.message || 'Could not generate write-up.'),
+      onStatus: (res) => {
+        const msg = `Saved ${res?.filename || 'write-up'}`;
+        if (st) {
+          st.writeupStatus = writeupCtrl?.statusEl?.textContent || msg;
+          st.writeupStatusError = false;
+        }
+        hooks?.showStatus?.(`${msg}.`);
+      },
+      onError: (err) => {
+        const msg = err?.message || 'Could not generate write-up.';
+        if (st) {
+          st.writeupStatus = writeupCtrl?.statusEl?.textContent || msg;
+          st.writeupStatusError = true;
+        }
+        hooks?.showStatus?.(msg);
+      },
     });
+    if (writeupCtrl && st) {
+      writeupCtrl.formatSelect?.addEventListener?.('change', () => {
+        st.writeupFormat = writeupCtrl.formatSelect.value;
+      });
+      writeupCtrl.inlineCheckbox?.addEventListener?.('change', () => {
+        st.writeupInlineMarks = Boolean(writeupCtrl.inlineCheckbox.checked);
+      });
+      if (st.writeupStatus && writeupCtrl.statusEl) {
+        writeupCtrl.statusEl.textContent = String(st.writeupStatus);
+        writeupCtrl.statusEl.className = st.writeupStatusError
+          ? 'writeup-status writeup-status--error'
+          : 'writeup-status';
+      }
+    }
     activeWriteupCtrl = writeupCtrl || null;
     writeupSection.appendChild(writeupHost);
     popover.append(writeupSection, shareSection);

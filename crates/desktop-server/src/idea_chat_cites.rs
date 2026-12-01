@@ -93,7 +93,8 @@ fn parse_one_line_range(part: &str) -> Option<(usize, usize)> {
         Some(pos) => {
             let left = &rest[..pos];
             let sep_len = rest[pos..].chars().next()?.len_utf8();
-            let right = &rest[pos + sep_len..];
+            let right_raw = &rest[pos + sep_len..];
+            let right = right_raw.strip_prefix('L').unwrap_or(right_raw);
             if left.is_empty()
                 || right.is_empty()
                 || !left.bytes().all(|b| b.is_ascii_digit())
@@ -106,25 +107,25 @@ fn parse_one_line_range(part: &str) -> Option<(usize, usize)> {
     }
 }
 
-fn parse_segment_paper_cites(segment: &str) -> Option<Vec<ParsedPaperCitation>> {
-    let trimmed = segment.trim();
-    let colon = trimmed.rfind(':')?;
-    let paper_ref = trimmed[..colon].trim();
-    let ranges_raw = trimmed[colon + 1..].trim();
-    if paper_ref.is_empty()
-        || paper_ref.contains('[')
-        || paper_ref.contains(']')
-        || paper_ref.contains('\n')
-        || !ranges_raw.starts_with('L')
-    {
+fn parse_line_list_for_ref(
+    paper_ref: &str,
+    ranges_raw: &str,
+    bare: bool,
+) -> Option<Vec<ParsedPaperCitation>> {
+    if !ranges_raw.starts_with('L') {
         return None;
     }
     let mut out = Vec::new();
     for raw_part in ranges_raw.split(',') {
         let part = raw_part.trim();
         let (start_line, end_line) = parse_one_line_range(part)?;
+        let raw = if bare {
+            format!("[{part}]")
+        } else {
+            format!("[{paper_ref}: {part}]")
+        };
         out.push(ParsedPaperCitation {
-            raw: format!("[{paper_ref}: {part}]"),
+            raw,
             paper_ref: paper_ref.to_string(),
             start_line,
             end_line,
@@ -133,9 +134,40 @@ fn parse_segment_paper_cites(segment: &str) -> Option<Vec<ParsedPaperCitation>> 
     (!out.is_empty()).then_some(out)
 }
 
+fn parse_segment_paper_cites(segment: &str) -> Option<Vec<ParsedPaperCitation>> {
+    let trimmed = segment.trim();
+    if trimmed.is_empty() || trimmed.contains('[') || trimmed.contains(']') || trimmed.contains('\n') {
+        return None;
+    }
+    if trimmed.starts_with('L') {
+        if let Some(items) = parse_line_list_for_ref("", trimmed, true) {
+            return Some(items);
+        }
+    }
+    for (idx, _) in trimmed.rmatch_indices(':') {
+        let paper_ref = trimmed[..idx].trim();
+        let ranges_raw = trimmed[idx + 1..].trim();
+        if !paper_ref.is_empty() && ranges_raw.starts_with('L') {
+            if let Some(items) = parse_line_list_for_ref(paper_ref, ranges_raw, false) {
+                return Some(items);
+            }
+        }
+    }
+    if let Some(sp) = trimmed.find(char::is_whitespace) {
+        let paper_ref = trimmed[..sp].trim();
+        let ranges_raw = trimmed[sp..].trim();
+        if !paper_ref.is_empty() && ranges_raw.starts_with('L') {
+            if let Some(items) = parse_line_list_for_ref(paper_ref, ranges_raw, false) {
+                return Some(items);
+            }
+        }
+    }
+    None
+}
+
 /// Parse multi-paper line citations of the form `[paper_key: Lstart-end]`,
-/// `[source_id: Lstart-end]`, `[paper_key: L12, L18-20]`, or semicolon-grouped
-/// `[paperA: L1-4; paperB: L7-9]` from Explore Conversation prose.
+/// `[source_id: Lstart-end]`, `[paper_key Lstart-end]`, `[Lstart-end]`,
+/// `[paper_key: L12, L18-20]`, or semicolon-grouped `[paperA: L1-4; paperB: L7-9]`.
 pub fn parse_multi_paper_line_citations(text: &str) -> Vec<ParsedPaperCitation> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
@@ -195,149 +227,121 @@ fn canonical_paper_key(raw: &str) -> Option<String> {
         .map(|r| r.key.as_str().to_string())
 }
 
-fn collect_ingested_papers(events: &[Event]) -> Vec<IngestedPaperInfo> {
+fn load_tool_result_value(ev: &Event, ledger: Option<&Ledger>) -> Option<Value> {
+    if ev.payload.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let slot = ev.payload.get("result")?;
+    if let Some(inline_str) = slot.get("inline").and_then(Value::as_str) {
+        return serde_json::from_str::<Value>(inline_str).ok();
+    }
+    if let Some(inline_obj) = slot.get("inline").filter(|v| v.is_object()) {
+        return Some(inline_obj.clone());
+    }
+    if let (Some(hash), Some(l)) = (slot.get("blob").and_then(Value::as_str), ledger) {
+        if let Ok(bytes) = l.get_blob(hash) {
+            return serde_json::from_slice::<Value>(&bytes).ok();
+        }
+    }
+    slot.is_object().then(|| slot.clone())
+}
+
+fn collect_ingested_papers(events: &[Event], ledger: Option<&Ledger>) -> Vec<IngestedPaperInfo> {
     let mut meta_by_sid: BTreeMap<String, (Option<String>, String)> = BTreeMap::new();
     for ev in events {
         if ev.kind == EVENT_IDEA_PAPER {
             if let Some(sid) = ev.payload.get("source_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                let key = ev
-                    .payload
-                    .get("key")
-                    .and_then(Value::as_str)
+                let key = ev.payload.get("key").and_then(Value::as_str).filter(|s| !s.is_empty())
                     .map(|k| canonical_paper_key(k).unwrap_or_else(|| k.to_string()));
-                let basis = ev
-                    .payload
-                    .get("text_basis")
-                    .and_then(Value::as_str)
-                    .unwrap_or("tex")
-                    .to_string();
+                let basis = ev.payload.get("text_basis").and_then(Value::as_str).unwrap_or("tex").to_string();
                 meta_by_sid.insert(sid.to_string(), (key, basis));
+            }
+        } else if ev.kind == "tool.result" {
+            if let Some(arr) = load_tool_result_value(ev, ledger).and_then(|v| v.get("papers").and_then(Value::as_array).cloned()) {
+                for p in arr {
+                    if let (Some(sid), Some(k)) = (
+                        p.get("source_id").and_then(Value::as_str).filter(|s| !s.is_empty()),
+                        p.get("key").and_then(Value::as_str).filter(|s| !s.is_empty()),
+                    ) {
+                        let canon = canonical_paper_key(k).unwrap_or_else(|| k.to_string());
+                        let basis = meta_by_sid.get(sid).map(|(_, b)| b.clone()).unwrap_or_else(|| "tex".to_string());
+                        meta_by_sid.insert(sid.to_string(), (Some(canon), basis));
+                    }
+                }
             }
         }
     }
 
-    let mut by_sid: BTreeMap<String, IngestedPaperInfo> = BTreeMap::new();
-    for ev in events {
-        if ev.kind != "source.ingested" {
+    let mut out = Vec::new();
+    let mut seen_sources = HashSet::new();
+    for ev in events.iter().rev().filter(|e| e.kind == "source.ingested") {
+        let Some(sid) = ev.payload.get("source_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+        if !seen_sources.insert(sid.to_string()) {
             continue;
         }
-        let Some(sid) = ev.payload.get("source_id").and_then(Value::as_str).filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        let primary_path = ev
-            .payload
-            .get("primary_path")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let assembled = ev.payload.get("assembled_path").and_then(Value::as_str).filter(|s| !s.is_empty());
+        let primary_opt = ev.payload.get("primary_path").and_then(Value::as_str).filter(|s| !s.is_empty() && Some(*s) != assembled);
         let mut files: Vec<(String, String)> = Vec::new();
         if let Some(obj) = ev.payload.get("files_sha256").and_then(Value::as_object) {
+            if let Some(p) = primary_opt {
+                if let Some(sha) = obj.get(p).and_then(Value::as_str).filter(|s| s.len() == 64) {
+                    files.push((p.to_string(), sha.to_string()));
+                }
+            }
             for (path, val) in obj {
+                if Some(path.as_str()) == assembled || Some(path.as_str()) == primary_opt {
+                    continue;
+                }
                 if let Some(sha) = val.as_str().filter(|s| s.len() == 64) {
                     files.push((path.clone(), sha.to_string()));
                 }
             }
         }
         if files.is_empty() {
-            if let Some(sha) = ev.payload.get("file_sha256").and_then(Value::as_str).filter(|s| s.len() == 64) {
-                if !primary_path.is_empty() {
-                    files.push((primary_path.clone(), sha.to_string()));
-                }
+            if let (Some(sha), Some(p)) = (ev.payload.get("file_sha256").and_then(Value::as_str).filter(|s| s.len() == 64), primary_opt) {
+                files.push((p.to_string(), sha.to_string()));
             }
         }
-        let pdf_pages: Vec<(usize, usize, usize, String)> = ev
-            .payload
-            .get("pdf_pages")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|p| {
-                        Some((
-                            usize::try_from(p.get("page")?.as_u64()?).ok()?,
-                            usize::try_from(p.get("first_line")?.as_u64()?).ok()?,
-                            usize::try_from(p.get("last_line")?.as_u64()?).ok()?,
-                            p.get("basis")
-                                .and_then(Value::as_str)
-                                .unwrap_or("text_layer")
-                                .to_string(),
-                        ))
-                    })
-                    .collect()
-            })
+        let primary_path = primary_opt.map(str::to_string).or_else(|| files.first().map(|(p, _)| p.clone())).unwrap_or_default();
+        let pdf_pages: Vec<(usize, usize, usize, String)> = ev.payload.get("pdf_pages").and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(|p| Some((
+                usize::try_from(p.get("page")?.as_u64()?).ok()?,
+                usize::try_from(p.get("first_line")?.as_u64()?).ok()?,
+                usize::try_from(p.get("last_line")?.as_u64()?).ok()?,
+                p.get("basis").and_then(Value::as_str).unwrap_or("text_layer").to_string(),
+            ))).collect())
             .unwrap_or_default();
-
-        let (idea_key, idea_basis) = meta_by_sid
-            .get(sid)
-            .cloned()
-            .unwrap_or_else(|| (None, "tex".to_string()));
-        let fallback_key = ev
-            .payload
-            .get("paper_key")
-            .or_else(|| ev.payload.get("origin"))
-            .and_then(Value::as_str)
-            .and_then(canonical_paper_key);
-        let paper_key = idea_key.or(fallback_key);
-        let text_basis = if !pdf_pages.is_empty() && idea_basis == "tex" {
-            "pdf_text".to_string()
-        } else {
-            idea_basis
-        };
-
-        by_sid.insert(
-            sid.to_string(),
-            IngestedPaperInfo {
-                source_id: sid.to_string(),
-                paper_key,
-                primary_path,
-                files,
-                pdf_pages,
-                text_basis,
-            },
-        );
+        let (idea_key, idea_basis) = meta_by_sid.get(sid).cloned().unwrap_or_else(|| (None, "tex".to_string()));
+        let fallback_key = ev.payload.get("paper_key").or_else(|| ev.payload.get("origin")).and_then(Value::as_str).and_then(canonical_paper_key);
+        let text_basis = if !pdf_pages.is_empty() && idea_basis == "tex" { "pdf_text".to_string() } else { idea_basis };
+        out.push(IngestedPaperInfo { source_id: sid.to_string(), paper_key: idea_key.or(fallback_key), primary_path, files, pdf_pages, text_basis });
     }
-
-    by_sid.into_values().collect()
+    out.reverse();
+    out
 }
 
-fn resolve_matching_papers<'a>(
-    papers: &'a [IngestedPaperInfo],
-    raw_ref: &str,
-) -> Vec<&'a IngestedPaperInfo> {
+fn resolve_matching_papers<'a>(papers: &'a [IngestedPaperInfo], raw_ref: &str) -> Vec<&'a IngestedPaperInfo> {
     let trimmed = raw_ref.trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let by_sid: Vec<&IngestedPaperInfo> =
-        papers.iter().filter(|p| p.source_id == trimmed).collect();
+    let by_sid: Vec<&IngestedPaperInfo> = papers.iter().filter(|p| p.source_id.eq_ignore_ascii_case(trimmed)).collect();
     if !by_sid.is_empty() {
         return by_sid;
     }
     if let Some(canon) = canonical_paper_key(trimmed) {
-        let by_key: Vec<&IngestedPaperInfo> = papers
-            .iter()
-            .filter(|p| p.paper_key.as_deref() == Some(canon.as_str()))
+        let by_key: Vec<&IngestedPaperInfo> = papers.iter()
+            .filter(|p| p.paper_key.as_deref().is_some_and(|k| k == canon || k.eq_ignore_ascii_case(&canon)))
             .collect();
         if !by_key.is_empty() {
             return by_key;
         }
     }
     let lowered = trimmed.to_ascii_lowercase();
-    papers
-        .iter()
-        .filter(|p| {
-            p.paper_key
-                .as_deref()
-                .is_some_and(|k| k.to_ascii_lowercase() == lowered)
-        })
-        .collect()
+    papers.iter().filter(|p| p.paper_key.as_deref().is_some_and(|k| k.to_ascii_lowercase() == lowered)).collect()
 }
 
-fn pdf_page_and_basis_for_range<'a>(
-    paper: &'a IngestedPaperInfo,
-    start_line: usize,
-    end_line: usize,
-) -> (Option<usize>, &'a str, Option<String>) {
+fn pdf_page_and_basis_for_range<'a>(paper: &'a IngestedPaperInfo, start_line: usize, end_line: usize) -> (Option<usize>, &'a str, Option<String>) {
     let mut first_page: Option<usize> = None;
     let mut any_ocr_basis: Option<&'a str> = None;
     let mut first_basis: Option<&'a str> = None;
@@ -352,29 +356,119 @@ fn pdf_page_and_basis_for_range<'a>(
             }
         }
     }
-    let eff_basis = any_ocr_basis
-        .or(first_basis)
-        .unwrap_or(paper.text_basis.as_str());
+    let eff_basis = any_ocr_basis.or(first_basis).unwrap_or(paper.text_basis.as_str());
     let ocr_tag = matches!(eff_basis, "scan_text_layer" | "ocr").then(|| "OCR".to_string());
     (first_page, eff_basis, ocr_tag)
 }
 
 fn unread_citation(parsed: ParsedPaperCitation, reason: &str) -> CheckedPaperCitation {
     CheckedPaperCitation {
-        raw: parsed.raw,
-        paper_ref: parsed.paper_ref,
-        paper_key: None,
-        source_id: None,
-        path: None,
-        start_line: parsed.start_line,
-        end_line: parsed.end_line,
-        matched: false,
-        status: CHAT_CITE_STATUS_UNREAD.to_string(),
-        reason: Some(reason.to_string()),
-        page: None,
-        ocr_tag: None,
-        text_basis: None,
+        raw: parsed.raw, paper_ref: parsed.paper_ref, paper_key: None, source_id: None, path: None,
+        start_line: parsed.start_line, end_line: parsed.end_line, matched: false,
+        status: CHAT_CITE_STATUS_UNREAD.to_string(), reason: Some(reason.to_string()),
+        page: None, ocr_tag: None, text_basis: None,
     }
+}
+
+/// Check every citation in `answer_text` via F4 [`lines_sent_with_ledger`], scoped either to
+/// events with `seq > seq` when `since_seq == Some(seq)` or from `session.start` after the
+/// latest `idea.started` when `since_seq == None`.
+pub fn check_explore_answer_citations_since(
+    ledger: Option<&Ledger>,
+    events: &[Event],
+    since_seq: Option<u64>,
+    caller: &str,
+    answer_text: &str,
+) -> ExploreChatCitationReport {
+    let papers = collect_ingested_papers(events, ledger);
+    let sent = match since_seq {
+        Some(seq) => {
+            let scoped: Vec<Event> = events.iter().filter(|e| e.seq > seq).cloned().collect();
+            lines_sent_with_ledger(&scoped, ledger, None)
+        }
+        None => {
+            let start_idx = events.iter().rposition(|e| e.kind == research_tools::tool_profile::MARKER_IDEA_STARTED).unwrap_or(0);
+            let chat_slice = events[start_idx..].iter().position(|e| e.kind == "session.start")
+                .map_or(&[][..], |rel| &events[start_idx + rel..]);
+            lines_sent_with_ledger(chat_slice, ledger, None)
+        }
+    };
+
+    let mut seen: HashSet<(String, usize, usize)> = HashSet::new();
+    let mut citations = Vec::new();
+    let mut matched_count = 0usize;
+    let mut unread_count = 0usize;
+
+    for parsed in parse_multi_paper_line_citations(answer_text) {
+        if !seen.insert((parsed.paper_ref.to_ascii_lowercase(), parsed.start_line, parsed.end_line)) {
+            continue;
+        }
+        if parsed.start_line == 0 || parsed.start_line > parsed.end_line {
+            unread_count += 1;
+            citations.push(unread_citation(parsed, "invalid line range (must satisfy 1 <= start <= end)"));
+            continue;
+        }
+
+        let (candidates, eff_paper_ref) = if parsed.paper_ref.trim().is_empty() {
+            if papers.len() == 1 {
+                let p = &papers[0];
+                (vec![p], p.paper_key.clone().unwrap_or_else(|| p.source_id.clone()))
+            } else {
+                let why = if papers.is_empty() {
+                    "no ingested paper in session"
+                } else {
+                    "ambiguous unqualified citation across multiple session papers"
+                };
+                unread_count += 1;
+                citations.push(unread_citation(parsed, why));
+                continue;
+            }
+        } else {
+            let found = resolve_matching_papers(&papers, &parsed.paper_ref);
+            if found.is_empty() {
+                unread_count += 1;
+                citations.push(unread_citation(parsed, "cited paper is not ingested in this session"));
+                continue;
+            }
+            let r = parsed.paper_ref.clone();
+            (found, r)
+        };
+
+        let matched_pair = (!caller.trim().is_empty()).then(|| {
+            candidates.iter().find_map(|paper| {
+                paper.files.iter()
+                    .find(|(path, sha)| sent.covers(caller, &paper.source_id, path, sha, parsed.start_line, parsed.end_line))
+                    .map(|(path, _)| (*paper, path.clone()))
+            })
+        }).flatten();
+
+        if let Some((paper, path)) = matched_pair {
+            let (page, eff_basis, ocr_tag) = pdf_page_and_basis_for_range(paper, parsed.start_line, parsed.end_line);
+            matched_count += 1;
+            citations.push(CheckedPaperCitation {
+                raw: parsed.raw, paper_ref: eff_paper_ref, paper_key: paper.paper_key.clone(),
+                source_id: Some(paper.source_id.clone()), path: Some(path),
+                start_line: parsed.start_line, end_line: parsed.end_line, matched: true,
+                status: CHAT_CITE_STATUS_MATCHED.to_string(), reason: None,
+                page, ocr_tag, text_basis: Some(eff_basis.to_string()),
+            });
+        } else {
+            let paper = candidates[0];
+            let (page, eff_basis, ocr_tag) = pdf_page_and_basis_for_range(paper, parsed.start_line, parsed.end_line);
+            unread_count += 1;
+            citations.push(CheckedPaperCitation {
+                raw: parsed.raw, paper_ref: eff_paper_ref, paper_key: paper.paper_key.clone(),
+                source_id: Some(paper.source_id.clone()),
+                path: (!paper.primary_path.is_empty()).then(|| paper.primary_path.clone()),
+                start_line: parsed.start_line, end_line: parsed.end_line, matched: false,
+                status: CHAT_CITE_STATUS_UNREAD.to_string(),
+                reason: Some("lines not read from this paper in this conversation".to_string()),
+                page, ocr_tag, text_basis: Some(eff_basis.to_string()),
+            });
+        }
+    }
+
+    ExploreChatCitationReport { caller: caller.to_string(), matched_count, unread_count, citations }
 }
 
 /// Check every `[paper_key: Lstart-end]` / `[source_id: Lstart-end]` citation in `answer_text`
@@ -389,118 +483,7 @@ pub fn check_explore_answer_citations(
     caller: &str,
     answer_text: &str,
 ) -> ExploreChatCitationReport {
-    let papers = collect_ingested_papers(events);
-    let explore_start_idx = events
-        .iter()
-        .rposition(|e| e.kind == research_tools::tool_profile::MARKER_IDEA_STARTED)
-        .unwrap_or(0);
-    let chat_slice = events[explore_start_idx..]
-        .iter()
-        .position(|e| e.kind == "session.start")
-        .map_or(&[][..], |rel| &events[explore_start_idx + rel..]);
-    let sent = lines_sent_with_ledger(chat_slice, ledger, None);
-
-    let mut seen: HashSet<(String, usize, usize)> = HashSet::new();
-    let mut citations = Vec::new();
-    let mut matched_count = 0usize;
-    let mut unread_count = 0usize;
-
-    for parsed in parse_multi_paper_line_citations(answer_text) {
-        let dedup_key = (
-            parsed.paper_ref.to_ascii_lowercase(),
-            parsed.start_line,
-            parsed.end_line,
-        );
-        if !seen.insert(dedup_key) {
-            continue;
-        }
-        if parsed.start_line == 0 || parsed.start_line > parsed.end_line {
-            unread_count += 1;
-            citations.push(unread_citation(parsed, "invalid line range"));
-            continue;
-        }
-
-        let candidates = resolve_matching_papers(&papers, &parsed.paper_ref);
-        if candidates.is_empty() {
-            unread_count += 1;
-            citations.push(unread_citation(
-                parsed,
-                "cited paper is not ingested in this session",
-            ));
-            continue;
-        }
-
-        let matched_pair = if caller.trim().is_empty() {
-            None
-        } else {
-            candidates.iter().find_map(|paper| {
-                paper
-                    .files
-                    .iter()
-                    .find(|(path, sha)| {
-                        sent.covers(
-                            caller,
-                            &paper.source_id,
-                            path,
-                            sha,
-                            parsed.start_line,
-                            parsed.end_line,
-                        )
-                    })
-                    .map(|(path, _)| (*paper, path.clone()))
-            })
-        };
-
-        if let Some((paper, path)) = matched_pair {
-            let (page, eff_basis, ocr_tag) =
-                pdf_page_and_basis_for_range(paper, parsed.start_line, parsed.end_line);
-            matched_count += 1;
-            citations.push(CheckedPaperCitation {
-                raw: parsed.raw,
-                paper_ref: parsed.paper_ref,
-                paper_key: paper.paper_key.clone(),
-                source_id: Some(paper.source_id.clone()),
-                path: Some(path),
-                start_line: parsed.start_line,
-                end_line: parsed.end_line,
-                matched: true,
-                status: CHAT_CITE_STATUS_MATCHED.to_string(),
-                reason: None,
-                page,
-                ocr_tag,
-                text_basis: Some(eff_basis.to_string()),
-            });
-        } else {
-            let paper = candidates[0];
-            let (page, eff_basis, ocr_tag) =
-                pdf_page_and_basis_for_range(paper, parsed.start_line, parsed.end_line);
-            unread_count += 1;
-            citations.push(CheckedPaperCitation {
-                raw: parsed.raw,
-                paper_ref: parsed.paper_ref,
-                paper_key: paper.paper_key.clone(),
-                source_id: Some(paper.source_id.clone()),
-                path: (!paper.primary_path.is_empty()).then(|| paper.primary_path.clone()),
-                start_line: parsed.start_line,
-                end_line: parsed.end_line,
-                matched: false,
-                status: CHAT_CITE_STATUS_UNREAD.to_string(),
-                reason: Some(
-                    "lines not read from this paper in this conversation".to_string(),
-                ),
-                page,
-                ocr_tag,
-                text_basis: Some(eff_basis.to_string()),
-            });
-        }
-    }
-
-    ExploreChatCitationReport {
-        caller: caller.to_string(),
-        matched_count,
-        unread_count,
-        citations,
-    }
+    check_explore_answer_citations_since(ledger, events, None, caller, answer_text)
 }
 
 /// Extract all persisted `idea.chat_citations` payloads from ledger events for view consumers.

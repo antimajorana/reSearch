@@ -194,7 +194,8 @@ export function createPaperMap(host, { openSource, openPdf, citedPaperLinks, act
       const title = element('summary', '', [anchor.label || nameOf(anchor.kind), location].join(' · '));
       const quote = element('blockquote'); renderAnchorExcerptInto(quote, anchor.excerpt, anchor.quote);
       const open = button('Open cited lines', () => openSource(anchor));
-      box.append(title, quote, element('small', '', anchor.path));
+      const displayPath = String(anchor.path || '').replace(/^(?:[a-zA-Z0-9._-]+-[0-9a-f]{16,}|[0-9a-f]{64})\//, '');
+      box.append(title, quote, element('small', '', displayPath));
       if (Array.isArray(anchor.cited_range) && anchor.cited_range.length === 2) {
         const [a, b] = anchor.cited_range;
         if (a !== anchor.start_line || b !== anchor.end_line) box.append(element('small', 'investigation-anchor-note', 'lines corrected by the app (cited ' + (a === b ? a : a + '–' + b) + ')'));

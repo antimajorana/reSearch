@@ -1,9 +1,57 @@
 //! Markdown and standalone HTML export for Explain (`sidetalk`) Q&A conversations.
 
-use crate::routes_session::{bad, internal, not_found, session_title};
+use crate::routes_session::{bad, internal, not_found, parse_json_body, session_title, ApiResult};
 use crate::state::DesktopState;
-use agent::SideTalkTurn;
+use agent::{ask_sidetalk_cancellable, read_sidetalk_thread, SideTalkTurn};
+use research_tools::validate_session_id;
+use serde_json::{json, Value};
 use std::fmt::Write as _;
+use std::sync::Arc;
+
+pub fn handle_get_sidetalk(state: &DesktopState, session_id: &str) -> ApiResult {
+    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    if !state.session_exists(session_id).map_err(internal)? {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
+        return Ok((200, json!({ "session": session_id, "turns": [] })));
+    };
+    let turns = read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
+    Ok((200, json!({ "session": session_id, "turns": turns })))
+}
+
+pub fn handle_post_sidetalk(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiResult {
+    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    if !state.session_exists(session_id).map_err(internal)? {
+        return Err(not_found(format!("session `{session_id}` not found")));
+    }
+    let _activity = crate::session_lifecycle::reserve_turn(state, session_id)?;
+    let turn_guard = crate::turn_control::ApiTurnGuard::new(state, session_id).map_err(internal)?;
+    let val = parse_json_body(body)?;
+    let question = val
+        .get("question")
+        .or_else(|| val.get("prompt"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("`question` is required"))?;
+    let (provider, model) =
+        crate::agent_models::resolve_in_core_role_model(state, "explain", Some(&val), true)?;
+    let transport = state.build_transport(provider, &model).map_err(bad)?;
+    let env = state.research_env_for_session(session_id).map_err(bad)?;
+    let ledger = state.open_ledger().map_err(internal)?;
+    let turn = ask_sidetalk_cancellable(
+        &*transport,
+        &ledger,
+        &env,
+        session_id,
+        question,
+        &model,
+        Some(&turn_guard.cancel),
+    )
+    .map_err(bad)?;
+    Ok((200, serde_json::to_value(turn).map_err(|e| internal(e.to_string()))?))
+}
 
 pub fn export_explain_conversation(
     state: &DesktopState,

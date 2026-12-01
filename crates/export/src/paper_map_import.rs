@@ -95,6 +95,7 @@ fn ext_for_format(format: &str) -> &'static str {
         "pdf" => "pdf",
         "tex" | "latex" => "tex",
         "tar_gz" | "tar.gz" | "eprint" => "tar.gz",
+        "gz" => "gz",
         "zip" => "zip",
         "html" => "html",
         _ => "txt",
@@ -142,6 +143,18 @@ fn receipt_matches_raw_or_files(receipt: &Event, map: &PaperMapExport) -> bool {
     compute_files_root_sha256(&abs_map) == map.files_root_sha256
 }
 
+fn candidate_file_name(ev: &Event, raw_bytes: &[u8]) -> String {
+    let primary = ev.payload["primary_path"].as_str().and_then(|p| p.rsplit('/').next()).filter(|s| !s.is_empty());
+    if raw_bytes.starts_with(b"PK\x03\x04") { return "paper.zip".into(); }
+    if raw_bytes.starts_with(&[0x1f, 0x8b]) {
+        return if matches!(ev.payload["format"].as_str(), Some("gz" | "pdf")) { format!("{}.gz", primary.unwrap_or("paper")) } else { "paper.tar.gz".into() };
+    }
+    if raw_bytes[..raw_bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+        return primary.and_then(|p| p.strip_suffix(".extracted.txt")).filter(|p| p.to_ascii_lowercase().ends_with(".pdf")).unwrap_or("paper.pdf").into();
+    }
+    primary.map(str::to_string).unwrap_or_else(|| format!("paper.{}", ext_for_format(ev.payload["format"].as_str().unwrap_or("tex"))))
+}
+
 fn find_local_candidate(
     data_dir: &Path, ledger: &Ledger, target_events: &[Event], map: &PaperMapExport,
 ) -> Result<Option<LocalSourceCandidate>, PaperMapError> {
@@ -176,7 +189,7 @@ fn find_local_candidate(
             let Some(blob) = ev.payload["raw_blob"].as_str() else { continue };
             let Ok(raw_bytes) = ledger.get_blob(blob) else { continue };
             if sha256_hex(&raw_bytes) != blob { continue; }
-            let file_name = ev.payload["primary_path"].as_str().and_then(|p| p.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("paper.tex").to_string();
+            let file_name = candidate_file_name(ev, &raw_bytes);
             let origin = ev.payload["origin"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("imported:local").to_string();
             let title = ev.payload["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
             return Ok(Some(LocalSourceCandidate::RawBytes { file_name, origin, title, raw_bytes }));
@@ -547,11 +560,8 @@ pub fn import_paper_map(data_dir: &Path, session_id: &str, rsmap_bytes: &[u8]) -
     let events = {
         let ledger = Ledger::open_readonly(data_dir)
             .map_err(|e| PaperMapError::internal(format!("failed to open ledger: {e}")))?
-            .ok_or_else(|| {
-                PaperMapError::not_found(format!("session `{session_id}` not found: ledger.db missing"))
-            })?;
-        ledger
-            .read_session(session_id)
+            .ok_or_else(|| PaperMapError::not_found(format!("session `{session_id}` not found: ledger.db missing")))?;
+        ledger.read_session(session_id)
             .map_err(|e| PaperMapError::not_found(format!("session `{session_id}` not found: {e}")))?
     };
     if session_mode_from_events(&events) != Mode::Investigate {

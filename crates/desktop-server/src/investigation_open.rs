@@ -113,8 +113,39 @@ impl OpenJobSnapshot {
     }
 }
 
-pub(crate) struct OpenJobSlot { snapshot: Mutex<OpenJobSnapshot>, cv: Condvar }
-struct JobMap { by_id: HashMap<String, Arc<OpenJobSlot>>, order: VecDeque<String> }
+pub(crate) struct OpenJobSlot {
+    snapshot: Mutex<OpenJobSnapshot>,
+    cv: Condvar,
+    in_flight_key: Option<(PathBuf, String)>,
+    in_flight_token: Option<String>,
+}
+struct JobMap {
+    by_id: HashMap<String, Arc<OpenJobSlot>>,
+    order: VecDeque<String>,
+    in_flight: HashMap<(PathBuf, String), String>,
+}
+struct InFlightOpenGuard { key: (PathBuf, String), token: String }
+impl InFlightOpenGuard {
+    fn try_acquire(data_dir: &Path, session_id: &str) -> Result<Self, (u16, String)> {
+        let key = (data_dir.to_path_buf(), session_id.to_string());
+        let token = next_job_id();
+        let mut map = job_store().lock().unwrap_or_else(|e| e.into_inner());
+        if map.in_flight.contains_key(&key) {
+            return Err(conflict("A paper open is already in progress for this session."));
+        }
+        map.in_flight.insert(key.clone(), token.clone());
+        Ok(Self { key, token })
+    }
+}
+impl Drop for InFlightOpenGuard {
+    fn drop(&mut self) { release_in_flight(&self.key, &self.token); }
+}
+fn release_in_flight(key: &(PathBuf, String), token: &str) {
+    let mut map = job_store().lock().unwrap_or_else(|e| e.into_inner());
+    if map.in_flight.get(key).is_some_and(|t| t == token) {
+        map.in_flight.remove(key);
+    }
+}
 struct BuiltSkeletonSummary { event_seq: u64, blob_hash: String, timing_us: Option<u64> }
 struct LocalOpenOpts {
     key_override: Option<PaperKey>, version: Option<String>, question: Option<String>,
@@ -130,12 +161,24 @@ static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 static JOB_STORE: OnceLock<Mutex<JobMap>> = OnceLock::new();
 
 fn job_store() -> &'static Mutex<JobMap> {
-    JOB_STORE.get_or_init(|| Mutex::new(JobMap { by_id: HashMap::new(), order: VecDeque::new() }))
+    JOB_STORE.get_or_init(|| Mutex::new(JobMap {
+        by_id: HashMap::new(), order: VecDeque::new(), in_flight: HashMap::new(),
+    }))
 }
 fn next_job_id() -> String { format!("open_{}_{}", JOB_SEQ.fetch_add(1, Ordering::Relaxed), random_hex(6)) }
 fn register_job(initial: OpenJobSnapshot) -> Arc<OpenJobSlot> {
+    register_job_inner(initial, None, None)
+}
+fn register_job_with_guard(initial: OpenJobSnapshot, guard: &InFlightOpenGuard) -> Arc<OpenJobSlot> {
+    register_job_inner(initial, Some(guard.key.clone()), Some(guard.token.clone()))
+}
+fn register_job_inner(
+    initial: OpenJobSnapshot, in_flight_key: Option<(PathBuf, String)>, in_flight_token: Option<String>,
+) -> Arc<OpenJobSlot> {
     let job_id = initial.job_id.clone();
-    let slot = Arc::new(OpenJobSlot { snapshot: Mutex::new(initial), cv: Condvar::new() });
+    let slot = Arc::new(OpenJobSlot {
+        snapshot: Mutex::new(initial), cv: Condvar::new(), in_flight_key, in_flight_token,
+    });
     let mut map = job_store().lock().unwrap_or_else(|e| e.into_inner());
     while map.order.len() >= MAX_STORED_JOBS {
         if let Some(evicted) = map.order.pop_front() { map.by_id.remove(&evicted); }
@@ -150,7 +193,16 @@ fn get_job_slot(session_id: &str, job_id: &str) -> Option<Arc<OpenJobSlot>> {
     matches.then_some(slot)
 }
 pub(crate) fn update_slot(slot: &OpenJobSlot, f: impl FnOnce(&mut OpenJobSnapshot)) {
-    f(&mut slot.snapshot.lock().unwrap_or_else(|e| e.into_inner()));
+    let terminal = {
+        let mut guard = slot.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut guard);
+        guard.step.is_terminal()
+    };
+    if terminal {
+        if let (Some(key), Some(token)) = (&slot.in_flight_key, &slot.in_flight_token) {
+            release_in_flight(key, token);
+        }
+    }
     slot.cv.notify_all();
 }
 
@@ -174,6 +226,7 @@ pub fn start_open_job_with_gate(
     state: &DesktopState, session_id: &str, req_body: &Value, gate: Option<Arc<NetRateGate>>,
 ) -> Result<OpenJobSnapshot, (u16, String)> {
     validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
+    let in_flight = InFlightOpenGuard::try_acquire(&state.cfg.data_dir, session_id)?;
     let events = state.open_ledger().map_err(internal)?.read_session(session_id).map_err(storage)?;
     if !is_investigation(&events) { return Err(bad("Open an Investigation session before opening a paper.")); }
 
@@ -190,7 +243,7 @@ pub fn start_open_job_with_gate(
         return open_existing_source(state, session_id, &events, sid, req_body, opts);
     }
     if let Some(raw_key) = non_empty(&req_body["library_key"]) {
-        return open_from_library(state, session_id, raw_key, opts);
+        return open_from_library(state, session_id, &events, raw_key, opts);
     }
 
     let raw_input = ["arxiv_id", "doi", "url", "input"].iter().find_map(|k| non_empty(&req_body[k]))
@@ -202,13 +255,16 @@ pub fn start_open_job_with_gate(
 
     let env = state.research_env_for_session(session_id).map_err(internal)?;
     let initial = OpenJobSnapshot::new(session_id, Some(paper.clone()), used, limit);
-    let slot = register_job(initial.clone());
+    let slot = register_job_with_guard(initial.clone(), &in_flight);
     let cfg = OpenWorkerConfig {
         data_dir: state.cfg.data_dir.clone(), env, session_id: session_id.to_string(),
         paper, question: opts.question, should_pin: opts.should_pin, gate,
     };
     thread::Builder::new().name(format!("investigate-open-{}", initial.job_id))
-        .spawn(move || run_network_open_worker(cfg, slot))
+        .spawn(move || {
+            let _guard = in_flight;
+            run_network_open_worker(cfg, slot);
+        })
         .map_err(|e| internal(format!("failed to spawn paper open worker: {e}")))?;
     Ok(initial)
 }
@@ -273,9 +329,10 @@ fn open_existing_source(
 }
 
 fn open_from_library(
-    state: &DesktopState, session_id: &str, raw_key: &str, mut opts: LocalOpenOpts,
+    state: &DesktopState, session_id: &str, events: &[Event], raw_key: &str, mut opts: LocalOpenOpts,
 ) -> Result<OpenJobSnapshot, (u16, String)> {
     let parsed = PaperKey::parse(raw_key).map_err(bad)?;
+    check_fetch_budget(events, opts.limit).map_err(|err| (429, err))?;
     let lib = Library::open(&state.cfg.data_dir).map_err(internal)?;
     let canonical = lib.resolve_key(&parsed).map_err(internal)?.unwrap_or(parsed);
     let detail = lib.get_paper(&canonical).map_err(internal)?;

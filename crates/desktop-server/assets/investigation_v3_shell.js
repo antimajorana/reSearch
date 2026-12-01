@@ -45,6 +45,7 @@ export function createInvestigationV3Controller(deps = {}) {
   let loadToken = 0;
   let activeWholeMap = null;
   let stopModelWatch = null;
+  let activeSymPopover = null;
 
   function syncV3Chrome(host, active, orientBarVisible, hooks) {
     if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
@@ -60,6 +61,7 @@ export function createInvestigationV3Controller(deps = {}) {
 
   function destroyWholeMap() {
     if (stopModelWatch) { stopModelWatch(); stopModelWatch = null; }
+    if (activeSymPopover) { activeSymPopover.close?.(false); activeSymPopover = null; }
     if (activeWholeMap) { activeWholeMap.destroy?.(); activeWholeMap = null; }
   }
 
@@ -73,10 +75,35 @@ export function createInvestigationV3Controller(deps = {}) {
         wholeMap: false,
         graphMode: null,
         filter: 'results',
+        writeupFormat: 'tex',
+        writeupInlineMarks: true,
+        writeupStatus: '',
+        writeupStatusError: false,
         nodeTexts: new Map(),
       });
     }
     return bySession.get(sessionId);
+  }
+
+  function extractSymbolExcerpt(found, mv, st) {
+    if (!found) return '';
+    const direct = String(found.excerpt || found.definition || found.line_text || found.raw || '').trim();
+    if (direct) return direct;
+    if (!found.in_node || !mv?.skeleton_seq) return '';
+    const entry = st.nodeTexts.get(`${mv.skeleton_seq}:${found.in_node}`);
+    const text = String(entry?.text || '').trim();
+    if (!text) return '';
+    const lines = text.split(/\r?\n/);
+    const node = (mv.nodes || []).find((n) => n?.id === found.in_node);
+    const nodeStart = Number(node?.spans?.[0]?.start_line);
+    const symLine = Number(found.span?.start_line);
+    if (Number.isInteger(nodeStart) && Number.isInteger(symLine) && symLine >= nodeStart) {
+      const idx = symLine - nodeStart;
+      if (idx >= 0 && idx < lines.length && lines[idx].trim()) return lines[idx].trim();
+    }
+    const symRaw = String(found.symbol_tex || found.norm || '').trim();
+    const matched = symRaw ? lines.find((l) => l.includes(symRaw)) : null;
+    return (matched || lines.find((l) => l.trim()) || '').trim().slice(0, 220);
   }
 
   async function fetchNodeEntry(sessionId, st, tag) {
@@ -114,20 +141,29 @@ export function createInvestigationV3Controller(deps = {}) {
     const centerCol = el('div', 'inv-col inv-col--center');
     const rightCol = el('div', 'inv-col inv-col--node');
 
+    const initialMode = st.graphMode
+      || (st.wholeMap ? VIEW_MODES.WHOLE : (st.selectedTag ? VIEW_MODES.FOCUSED : VIEW_MODES.RESULTS));
     const toolbar = el('div', 'inv-node-actions inv-shell-toolbar');
     toolbar.setAttribute('data-testid', 'inv-shell-toolbar');
     const focusBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Focused argument');
     focusBtn.type = 'button';
-    focusBtn.setAttribute('aria-pressed', st.wholeMap ? 'false' : 'true');
+    focusBtn.setAttribute('aria-pressed', String(initialMode === VIEW_MODES.FOCUSED));
     const mapBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Whole paper graph');
     mapBtn.type = 'button';
-    mapBtn.setAttribute('aria-pressed', st.wholeMap ? 'true' : 'false');
+    mapBtn.setAttribute('aria-pressed', String(initialMode === VIEW_MODES.WHOLE));
     const orientBtn = el('button', 'pill-btn sm inv-node-action-btn', 'Orient paper');
     orientBtn.type = 'button';
     orientBtn.setAttribute('data-action', 'orient');
     toolbar.append(focusBtn, mapBtn, orientBtn);
     const orientStatusHost = el('div', 'inv-v7-orient-runbar');
-    stopModelWatch = mountOrientControls({ toolbar, statusHost: orientStatusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh: refreshMv }).stopWatch;
+    stopModelWatch = mountOrientControls({
+      toolbar, statusHost: orientStatusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh: refreshMv,
+      onModelChange: (connected) => {
+        if (activeSessionId !== sessionId || host.hidden || !st.mapview) return;
+        st.contextDrawer?.setModelConnected?.(connected);
+        renderShell(host, sessionId, sessionData, hooks);
+      },
+    }).stopWatch;
     syncV3Chrome(host, true, !orientStatusHost.hidden, hooks);
 
     if (st.trail.length > 1) {
@@ -193,19 +229,22 @@ export function createInvestigationV3Controller(deps = {}) {
     }
 
     if (Array.isArray(mv.nodes) && mv.nodes.length > 0) {
-      const initialMode = st.graphMode
-        || (st.wholeMap ? VIEW_MODES.WHOLE : (st.selectedTag ? VIEW_MODES.FOCUSED : VIEW_MODES.RESULTS));
       activeWholeMap = createInvestigateWholeMap(graphHost, mv, {
         initialMode,
         selectedId: st.selectedTag,
+        initialTrail: st.trail,
+        hideSkipBar: Boolean(mv.skip_plan),
+        onTrailChange: (t) => {
+          st.trail = Array.isArray(t) ? [...t] : [];
+        },
         onSelectNode: (id) => {
           if (id && id !== st.selectedTag) selectNode(id, true);
         },
         onModeChange: (nextMode) => {
           st.graphMode = nextMode;
           st.wholeMap = nextMode === VIEW_MODES.WHOLE;
-          focusBtn.setAttribute('aria-pressed', st.wholeMap ? 'false' : 'true');
-          mapBtn.setAttribute('aria-pressed', st.wholeMap ? 'true' : 'false');
+          focusBtn.setAttribute('aria-pressed', String(nextMode === VIEW_MODES.FOCUSED));
+          mapBtn.setAttribute('aria-pressed', String(nextMode === VIEW_MODES.WHOLE));
         },
       });
     } else {
@@ -228,27 +267,44 @@ export function createInvestigationV3Controller(deps = {}) {
       });
     }
 
-    const runSymbolLookup = () => {
+    const runSymbolLookup = (triggerEl) => {
       const q = symInput.value.trim();
       if (!q) return;
+      activeSymPopover?.close?.(false);
       const res = lookupNearestSymbol(mv.symbols || [], mv.nodes || [], q, st.selectedTag, null);
-      renderSymbolPopover(symHost, res, {
-        onJumpToDefinition: (found) => {
-          if (found?.in_node) selectNode(found.in_node, true);
-          else if (found?.span && mv.source_id) {
-            hooks?.openSource?.(sessionId, {
-              source_id: mv.source_id,
-              path: found.span.path,
-              start_line: found.span.start_line,
-              end_line: Math.min(found.span.end_line || found.span.start_line, found.span.start_line + 64),
-            });
-          }
-        },
-      });
+      const jumpCb = (found) => {
+        if (found?.in_node) selectNode(found.in_node, true);
+        else if (found?.span && mv.source_id) {
+          hooks?.openSource?.(sessionId, {
+            source_id: mv.source_id,
+            path: found.span.path,
+            start_line: found.span.start_line,
+            end_line: Math.min(found.span.end_line || found.span.start_line, found.span.start_line + 64),
+          });
+        }
+      };
+      const excerpt = extractSymbolExcerpt(res.found, mv, st);
+      let symClosed = false;
+      const mountPop = (exc) => {
+        activeSymPopover = renderSymbolPopover(symHost, res, {
+          excerpt: exc,
+          triggerEl: triggerEl || symBtn,
+          onClose: () => { symClosed = true; activeSymPopover = null; },
+          onJumpToDefinition: jumpCb,
+        });
+      };
+      mountPop(excerpt);
+      if (!excerpt && res.found?.in_node) {
+        void fetchNodeEntry(sessionId, st, res.found.in_node).then(() => {
+          if (symClosed || activeSessionId !== sessionId) return;
+          const loaded = extractSymbolExcerpt(res.found, mv, st);
+          if (loaded) { activeSymPopover?.close?.(false); symClosed = false; mountPop(loaded); }
+        });
+      }
     };
-    symBtn.addEventListener('click', runSymbolLookup);
+    symBtn.addEventListener('click', () => runSymbolLookup(symBtn));
     symInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') { ev.preventDefault(); runSymbolLookup(); }
+      if (ev.key === 'Enter') { ev.preventDefault(); runSymbolLookup(symInput); }
     });
 
     const hasPdf = Boolean(
@@ -323,16 +379,20 @@ export function createInvestigationV3Controller(deps = {}) {
       });
       st.pendingSections?.forEach((secEl, secId) => st.contextDrawer.mountContextSection(secId, secEl)); st.pendingSections?.clear();
       if (st.citedResult) st.contextDrawer.renderResult(st.citedResult);
-    } else if (st.fetchBudget) {
-      st.contextDrawer.setFetchBudget(st.fetchBudget);
+    } else {
+      st.contextDrawer.setModelConnected?.(modelConnected);
+      if (st.fetchBudget) st.contextDrawer.setFetchBudget(st.fetchBudget);
     }
     const contextDrawer = st.contextDrawer;
     contextHost.replaceChildren(contextDrawer.element);
     syncContextCardsDrawer(contextDrawer, { sessionId, mv, selectedTag: st.selectedTag, modelConnected, apiMod, hooks, refreshMv });
 
-    const startOpenTag = async (tag) => {
+    const startOpenTag = async (tag, continueFrom = null) => {
       try {
-        await apiMod.startInvestigationTask?.(sessionId, buildTaskPayload(hooks, { task: 'open', tags: [tag] }));
+        const base = continueFrom != null
+          ? { task: 'open', tags: [tag], continue_from: continueFrom }
+          : { task: 'open', tags: [tag] };
+        await apiMod.startInvestigationTask?.(sessionId, buildTaskPayload(hooks, base));
         await refreshMv();
       } catch (err) {
         hooks?.showStatus?.(err?.message || 'Could not open node.');
@@ -352,7 +412,7 @@ export function createInvestigationV3Controller(deps = {}) {
         },
         onSaveNote: async (payload) => { const res = await apiMod.saveInvestigationNote?.(sessionId, payload); void refreshMv(); return res; },
         onOpenNode: (id) => startOpenTag(id),
-        onContinueTask: (_t, node) => { if (node?.id) void startOpenTag(node.id).catch(() => {}); },
+        onContinueTask: (_t, node) => { if (node?.id) void startOpenTag(node.id, _t?.request_seq ?? null).catch(() => {}); },
         onRetryTask: (_t, node) => { if (node?.id) void startOpenTag(node.id).catch(() => {}); },
         onStopTask: () => { void apiMod.stopTurn?.(sessionId)?.then(refreshMv); },
         onOpenQuote: (t) => { if (t?.source_id && t?.path) hooks?.openSource?.(sessionId, t); },
@@ -387,7 +447,14 @@ export function createInvestigationV3Controller(deps = {}) {
           } else if (actionId === 'ask') {
             const input = typeof document !== 'undefined' ? document.getElementById('composer-input') : null;
             if (input) {
-              if (!input.value) input.value = `Regarding ${label}: `;
+              const nextPrefix = `Regarding ${label}: `;
+              const isUneditedPrefix = st.lastAskPrefix
+                ? input.value === st.lastAskPrefix
+                : /^Regarding [^\n]+:\s*$/.test(input.value);
+              if (!input.value || isUneditedPrefix) {
+                input.value = nextPrefix;
+                st.lastAskPrefix = nextPrefix;
+              }
               input.dispatchEvent?.(new Event('input', { bubbles: true }));
               input.focus?.();
             }

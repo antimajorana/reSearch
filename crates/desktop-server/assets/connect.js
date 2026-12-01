@@ -13,6 +13,10 @@ let lastFocus = null;
 let connections = [];
 let signinPoll = null;
 let activeTab = 'providers';
+let ocrPanel = null;
+let ocrModulePromise = null;
+let ocrLoadModule = () => import('/assets/ocr_settings.js');
+let ocrFetchImpl = null;
 
 function make(tag, cls, text) {
   const node = document.createElement(tag);
@@ -21,8 +25,78 @@ function make(tag, cls, text) {
   return node;
 }
 
+function ocrApiFetch(path, init = {}) {
+  const fetchFn = ocrFetchImpl || globalThis.fetch;
+  const headers = { ...(init.headers || {}) };
+  const token = typeof api.getCsrfToken === 'function' ? String(api.getCsrfToken() || '').trim() : '';
+  if (token) headers['X-ReSearch-Token'] = token;
+  return fetchFn(path, { ...init, credentials: 'same-origin', headers });
+}
+
+async function loadOcrModule() {
+  if (!ocrModulePromise) ocrModulePromise = Promise.resolve().then(() => ocrLoadModule());
+  try {
+    return await ocrModulePromise;
+  } catch (err) {
+    ocrModulePromise = null;
+    throw err;
+  }
+}
+
+async function refreshOcrSettings(showFeedback = false) {
+  if (!ocrPanel) return;
+  const mod = await loadOcrModule();
+  ocrPanel.setBusy(true);
+  try {
+    const status = await mod.loadOcrSettings(ocrApiFetch);
+    ocrPanel.update(status);
+    if (showFeedback) ocrPanel.setFeedback('OCR status refreshed.', false);
+  } catch (err) {
+    if (showFeedback) ocrPanel.setFeedback(`Could not refresh OCR status: ${err.message}`, true);
+  } finally {
+    ocrPanel.setBusy(false);
+  }
+}
+
+async function saveOcrPanel(values) {
+  if (!ocrPanel) return;
+  const mod = await loadOcrModule();
+  ocrPanel.setBusy(true);
+  ocrPanel.setFeedback('Saving OCR settings...', false);
+  try {
+    const status = await mod.saveOcrSettings(ocrApiFetch, values);
+    ocrPanel.update(status);
+    ocrPanel.setFeedback('OCR settings saved.', false);
+  } catch (err) {
+    ocrPanel.setFeedback(`Could not save OCR settings: ${err.message}`, true);
+  } finally {
+    ocrPanel.setBusy(false);
+  }
+}
+
+async function mountOcrSettings() {
+  const host = document.getElementById('ocr-settings-host');
+  if (!host) return null;
+  const mod = await loadOcrModule();
+  if (!ocrPanel) {
+    ocrPanel = mod.createOcrSettingsPanel({
+      onRefresh: () => refreshOcrSettings(true),
+      onSave: (values) => saveOcrPanel(values),
+    });
+    host.replaceChildren(ocrPanel.element);
+  }
+  await refreshOcrSettings(false);
+  return ocrPanel;
+}
+
 export function initConnect(opts = {}) {
   callbacks = opts;
+  ocrPanel = null;
+  ocrModulePromise = null;
+  ocrLoadModule = typeof opts.loadOcrModule === 'function'
+    ? opts.loadOcrModule
+    : () => import('/assets/ocr_settings.js');
+  ocrFetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : null;
   dialogEl = document.getElementById('settings-dialog');
   statusEl = document.getElementById('settings-status');
   listEl = document.getElementById('connect-list');
@@ -98,6 +172,7 @@ export function switchSettingsTab(tab = 'providers') {
   for (const panel of document.querySelectorAll('[data-settings-panel]')) {
     panel.classList.toggle('is-active', panel.getAttribute('data-settings-panel') === tab);
   }
+  if (tab === 'advanced') void mountOcrSettings().catch(() => {});
   if (typeof callbacks.onTabOpened === 'function') callbacks.onTabOpened(tab);
   globalThis.__reSearchUsageTracker?.onSettingsTab?.(tab);
   globalThis.__reSearchModelSettings?.onSettingsTab?.(tab);
@@ -392,6 +467,7 @@ async function loadAdvanced() {
   } catch {
     // Keep the fields as they are.
   }
+  await mountOcrSettings().catch(() => {});
 }
 
 async function saveAdvanced(ev) {

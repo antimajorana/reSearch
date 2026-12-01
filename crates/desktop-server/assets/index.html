@@ -47,6 +47,7 @@
             <span aria-hidden="true">+</span>
             <span>New research</span>
           </button>
+          <button id="open-library-btn" type="button" class="pill-btn wide" title="Open your paper library and synced sources" aria-haspopup="dialog" aria-controls="library-dialog"><span>Library</span></button>
         </details>
       </div>
       <div class="rail-search-wrap">
@@ -540,6 +541,7 @@
             </div>
           </form>
         </details>
+        <div id="ocr-settings-host"></div>
       </div>
     </div>
   </dialog>
@@ -551,6 +553,17 @@
 
   <!-- INCLUDE:index_dialogs.html -->
 
+  <!-- Global Paper Library & Synced Sources Modal -->
+  <dialog id="library-dialog" class="workbench-dialog" aria-labelledby="library-dialog-title">
+    <div class="modal-card modal-wide library-modal-card">
+      <div class="modal-header">
+        <h2 id="library-dialog-title">Library</h2>
+        <button id="library-close-btn" type="button" class="icon-btn" aria-label="Close Library" autofocus>✕</button>
+      </div>
+      <div id="library-dialog-host"></div>
+    </div>
+  </dialog>
+
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <script src="/vendor/katex/katex.min.js"></script>
   <script src="/vendor/katex/auto-render.min.js"></script>
@@ -559,6 +572,7 @@
   <script type="module" src="/assets/mode_stages.js"></script>
   <script type="module" src="/assets/usage_tracker.js"></script>
   <script type="module" src="/assets/model_settings.js"></script>
+  <script type="module" src="/assets/library_dialog.js"></script>
   <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

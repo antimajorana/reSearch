@@ -2,7 +2,7 @@
 // Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
 import { katexOptions } from './math_katex.js';
-import { extractMath } from './math_scan.js';
+import { MATH_ENVS, extractMath, findMatchingEnvEnd } from './math_scan.js';
 import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { renderRichBlock } from './rich_render.js';
 import {
@@ -47,6 +47,50 @@ export function checkboxRow(labelText, checked, testId, onChange) {
   return row;
 }
 
+function stripLeadingOptAndLabels(inner) {
+  let s = inner;
+  let consumedOpt = false;
+  while (true) {
+    const lbl = /^\s*\\label\{[^{}]*\}/.exec(s);
+    if (lbl) { s = s.slice(lbl[0].length); continue; }
+    if (!consumedOpt) {
+      const optStart = /^[ \t]*\[/.exec(s);
+      if (optStart) {
+        let depth = 1;
+        let i = optStart[0].length;
+        for (; i < s.length && depth > 0; i += 1) {
+          if (s[i] === '\n' || s[i] === '\r') { depth = -1; break; }
+          if (s[i] === '\\' && i + 1 < s.length) { i += 1; continue; }
+          if (s[i] === '[') depth += 1;
+          else if (s[i] === ']') depth -= 1;
+        }
+        if (depth === 0) { s = s.slice(i); consumedOpt = true; continue; }
+      }
+    }
+    break;
+  }
+  return s;
+}
+
+export function stripOuterTexEnvWrappers(raw) {
+  const original = String(raw ?? '');
+  let cur = original.trim();
+  let stripped = false;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const open = /^\\begin\{([A-Za-z0-9_*-]+)\}/.exec(cur);
+    if (!open) break;
+    const env = open[1];
+    if (MATH_ENVS.has(env)) break;
+    const endIdx = findMatchingEnvEnd(cur, env, open[0].length);
+    if (endIdx !== cur.length) break;
+    const closeTag = `\\end{${env}}`;
+    const inner = cur.slice(open[0].length, cur.length - closeTag.length);
+    cur = stripLeadingOptAndLabels(inner).trim();
+    stripped = true;
+  }
+  return stripped ? cur : original;
+}
+
 // Live statement math preview: routes through rich_render.js (renderRichBlock) when KaTeX renderToString
 // is available, with pure-DOM fallback for headless/katex.render-only environments and zero raw innerHTML.
 export function renderSafeMathPreview(container, rawText, katexImpl = globalThis.window?.katex) {
@@ -57,12 +101,18 @@ export function renderSafeMathPreview(container, rawText, katexImpl = globalThis
     container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
     return '';
   }
+  const cleaned = stripOuterTexEnvWrappers(text);
+  if (!cleaned.trim()) {
+    container.replaceChildren();
+    container.append(el('span', 'solve-preview-empty', 'Live math preview appears here as you type.'));
+    return '';
+  }
   if (katexImpl && typeof katexImpl.renderToString === 'function') {
-    return renderRichBlock(container, text, { katex: katexImpl });
+    return renderRichBlock(container, cleaned, { katex: katexImpl });
   }
   container.replaceChildren();
   const tokens = [];
-  const marked = extractMath(text.replace(/\u0000/g, ''), tokens, {
+  const marked = extractMath(cleaned.replace(/\u0000/g, ''), tokens, {
     protectInlineCode: true,
     allowSingleDollar: true,
     preserveRaw: true,
@@ -295,7 +345,7 @@ export function renderDimensionsSection(card, state, render) {
   const table = el('div', 'solve-table');
   table.setAttribute('data-testid', 'solve-dimensions-table');
   state.dimensions.forEach((dim, idx) => {
-    const row = el('div', 'solve-table-row');
+    const row = el('div', 'solve-table-row solve-table-row--dims');
     const symIn = textInput('text-input', 'symbol', dim.symbol, (v) => {
       dim.symbol = v;
       markFieldOwned(state, 'dimensions');

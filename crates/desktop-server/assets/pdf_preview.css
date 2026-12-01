@@ -19,7 +19,7 @@
 .original-pdf header { justify-content: space-between; }
 .original-pdf h2 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
 .pdf-toolbar { flex-wrap: wrap; border-block: 1px solid var(--border-subtle); }
-.pdf-toolbar input { width: 4.5em; }
+.pdf-toolbar input { width: 4.5em; min-height: 28px; padding: 3px 6px; }
 .pdf-toolbar label, .pdf-count { font-size: .85rem; }
 .original-pdf [role="status"] { font-size: .85rem; margin: .45rem .9rem; }
 .pdf-sheet { min-height: 9rem; height: 70dvh; overflow: auto; padding: 8px; }

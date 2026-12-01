@@ -61,6 +61,37 @@ pub fn handle_lessons_ui(
     }
 }
 
+fn resolve_lesson_session_title(
+    state: &DesktopState,
+    ledger: Option<&ledger::Ledger>,
+    cache: &mut HashMap<String, Option<String>>,
+    sid: &str,
+) -> Option<String> {
+    if sid.trim().is_empty() {
+        return None;
+    }
+    if let Some(cached) = cache.get(sid) {
+        return cached.clone();
+    }
+    let meta = state.load_meta(sid);
+    let events = ledger
+        .and_then(|l| l.read_session(sid).ok())
+        .unwrap_or_default();
+    let resolved = if meta.is_some() || !events.is_empty() {
+        let title = crate::routes_session::session_title(meta.as_ref(), &events, sid);
+        let trimmed = title.trim();
+        if !trimmed.is_empty() && trimmed != sid {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    cache.insert(sid.to_string(), resolved.clone());
+    resolved
+}
+
 fn handle_list_notes(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
     let mode_filter = query
         .get("mode")
@@ -78,9 +109,26 @@ fn handle_list_notes(state: &DesktopState, query: &HashMap<String, String>) -> A
     if let Some(mode) = mode_filter {
         lessons.retain(|l| l.scope.mode == Some(mode) || l.scope.kind == LessonScopeKind::Global);
     }
+    let ledger = state.open_ledger_readonly().map_err(internal)?;
+    let mut title_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut serialized = Vec::with_capacity(lessons.len());
+    for lesson in &lessons {
+        let mut obj = serde_json::to_value(lesson).map_err(|e| internal(e.to_string()))?;
+        if let Some(title) = resolve_lesson_session_title(
+            state,
+            ledger.as_ref(),
+            &mut title_cache,
+            &lesson.from.session,
+        ) {
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("session_title".to_string(), Value::String(title));
+            }
+        }
+        serialized.push(obj);
+    }
     Ok((
         200,
-        json!({ "ok": true, "lessons": lessons, "max_chars": MAX_LESSON_CHARS }),
+        json!({ "ok": true, "lessons": serialized, "max_chars": MAX_LESSON_CHARS }),
     ))
 }
 
@@ -233,7 +281,7 @@ pub fn draft_summary_with_transport(
         max_tokens: 180,
         reasoning_effort: None,
     };
-    let prepared = agent::admit_and_prepare(&*transport, &req)
+    let prepared = agent::admit_and_prepare(transport, &req)
         .map_err(|e| (502, e.to_string()))?;
     let resp = transport
         .send_prepared(&prepared)

@@ -18,14 +18,16 @@ pub const USAGE: &str = "usage:
                 [--workspace DIR] [--enable-research-tools true|false]
                 [--verification-mode true|false] [--calculation-mode true|false]
                 [--conventions TEXT] [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
+                [--s2-base URL] [--openalex-base URL]
   re-search resume SESSION --prompt TEXT [--provider anthropic|openai|ollama|gemini] [--model MODEL]
                 [--python EXE] [--data-dir DIR] [--worker-script PY] [--api-base URL]
                 [--max-turns N] [--max-tokens N] [--workspace DIR] [--enable-research-tools true|false]
                 [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
-  re-search ui [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE]
-               [--core-exe EXE] [--claude EXE] [--agy EXE]
-               [--api-base URL] [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
-               [--no-open true|false] [--print-url-json true|false]
+                [--s2-base URL] [--openalex-base URL]
+  re-search ui [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE] [--worker-script PY]
+               [--core-exe EXE] [--claude EXE] [--agy EXE] [--api-base URL]
+               [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
+               [--s2-base URL] [--openalex-base URL] [--no-open true|false] [--print-url-json true|false]
   re-search desktop [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE] [--worker-script PY]
                [--core-exe EXE] [--claude EXE] [--agy EXE]
                (opens re-search-app.exe from this directory when present; with any other
@@ -42,6 +44,7 @@ environment (RE_SEARCH_* preferred, RESEARCH_CORE_* fallback):
   RE_SEARCH_ROUTE, RE_SEARCH_PROVIDER, RE_SEARCH_API_KEY, RE_SEARCH_API_BASE,
   RE_SEARCH_PYTHON, RE_SEARCH_CLAUDE, RE_SEARCH_AGY, RE_SEARCH_DATA, RE_SEARCH_WORKER_SCRIPT,
   RE_SEARCH_CORE_EXE, RE_SEARCH_ARXIV_BASE, RE_SEARCH_INSPIRE_BASE, RE_SEARCH_CROSSREF_BASE,
+  RE_SEARCH_S2_BASE, RE_SEARCH_OPENALEX_BASE,
   ANTHROPIC_API_KEY, OPENAI_API_KEY, OLLAMA_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY
   RE_SEARCH_ALLOW_CLAUDE_ENV_AUTH=1  start the Claude CLI route although ANTHROPIC_API_KEY,
       ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}
@@ -261,6 +264,8 @@ fn run_command(mut flags: HashMap<String, String>, data_dir: PathBuf) -> Result<
                 "arxiv-base",
                 "inspire-base",
                 "crossref-base",
+                "s2-base",
+                "openalex-base",
             ] {
                 if flags.contains_key(disallowed) {
                     return Err(format!("--{disallowed} is only supported with --route api\n{USAGE}"));

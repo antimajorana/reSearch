@@ -4,7 +4,7 @@
 use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult};
 use crate::state::{decode_base64, parse_multipart_files, DesktopState, UploadedFile};
 use crate::turn_runner::build_desktop_router;
-use agent::{ask_sidetalk, narrate_session, read_sidetalk_thread};
+use agent::narrate_session;
 use research_tools::fs_tools::{handle_fs_list, handle_fs_read};
 use research_tools::write_tools::{workspace_edit_sha256, EDIT_BASE_CHANGED};
 use research_tools::{
@@ -536,42 +536,7 @@ pub fn handle_narrate(state: &DesktopState, session_id: &str, body: &[u8]) -> Ap
     ))
 }
 
-pub fn handle_get_sidetalk(state: &DesktopState, session_id: &str) -> ApiResult {
-    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
-    if !state.session_exists(session_id).map_err(internal)? {
-        return Err(not_found(format!("session `{session_id}` not found")));
-    }
-    let Some(ledger) = state.open_ledger_readonly().map_err(internal)? else {
-        return Ok((200, json!({ "session": session_id, "turns": [] })));
-    };
-    let turns = read_sidetalk_thread(&ledger, session_id).map_err(internal)?;
-    Ok((200, json!({ "session": session_id, "turns": turns })))
-}
-
-pub fn handle_post_sidetalk(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResult {
-    validate_session_id(session_id).map_err(|e| bad(e.to_string()))?;
-    if !state.session_exists(session_id).map_err(internal)? {
-        return Err(not_found(format!("session `{session_id}` not found")));
-    }
-    let _activity = crate::session_lifecycle::reserve_turn(state, session_id)?;
-    let val = parse_json_body(body)?;
-    let question = val
-        .get("question")
-        .or_else(|| val.get("prompt"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("`question` is required"))?;
-    let (provider, model) =
-        crate::agent_models::resolve_in_core_role_model(state, "explain", Some(&val), true)?;
-    let transport = state
-        .build_transport(provider, &model)
-        .map_err(bad)?;
-    let env = state.research_env_for_session(session_id).map_err(bad)?;
-    let ledger = state.open_ledger().map_err(internal)?;
-    let turn = ask_sidetalk(&*transport, &ledger, &env, session_id, question, &model).map_err(bad)?;
-    Ok((200, serde_json::to_value(turn).map_err(|e| internal(e.to_string()))?))
-}
+pub use crate::explain_export::{handle_get_sidetalk, handle_post_sidetalk};
 
 fn parse_json_upload_files(body: &[u8]) -> Result<Vec<UploadedFile>, (u16, String)> {
     let val = parse_json_body(body)?;

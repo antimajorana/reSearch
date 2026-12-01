@@ -173,6 +173,10 @@
   align-items: center;
 }
 
+.solve-table-row--dims {
+  grid-template-columns: minmax(70px, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr) auto;
+}
+
 .solve-models-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

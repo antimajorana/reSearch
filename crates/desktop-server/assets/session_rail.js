@@ -74,6 +74,28 @@ if (typeof globalThis !== 'undefined') {
       renderSessionRailList(lastRailCtx.containerEl, { ...opts, activeSessionId: session.id });
       return false;
     },
+    getSessionTitle(sessionId) {
+      if (!lastRailCtx || !sessionId) return '';
+      const sessions = Array.isArray(lastRailCtx.opts?.sessions) ? lastRailCtx.opts.sessions : [];
+      const found = sessions.find((s) => s?.id === sessionId);
+      return found && typeof found.title === 'string' ? found.title.trim() : '';
+    },
+    async selectById(sessionId, { focus = false } = {}) {
+      if (!lastRailCtx || !sessionId) return false;
+      const opts = lastRailCtx.opts || {};
+      if (typeof opts.onSelect === 'function') {
+        await opts.onSelect(sessionId, { focus });
+        return true;
+      }
+      const escaped = String(sessionId).replace(/"/g, '\\"');
+      const btn = lastRailCtx.containerEl?.querySelector?.(`[data-session-id="${escaped}"]`);
+      if (btn && typeof btn.click === 'function') {
+        btn.click();
+        if (focus) btn.focus?.();
+        return true;
+      }
+      return false;
+    },
   };
 }
 
@@ -147,6 +169,7 @@ export function renderSessionRailList(containerEl, opts = {}) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `session-item${s.id === activeSessionId ? ' is-active' : ''}`;
+    btn.setAttribute('data-session-id', s.id);
     if (s.id === activeSessionId) btn.setAttribute('aria-current', 'true');
 
     const stats = s.stats || {};

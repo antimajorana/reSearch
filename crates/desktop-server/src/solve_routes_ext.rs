@@ -50,10 +50,31 @@ pub fn handle_attach_source(state: &DesktopState, session_id: &str, body: &[u8])
         .ok_or_else(|| bad("`end_line` must be an integer >= `start_line`"))?
         as usize;
 
+    let entry_id = match val.get("entry_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| bad("`entry_id` must be a non-empty string"))?
+                .to_string(),
+        ),
+    };
+
     let env = state.research_env_for_session(session_id).map_err(internal)?;
+    let ledger = state.open_ledger().map_err(internal)?;
+    if let Some(ref eid) = entry_id {
+        let pre_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+        let target = SolveState::from_events(&pre_events)
+            .entry(eid)
+            .cloned()
+            .ok_or_else(|| not_found(format!("unknown step `{eid}`")))?;
+        if target.superseded_by.is_some() {
+            return Err(conflict(format!("cannot attach source to superseded step `{eid}`")));
+        }
+    }
     let source_id = ensure_session_source(state, &env, session_id, &val)?;
 
-    let ledger = state.open_ledger().map_err(internal)?;
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     let ingested_ev = events
         .iter()
@@ -87,6 +108,10 @@ pub fn handle_attach_source(state: &DesktopState, session_id: &str, body: &[u8])
 
     let mut payload_val = serde_json::to_value(&eq_payload).map_err(|e| internal(e.to_string()))?;
     if let Some(obj) = payload_val.as_object_mut() {
+        obj.insert("by".into(), json!("user"));
+        if let Some(ref eid) = entry_id {
+            obj.insert("target_entry_id".into(), json!(eid));
+        }
         if ocr {
             obj.insert("ocr".into(), json!(true));
         }

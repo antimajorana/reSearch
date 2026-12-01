@@ -217,6 +217,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 2px 8px;
   border: 1px solid var(--border-strong, #c4c7c5);
   border-radius: var(--radius-pill, 999px);
@@ -475,6 +478,7 @@
 .inv-v4-entry-host { margin-bottom: 1rem; max-width: 38rem; }
 .inv-entry-card { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem 1.1rem; border: 1px solid var(--border-subtle, #dfe4ec); border-radius: var(--radius-md, 14px); background: var(--bg-surface, #f8fafd); }
 .inv-entry-card.is-busy { opacity: 0.78; }
+.inv-entry-card.is-drag-over, .inv-progress-needs-file.is-drag-over { border-color: var(--accent, #0b57d0); background: var(--accent-soft, #d3e3fd); }
 .inv-entry-card .inv-entry-title { margin: 0; }
 .inv-entry-card .inv-entry-no-model { margin: 0; font-size: 0.86rem; color: var(--ink-secondary, #444746); }
 .inv-entry-form, .inv-entry-share { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

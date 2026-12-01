@@ -25,6 +25,10 @@ from h5_audit_regressions_browser import check_h5_audit_regressions
 from pkg5a_shell_browser import check_pkg5a_shell
 from pkg5b_investigate_browser import check_pkg5b_investigate
 from pkg5c_solve_explore_browser import check_pkg5c
+from qa_slice1_browser import check_qa_slice1
+from qa_slice3_browser import check_qa_slice3
+from qa_slice4_browser import check_qa_slice4
+from qa_slice5_browser import check_slice5_explore
 
 
 def check_workbench(browser, binary, width, height):
@@ -181,6 +185,10 @@ def main():
         ("pkg5a shell simplification and polish", lambda b: check_pkg5a_shell(b, binary)),
         ("pkg5b investigate cleanup explain menus polish", lambda b: check_pkg5b_investigate(b, binary)),
         ("pkg5c solve why legend artifacts explore polish", lambda b: check_pkg5c(b, binary)),
+        ("qa slice 1 shell settings lessons library", lambda b: check_qa_slice1(b, binary)),
+        ("qa slice 3 investigate v3 shell entry katex", lambda b: check_qa_slice3(b, binary)),
+        ("qa slice 4 solve setup steps why remember", lambda b: check_qa_slice4(b, binary)),
+        ("qa slice 5 explore views exports attachments", lambda b: check_slice5_explore(b, binary)),
     ]
     failures = []
     with sync_playwright() as playwright:
