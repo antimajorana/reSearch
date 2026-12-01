@@ -87,7 +87,13 @@ fn resolve_solve_solver_model(
     }
     let (pk, model) =
         crate::agent_models::resolve_in_core_role_model(state, "orchestrator", Some(req), true)
-            .map_err(|(_, msg)| msg)?;
+            .map_err(|(_, msg)| {
+                if msg == crate::agent_models::NEEDS_API_PROVIDER {
+                    crate::agent_models::NEEDS_SOLVE_PROVIDER.to_string()
+                } else {
+                    msg
+                }
+            })?;
     Ok((pk, model.clone(), model))
 }
 

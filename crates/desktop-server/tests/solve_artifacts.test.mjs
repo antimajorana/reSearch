@@ -34,6 +34,11 @@ function createMockDocument() {
     }
     const tagAttr = /^link\[href="([^"]+)"\]$/.exec(sel);
     if (tagAttr) return node.tagName === 'LINK' && node.href === tagAttr[1];
+    const attrSel = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(sel);
+    if (attrSel) {
+      const val = node.getAttribute(attrSel[1]);
+      return attrSel[2] === undefined ? val !== null : val === attrSel[2];
+    }
     return node.tagName === sel.toUpperCase();
   }
 
@@ -60,6 +65,8 @@ function createMockDocument() {
       parentNode: null,
       hidden: false,
       disabled: false,
+      checked: false,
+      value: '',
       style: makeStyle(),
       dataset: {},
       classList: {
@@ -166,6 +173,11 @@ function createMockDocument() {
         _textContent = '';
         this.append(...nodes);
       },
+      removeChild(child) {
+        const idx = children.indexOf(child);
+        if (idx >= 0) { children.splice(idx, 1); child.parentNode = null; }
+        return child;
+      },
       remove() {
         if (!el.parentNode) return;
         const idx = el.parentNode.children.indexOf(el);
@@ -176,11 +188,12 @@ function createMockDocument() {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
       },
-      async click() {
-        for (const fn of listeners.get('click') || []) {
-          await fn({ type: 'click', target: el, preventDefault() {} });
+      async dispatch(type) {
+        for (const fn of listeners.get(type) || []) {
+          await fn({ type, target: el, preventDefault() {} });
         }
       },
+      async click() { return el.dispatch('click'); },
       focus() {},
       querySelector(sel) {
         return this.querySelectorAll(sel)[0] || null;
@@ -374,7 +387,7 @@ test('renderSolveArtifacts previews PNG via auth fetch + download-only SVG/CSV/J
   assert.equal(handle.activeObjectUrlCount, 0);
 });
 
-test('mode_stages mounts solve_artifacts below solve_setup and cleans up on stage switch', async () => {
+test('mode_stages mounts solve_artifacts inside Artifacts side tab without duplication and cleans up on stage switch', async () => {
   const prevDoc = globalThis.document;
   const doc = createMockDocument();
   globalThis.document = doc;
@@ -395,18 +408,8 @@ test('mode_stages mounts solve_artifacts below solve_setup and cleans up on stag
       phase: 'running',
       contract: { goal: 'Check plot export', kind: 'analytic' },
       artifacts: [
-        {
-          artifact_id: 'art_p1',
-          name: 'dispersion.png',
-          mime: 'image/png',
-          bytes: 1024,
-        },
-        {
-          artifact_id: 'art_j1',
-          name: 'fit.json',
-          mime: 'application/json',
-          bytes: 256,
-        },
+        { artifact_id: 'art_p1', name: 'dispersion.png', mime: 'image/png', bytes: 1024 },
+        { artifact_id: 'art_j1', name: 'fit.json', mime: 'application/json', bytes: 256 },
       ],
     };
 
@@ -416,17 +419,13 @@ test('mode_stages mounts solve_artifacts below solve_setup and cleans up on stag
       urlApi: urlSpy,
       scheduleRevoke: (fn) => fn(),
       fetchJson: async (method, reqPath) => {
-        if (method === 'GET' && reqPath === '/api/sessions/sess_solve_42/solve/view') {
-          return viewPayload;
-        }
+        if (method === 'GET' && reqPath === '/api/sessions/sess_solve_42/solve/view') return viewPayload;
         return {};
       },
       fetchArtifact: async () => ({
         ok: true,
         status: 200,
-        async blob() {
-          return { size: 10 };
-        },
+        async blob() { return { size: 10 }; },
       }),
     });
 
@@ -434,9 +433,18 @@ test('mode_stages mounts solve_artifacts below solve_setup and cleans up on stag
     await new Promise((r) => setTimeout(r, 10));
 
     assert.deepEqual(ctrl.getSolveTabs().map((t) => t.id), ['artifacts', 'transcribe']);
-    const sec = solveHost.querySelector('.solve-artifacts-section');
-    assert.ok(sec, 'solve artifacts section should mount inside solve host');
-    assert.equal(sec.querySelectorAll('.solve-artifact-card').length, 2);
+    assert.equal(solveHost.querySelector('.solve-artifacts-section'), null);
+    assert.equal(urlSpy.created.length, 0);
+
+    ctrl.getSolveWorkspace().selectTab('artifacts');
+    await new Promise((r) => setTimeout(r, 10));
+
+    const tabPanel = solveHost.querySelector('[data-active-tab="artifacts"]');
+    assert.ok(tabPanel, 'Artifacts tab panel should be active');
+    const sections = tabPanel.querySelectorAll('.solve-artifacts-section');
+    assert.equal(sections.length, 1, 'solve artifacts section should render once inside Artifacts tab');
+    assert.equal(sections[0].querySelectorAll('.solve-artifact-card').length, 2);
+    assert.ok(ctrl.getSolveArtifacts(), 'getSolveArtifacts() should be tracked when Artifacts tab is mounted');
     assert.equal(urlSpy.created.length, 1);
 
     await ctrl.syncFromRail(null, []);
@@ -454,3 +462,5 @@ test('mountSolveArtifactsSection hides empty artifact lists', () => {
   assert.equal(mounted.section.hidden, true);
   assert.equal(mounted.section.children.length, 0);
 });
+
+

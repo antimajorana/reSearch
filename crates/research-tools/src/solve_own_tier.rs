@@ -91,11 +91,11 @@ fn latest_matching_review<'a>(state: &'a SolveState, entry: &SolveEntry) -> Opti
 }
 
 fn matched_cited_quote<'a>(state: &'a SolveState, entry: &SolveEntry) -> Option<&'a EvidenceQuoteRecord> {
-    if entry.entry_type != StepEntryType::ReferenceLookup {
-        return None;
-    }
     let qref = entry.source_ref.as_ref()?;
-    state.quotes.get(&qref.evidence_seq?).filter(|rec| rec.matches_ref(qref))
+    state.quotes.get(&qref.evidence_seq?).filter(|rec| {
+        rec.matches_ref(qref)
+            && (entry.entry_type == StepEntryType::ReferenceLookup || rec.user_attached)
+    })
 }
 
 fn has_successful_cited_receipt(state: &SolveState, entry: &SolveEntry) -> bool {
@@ -353,8 +353,11 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
             false,
         );
     }
-    if let Some(quote) = matched_cited_quote(state, entry) {
-        return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
+    let cited_quote = matched_cited_quote(state, entry);
+    if entry.entry_type == StepEntryType::ReferenceLookup {
+        if let Some(quote) = cited_quote {
+            return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
+        }
     }
 
     // Rule 3: Verified (4) or Checked numerically (3).
@@ -370,6 +373,9 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
         &mut check_note,
     ) {
         return mk(computed_tier, sublabels, series_flags, None, false);
+    }
+    if let Some(quote) = cited_quote {
+        return mk(Tier::Cited, sublabels, series_flags, None, quote.ocr);
     }
 
     // Rule 4: Checked by you / Model agreed / Model agreed (same model).

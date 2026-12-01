@@ -39,6 +39,14 @@ import { createBadge } from './ui_badge.js';
 
 export { renderSafeMathPreview };
 
+function isGivenSetupStep(s) {
+  if (!s || s.superseded_by) return false;
+  const origin = String(s.origin || '').trim().toLowerCase();
+  if (origin === 'setup' || origin === 'given' || origin === 'user') return true;
+  if (origin === 'solver' || origin === 'worker') return false;
+  return s.badge?.own === 'given' || s.badge?.label === 'Given';
+}
+
 export function createSolveSetupView(host, options = {}) {
   if (!host) throw new Error('createSolveSetupView requires a host element');
 
@@ -177,9 +185,8 @@ export function createSolveSetupView(host, options = {}) {
 
     const givenWrap = el('div', 'solve-given-list');
     givenWrap.setAttribute('data-testid', 'solve-given-steps');
-    const steps = state.steps.filter((s) => !s.superseded_by);
-    const allGiven = steps.length === 0 || steps.every((s) => (s.badge?.label || 'Given') === 'Given');
-    givenWrap.append(el('h3', 'solve-section-title', allGiven ? 'Given steps' : 'Steps'));
+    const steps = state.steps.filter(isGivenSetupStep);
+    givenWrap.append(el('h3', 'solve-section-title', 'Given steps'));
     if (steps.length === 0) {
       givenWrap.append(el('p', 'solve-muted', 'No setup conventions or assumptions recorded.'));
     } else {

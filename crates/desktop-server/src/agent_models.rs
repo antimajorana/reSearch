@@ -43,6 +43,8 @@ pub const NEEDS_API_PROVIDER: &str = "Proof Narrator and Explain need an API-key
      (Anthropic, OpenAI, Sign in with ChatGPT, Gemini, or Ollama); they cannot run on the subscription-CLI routes \
      (claude-cli, antigravity). Connect a provider under Settings -> Providers, or assign a model under Settings -> Agents & Models.";
 
+pub const NEEDS_SOLVE_PROVIDER: &str = "Solve needs a connected model provider (Anthropic, OpenAI, Sign in with ChatGPT, Google Gemini, or Ollama). Connect a provider under Settings -> Providers, or assign a model under Settings -> Agents & Models.";
+
 fn validate_model_id(raw: &str, role: &str) -> Result<String, (u16, String)> {
     let m = raw.trim();
     if m.is_empty()
@@ -564,7 +566,9 @@ pub fn resolve_solve_verifier_transport(
     } else if let Some((p, m)) = parse_solve_role_pair(&solver_role) {
         (p, m, "same_model_fallback")
     } else {
-        let (p, m) = resolve_in_core_role_model(state, "verifier", req, true)?;
+        let (p, m) = resolve_in_core_role_model(state, "verifier", req, true).map_err(|(st, msg)| {
+            (st, if msg == NEEDS_API_PROVIDER { NEEDS_SOLVE_PROVIDER.to_string() } else { msg })
+        })?;
         (p, m, "connected_default_fallback")
     };
 

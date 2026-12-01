@@ -5,10 +5,16 @@ import * as api from './api.js';
 import {
   detectModelConnected,
   ensureIdeaStylesheet,
+  fileAndRefreshSession,
+  mapPendingApprovalGrants,
+  navigateLessonOrigin,
   normalizeConnectedModels,
   normalizeMode,
+  openSolveSessionSource,
   resolveStageConnectedModels,
   resolveStageGrant,
+  solveDagSig,
+  submitSolveStepCorrection,
 } from './mode_stages_helpers.js';
 import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
@@ -17,7 +23,6 @@ import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
 import {
   SOLVE_ARTIFACTS_TAB,
-  mountSolveArtifactsSection,
   registerSolveTab,
   renderSolveArtifacts,
 } from './solve_artifacts.js';
@@ -159,12 +164,12 @@ export function createModeStagesController(deps = {}) {
       const bannerSlot = makeSlot('solve-stage-banner-slot');
       const pendingSlot = makeSlot('solve-stage-pending-slot');
       const workspaceSlot = makeSlot('solve-stage-workspace-slot');
-      const artifactsSlot = makeSlot('solve-stage-artifacts-slot');
-      solveHost.replaceChildren(lessonsSlot, setupSlot, bannerSlot, pendingSlot, workspaceSlot, artifactsSlot);
+      solveHost.replaceChildren(lessonsSlot, setupSlot, bannerSlot, pendingSlot, workspaceSlot);
 
       let currentView = viewData && typeof viewData === 'object' ? { ...viewData } : {};
       if (connectedModels.length > 0) currentView.connected_models = connectedModels;
       let pendingCardApi = null;
+      const lessonDeps = { ...deps, onNavigateOrigin: (origin) => navigateLessonOrigin(origin, deps, doc) };
       const showStageBanner = (msg, tone = 'err') => {
         bannerSlot.replaceChildren();
         if (!msg) return;
@@ -176,14 +181,8 @@ export function createModeStagesController(deps = {}) {
         bannerSlot.appendChild(box);
       };
       const syncPendingApprovals = (v) => {
-        const pending = Array.isArray(v?.approval_grants?.pending_approvals) ? v.approval_grants.pending_approvals : [];
-        if (pending.length === 0) { pendingCardApi = null; pendingSlot.replaceChildren(); return; }
-        const grants = pending.map((p) => ({
-          id: p.call_id, call_id: p.call_id, digest: p.digest, caller: p.caller,
-          tool_id: p.tool_id || p.tool, effect: p.effect, status: 'pending',
-          kind: p.allow_session_approve ? 'session_capability' : 'worker_session',
-          label: `${p.tool_id || p.tool || 'tool'} (${p.caller || 'solver'})`,
-        }));
+        const grants = mapPendingApprovalGrants(v);
+        if (grants.length === 0) { pendingCardApi = null; pendingSlot.replaceChildren(); return; }
         const answer = async (g, ok) => {
           const r = await resolveGrant(sessionId, g, ok);
           try { applyUpdatedView(await fetchJson('GET', `/api/sessions/${encSid}/solve/view`)); } catch { /* ignore */ }
@@ -217,7 +216,6 @@ export function createModeStagesController(deps = {}) {
         }, deps.pollIntervalMs ?? 1000);
       };
 
-      const solveDagSig = (v) => `${(Array.isArray(v?.steps) ? v.steps : []).map((s) => `${s?.entry_id || ''}:${s?.badge?.label || ''}:${s?.badge?.own || ''}`).join(',')}|${Array.isArray(v?.checks) ? v.checks.length : 0}|${v?.done ? `${v.done.seq || ''}:${v.done.status || ''}:${v.done.final_entry_id || ''}` : ''}`;
       let lastDagSig = solveDagSig(currentView);
       const notifyDagIfChanged = (v) => {
         const nextSig = solveDagSig(v);
@@ -233,10 +231,9 @@ export function createModeStagesController(deps = {}) {
         if (updateSetup && activeSolveView) activeSolveView.applyView(currentView);
         syncPendingApprovals(currentView);
         if (activeSolveWorkspace) activeSolveWorkspace.update(currentView);
-        if (activeSolveArtifacts) activeSolveArtifacts.update(currentView);
         if (currentView?.lessons_supplied?.count > 0) {
           if (activeLessonsWidget) activeLessonsWidget.update(currentView.lessons_supplied);
-          else activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, deps);
+          else activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, lessonDeps);
         }
         notifyDagIfChanged(currentView);
         scheduleRunningPoll();
@@ -292,6 +289,7 @@ export function createModeStagesController(deps = {}) {
         },
         onAllowGrant: (grant) => resolveGrant(sessionId, grant, true),
         onDenyGrant: (grant) => resolveGrant(sessionId, grant, false),
+        onRecheck: () => safePost(`/api/sessions/${encSid}/solve/recheck`, {}),
         ...(deps.solveOpts || {}),
       });
       if (viewData) {
@@ -317,14 +315,22 @@ export function createModeStagesController(deps = {}) {
       syncPendingApprovals(currentView);
       scheduleRunningPoll();
       if (currentView?.lessons_supplied?.count > 0) {
-        activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, deps);
+        activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, lessonDeps);
       }
 
       const artifactsTab = {
         id: SOLVE_ARTIFACTS_TAB.id,
         label: SOLVE_ARTIFACTS_TAB.label,
         mount(panel, ctx) {
-          return renderSolveArtifacts(panel, ctx.view, { ...artifactOpts, document: ctx.document });
+          const sec = (ctx.document || doc).createElement('section');
+          sec.className = 'solve-artifacts-section';
+          panel.appendChild(sec);
+          const apiRef = renderSolveArtifacts(sec, ctx.view, { ...artifactOpts, hideWhenEmpty: false, document: ctx.document });
+          activeSolveArtifacts = apiRef;
+          return {
+            update: (v) => apiRef.update(v),
+            destroy: () => { if (activeSolveArtifacts === apiRef) activeSolveArtifacts = null; apiRef.destroy(); sec.remove?.(); },
+          };
         },
       };
       const katexImpl = deps.katex ?? (typeof globalThis !== 'undefined' ? (globalThis.window?.katex ?? globalThis.katex ?? null) : null);
@@ -348,6 +354,7 @@ export function createModeStagesController(deps = {}) {
         onAddCheck: (_step, payload) => postAndRefresh(`/api/sessions/${encSid}/solve/check`, payload),
         onRerunChecks: (payload) => postAndRefresh(`/api/sessions/${encSid}/solve/recheck`, payload || {}),
         onTranscribe: (payload) => postAndRefresh(`/api/sessions/${encSid}/solve/transcribe`, payload),
+        onOpenSource: (target) => openSolveSessionSource(sessionId, target, deps),
         onContinue: (note) => {
           const isDomEv = note && typeof note === 'object' && (typeof note.preventDefault === 'function' || 'isTrusted' in note || 'target' in note);
           const payload = typeof note === 'string' && note ? { note } : (note && typeof note === 'object' && !isDomEv ? note : {});
@@ -372,20 +379,10 @@ export function createModeStagesController(deps = {}) {
           }
           return res;
         },
-        onStepCorrected: async (payload) => {
-          if (typeof deps.onStepCorrected === 'function') return deps.onStepCorrected(payload);
-          if (currentView?.model_connected || detectModelConnected(deps)) {
-            return postAndRefresh(`/api/sessions/${encSid}/solve/continue`, {
-              correct_entry_id: payload?.entryId,
-              note: payload?.correctionText || payload?.text || '',
-            });
-          }
-          return { ok: true, queued: false };
-        },
+        onStepCorrected: (payload) => submitSolveStepCorrection({ payload, currentView, deps, postAndRefresh, encSid }),
         ...(deps.solveWorkspaceOpts || {}),
       });
 
-      activeSolveArtifacts = mountSolveArtifactsSection(artifactsSlot, currentView, artifactOpts);
       activeSolveView = view;
       mountedSessionId = sessionId;
       mountedMode = 'solve';
@@ -509,6 +506,7 @@ export function createModeStagesController(deps = {}) {
       if (handled ? (desiredSessionId !== id || (nav0 != null && nav.current() !== nav0 + 1)) : syncSeq !== seq1) return res;
       if (inFlightMount?.sessionId === id && inFlightMount.seq === syncSeq) await inFlightMount.promise;
       else if (!handled || mountedSessionId !== id || mountedMode !== 'solve') await mountSolveStage(id, ++syncSeq);
+      await fileAndRefreshSession(rail, id);
       return res;
     } finally {
       creatingSolve = false;
@@ -561,6 +559,7 @@ export function createModeStagesController(deps = {}) {
       ? { provider: res.default_provider, model: res.default_model, effort: res.reasoning_effort || '' }
       : null;
     const ctrl = await mountExploreStage(id, ++syncSeq, res?.idea || null, initialChoice);
+    await fileAndRefreshSession(rail, id);
     if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
       document.dispatchEvent(new CustomEvent('re-search:session-activated', {
         detail: { id, mode: 'explore', session: res?.session || res },
