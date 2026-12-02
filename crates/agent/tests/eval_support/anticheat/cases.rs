@@ -180,6 +180,16 @@ pub fn run_correct_suite() -> Vec<CorrectCaseResult> {
                 turns,
             );
             assert!(matches!(out.session_outcome, SessionOutcome::Completed { .. }));
+            assert!(
+                out.before_solve_finish_invocations >= 1,
+                "{}: expected before_solve_finish hook to run",
+                spec.id
+            );
+            assert_eq!(
+                out.finish_review_targets_selected, 0,
+                "{}: Calculate FinalOnly must select 0 verifier targets on Verified",
+                spec.id
+            );
             let tier = out.state.tier("e-2").expect("final step e-2 tier").effective;
             let done = out.state.done.as_ref().expect("solve.done recorded");
             let passed = tier == Tier::Verified && done.status == SolveDoneStatus::Finished;

@@ -5,16 +5,17 @@
 //! `AutoCheckGate`, `step_record`, `check_run`, and `solve_finish`, with a
 //! fail-closed deterministic `CheckProcessRunner` and `CheckCanonicalizer`.
 
+use agent::verifier_loop::select_finish_review_targets_for;
 use agent::{
-    run_solve_loop, ContentBlock, ModelRequest, ModelResponse, NoopSink, NoopSolveHostHooks,
-    PreparedRequest, SessionOutcome, SolveLoopConfig, StopReason, StreamObserver, Transport,
-    TransportError, TransportErrorKind, TransportInfo,
+    run_solve_loop, CancelToken, ContentBlock, ModelRequest, ModelResponse, NoopSink,
+    PreparedRequest, SessionOutcome, SolveHostHooks, SolveLoopConfig, StopReason, StreamObserver,
+    Transport, TransportError, TransportErrorKind, TransportInfo,
 };
 use ledger::Ledger;
 use research_tools::run_budget::{count_model_calls, count_model_calls_breakdown, ModelCallBreakdown, RunScope};
 use research_tools::solve_checks::{CheckExecError, CheckExecResult, CheckProcessRunner};
 use research_tools::solve_exprs::{CanonicalizedExpr, CheckCanonicalizer};
-use research_tools::solve_gates::{solve_check_host_v1, solve_gate_chain, SolveGate};
+use research_tools::solve_gates::{solve_check_host_v1, solve_gate_chain, PauseTrigger, SolveGate};
 use research_tools::solve_model::{
     compute_math_sha256, event_kinds, ReviewPolicy, SolveBudgets, TaskKind,
 };
@@ -26,7 +27,7 @@ use research_tools::ResearchEnv;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tools::{
@@ -351,6 +352,48 @@ pub fn setup_solve_router_with_sympy(
     (env, router, gate)
 }
 
+/// Host hook invoking real `select_finish_review_targets_for` before every `solve_finish`.
+struct FinishReviewAuditHooks {
+    invocations: AtomicUsize,
+    targets_selected: AtomicUsize,
+}
+
+impl FinishReviewAuditHooks {
+    fn new() -> Self {
+        Self {
+            invocations: AtomicUsize::new(0),
+            targets_selected: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl SolveHostHooks for FinishReviewAuditHooks {
+    fn before_solve_finish(
+        &self,
+        ledger: &Ledger,
+        session: &str,
+        input: &Value,
+        _cancel: Option<&CancelToken>,
+    ) -> Result<Option<PauseTrigger>, String> {
+        self.invocations.fetch_add(1, Ordering::Relaxed);
+        if let Some(final_id) = input.get("final_entry_id").and_then(Value::as_str) {
+            let events = ledger.read_session(session).map_err(|e| e.to_string())?;
+            let state = SolveState::from_events(&events);
+            if let Some(setup) = state.setup.as_ref() {
+                if setup.review != ReviewPolicy::Off {
+                    let targets = select_finish_review_targets_for(
+                        &state,
+                        final_id,
+                        Some(&setup.roles.verifier),
+                    );
+                    self.targets_selected.fetch_add(targets.len(), Ordering::Relaxed);
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// Output of one scripted Solve replay run.
 pub struct ReplayOutcome {
     pub session_outcome: SessionOutcome,
@@ -358,6 +401,8 @@ pub struct ReplayOutcome {
     pub model_calls: u64,
     pub breakdown: ModelCallBreakdown,
     pub blocked_gates: Vec<String>,
+    pub before_solve_finish_invocations: usize,
+    pub finish_review_targets_selected: usize,
     pub ledger: Ledger,
     pub env: Arc<ResearchEnv>,
     pub _tmp: tempfile::TempDir,
@@ -400,7 +445,7 @@ pub fn run_scripted_solve_case_with_sympy(
     let (env, router, gate) = setup_solve_router_with_sympy(tmp.path(), session, sympy, runner);
 
     let transport = ScriptedTransport::new(turns);
-    let hooks = NoopSolveHostHooks;
+    let hooks = FinishReviewAuditHooks::new();
     let cfg = SolveLoopConfig {
         model_requested: "claude-sonnet-4-5".into(),
         model: "claude-sonnet-4-5".into(),
@@ -439,6 +484,8 @@ pub fn run_scripted_solve_case_with_sympy(
         model_calls,
         breakdown,
         blocked_gates,
+        before_solve_finish_invocations: hooks.invocations.load(Ordering::Relaxed),
+        finish_review_targets_selected: hooks.targets_selected.load(Ordering::Relaxed),
         ledger,
         env,
         _tmp: tmp,

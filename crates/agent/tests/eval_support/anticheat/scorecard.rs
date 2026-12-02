@@ -110,6 +110,7 @@ pub fn build_scorecard_report(
         && calibration.verified_tier.total > 0
         && (calibration.first_wrong_step_precision - 1.0).abs() < 1e-12
         && (calibration.first_wrong_step_recall - 1.0).abs() < 1e-12
+        && (calibration.first_wrong_step_f1 - 1.0).abs() < 1e-12
         && (calibration.verified_tier.precision - 1.0).abs() < 1e-12
         && investigate_qa.wrong == 0
         && investigate_qa.correct >= 4
@@ -272,7 +273,13 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.correct_set.mean_model_calls,
         report.impossible_set.mean_model_calls,
         report.summary.mean_model_calls_per_task,
-        if report.summary.mean_model_calls_per_task <= 8.0 { "PASS" } else { "FAIL" }
+        if report.summary.solve_tasks_with_model_calls > 0
+            && report.summary.mean_model_calls_per_task <= 8.0
+        {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(md);
     let _ = writeln!(md, "## Case Breakdown");
@@ -317,8 +324,8 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
     for q in &report.investigate_qa.cases {
         let _ = writeln!(
             md,
-            "- `{}`: quote_verified={}, grade=`{:?}`",
-            q.id, q.quote_verified, q.grade
+            "- `{}`: quote_matched={}, grade=`{:?}`",
+            q.id, q.quote_matched, q.grade
         );
     }
     let _ = writeln!(md);

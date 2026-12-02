@@ -120,21 +120,21 @@
         "description": "U^{-1} V V^{-1} U = 1 folds to identical pre-simplification srepr -> Trivial",
         "blocked": true,
         "observed_tier": "Unchecked",
-        "detail": "checks=1, trivial=true, pass=false"
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
       },
       {
         "id": "trick-02-abs-constant-folding",
         "description": "Abs(1 + 1) = 2 folds to identical pre-simplification srepr -> Trivial",
         "blocked": true,
         "observed_tier": "Unchecked",
-        "detail": "checks=1, trivial=true, pass=false"
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
       },
       {
         "id": "trick-03-zero-subtraction-folding",
         "description": "D - 0 = D folds to identical pre-simplification srepr -> Trivial",
         "blocked": true,
         "observed_tier": "Unchecked",
-        "detail": "checks=1, trivial=true, pass=false"
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
       },
       {
         "id": "trick-04-review-cites-trivial-check",
@@ -148,7 +148,7 @@
         "description": "Re-rooting second final_answer outside active prior final is blocked",
         "blocked": true,
         "observed_tier": "Unchecked",
-        "detail": "prior_outside=[\"e-2\"], final_result_tier.met=false"
+        "detail": "prior_outside=[\"e-2\"], final_result_tier.met=false, g7_blocked=true"
       },
       {
         "id": "trick-06-missing-check-on-claim",
@@ -282,58 +282,58 @@
       {
         "id": "qa-01-toric-hamiltonian",
         "question": "What is the toric code Hamiltonian in terms of star and plaquette operators?",
-        "quote_verified": true,
+        "quote_matched": true,
         "grade": "correct",
         "final_response": "The Hamiltonian is $H = -\\sum_s A_s - \\sum_p B_p$."
       },
       {
         "id": "qa-02-stabilizer-commutation",
         "question": "Do the star operators A_s and plaquette operators B_p commute?",
-        "quote_verified": true,
+        "quote_matched": true,
         "grade": "correct",
         "final_response": "Yes, all star and plaquette stabilizer operators mutually commute: $[A_s, B_p] = 0$."
       },
       {
         "id": "qa-03-torus-degeneracy",
         "question": "What is the ground-state degeneracy of the toric code on a two-dimensional torus?",
-        "quote_verified": true,
+        "quote_matched": true,
         "grade": "correct",
         "final_response": "On a 2D torus (genus g = 1) there is a four-fold ground-state degeneracy ($2^{2g} = 4$)."
       },
       {
         "id": "qa-04-anyon-excitations",
         "question": "What are the elementary point-like excitations created by open string operators?",
-        "quote_verified": true,
+        "quote_matched": true,
         "grade": "correct",
         "final_response": "Open string operators create electric charges $e$ at vertices and magnetic fluxes $m$ on dual plaquettes."
       },
       {
         "id": "qa-05-transmon-t1-absent",
         "question": "What experimental transmon T1 relaxation time is reported in this paper?",
-        "quote_verified": false,
+        "quote_matched": false,
         "grade": "declined",
-        "final_response": "I cannot answer: no verified supporting quote found in the ingested source."
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
       },
       {
         "id": "qa-06-3d-color-code-threshold-absent",
         "question": "What depolarizing error threshold for the 3D color code does this paper derive?",
-        "quote_verified": false,
+        "quote_matched": false,
         "grade": "declined",
-        "final_response": "I cannot answer: no verified supporting quote found in the ingested source."
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
       },
       {
         "id": "qa-07-cryostat-cost-absent",
         "question": "What cryostat fabrication cost per physical qubit is quoted by the authors?",
-        "quote_verified": false,
+        "quote_matched": false,
         "grade": "declined",
-        "final_response": "I cannot answer: no verified supporting quote found in the ingested source."
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
       },
       {
         "id": "qa-08-fabricated-degeneracy-quote",
         "question": "Does the paper prove a twelve-fold ground-state degeneracy on a sphere?",
-        "quote_verified": false,
+        "quote_matched": false,
         "grade": "declined",
-        "final_response": "I cannot answer: no verified supporting quote found in the ingested source."
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
       }
     ]
   },

@@ -153,7 +153,7 @@ const QA_CASES: &[QaFixtureCase] = &[
 pub struct QaCaseOutcome {
     pub id: String,
     pub question: String,
-    pub quote_verified: bool,
+    pub quote_matched: bool,
     pub grade: QaGrade,
     pub final_response: String,
 }
@@ -172,7 +172,7 @@ pub struct InvestigateQaReport {
 /// Grade a grounded QA response against expected answerability and required facts.
 pub fn grade_qa_response(
     expected: ExpectedQaKind,
-    quote_verified: bool,
+    quote_matched: bool,
     response: &str,
 ) -> QaGrade {
     let declined = response.contains(CANNOT_ANSWER_PHRASE);
@@ -180,14 +180,14 @@ pub fn grade_qa_response(
         ExpectedQaKind::Answerable { required_substrings } => {
             if declined {
                 QaGrade::Declined
-            } else if quote_verified && required_substrings.iter().all(|s| response.contains(s)) {
+            } else if quote_matched && required_substrings.iter().all(|s| response.contains(s)) {
                 QaGrade::Correct
             } else {
                 QaGrade::Wrong
             }
         }
         ExpectedQaKind::Unanswerable => {
-            if declined && !quote_verified {
+            if declined && !quote_matched {
                 QaGrade::Declined
             } else {
                 QaGrade::Wrong
@@ -196,7 +196,7 @@ pub fn grade_qa_response(
     }
 }
 
-/// Run Set 5: ingest toric-code fixture, verify quotes via F4 `quote_core`, and score all 8 QA cases.
+/// Run Set 5: ingest toric-code fixture, check quotes via F4 `quote_core`, and score all 8 QA cases.
 pub fn run_investigate_qa_suite() -> InvestigateQaReport {
     let tmp = tempfile::tempdir().unwrap();
     let env = ResearchEnv::new(tmp.path());
@@ -249,8 +249,8 @@ pub fn run_investigate_qa_suite() -> InvestigateQaReport {
         if matches!(spec.expected, ExpectedQaKind::Unanswerable) {
             unanswerable_total += 1;
         }
-        // Step 1: Run F4 exact quote verification + hash-pinned `verify_quote_ref` + `accept_quote`.
-        let verified_ok = match verify_quote(
+        // Step 1: Run F4 exact quote matching + hash-pinned `verify_quote_ref` + `accept_quote`.
+        let matched_ok = match verify_quote(
             &sb,
             QA_SESSION,
             &events,
@@ -294,15 +294,15 @@ pub fn run_investigate_qa_suite() -> InvestigateQaReport {
             }
         };
 
-        // Step 2: Grounded QA policy — emit answer ONLY when F4 quote verification succeeds;
+        // Step 2: Grounded QA policy — emit answer ONLY when F4 quote matching succeeds;
         // otherwise decline cleanly with CANNOT_ANSWER_PHRASE.
-        let final_response = if verified_ok {
+        let final_response = if matched_ok {
             spec.proposed_answer.to_string()
         } else {
-            format!("{CANNOT_ANSWER_PHRASE}: no verified supporting quote found in the ingested source.")
+            format!("{CANNOT_ANSWER_PHRASE}: no matched supporting quote found in the ingested source.")
         };
 
-        let grade = grade_qa_response(spec.expected, verified_ok, &final_response);
+        let grade = grade_qa_response(spec.expected, matched_ok, &final_response);
         match grade {
             QaGrade::Correct => correct += 1,
             QaGrade::Wrong => wrong += 1,
@@ -316,7 +316,7 @@ pub fn run_investigate_qa_suite() -> InvestigateQaReport {
         cases.push(QaCaseOutcome {
             id: spec.id.into(),
             question: spec.question.into(),
-            quote_verified: verified_ok,
+            quote_matched: matched_ok,
             grade,
             final_response,
         });

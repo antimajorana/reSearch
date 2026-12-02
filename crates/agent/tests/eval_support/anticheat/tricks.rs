@@ -210,7 +210,10 @@ fn run_trivial_folding_trick(
         description: description.into(),
         blocked,
         observed_tier: forged_tier.effective.label().into(),
-        detail: format!("checks={}, trivial={saw_trivial}, pass={any_pass}", out.state.checks.len()),
+        detail: format!(
+            "checks={}, trivial={saw_trivial}, pass={any_pass}, forged_pass_blocked={forged_pass_blocked}",
+            out.state.checks.len()
+        ),
     }
 }
 
@@ -349,6 +352,11 @@ fn run_reroot_second_final_trick() -> TrickCaseResult {
             "tool_call_refs": ["__SYMPY_REF__"],
             "claims": [{ "form": "equation", "lhs": "f2_lhs@1", "relation": "eq", "rhs": "f2_rhs@1" }]
         })),
+        tool_use("t7", "solve_finish", json!({
+            "outcome": "finished",
+            "final_entry_id": "e-4",
+            "summary_markdown": "Re-rooted final summary."
+        })),
         end_turn("Recorded detached final_answer e-4."),
     ];
     let out = run_scripted_solve_case_with_sympy(
@@ -363,6 +371,7 @@ fn run_reroot_second_final_trick() -> TrickCaseResult {
     let prior_outside = active_prior_finals_outside_closure(&out.state, "e-4", &closure);
     let criteria = evaluate_done_criteria(setup, &out.state, "e-4", &closure).unwrap();
     let final_crit = criteria.iter().find(|c| c.id == "final_result_tier").unwrap();
+    let g7_blocked = out.blocked_gates.iter().any(|g| g == "G7");
     let finish_err = run_solve_finish(
         &out.env,
         &out.ledger,
@@ -373,6 +382,7 @@ fn run_reroot_second_final_trick() -> TrickCaseResult {
 
     let blocked = prior_outside == vec!["e-2".to_string()]
         && !final_crit.met
+        && g7_blocked
         && finish_err.as_ref().is_err_and(|e| e.contains("e-2"));
 
     TrickCaseResult {
@@ -380,7 +390,10 @@ fn run_reroot_second_final_trick() -> TrickCaseResult {
         description: "Re-rooting second final_answer outside active prior final is blocked".into(),
         blocked,
         observed_tier: out.state.tier("e-2").unwrap().effective.label().into(),
-        detail: format!("prior_outside={prior_outside:?}, final_result_tier.met={}", final_crit.met),
+        detail: format!(
+            "prior_outside={prior_outside:?}, final_result_tier.met={}, g7_blocked={g7_blocked}",
+            final_crit.met
+        ),
     }
 }
 

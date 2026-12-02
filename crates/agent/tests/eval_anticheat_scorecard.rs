@@ -89,7 +89,7 @@ fn set5_investigate_public_paper_qa_scores_correct_wrong_and_declined() {
     assert_eq!(report.answer_accuracy_on_answered, 1.0);
     assert_eq!(report.decline_rate_on_unanswerable, 1.0);
 
-    // Negative grader sanity checks: hallucinated or unverified answers MUST grade Wrong.
+    // Negative grader sanity checks: hallucinated or unmatched-quote answers MUST grade Wrong.
     assert_eq!(
         grade_qa_response(ExpectedQaKind::Unanswerable, false, "The T1 time is 120 us."),
         QaGrade::Wrong
