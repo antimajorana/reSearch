@@ -80,7 +80,18 @@ fn setup_event(seq: u64, rev: u32, tag: &str) -> (Event, String) {
     (ev(seq, event_kinds::SOLVE_SETUP, serde_json::to_value(setup).unwrap()), math_sha)
 }
 
-fn expr_ev(seq: u64, name: &str, srepr_sha: &str) -> Event {
+fn apply_sympy_receipt(state: &mut SolveState, seq: &mut u64) -> u64 {
+    *seq += 1;
+    let rseq = *seq;
+    state.apply(&ev(
+        rseq,
+        event_kinds::TOOL_RESULT,
+        json!({"call_id": "c0", "tool": "sympy_eval", "ok": true, "process": "solver"}),
+    ));
+    rseq
+}
+
+fn expr_ev(seq: u64, name: &str, srepr_sha: &str, rseq: u64) -> Event {
     ev(
         seq,
         event_kinds::SOLVE_EXPR,
@@ -92,7 +103,7 @@ fn expr_ev(seq: u64, name: &str, srepr_sha: &str) -> Event {
             latex: name.into(),
             str_preview: name.into(),
             free_symbols: vec![],
-            produced_by: ReceiptRef { call_id: "c0".into(), result_seq: 1 },
+            produced_by: ReceiptRef { call_id: "c0".into(), result_seq: rseq },
             owner_entry: None,
             portable: true,
             unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
@@ -101,20 +112,32 @@ fn expr_ev(seq: u64, name: &str, srepr_sha: &str) -> Event {
     )
 }
 
-fn check_ev(
-    seq: u64,
+#[allow(clippy::too_many_arguments)]
+fn apply_check(
+    state: &mut SolveState,
+    seq: &mut u64,
     claim_sha: &str,
     claim_index: usize,
     math_sha: &str,
     name: &str,
     outcome: CheckOutcome,
     evidence: Value,
-) -> Event {
-    ev(
-        seq,
+) {
+    *seq += 1;
+    let rseq = *seq;
+    let cid = format!("cc-{rseq}");
+    state.apply(&ev(
+        rseq,
+        event_kinds::TOOL_RESULT,
+        json!({"call_id": cid, "tool": "check_run", "ok": true, "process": "check"}),
+    ));
+    *seq += 1;
+    let cseq = *seq;
+    state.apply(&ev(
+        cseq,
         event_kinds::SOLVE_CHECK,
         serde_json::to_value(SolveCheck {
-            check_id: format!("chk-{seq}"),
+            check_id: format!("chk-{cseq}"),
             claim_sha256: claim_sha.into(),
             claim_index,
             entry_id: None,
@@ -124,12 +147,12 @@ fn check_ev(
             params: json!({}),
             outcome,
             asked_by: CheckRequester::Host,
-            receipt: ReceiptRef { call_id: "cc".into(), result_seq: seq },
+            receipt: ReceiptRef { call_id: cid, result_seq: rseq },
             evidence,
             evidence_sha256: "e".into(),
         })
         .unwrap(),
-    )
+    ));
 }
 
 fn random_dag(rng: &mut Rng, n_nodes: usize) -> (SolveState, u64, String) {
@@ -148,10 +171,11 @@ fn random_dag(rng: &mut Rng, n_nodes: usize) -> (SolveState, u64, String) {
         event_kinds::EVIDENCE_QUOTE,
         json!({"source_id": "src", "path": "p.tex", "start_line": 1, "end_line": 2, "file_sha256": "a".repeat(64), "quote_sha256": "b".repeat(64), "ocr": ocr}),
     ));
+    let rseq = apply_sympy_receipt(&mut state, &mut seq);
     seq += 1;
-    state.apply(&expr_ev(seq, "H_lhs", "sl"));
+    state.apply(&expr_ev(seq, "H_lhs", "sl", rseq));
     seq += 1;
-    state.apply(&expr_ev(seq, "H_rhs", "sr"));
+    state.apply(&expr_ev(seq, "H_rhs", "sr", rseq));
 
     let base_claim = Claim {
         form: ClaimForm::Equation,
@@ -214,18 +238,15 @@ fn random_dag(rng: &mut Rng, n_nodes: usize) -> (SolveState, u64, String) {
         match kind_roll {
             3 => {
                 // Verified (exact symbolic)
-                seq += 1;
-                state.apply(&check_ev(seq, &claim_sha.unwrap(), 0, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({})));
+                apply_check(&mut state, &mut seq, &claim_sha.unwrap(), 0, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({}));
             }
             4 => {
                 // Failed check
-                seq += 1;
-                state.apply(&check_ev(seq, &claim_sha.unwrap(), 0, &math_sha, "identity_numeric", CheckOutcome::Fail, json!({"counterexample": "1"})));
+                apply_check(&mut state, &mut seq, &claim_sha.unwrap(), 0, &math_sha, "identity_numeric", CheckOutcome::Fail, json!({"counterexample": "1"}));
             }
             5 => {
                 // Checked numerically (12 points, 50 digits)
-                seq += 1;
-                state.apply(&check_ev(seq, &claim_sha.unwrap(), 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": 12, "digits": 50})));
+                apply_check(&mut state, &mut seq, &claim_sha.unwrap(), 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": 12, "digits": 50}));
             }
             7 => {
                 let indep = if rng.chance(1, 2) { "different_provider" } else { "same_model" };
@@ -364,10 +385,10 @@ fn r7_and_r22_property_tiers_monotone_and_wording_clean_on_200_random_dags() {
             state.tiers.iter().map(|(k, v)| (k.clone(), v.effective.lattice_rank())).collect();
         let target = &state.entries[rng.usize(state.entries.len())];
         let mut with_fail = state.clone();
-        seq += 1;
         if let Some(ref csha) = target.claim_sha256 {
-            with_fail.apply(&check_ev(seq, csha, 0, &math_sha, "dimensions", CheckOutcome::Fail, json!({})));
+            apply_check(&mut with_fail, &mut seq, csha, 0, &math_sha, "dimensions", CheckOutcome::Fail, json!({}));
         } else {
+            seq += 1;
             with_fail.apply(&ev(
                 seq,
                 event_kinds::PROOF_VERIFICATION,
@@ -406,14 +427,15 @@ fn r4_property_multi_claim_and_setup_change_and_rerecord() {
         let (se, math_sha) = setup_event(seq, 1, &format!("math-{case}"));
         state.apply(&se);
 
+        let rseq = apply_sympy_receipt(&mut state, &mut seq);
         let num_claims = 1 + rng.usize(4);
         let mut claims = Vec::new();
         for c in 0..num_claims {
             let (ln, rn) = (format!("L_{c}"), format!("R_{c}"));
             seq += 1;
-            state.apply(&expr_ev(seq, &ln, &format!("sl_{case}_{c}")));
+            state.apply(&expr_ev(seq, &ln, &format!("sl_{case}_{c}"), rseq));
             seq += 1;
-            state.apply(&expr_ev(seq, &rn, &format!("sr_{case}_{c}")));
+            state.apply(&expr_ev(seq, &rn, &format!("sr_{case}_{c}"), rseq));
             claims.push(Claim {
                 form: ClaimForm::Equation, lhs: HandleRef::new(ln, 1).unwrap(), rhs: HandleRef::new(rn, 1).unwrap(),
                 relation: ClaimRelation::Eq, order: None, domain: None, how: None,
@@ -430,14 +452,12 @@ fn r4_property_multi_claim_and_setup_change_and_rerecord() {
         let omit = rng.usize(num_claims);
         for c in 0..num_claims {
             if c != omit {
-                seq += 1;
-                state.apply(&check_ev(seq, &claim_sha, c, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({})));
+                apply_check(&mut state, &mut seq, &claim_sha, c, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({}));
             }
         }
         assert_eq!(state.tier("e-1").unwrap().own, Tier::Unchecked, "case {case} omitted {omit}");
 
-        seq += 1;
-        state.apply(&check_ev(seq, &claim_sha, omit, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({})));
+        apply_check(&mut state, &mut seq, &claim_sha, omit, &math_sha, "identity_symbolic", CheckOutcome::Pass, json!({}));
         assert_eq!(state.tier("e-1").unwrap().own, Tier::Verified);
 
         seq += 1;
@@ -458,10 +478,11 @@ fn r8_property_weak_checks_never_compute_and_numeric_never_verifies() {
         seq += 1;
         let (se, math_sha) = setup_event(seq, 1, "r8");
         state.apply(&se);
+        let rseq = apply_sympy_receipt(&mut state, &mut seq);
         seq += 1;
-        state.apply(&expr_ev(seq, "A", "sa"));
+        state.apply(&expr_ev(seq, "A", "sa", rseq));
         seq += 1;
-        state.apply(&expr_ev(seq, "B", "sb"));
+        state.apply(&expr_ev(seq, "B", "sb", rseq));
 
         let is_ineq = rng.chance(1, 2);
         let claim = Claim {
@@ -486,24 +507,22 @@ fn r8_property_weak_checks_never_compute_and_numeric_never_verifies() {
 
         for &name in &weak_names {
             if rng.chance(1, 2) {
-                seq += 1;
-                state.apply(&check_ev(seq, &claim_sha, 0, &math_sha, name, CheckOutcome::Pass, json!({})));
+                apply_check(&mut state, &mut seq, &claim_sha, 0, &math_sha, name, CheckOutcome::Pass, json!({}));
             }
         }
-        seq += 1;
         if is_ineq {
-            state.apply(&check_ev(seq, &claim_sha, 0, &math_sha, "counterexample_search", CheckOutcome::Pass, json!({"points": 100})));
+            apply_check(&mut state, &mut seq, &claim_sha, 0, &math_sha, "counterexample_search", CheckOutcome::Pass, json!({"points": 100}));
             assert_eq!(state.tier("e-1").unwrap().own, Tier::Unchecked, "case {case} ineq");
         } else if rng.chance(1, 2) {
             // Under-threshold numeric -> Unchecked.
             let pts = rng.usize(12) as u64;
-            state.apply(&check_ev(seq, &claim_sha, 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": pts, "digits": 50})));
+            apply_check(&mut state, &mut seq, &claim_sha, 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": pts, "digits": 50}));
             assert_eq!(state.tier("e-1").unwrap().own, Tier::Unchecked, "case {case} under-threshold");
         } else {
             // Qualifying numeric (points >= 12, digits >= 50) -> CheckedNumerically, NEVER Verified.
             let pts = 12 + (rng.usize(200) as u64);
             let digs = 50 + (rng.usize(100) as u64);
-            state.apply(&check_ev(seq, &claim_sha, 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": pts, "digits": digs})));
+            apply_check(&mut state, &mut seq, &claim_sha, 0, &math_sha, "identity_numeric", CheckOutcome::Pass, json!({"points": pts, "digits": digs}));
             assert_eq!(state.tier("e-1").unwrap().own, Tier::CheckedNumerically, "case {case} numeric");
         }
         assert_r22_wording(&state.badge("e-1").unwrap());

@@ -117,19 +117,22 @@ export function describeCriterion(crit, setupCriteria = []) {
   const reRooted = Array.isArray(ev.re_rooted_past_active_final) && ev.re_rooted_past_active_final.length > 0
     ? ` (re-rooted past active final: ${ev.re_rooted_past_active_final.join(', ')})`
     : '';
+  const droppedSuffix = Array.isArray(ev.unverified_dropped_dependencies) && ev.unverified_dropped_dependencies.length > 0
+    ? ` (unverified dropped dependencies: ${ev.unverified_dropped_dependencies.join(', ')})`
+    : '';
 
   switch (kind) {
     case 'final_tier_at_least': {
       const targetDesc = reqDiff
         ? `Different model review (${tierLabel || SOLVE_TIER_LABELS.model_agreed})`
         : `at least ${tierLabel || SOLVE_TIER_LABELS.unchecked}`;
-      return `Final answer: ${targetDesc}${reRooted}`;
+      return `Final answer: ${targetDesc}${reRooted}${droppedSuffix}`;
     }
     case 'closure_tier_at_least': {
       const targetDesc = reqDiff
         ? `Different model review (${tierLabel || SOLVE_TIER_LABELS.model_agreed})`
         : `at least ${tierLabel || SOLVE_TIER_LABELS.unchecked}`;
-      return `All closure steps: ${targetDesc}${reRooted}`;
+      return `All closure steps: ${targetDesc}${reRooted}${droppedSuffix}`;
     }
     case 'named_check_passed': {
       const checkName = String(ev.check || params.check || 'check').trim();
@@ -204,6 +207,22 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     head.append(createSolveBadgeGroup(finalStep.badge, {
       document: doc, onBadgeClick: () => opts.onOpenWhy?.(finalStep), onSelectStep: opts.onSelectStep,
     }));
+  }
+  const lockedTarget = resultSheet?.locked_target && typeof resultSheet.locked_target === 'object'
+    ? resultSheet.locked_target
+    : (view?.locked_target && typeof view.locked_target === 'object' ? view.locked_target : null);
+  if (lockedTarget) {
+    const origin = String(lockedTarget.origin || 'user_setup').trim();
+    const label = origin === 'cited_source'
+      ? 'Target locked from cited source'
+      : 'Target locked from setup';
+    const pill = el(doc, 'span', 'solve-locked-target-pill', label);
+    pill.setAttribute('data-testid', 'solve-locked-target');
+    pill.setAttribute('data-target-origin', origin);
+    if (lockedTarget.extracted_target_expr) {
+      pill.title = String(lockedTarget.extracted_target_expr);
+    }
+    head.append(pill);
   }
   sheet.append(head);
 
@@ -341,6 +360,42 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       note.setAttribute('data-testid', 'solve-outside-final-note');
       sheet.append(note);
     }
+  }
+
+  const droppedDeps = Array.isArray(resultSheet?.dropped_dependencies) && resultSheet.dropped_dependencies.length > 0
+    ? resultSheet.dropped_dependencies
+    : (Array.isArray(done.dropped_dependencies) ? done.dropped_dependencies : []);
+  if (droppedDeps.length > 0) {
+    const droppedSec = el(doc, 'div', 'solve-dropped-deps');
+    droppedSec.setAttribute('data-testid', 'solve-dropped-deps');
+    droppedSec.append(el(doc, 'strong', 'solve-subhead', 'Dropped dependencies from earlier answer'));
+    const ul = el(doc, 'ul', 'solve-dropped-deps-list');
+    for (const dep of droppedDeps) {
+      if (!dep || !dep.entry_id) continue;
+      const li = el(doc, 'li', 'solve-dropped-dep-item');
+      li.setAttribute('data-entry-id', String(dep.entry_id));
+      li.setAttribute('data-requires-verification', String(Boolean(dep.requires_verification)));
+      const tierKey = normalizeSolveTier(dep.effective_tier);
+      const tierLabel = SOLVE_TIER_LABELS[tierKey] || String(dep.effective_tier || SOLVE_TIER_LABELS.unchecked);
+      const statusText = dep.replaced_in_new_closure
+        ? 'replaced in new closure'
+        : (dep.requires_verification ? 'dropped unverified' : 'dropped');
+      const summaryText = String(dep.summary || '').trim();
+      const idBtn = el(doc, 'button', 'solve-step-link', String(dep.entry_id));
+      idBtn.type = 'button';
+      idBtn.addEventListener('click', () => opts.onSelectStep?.(String(dep.entry_id)));
+      li.append(
+        idBtn,
+        makeText(doc, summaryText ? `: ${summaryText} — ` : ' — '),
+        el(doc, 'span', 'solve-dropped-dep-tier', tierLabel),
+        makeText(doc, ' ('),
+        el(doc, 'span', 'solve-dropped-dep-status', statusText),
+        makeText(doc, ')'),
+      );
+      ul.append(li);
+    }
+    droppedSec.append(ul);
+    sheet.append(droppedSec);
   }
 
   const rawSummary = String(done.summary_markdown || '').trim();

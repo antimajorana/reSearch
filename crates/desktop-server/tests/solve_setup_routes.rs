@@ -277,19 +277,28 @@ fn solve_setup_validation_given_steps_graph_view_and_d15_revision_staleness() {
 
     // Append a checked step under rev1_math_sha -> Verified, then revise setup -> Stale (D15).
     let ledger = Ledger::open(&data_dir).unwrap();
+    let sym_seq = ledger
+        .append_with_hash(
+            "s-solve-rev",
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": "c1", "tool": "sympy_eval", "ok": true, "result": { "value": "2*x", "error": null, "process": "solver" } }),
+        )
+        .unwrap()
+        .seq;
     let h_lhs = HandleRef::parse("lhs@1").unwrap();
     let h_rhs = HandleRef::parse("rhs@1").unwrap();
     let expr_lhs = SolveExpr {
         name: "lhs".into(), version: 1, srepr_blob: "b1".into(), srepr_sha256: "1".repeat(64),
         latex: "x+x".into(), str_preview: "x + x".into(), free_symbols: vec![],
-        produced_by: ReceiptRef { call_id: "c1".into(), result_seq: 1 },
+        produced_by: ReceiptRef { call_id: "c1".into(), result_seq: sym_seq },
         owner_entry: Some("e-10".into()), portable: true,
         unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
     };
     let expr_rhs = SolveExpr {
         name: "rhs".into(), version: 1, srepr_blob: "b2".into(), srepr_sha256: "2".repeat(64),
         latex: "2x".into(), str_preview: "2*x".into(), free_symbols: vec![],
-        produced_by: ReceiptRef { call_id: "c1".into(), result_seq: 1 },
+        produced_by: ReceiptRef { call_id: "c1".into(), result_seq: sym_seq },
         owner_entry: Some("e-10".into()), portable: true,
         unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
     };
@@ -316,12 +325,21 @@ fn solve_setup_validation_given_steps_graph_view_and_d15_revision_staleness() {
         "entry_sha256": compute_entry_sha256(Some(&claim_sha), "Combine like terms", "x + x = 2x"),
         "origin": StepOrigin::Solver,
     })).unwrap();
+    let chk_seq = ledger
+        .append_with_hash(
+            "s-solve-rev",
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": "chk-call", "tool": "check_run", "ok": true, "process": "check" }),
+        )
+        .unwrap()
+        .seq;
     let chk = SolveCheck {
         check_id: "chk-1".into(), claim_sha256: claim_sha, claim_index: 0,
         entry_id: Some("e-10".into()), math_sha256: rev1_math_sha.clone(),
         name: "identity_symbolic".into(), registry_sha256: "3".repeat(64),
         params: json!({}), outcome: CheckOutcome::Pass, asked_by: CheckRequester::Host,
-        receipt: ReceiptRef { call_id: "chk-call".into(), result_seq: 9 },
+        receipt: ReceiptRef { call_id: "chk-call".into(), result_seq: chk_seq },
         evidence: json!({ "exact": true }), evidence_sha256: "4".repeat(64),
     };
     ledger.append_with_hash("s-solve-rev", event_kinds::SOLVE_CHECK, 1, &serde_json::to_value(&chk).unwrap()).unwrap();

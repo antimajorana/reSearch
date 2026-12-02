@@ -91,6 +91,9 @@ mod tests {
         let rhs_sha = ledger::sha256_hex(rhs_srepr.as_bytes());
         let lhs_blob = ledger.put_blob(lhs_srepr.as_bytes()).unwrap();
         let rhs_blob = ledger.put_blob(rhs_srepr.as_bytes()).unwrap();
+        let sym_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+            "call_id": "c-1", "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" }
+        })).unwrap().seq;
         for (name, blob, sha, tex, preview) in [
             ("lhs", &lhs_blob, &lhs_sha, "(x + 1)^2", lhs_srepr),
             ("rhs", &rhs_blob, &rhs_sha, "x^2 + 2x + 1", rhs_srepr),
@@ -98,7 +101,7 @@ mod tests {
             ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &json!({
                 "name": name, "version": 1, "srepr_blob": blob, "srepr_sha256": sha,
                 "latex": tex, "str_preview": preview, "free_symbols": [],
-                "produced_by": { "call_id": "c-1", "result_seq": 1 }, "owner_entry": "e-1", "portable": true,
+                "produced_by": { "call_id": "c-1", "result_seq": sym_seq }, "owner_entry": "e-1", "portable": true,
             })).unwrap();
         }
         let claim = Claim {
@@ -118,11 +121,14 @@ mod tests {
         })).unwrap();
         let ev = json!({ "residual": if fail_check { "1" } else { "0" } });
         let ev_sha = ledger::sha256_hex(ev.to_string().as_bytes());
+        let chk_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+            "call_id": "chk-cli", "tool": "check_run", "ok": true, "process": "check"
+        })).unwrap().seq;
         ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
             "check_id": "chk-cli", "claim_sha256": csha, "claim_index": 0, "math_sha256": math_sha,
             "name": "identity_symbolic", "registry_sha256": "c".repeat(64), "params": {},
             "outcome": if fail_check { "fail" } else { "pass" },
-            "asked_by": "host", "receipt": { "call_id": "chk-cli", "result_seq": 1 },
+            "asked_by": "host", "receipt": { "call_id": "chk-cli", "result_seq": chk_seq },
             "evidence": ev, "evidence_sha256": ev_sha,
         })).unwrap();
         if !fail_check {

@@ -193,7 +193,9 @@ impl Harness {
         outcome: CheckOutcome,
         evidence: Value,
     ) {
-        let receipt = ReceiptRef { call_id: format!("c-chk-{}", self.seq + 1), result_seq: self.seq + 1 };
+        let cid = format!("c-chk-{}", self.seq + 1);
+        let rseq = self.add_tool_run(&cid, "check_run", true, "check", "ok");
+        let receipt = ReceiptRef { call_id: cid, result_seq: rseq };
         self.add_check_with_receipt(claim_sha, entry_id, name, outcome, evidence, receipt);
     }
 }
@@ -552,4 +554,33 @@ fn receipt_guard_and_model_review_or_solver_exit_never_infer_computed_tier() {
     );
     assert_eq!(h.state.tier("e-1").unwrap().effective, Tier::Failed);
     assert_eq!(h.state.tier("e-2").unwrap().effective, Tier::Failed);
+}
+
+#[test]
+fn missing_check_receipt_and_missing_handle_receipt_fail_closed_to_unchecked() {
+    // 1. solve.check referencing a call_id with NO tool.result receipt stays Unchecked.
+    let mut h = Harness::new();
+    let r1 = h.add_tool_run("c-sym", "sympy_eval", true, "solver", "ok");
+    let a = h.add_expr("A", "sa", ("c-sym", r1));
+    let b = h.add_expr("B", "sb", ("c-sym", r1));
+    let (c1, _) = h.add_step("e-1", StepEntryType::Result, &[], vec![eq_claim(a.clone(), b.clone())]);
+    h.add_check_with_receipt(
+        &c1, "e-1", "identity_symbolic", CheckOutcome::Pass, json!({"exact": true}),
+        ReceiptRef { call_id: "ghost-check-call".into(), result_seq: 99 },
+    );
+    h.add_check_with_receipt(
+        &c1, "e-1", "identity_numeric", CheckOutcome::Pass, json!({"points": 16, "digits": 50}),
+        ReceiptRef { call_id: "ghost-num-call".into(), result_seq: 100 },
+    );
+    assert_eq!(h.state.tier("e-1").unwrap().own, Tier::Unchecked);
+
+    // 2. Handle whose produced_by.call_id has NO tool.result receipt stays Unchecked by construction,
+    // even when solve.check itself has a real check-process receipt!
+    let ghost_lhs = h.add_expr("GhostL", "sgl", ("no-such-sympy-call", 42));
+    let (c2, _) = h.add_step("e-2", StepEntryType::Result, &[], vec![eq_claim(ghost_lhs, b)]);
+    h.add_check(&c2, "e-2", "identity_symbolic", CheckOutcome::Pass, json!({"exact": true}));
+    h.add_check(&c2, "e-2", "identity_numeric", CheckOutcome::Pass, json!({"points": 16, "digits": 50}));
+    assert_eq!(h.state.tier("e-2").unwrap().own, Tier::Unchecked);
+    assert!(!super::has_handle_execution_receipt(&h.state, &HandleRef::parse("GhostL@1").unwrap()));
+    assert!(super::has_handle_execution_receipt(&h.state, &a));
 }

@@ -443,6 +443,8 @@ pub struct SolveDone {
     pub summary_markdown: String,
     #[serde(default)]
     pub open_items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_dependencies: Vec<crate::solve_dropped_deps::DroppedDependency>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

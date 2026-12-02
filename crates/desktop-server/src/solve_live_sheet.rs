@@ -5,8 +5,8 @@
 
 use research_tools::proof_closure::closure_for_target;
 use research_tools::solve_done::{
-    active_prior_finals_outside_closure, evaluate_done_criteria,
-    unacked_solver_assumptions_outside_closure,
+    active_prior_finals_outside_closure, compute_dropped_dependencies, evaluate_done_criteria,
+    unacked_solver_assumptions_outside_closure, DroppedDependency,
 };
 use research_tools::solve_model::{PauseReason, SolveDoneStatus};
 use research_tools::solve_state::SolveState;
@@ -23,6 +23,7 @@ pub(crate) struct LiveDoneProjection {
     pub(crate) badge_label: &'static str,
     pub(crate) criteria: Value,
     pub(crate) rests_on: Value,
+    pub(crate) dropped_dependencies: Vec<DroppedDependency>,
     pub(crate) unchecked_steps: usize,
     pub(crate) failed_steps: usize,
     pub(crate) stale_steps: usize,
@@ -120,8 +121,9 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
     } else {
         done.status
     };
-    let (effective_status, criteria, rests_on) = if let Some(setup) = &state.setup {
+    let (effective_status, criteria, rests_on, dropped_dependencies) = if let Some(setup) = &state.setup {
         if let Ok(closure) = closure_for_target(&state.entries, &done.final_entry_id) {
+            let dropped = compute_dropped_dependencies(state, &done.final_entry_id, &closure);
             if let Ok(live_criteria) =
                 evaluate_done_criteria(setup, state, &done.final_entry_id, &closure)
             {
@@ -141,15 +143,15 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
                     serde_json::to_value(&live_criteria).unwrap_or_else(|_| json!(done.criteria));
                 let rests_val = serde_json::to_value(rests_on_summary(state, &done.final_entry_id))
                     .unwrap_or_else(|_| json!(done.rests_on));
-                (status, crit_val, rests_val)
+                (status, crit_val, rests_val, dropped)
             } else {
-                (fallback_status, json!(done.criteria), json!(done.rests_on))
+                (fallback_status, json!(done.criteria), json!(done.rests_on), dropped)
             }
         } else {
-            (fallback_status, json!(done.criteria), json!(done.rests_on))
+            (fallback_status, json!(done.criteria), json!(done.rests_on), done.dropped_dependencies.clone())
         }
     } else {
-        (fallback_status, json!(done.criteria), json!(done.rests_on))
+        (fallback_status, json!(done.criteria), json!(done.rests_on), done.dropped_dependencies.clone())
     };
 
     let status_line = match effective_status {
@@ -166,6 +168,7 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
         badge_label: tier.effective.label(),
         criteria,
         rests_on,
+        dropped_dependencies,
         unchecked_steps,
         failed_steps,
         stale_steps,
@@ -198,7 +201,7 @@ pub(crate) fn build_ledger_result_sheet_with_live(
     live: Option<&LiveDoneProjection>,
 ) -> Value {
     if let Some(live) = live {
-        return json!({
+        let mut out = json!({
             "done": true,
             "status": live.effective_status,
             "status_line": live.status_line,
@@ -212,6 +215,15 @@ pub(crate) fn build_ledger_result_sheet_with_live(
             "criteria": live.criteria,
             "rests_on": live.rests_on,
         });
+        if let Some(obj) = out.as_object_mut() {
+            if let Some(ref target) = state.locked_target {
+                obj.insert("locked_target".into(), json!(target));
+            }
+            if !live.dropped_dependencies.is_empty() {
+                obj.insert("dropped_dependencies".into(), json!(live.dropped_dependencies));
+            }
+        }
+        return out;
     }
 
     let (unchecked_steps, failed_steps, stale_steps) = step_tier_counts(state);
@@ -244,6 +256,19 @@ pub(crate) fn build_ledger_result_sheet_with_live(
     if let Some(live_criteria) = evaluate_not_done_criteria(state) {
         if let Some(obj) = out.as_object_mut() {
             obj.insert("criteria".into(), live_criteria);
+        }
+    }
+    if let Some(obj) = out.as_object_mut() {
+        if let Some(ref target) = state.locked_target {
+            obj.insert("locked_target".into(), json!(target));
+        }
+        if let Some(done) = &state.done {
+            if let Ok(closure) = closure_for_target(&state.entries, &done.final_entry_id) {
+                let dropped = compute_dropped_dependencies(state, &done.final_entry_id, &closure);
+                if !dropped.is_empty() {
+                    obj.insert("dropped_dependencies".into(), json!(dropped));
+                }
+            }
         }
     }
     out
@@ -313,7 +338,16 @@ mod tests {
     ) -> String {
         let mut handle_shas: BTreeMap<HandleRef, String> = BTreeMap::new();
         let safe = eid.replace('-', "_");
-        let mut add_expr = |name: String, sha: String, seq: u64| -> HandleRef {
+        let rseq = ledger
+            .append_with_hash(
+                sid,
+                event_kinds::TOOL_RESULT,
+                1,
+                &json!({ "call_id": format!("c-{eid}"), "ok": true, "result": { "value": "0", "error": null, "process": "solver" } }),
+            )
+            .unwrap()
+            .seq;
+        let mut add_expr = |name: String, sha: String| -> HandleRef {
             let expr = SolveExpr {
                 name: name.clone(),
                 version: 1,
@@ -322,7 +356,7 @@ mod tests {
                 latex: name.clone(),
                 str_preview: name,
                 free_symbols: vec![],
-                produced_by: ReceiptRef { call_id: format!("c-{eid}"), result_seq: seq },
+                produced_by: ReceiptRef { call_id: format!("c-{eid}"), result_seq: rseq },
                 owner_entry: None,
                 portable: true,
                 unevaluated_srepr: None,
@@ -336,8 +370,8 @@ mod tests {
                 .unwrap();
             handle
         };
-        let lhs = add_expr(format!("lhs_{safe}"), format!("sha_l_{eid}"), 1);
-        let rhs = add_expr(format!("rhs_{safe}"), format!("sha_r_{eid}"), 2);
+        let lhs = add_expr(format!("lhs_{safe}"), format!("sha_l_{eid}"));
+        let rhs = add_expr(format!("rhs_{safe}"), format!("sha_r_{eid}"));
         let claims = vec![Claim {
             form: ClaimForm::Equation,
             lhs,
@@ -371,6 +405,16 @@ mod tests {
     }
 
     fn append_passing_check(ledger: &Ledger, sid: &str, math_v1: &str, eid: &str, claim_sha: &str) {
+        let chk_cid = format!("c-chk-{eid}");
+        let rseq = ledger
+            .append_with_hash(
+                sid,
+                event_kinds::TOOL_RESULT,
+                1,
+                &json!({ "call_id": chk_cid, "tool": "check_run", "ok": true, "process": "check" }),
+            )
+            .unwrap()
+            .seq;
         ledger
             .append_with_hash(
                 sid,
@@ -387,7 +431,7 @@ mod tests {
                     "params": {},
                     "outcome": "pass",
                     "asked_by": "host",
-                    "receipt": { "call_id": format!("c-chk-{eid}"), "result_seq": 3 },
+                    "receipt": { "call_id": chk_cid, "result_seq": rseq },
                     "evidence": {},
                     "evidence_sha256": "0".repeat(64)
                 }),

@@ -123,13 +123,16 @@ fn seed_verified_solve_session(data_dir: &Path, sid: &str, fail_check: bool) {
         "origin": StepOrigin::Solver, "entry_sha256": e1_sha, "source_ref": qref,
     })).unwrap();
 
+    let sym_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "c-1", "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" }
+    })).unwrap().seq;
     let lhs_srepr = "Add(Symbol('x'), Integer(1))";
     let lhs_sha = ledger::sha256_hex(lhs_srepr.as_bytes());
     let lhs_blob = ledger.put_blob(lhs_srepr.as_bytes()).unwrap();
     ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &json!({
         "name": "ans_lhs", "version": 1, "srepr_blob": lhs_blob, "srepr_sha256": lhs_sha,
         "latex": "x + 1", "str_preview": lhs_srepr, "free_symbols": [],
-        "produced_by": { "call_id": "c-1", "result_seq": 1 }, "owner_entry": "e-2", "portable": true,
+        "produced_by": { "call_id": "c-1", "result_seq": sym_seq }, "owner_entry": "e-2", "portable": true,
     })).unwrap();
     let rhs_srepr = "Add(Integer(1), Symbol('x'))";
     let rhs_sha = ledger::sha256_hex(rhs_srepr.as_bytes());
@@ -137,7 +140,7 @@ fn seed_verified_solve_session(data_dir: &Path, sid: &str, fail_check: bool) {
     ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &json!({
         "name": "ans_rhs", "version": 1, "srepr_blob": rhs_blob, "srepr_sha256": rhs_sha,
         "latex": "1 + x", "str_preview": rhs_srepr, "free_symbols": [],
-        "produced_by": { "call_id": "c-1", "result_seq": 1 }, "owner_entry": "e-2", "portable": true,
+        "produced_by": { "call_id": "c-1", "result_seq": sym_seq }, "owner_entry": "e-2", "portable": true,
     })).unwrap();
     let claim = Claim {
         form: ClaimForm::Equation, lhs: HandleRef::new("ans_lhs", 1).unwrap(),
@@ -159,10 +162,13 @@ fn seed_verified_solve_session(data_dir: &Path, sid: &str, fail_check: bool) {
     let outcome = if fail_check { "fail" } else { "pass" };
     let ev = json!({ "residual": if fail_check { "1" } else { "0" } });
     let ev_sha = ledger::sha256_hex(ev.to_string().as_bytes());
+    let chk_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "chk-r", "tool": "check_run", "ok": true, "process": "check"
+    })).unwrap().seq;
     ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
         "check_id": "chk-r", "claim_sha256": csha, "claim_index": 0, "math_sha256": math_sha,
         "name": "identity_symbolic", "registry_sha256": "b".repeat(64), "params": {},
-        "outcome": outcome, "asked_by": "host", "receipt": { "call_id": "chk-r", "result_seq": 1 },
+        "outcome": outcome, "asked_by": "host", "receipt": { "call_id": "chk-r", "result_seq": chk_seq },
         "evidence": ev, "evidence_sha256": ev_sha,
     })).unwrap();
     if !fail_check {

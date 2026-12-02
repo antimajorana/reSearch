@@ -6,7 +6,7 @@ use crate::solve_badge::{
     wording, Tier, IDENTITY_NUMERIC_MIN_DIGITS, IDENTITY_NUMERIC_MIN_POINTS,
 };
 use crate::solve_model::{
-    compute_claim_sha256, AckKind, CheckOutcome, Claim, ClaimForm, EvidenceQuoteRecord,
+    compute_claim_sha256, AckKind, CheckOutcome, Claim, ClaimForm, EvidenceQuoteRecord, HandleRef,
     ReceiptProcess, ReviewIndependence, ReviewVerdict, SolveCheck, SolveEntry, SolveReview,
     StepEntryType, StepOrigin,
 };
@@ -230,7 +230,8 @@ fn parse_comparison_kind(
 }
 
 /// Verify that a passing `solve.check` carries a valid check-process receipt (`solve.md` 4.4).
-fn has_check_receipt(state: &SolveState, check: &SolveCheck) -> bool {
+/// Fail-closed: a missing receipt in `state.receipts` never passes.
+pub(crate) fn has_check_receipt(state: &SolveState, check: &SolveCheck) -> bool {
     let cid = check.receipt.call_id.as_str();
     if cid.is_empty() || cid.trim() != cid || check.receipt.result_seq == 0 {
         return false;
@@ -238,13 +239,32 @@ fn has_check_receipt(state: &SolveState, check: &SolveCheck) -> bool {
     if state.in_flight_tools.contains_key(&check.receipt.call_id) {
         return false;
     }
-    if let Some(receipt) = state.receipts.get(&check.receipt.call_id) {
-        return receipt.ok
-            && receipt.result_seq == check.receipt.result_seq
-            && receipt.process == Some(ReceiptProcess::Check)
-            && receipt.tool != "sympy_eval";
+    let Some(receipt) = state.receipts.get(&check.receipt.call_id) else {
+        return false;
+    };
+    receipt.ok
+        && receipt.result_seq == check.receipt.result_seq
+        && receipt.process == Some(ReceiptProcess::Check)
+        && receipt.tool != "sympy_eval"
+}
+
+/// Verify that `handle_ref` exists in `state.handles` and traces back to a successful
+/// code-execution `tool.result` receipt in `state.receipts` (Lesson 2).
+pub fn has_handle_execution_receipt(state: &SolveState, handle_ref: &HandleRef) -> bool {
+    let Some(expr) = state.handles.get(handle_ref) else {
+        return false;
+    };
+    let cid = expr.produced_by.call_id.as_str();
+    if cid.is_empty() || cid.trim() != cid || expr.produced_by.result_seq == 0 {
+        return false;
     }
-    true
+    if state.in_flight_tools.contains_key(&expr.produced_by.call_id) {
+        return false;
+    }
+    state
+        .receipts
+        .get(&expr.produced_by.call_id)
+        .is_some_and(|rec| rec.ok && rec.result_seq == expr.produced_by.result_seq)
 }
 
 fn value_two_runs_differ(state: &SolveState, claim: &Claim, check: &SolveCheck) -> bool {
@@ -423,25 +443,21 @@ fn evaluate_claims_computed_tier(
     for (idx, claim) in entry.claims.iter().enumerate() {
         let mut best_claim_tier: Option<Tier> = None;
         let sides_identical = claim_sides_identical(state, claim);
+        let handles_backed = has_handle_execution_receipt(state, &claim.lhs)
+            && has_handle_execution_receipt(state, &claim.rhs);
         let mut saw_trivial = false;
         let mut saw_inconclusive = false;
 
         for check in matching_checks.iter().filter(|c| c.claim_index == idx) {
-            if check.outcome == CheckOutcome::Trivial {
-                saw_trivial = true;
-                continue;
-            }
+            if check.outcome == CheckOutcome::Trivial { saw_trivial = true; continue; }
             if matches!(check.outcome, CheckOutcome::Inconclusive | CheckOutcome::NotRun) {
-                saw_inconclusive = true;
-                continue;
+                saw_inconclusive = true; continue;
             }
-            if check.outcome != CheckOutcome::Pass || !has_check_receipt(state, check) {
-                continue;
-            }
+            if check.outcome != CheckOutcome::Pass || !has_check_receipt(state, check) { continue; }
             if sides_identical && IDENTITY_TRIVIAL_CHECK_NAMES.contains(&check.name.as_str()) {
-                saw_trivial = true;
-                continue;
+                saw_trivial = true; continue;
             }
+            if !handles_backed && claim.form != ClaimForm::Inequality { continue; }
             match (claim.form, check.name.as_str()) {
                 (ClaimForm::Equation, "identity_symbolic") => {
                     best_claim_tier = best_of(best_claim_tier, Tier::Verified);
@@ -450,98 +466,60 @@ fn evaluate_claims_computed_tier(
                 (ClaimForm::Equation, "identity_numeric") => {
                     if let Some((pts, digs)) = equation_numeric_evidence(check) {
                         best_claim_tier = best_of(best_claim_tier, Tier::CheckedNumerically);
-                        push_unique(
-                            &mut computed_sublabels,
-                            wording::format_numeric_equation_sublabel(pts, digs),
-                        );
+                        push_unique(&mut computed_sublabels, wording::format_numeric_equation_sublabel(pts, digs));
                     }
                 }
                 (ClaimForm::Equation | ClaimForm::Value, "independent_recompute") => {
                     if let Some(kind) = parse_comparison_kind(check, false) {
-                        let t = match kind {
-                            ComparisonKind::Exact => Tier::Verified,
-                            ComparisonKind::Numeric => Tier::CheckedNumerically,
-                        };
+                        let t = match kind { ComparisonKind::Exact => Tier::Verified, ComparisonKind::Numeric => Tier::CheckedNumerically };
                         best_claim_tier = best_of(best_claim_tier, t);
-                        push_unique(
-                            &mut computed_sublabels,
-                            wording::SUBLABEL_INDEPENDENT_RECOMPUTE.to_string(),
-                        );
+                        push_unique(&mut computed_sublabels, wording::SUBLABEL_INDEPENDENT_RECOMPUTE.to_string());
                     }
                 }
-                (ClaimForm::Series, "series_match" | "vanishes_to_order")
-                    if series_order_satisfied(claim, check) =>
-                {
+                (ClaimForm::Series, "series_match" | "vanishes_to_order") if series_order_satisfied(claim, check) => {
                     if let Some(kind) = parse_comparison_kind(check, true) {
                         let exact = kind == ComparisonKind::Exact;
-                        let t = if exact { Tier::Verified } else { Tier::CheckedNumerically };
-                        best_claim_tier = best_of(best_claim_tier, t);
+                        best_claim_tier = best_of(best_claim_tier, if exact { Tier::Verified } else { Tier::CheckedNumerically });
                         if let Some(ref o) = claim.order {
                             let order_text = wording::format_series_order(&o.variable, o.n);
                             push_unique(&mut computed_series_flags, order_text.clone());
-                            let sub = if exact {
-                                order_text
-                            } else {
-                                wording::format_series_numeric_sublabel(&o.variable, o.n)
-                            };
+                            let sub = if exact { order_text } else { wording::format_series_numeric_sublabel(&o.variable, o.n) };
                             push_unique(&mut computed_sublabels, sub);
                         } else {
-                            let sub = if exact {
-                                wording::SUBLABEL_SERIES_FALLBACK
-                            } else {
-                                wording::SUBLABEL_SERIES_NUMERIC_FALLBACK
-                            };
+                            let sub = if exact { wording::SUBLABEL_SERIES_FALLBACK } else { wording::SUBLABEL_SERIES_NUMERIC_FALLBACK };
                             push_unique(&mut computed_sublabels, sub.to_string());
                         }
                     }
                 }
-                (ClaimForm::Value, "identity_numeric")
-                    if value_two_runs_differ(state, claim, check) =>
-                {
+                (ClaimForm::Value, "identity_numeric") if value_two_runs_differ(state, claim, check) => {
                     best_claim_tier = best_of(best_claim_tier, Tier::CheckedNumerically);
                     push_unique(&mut computed_sublabels, wording::SUBLABEL_TWO_RUNS_AGREE.to_string());
                 }
                 (ClaimForm::Inequality, "counterexample_search") => {
                     // Rule 3 & R8: never grants a computed tier, only adds the sublabel.
-                    push_unique(
-                        sublabels,
-                        wording::SUBLABEL_SAMPLED_NO_COUNTEREXAMPLE.to_string(),
-                    );
+                    push_unique(sublabels, wording::SUBLABEL_SAMPLED_NO_COUNTEREXAMPLE.to_string());
                 }
                 _ => {}
             }
         }
 
         if best_claim_tier.is_none() {
-            if saw_trivial || (sides_identical && claim.form != ClaimForm::Inequality) {
-                trivial_claims += 1;
-            } else if saw_inconclusive {
-                inconclusive_claims += 1;
-            }
+            if saw_trivial || (sides_identical && claim.form != ClaimForm::Inequality) { trivial_claims += 1; }
+            else if saw_inconclusive { inconclusive_claims += 1; }
         }
         step_tier = match (step_tier, best_claim_tier) {
-            (Some(cur), Some(claim_t)) => Some(if claim_t.lattice_rank() < cur.lattice_rank() {
-                claim_t
-            } else {
-                cur
-            }),
+            (Some(cur), Some(claim_t)) => Some(if claim_t.lattice_rank() < cur.lattice_rank() { claim_t } else { cur }),
             _ => None,
         };
     }
 
     if step_tier.is_some() {
-        for sub in computed_sublabels {
-            push_unique(sublabels, sub);
-        }
-        for flag in computed_series_flags {
-            push_unique(series_flags, flag);
-        }
+        for sub in computed_sublabels { push_unique(sublabels, sub); }
+        for flag in computed_series_flags { push_unique(series_flags, flag); }
     } else if !entry.claims.is_empty() {
         let total = entry.claims.len();
         let plural = if total == 1 { "" } else { "s" };
-        if trivial_claims > 0 {
-            push_unique(sublabels, wording::SUBLABEL_TRIVIAL_IDENTICAL.to_string());
-        }
+        if trivial_claims > 0 { push_unique(sublabels, wording::SUBLABEL_TRIVIAL_IDENTICAL.to_string()); }
         *check_note = match (trivial_claims, inconclusive_claims) {
             (t, i) if t > 0 && i > 0 => Some(format!(
                 "both sides identical on {t} of {total} claim{plural}; checks inconclusive on {i} of {total} claim{plural}"
@@ -563,18 +541,12 @@ fn best_of(current: Option<Tier>, candidate: Tier) -> Option<Tier> {
 
 fn review_accepted_tier(state: &SolveState, review: &SolveReview) -> Tier {
     match review.independence {
-        Some(ReviewIndependence::DifferentProvider | ReviewIndependence::DifferentModel) => {
-            Tier::ModelAgreed
-        }
+        Some(ReviewIndependence::DifferentProvider | ReviewIndependence::DifferentModel) => Tier::ModelAgreed,
         Some(ReviewIndependence::SameModel) => Tier::ModelAgreedSameModel,
         None => {
             // Legacy Research review (`solve.md` 8.4 & D19): same model unless different recorded.
             let solver_model = state.setup.as_ref().map(|s| s.roles.solver.model.as_str());
-            if review
-                .verifier_model
-                .as_deref()
-                .is_some_and(|vm| solver_model.is_some_and(|sm| vm != sm))
-            {
+            if review.verifier_model.as_deref().is_some_and(|vm| solver_model.is_some_and(|sm| vm != sm)) {
                 Tier::ModelAgreed
             } else {
                 Tier::ModelAgreedSameModel

@@ -202,11 +202,14 @@ fn qa48_attach_source_binds_target_entry_validates_404_and_preserves_anticheat()
 
     // 5. User-attached source on an already-Verified step preserves Tier::Verified while binding source_ref.
     let math_sha = minimal_setup()["math_sha256"].as_str().unwrap().to_string();
+    let sym_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "c-v", "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" }
+    })).unwrap().seq;
     for (name, sha) in [("L", "sha-l"), ("R", "sha-r")] {
         ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &json!({
             "name": name, "version": 1, "srepr_blob": format!("b-{name}"), "srepr_sha256": sha,
             "latex": name, "str_preview": name, "free_symbols": [],
-            "produced_by": { "call_id": "c-v", "result_seq": 1 }, "portable": true
+            "produced_by": { "call_id": "c-v", "result_seq": sym_seq }, "portable": true
         })).unwrap();
     }
     let claims = vec![research_tools::solve_model::Claim {
@@ -226,11 +229,14 @@ fn qa48_attach_source_binds_target_entry_validates_404_and_preserves_anticheat()
         "claims": claims, "claim_sha256": claim_sha, "entry_sha256": esha,
         "origin": StepOrigin::Solver,
     })).unwrap();
+    let chk_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "c-chk-v1", "tool": "check_run", "ok": true, "process": "check"
+    })).unwrap().seq;
     ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
         "check_id": "chk-v1", "claim_sha256": claim_sha, "claim_index": 0,
         "entry_id": "e-3", "math_sha256": math_sha, "name": "identity_symbolic",
         "registry_sha256": "reg-1", "params": {}, "outcome": "pass",
-        "asked_by": "host", "receipt": { "call_id": "c-chk-v1", "result_seq": 1 },
+        "asked_by": "host", "receipt": { "call_id": "c-chk-v1", "result_seq": chk_seq },
         "evidence": { "residual": "0" }, "evidence_sha256": "ev-v1"
     })).unwrap();
     let ver_req = serde_json::to_vec(&json!({

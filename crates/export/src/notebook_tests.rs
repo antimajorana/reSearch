@@ -246,6 +246,10 @@ fn notebook_structure_ids_r5_r22_and_d18_closure() {
 
     let ev = json!({ "exact": true });
     let ev_sha = sha256_hex(canonical_json(&ev).as_bytes());
+    let chk_seq = ledger
+        .append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "chk-call-1", "tool": "check_run", "ok": true, "process": "check" }))
+        .unwrap()
+        .seq;
     ledger
         .append_with_hash(
             sid,
@@ -262,7 +266,7 @@ fn notebook_structure_ids_r5_r22_and_d18_closure() {
                 "params": {},
                 "outcome": CheckOutcome::Pass,
                 "asked_by": "host",
-                "receipt": { "call_id": "chk-call-1", "result_seq": 99 },
+                "receipt": { "call_id": "chk-call-1", "result_seq": chk_seq },
                 "evidence": ev,
                 "evidence_sha256": ev_sha
             }),
@@ -376,8 +380,9 @@ fn r22_forbids_verified_outside_verified_own_and_unmet_criteria() {
     );
     ledger.append_with_hash(sid, event_kinds::SOLVE_SETUP, 1, &setup_val).unwrap();
 
-    let ha = add_expr(&ledger, sid, "a", 1, "Add(Pow(sin(Symbol('t')), Integer(2)), Pow(cos(Symbol('t')), Integer(2)))", "\\sin^2 t + \\cos^2 t", "c1", 4, Some("e-1"));
-    let hb = add_expr(&ledger, sid, "b", 1, "Integer(1)", "1", "c1", 4, Some("e-1"));
+    let sym_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "c1", "tool": "sympy_eval", "ok": true, "result": { "value": "1", "error": null, "process": "solver" } })).unwrap().seq;
+    let ha = add_expr(&ledger, sid, "a", 1, "Add(Pow(sin(Symbol('t')), Integer(2)), Pow(cos(Symbol('t')), Integer(2)))", "\\sin^2 t + \\cos^2 t", "c1", sym_seq, Some("e-1"));
+    let hb = add_expr(&ledger, sid, "b", 1, "Integer(1)", "1", "c1", sym_seq, Some("e-1"));
     let claim = Claim {
         form: ClaimForm::Equation,
         lhs: HandleRef::new("a", 1).unwrap(),
@@ -411,6 +416,7 @@ fn r22_forbids_verified_outside_verified_own_and_unmet_criteria() {
         )
         .unwrap();
     let ev = json!({ "points": 12, "digits": 50 });
+    let cnum_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "cnum", "tool": "check_run", "ok": true, "process": "check" })).unwrap().seq;
     ledger
         .append_with_hash(
             sid,
@@ -427,7 +433,7 @@ fn r22_forbids_verified_outside_verified_own_and_unmet_criteria() {
                 "params": { "points": 12, "digits": 50 },
                 "outcome": CheckOutcome::Pass,
                 "asked_by": "host",
-                "receipt": { "call_id": "cnum", "result_seq": 8 },
+                "receipt": { "call_id": "cnum", "result_seq": cnum_seq },
                 "evidence": ev,
                 "evidence_sha256": sha256_hex(canonical_json(&ev).as_bytes())
             }),
@@ -490,8 +496,9 @@ fn r22_emits_own_check_verified_only_when_lowered_by_dependency() {
         .unwrap();
 
     // e-2: own Verified, depends on e-1 -> effective AssumedByModel
-    let ha = add_expr(&ledger, sid, "x", 1, "Add(Integer(1), Integer(1))", "1 + 1", "c1", 6, Some("e-2"));
-    let hb = add_expr(&ledger, sid, "y", 1, "Integer(2)", "2", "c1", 6, Some("e-2"));
+    let sym_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "c1", "tool": "sympy_eval", "ok": true, "result": { "value": "2", "error": null, "process": "solver" } })).unwrap().seq;
+    let ha = add_expr(&ledger, sid, "x", 1, "Add(Integer(1), Integer(1))", "1 + 1", "c1", sym_seq, Some("e-2"));
+    let hb = add_expr(&ledger, sid, "y", 1, "Integer(2)", "2", "c1", sym_seq, Some("e-2"));
     let claim = Claim {
         form: ClaimForm::Equation,
         lhs: HandleRef::new("x", 1).unwrap(),
@@ -526,6 +533,7 @@ fn r22_emits_own_check_verified_only_when_lowered_by_dependency() {
         )
         .unwrap();
     let ev = json!({ "exact": true });
+    let chk_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "c-e2", "tool": "check_run", "ok": true, "process": "check" })).unwrap().seq;
     ledger
         .append_with_hash(
             sid,
@@ -542,7 +550,7 @@ fn r22_emits_own_check_verified_only_when_lowered_by_dependency() {
                 "params": {},
                 "outcome": CheckOutcome::Pass,
                 "asked_by": "host",
-                "receipt": { "call_id": "c-e2", "result_seq": 9 },
+                "receipt": { "call_id": "c-e2", "result_seq": chk_seq },
                 "evidence": ev,
                 "evidence_sha256": sha256_hex(canonical_json(&ev).as_bytes())
             }),

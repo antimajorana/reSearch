@@ -466,3 +466,111 @@ test('N13: Result sheet marks stale model narrative when narrative_stale is true
     dom.restore();
   }
 });
+
+test('Pkg 6: renders locked target pill and dropped-dependencies diff cleanly without innerHTML', () => {
+  const dom = makeFakeDom();
+  try {
+    const selected = [];
+    const view = loadFixture();
+    view.locked_target = {
+      seq: 2,
+      statement_sha256: 'a'.repeat(64),
+      math_sha256: 'b'.repeat(64),
+      statement_text: 'Show that f(x) = 0',
+      extracted_target_expr: 'f(x) = 0',
+      expected_symbols: ['x'],
+      source_quotes: [],
+      origin: 'user_setup',
+    };
+    view.result_sheet = {
+      done: true,
+      status: 'finished_open_items',
+      status_line: 'Done with open items',
+      criteria: [
+        {
+          id: 'final_result_tier',
+          met: false,
+          evidence: {
+            kind: 'final_tier_at_least',
+            required: 'verified',
+            unverified_dropped_dependencies: ['e-3'],
+          },
+        },
+      ],
+      dropped_dependencies: [
+        {
+          entry_id: 'e-3',
+          from_final_id: 'e-5',
+          entry_type: 'derivation',
+          summary: 'Unchecked lemma <script>alert(1)</script>',
+          effective_tier: 'unchecked',
+          replaced_in_new_closure: false,
+          requires_verification: true,
+        },
+        {
+          entry_id: 'e-4',
+          from_final_id: 'e-5',
+          entry_type: 'derivation',
+          summary: 'Replaced algebra step',
+          effective_tier: 'verified',
+          replaced_in_new_closure: true,
+          requires_verification: false,
+        },
+      ],
+    };
+
+    const sheet = renderSolveResultSheet(globalThis.document, view, new Map(), {
+      katex: null,
+      onSelectStep: (id) => selected.push(id),
+    });
+
+    const targetPill = sheet.querySelector('[data-testid="solve-locked-target"]');
+    assert.ok(targetPill, 'locked target pill must render');
+    assert.equal(targetPill.textContent, 'Target locked from setup');
+    assert.equal(targetPill.getAttribute('data-target-origin'), 'user_setup');
+    assert.equal(targetPill.title, 'f(x) = 0');
+
+    const droppedSec = sheet.querySelector('[data-testid="solve-dropped-deps"]');
+    assert.ok(droppedSec, 'dropped dependencies diff block must render');
+    assert.equal(droppedSec.querySelector('.solve-subhead')?.textContent, 'Dropped dependencies from earlier answer');
+    const items = droppedSec.querySelectorAll('.solve-dropped-dep-item');
+    assert.equal(items.length, 2);
+    assert.equal(items[0].getAttribute('data-entry-id'), 'e-3');
+    assert.equal(items[0].getAttribute('data-requires-verification'), 'true');
+    assert.ok(items[0].textContent.includes('Unchecked lemma <script>alert(1)</script>'));
+    assert.ok(items[0].textContent.includes('Unchecked'));
+    assert.ok(items[0].textContent.includes('dropped unverified'));
+    items[0].querySelector('.solve-step-link')?.dispatch('click');
+    assert.deepEqual(selected, ['e-3']);
+    assert.equal(items[1].getAttribute('data-entry-id'), 'e-4');
+    assert.equal(items[1].getAttribute('data-requires-verification'), 'false');
+    assert.ok(items[1].textContent.includes('replaced in new closure'));
+
+    const critLi = sheet.querySelector('li[data-criterion-id="final_result_tier"]');
+    assert.ok(critLi?.textContent.includes('unverified dropped dependencies: e-3'));
+
+    // Cited-source origin pill text.
+    const citedView = loadFixture();
+    citedView.result_sheet = {
+      done: true,
+      status: 'finished',
+      status_line: 'Done',
+      locked_target: {
+        seq: 2,
+        statement_sha256: 'c'.repeat(64),
+        math_sha256: 'd'.repeat(64),
+        statement_text: 'From Eq. (3)',
+        origin: 'cited_source',
+      },
+      criteria: [],
+    };
+    const citedSheet = renderSolveResultSheet(globalThis.document, citedView, new Map(), { katex: null });
+    const citedPill = citedSheet.querySelector('[data-testid="solve-locked-target"]');
+    assert.equal(citedPill?.textContent, 'Target locked from cited source');
+    assert.equal(citedPill?.getAttribute('data-target-origin'), 'cited_source');
+    assert.equal(citedSheet.querySelector('[data-testid="solve-dropped-deps"]'), null);
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});

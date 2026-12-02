@@ -7,6 +7,7 @@
 
 use crate::paper_key::{mode_of_id, Mode, NodeRef};
 pub use crate::solve_model_records::*;
+pub use crate::solve_target::{SolveLockedTarget, SolveTargetOrigin};
 use ledger::{canonical_json, sha256_hex};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ use std::fmt;
 pub mod event_kinds {
     pub const SOLVE_STARTED: &str = "solve.started";
     pub const SOLVE_SETUP: &str = "solve.setup";
+    pub const SOLVE_TARGET: &str = "solve.target";
     pub const SOLVE_PLAN: &str = "solve.plan";
     pub const PROOF_ENTRY: &str = "proof.entry";
     pub const PROOF_SUPERSEDE: &str = "proof.supersede";

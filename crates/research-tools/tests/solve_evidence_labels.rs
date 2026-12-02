@@ -175,6 +175,11 @@ impl SessionHarness {
         evidence: Value,
     ) {
         let math_sha = self.math_sha();
+        let cid = format!("c-chk-{}", self.seq + 1);
+        let rseq = self.emit(
+            event_kinds::TOOL_RESULT,
+            json!({"call_id": cid, "tool": "check_run", "ok": true, "process": "check"}),
+        );
         self.emit(
             event_kinds::SOLVE_CHECK,
             serde_json::to_value(SolveCheck {
@@ -188,7 +193,7 @@ impl SessionHarness {
                 params: json!({}),
                 outcome,
                 asked_by: CheckRequester::Host,
-                receipt: ReceiptRef { call_id: format!("c-chk-{}", self.seq + 1), result_seq: self.seq + 1 },
+                receipt: ReceiptRef { call_id: cid, result_seq: rseq },
                 evidence,
                 evidence_sha256: "ev-sha-v1".into(),
             })

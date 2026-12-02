@@ -261,12 +261,12 @@ fn open_in_solve_migrates_legacy_research_with_d19_tiers_sources_and_intact_pare
     assert_eq!(child_bytes, src_bytes);
     assert_eq!(sha256_hex(&child_bytes), src_sha);
 
-    // Child ledger event sequence: ... -> session.fork -> solve.started -> solve.setup (with schema fields).
+    // Child ledger event sequence: ... -> session.fork -> solve.started -> solve.setup -> solve.target.
     let child_events = ledger.read_session(&child).unwrap();
     assert_eq!(session_mode_from_events(&child_events), Mode::Solve);
-    let tail: Vec<&str> = child_events[child_events.len() - 3..].iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(tail, vec!["session.fork", MARKER_SOLVE_STARTED, event_kinds::SOLVE_SETUP]);
-    let setup_ev = child_events.last().unwrap();
+    let tail: Vec<&str> = child_events[child_events.len() - 4..].iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(tail, vec!["session.fork", MARKER_SOLVE_STARTED, event_kinds::SOLVE_SETUP, event_kinds::SOLVE_TARGET]);
+    let setup_ev = &child_events[child_events.len() - 2];
     assert_eq!(setup_ev.payload["revision"], 1);
     assert_eq!(setup_ev.payload["tool_profile"], event_kinds::SOLVE_TOOL_PROFILE_V1);
     assert_eq!(setup_ev.payload["ask_before_running"], false);

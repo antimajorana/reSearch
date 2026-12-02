@@ -469,6 +469,15 @@ pub fn seed_solve_session(
     let srepr_rhs = "Add(Pow(Symbol('x'), Integer(2)), Mul(Integer(2), Symbol('x')), Integer(1))";
     let sha_lhs = ledger.put_blob(srepr_lhs.as_bytes()).unwrap();
     let sha_rhs = ledger.put_blob(srepr_rhs.as_bytes()).unwrap();
+    let sym_seq = ledger
+        .append_with_hash(
+            session,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": "c-0", "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" } }),
+        )
+        .unwrap()
+        .seq;
     for (name, sha, latex, preview) in [
         ("lhs_h", &sha_lhs, "(x + 1)^2", "(x + 1)**2"),
         ("rhs_h", &sha_rhs, "x^2 + 2x + 1", "x**2 + 2*x + 1"),
@@ -483,7 +492,7 @@ pub fn seed_solve_session(
             free_symbols: vec![],
             produced_by: ReceiptRef {
                 call_id: "c-0".into(),
-                result_seq: 1,
+                result_seq: sym_seq,
             },
             owner_entry: Some("e-1".into()),
             portable: true,
@@ -523,6 +532,7 @@ pub fn seed_solve_session(
                 "summary": "Identity step",
                 "details": "Details for e-1",
                 "depends_on": [],
+                "tool_call_refs": ["c-0"],
                 "claims": [claim],
                 "claim_sha256": claim_sha,
                 "entry_sha256": e1_sha,

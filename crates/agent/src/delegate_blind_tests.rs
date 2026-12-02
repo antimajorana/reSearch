@@ -85,6 +85,21 @@ fn store_expr(
     owner: &str,
 ) -> (HandleRef, String) {
     let sha = ledger.put_blob(srepr.as_bytes()).unwrap();
+    let call_id = format!("seed-{name}");
+    let rseq = ledger
+        .append_with_hash(
+            session,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({
+                "call_id": call_id,
+                "tool": "sympy_eval",
+                "ok": true,
+                "result": { "value": preview, "error": null, "process": "solver" }
+            }),
+        )
+        .unwrap()
+        .seq;
     let expr = SolveExpr {
         name: name.into(),
         version: 1,
@@ -94,8 +109,8 @@ fn store_expr(
         str_preview: preview.into(),
         free_symbols: vec![],
         produced_by: ReceiptRef {
-            call_id: format!("seed-{name}"),
-            result_seq: 1,
+            call_id,
+            result_seq: rseq,
         },
         owner_entry: Some(owner.into()),
         portable: true,
@@ -143,6 +158,7 @@ fn store_claim_step(
     })
     .unwrap();
     let entry_sha = compute_entry_sha256(Some(&claim_sha), "Claim step", "Details");
+    let refs = vec![format!("seed-{}", lhs.name), format!("seed-{}", rhs.name)];
     ledger
         .append_with_hash(
             session,
@@ -154,6 +170,7 @@ fn store_claim_step(
                 "summary": "Claim step",
                 "details": "Details",
                 "depends_on": [],
+                "tool_call_refs": refs,
                 "claims": [claim],
                 "claim_sha256": claim_sha,
                 "entry_sha256": entry_sha,

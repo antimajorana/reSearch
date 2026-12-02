@@ -188,6 +188,7 @@ mod tests {
 
     fn mk_check(
         seq: u64,
+        receipt_seq: u64,
         claim_sha: &str,
         entry_id: &str,
         math_sha: &str,
@@ -204,7 +205,7 @@ mod tests {
             params: json!({}),
             outcome,
             asked_by: CheckRequester::Host,
-            receipt: ReceiptRef { call_id: "c-chk".into(), result_seq: seq },
+            receipt: ReceiptRef { call_id: "c-chk".into(), result_seq: receipt_seq },
             evidence: json!({ "residual": "0" }),
             evidence_sha256: "ev-sha".into(),
         };
@@ -277,20 +278,21 @@ mod tests {
                 "depends_on": [], "claims": [claim_ok],
                 "claim_sha256": ok_claim_sha, "entry_sha256": e_ver_sha, "origin": StepOrigin::Solver
             })),
-            mk_check(11, &ok_claim_sha, "e-ver", &math_sha, CheckOutcome::Pass),
-            mk_event(12, event_kinds::PROOF_ENTRY, json!({
+            mk_event(11, event_kinds::TOOL_RESULT, json!({ "call_id": "c-chk", "tool": "check_run", "ok": true, "process": "check" })),
+            mk_check(12, 11, &ok_claim_sha, "e-ver", &math_sha, CheckOutcome::Pass),
+            mk_event(13, event_kinds::PROOF_ENTRY, json!({
                 "entry_id": "e-fail", "entry_type": StepEntryType::Result,
                 "summary": "Broken identity", "details": "details",
                 "depends_on": [], "claims": [claim_bad],
                 "claim_sha256": bad_claim_sha, "entry_sha256": e_fail_sha, "origin": StepOrigin::Solver
             })),
-            mk_check(13, &bad_claim_sha, "e-fail", &math_sha, CheckOutcome::Fail),
-            mk_event(14, event_kinds::PROOF_ENTRY, json!({
+            mk_check(14, 11, &bad_claim_sha, "e-fail", &math_sha, CheckOutcome::Fail),
+            mk_event(15, event_kinds::PROOF_ENTRY, json!({
                 "entry_id": "e-old", "entry_type": StepEntryType::Derivation,
                 "summary": "Old step", "details": "details",
                 "depends_on": [], "entry_sha256": e_old_sha, "origin": StepOrigin::Solver
             })),
-            mk_event(15, event_kinds::PROOF_SUPERSEDE, json!({
+            mk_event(16, event_kinds::PROOF_SUPERSEDE, json!({
                 "entry_id": "e-old", "replaced_by": "e-ver", "reason": "replaced"
             })),
         ];
