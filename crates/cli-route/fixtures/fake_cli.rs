@@ -112,6 +112,17 @@ fn main() {
         println!("{}", v.trim());
         return;
     }
+    if args.first().map(String::as_str) == Some("auth")
+        && args.get(1).map(String::as_str) == Some("status")
+    {
+        let code = read(&dir, "auth_exit_code.txt")
+            .and_then(|c| c.trim().parse().ok())
+            .unwrap_or(0);
+        let body = read(&dir, "auth_status.json")
+            .unwrap_or_else(|| r#"{"loggedIn":true,"authMethod":"claude.ai"}"#.to_string());
+        println!("{}", body.trim());
+        std::process::exit(code);
+    }
     check_flags(&args);
     std::fs::write(dir.join("argv.txt"), args.join("\n")).unwrap();
     let mut input = String::new();

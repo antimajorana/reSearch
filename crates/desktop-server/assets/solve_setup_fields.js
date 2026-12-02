@@ -477,6 +477,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render) {
       allowCli,
       modelValueMode: 'key',
       providers: state.connectedModels,
+      loading: !state.modelsLoaded,
       value: { provider: current?.provider || '', model: current?.model || '', effort: currentEffort || '' },
       providerAriaLabel: `${label} provider`,
       modelAriaLabel: label,

@@ -207,7 +207,7 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       }
       if (current?.detached) {
         const dLabel = current.group.short_label || current.group.label || current.group.id;
-        providerSelect.append(makeOpt(doc, `${dLabel} (unavailable)`, current.group.id, true));
+        providerSelect.append(makeOpt(doc, `${dLabel} (${isLoading ? 'loading…' : 'unavailable'})`, current.group.id, true));
       }
       if (includeActions) {
         const more = makeEl(doc, 'optgroup');

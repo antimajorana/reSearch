@@ -159,6 +159,14 @@ fn main() {
         print!("{text}");
         return;
     }
+    if args.first().map(String::as_str) == Some("auth")
+        && args.get(1).map(String::as_str) == Some("status")
+    {
+        let text = read_opt(&dir, "auth_status.json")
+            .unwrap_or_else(|| r#"{"loggedIn":true,"authMethod":"claude.ai"}"#.into());
+        println!("{}", text.trim());
+        return;
+    }
 
     let _ = std::fs::write(dir.join("argv.txt"), args.join("\n"));
     let mut input = String::new();

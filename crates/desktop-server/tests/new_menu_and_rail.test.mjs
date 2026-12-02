@@ -349,3 +349,35 @@ test('index.html and assets.rs wire /assets/new_menu.js and enable Solve and Exp
   assert.doesNotMatch(indexHtml, /not built yet/i);
   assert.match(indexHtml, /src="\/assets\/new_menu\.js"/);
 });
+
+test('M7: reconcileRunning clears stale sidebar ● Run badge and app.js reconciles + polls while running', async () => {
+  const rail = await importSessionRail();
+  const dom = makeFakeDom();
+  try {
+    const sessions = [{ id: 's-a', title: 'Antigravity Solve', mode: 'solve', running: true }];
+    assert.equal(rail.railHasRunning(sessions), true);
+
+    // Before reconciliation, the row renders ● Run.
+    const listEl = dom.makeEl('nav');
+    rail.renderSessionRailList(listEl, { sessions, activeSessionId: 's-a' });
+    assert.ok(listEl.children[0].children[0].innerHTML.includes('● Run'), 'expected ● Run before reconcile');
+
+    // Reconcile clears running and is idempotent on second call.
+    assert.equal(rail.reconcileRunning(sessions, 's-a', false), true);
+    assert.equal(sessions[0].running, false);
+    assert.equal(rail.reconcileRunning(sessions, 's-a', false), false);
+    assert.equal(rail.railHasRunning(sessions), false);
+
+    // After reconciliation, ● Run badge is gone.
+    rail.renderSessionRailList(listEl, { sessions, activeSessionId: 's-a' });
+    assert.ok(!listEl.children[0].children[0].innerHTML.includes('● Run'), 'expected ● Run cleared after reconcile');
+
+    // Source guard: app.js reconciles on selectSession and schedules follow-up refresh while running.
+    const appSrc = fs.readFileSync(path.join(assetsDir, 'app.js'), 'utf8');
+    assert.ok(appSrc.includes('reconcileRunning(state.sessions, id, sess.running)'));
+    assert.ok(appSrc.includes('railHasRunning(state.sessions)'));
+    assert.match(appSrc, /setTimeout\(refreshSessionList,\s*5000\)/);
+  } finally {
+    dom.restore();
+  }
+});

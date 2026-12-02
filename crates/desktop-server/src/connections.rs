@@ -26,7 +26,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const CLAUDE_AUTH_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// Label of the Claude subscription route.
 pub const CLAUDE_CLI_LABEL: &str = "Claude (your subscription, via Claude Code)";
@@ -257,7 +259,31 @@ pub fn claude_status(state: &DesktopState) -> ClaudeStatus {
             version: Some(v),
         };
     }
-    let mut status = format!("Claude Code {v} found; it uses the account you signed into by running claude.");
+    let probe = match cached_claude_auth(state, &exe) {
+        Ok(p) if p.logged_in => p,
+        Ok(_) => {
+            return ClaudeStatus {
+                connected: false,
+                status: format!("Claude Code {v} is installed, but not signed in."),
+                how_to: Some("Run `claude` in a terminal and sign in (/login).".to_string()),
+                version: Some(v),
+            };
+        }
+        Err(e) => {
+            return ClaudeStatus {
+                connected: false,
+                status: format!("Claude Code {v} is installed, but its sign-in could not be verified ({e})."),
+                how_to: Some("Run `claude` in a terminal and sign in (/login).".to_string()),
+                version: Some(v),
+            };
+        }
+    };
+    let mut status = match (&probe.email, &probe.subscription_type) {
+        (Some(email), Some(sub)) => format!("Claude Code {v} signed in ({email}, {sub})."),
+        (Some(email), None) => format!("Claude Code {v} signed in ({email})."),
+        (None, Some(sub)) => format!("Claude Code {v} signed in ({sub})."),
+        (None, None) => format!("Claude Code {v} signed in."),
+    };
     if !allowed.is_empty() {
         let (list, verb) = names_verb(&allowed);
         status.push_str(&format!(" {list} {verb} set and allowed by {ALLOW_ENV_AUTH_VAR}: it may be billed instead of your subscription."));
@@ -266,6 +292,24 @@ pub fn claude_status(state: &DesktopState) -> ClaudeStatus {
         status.push_str(" CLAUDE_CODE_SIMPLE is set, which makes Claude Code ignore your subscription login.");
     }
     ClaudeStatus { connected: true, status, how_to: None, version: Some(v) }
+}
+
+fn cached_claude_auth(
+    state: &DesktopState,
+    exe: &Path,
+) -> Result<cli_route::claude_auth::ClaudeAuthProbe, String> {
+    if let Ok(guard) = state.claude_auth_cache.lock() {
+        if let Some((checked_at, cached_exe, cached)) = guard.as_ref() {
+            if cached_exe == exe && checked_at.elapsed() < CLAUDE_AUTH_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+    let result = cli_route::claude_auth::probe_auth_status(exe, VERSION_TIMEOUT);
+    if let Ok(mut guard) = state.claude_auth_cache.lock() {
+        *guard = Some((Instant::now(), exe.to_path_buf(), result.clone()));
+    }
+    result
 }
 
 /// `claude --version` with a timeout (the same bounded probe as a turn's:
@@ -382,6 +426,11 @@ fn api_entry(state: &DesktopState, store: &ProviderKeyStore, p: ProviderKind, re
 /// `GET /api/connections[?refresh=1]` (token required). `refresh=1` re-asks Ollama.
 pub fn handle_connections(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
     let refresh = query.get("refresh").is_some_and(|v| v == "1" || v == "true");
+    if refresh {
+        if let Ok(mut cache) = state.claude_auth_cache.lock() {
+            *cache = None;
+        }
+    }
     let since = state.catalog.generation();
     let store = ProviderKeyStore::load_from_data_dir(&state.cfg.data_dir).map_err(|e| (500, e))?;
     let mut list = vec![claude_entry(state), crate::antigravity::connection_entry(state), crate::chatgpt::connection_entry(state)];

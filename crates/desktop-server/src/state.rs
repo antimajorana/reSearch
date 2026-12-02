@@ -106,6 +106,12 @@ pub struct PendingSlot {
     pub cv: Condvar,
 }
 
+pub type ClaudeAuthCacheEntry = (
+    std::time::Instant,
+    PathBuf,
+    Result<cli_route::claude_auth::ClaudeAuthProbe, String>,
+);
+
 pub struct DesktopState {
     pub cfg: DesktopConfig,
     pub auth: AuthGuard,
@@ -128,6 +134,8 @@ pub struct DesktopState {
     pub claude_version: std::sync::OnceLock<String>,
     /// Last authentication error reported by a Claude CLI turn; cleared on turn completion.
     pub claude_auth_error: Mutex<Option<String>>,
+    /// Short-TTL cache for `claude auth status --json` probes (`M11`).
+    pub claude_auth_cache: Mutex<Option<ClaudeAuthCacheEntry>>,
     /// Sign in with ChatGPT: tokens, sign-in attempts and the browser opener.
     pub chatgpt: crate::chatgpt::ChatGptHub,
     /// `agy --version` output once a probe succeeded (a failed probe is not kept).
@@ -144,6 +152,7 @@ pub struct DesktopState {
 
 impl DesktopState {
     pub fn new(cfg: DesktopConfig, auth: AuthGuard, sse: Arc<SseHub>, chatgpt: crate::chatgpt::ChatGptHub) -> Self {
+        let (persisted_claude_err, persisted_agy_err) = load_persisted_cli_auth_errors(&cfg.data_dir);
         Self {
             cfg,
             auth,
@@ -158,13 +167,33 @@ impl DesktopState {
             session_capability_grants: Mutex::new(HashMap::new()),
             catalog: crate::model_catalog::Catalog::default(),
             claude_version: std::sync::OnceLock::new(),
-            claude_auth_error: Mutex::new(None),
+            claude_auth_error: Mutex::new(persisted_claude_err),
+            claude_auth_cache: Mutex::new(None),
             chatgpt,
             agy_version: std::sync::OnceLock::new(),
-            agy_auth_error: Mutex::new(None),
+            agy_auth_error: Mutex::new(persisted_agy_err),
             agy_models: Mutex::new((0, None)),
             hitl: crate::hitl::HitlHub::default(),
             projections: crate::projection_cache::DesktopProjections::default(),
+        }
+    }
+
+    /// Persist or remove `<data_dir>/cli-auth-state.json` from current CLI auth error slots (`M11`).
+    pub(crate) fn persist_cli_auth_errors(&self) {
+        let claude = self.claude_auth_error.lock().ok().and_then(|g| g.clone());
+        let antigravity = self.agy_auth_error.lock().ok().and_then(|g| g.clone());
+        let path = self.cfg.data_dir.join(CLI_AUTH_STATE_FILE);
+        if claude.is_none() && antigravity.is_none() {
+            let _ = fs::remove_file(&path);
+            return;
+        }
+        if fs::create_dir_all(&self.cfg.data_dir).is_err() {
+            return;
+        }
+        let payload = PersistedCliAuthErrors { claude, antigravity };
+        if let Ok(bytes) = serde_json::to_vec(&payload) {
+            let tmp = self.cfg.data_dir.join(format!("{CLI_AUTH_STATE_FILE}.tmp"));
+            let _ = write_private_file(&tmp, &path, &bytes);
         }
     }
 
@@ -456,6 +485,30 @@ impl DesktopState {
                 }
             }
         }
+    }
+}
+
+const CLI_AUTH_STATE_FILE: &str = "cli-auth-state.json";
+
+#[derive(Default, Serialize, Deserialize)]
+struct PersistedCliAuthErrors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claude: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    antigravity: Option<String>,
+}
+
+fn load_persisted_cli_auth_errors(data_dir: &Path) -> (Option<String>, Option<String>) {
+    let raw = match fs::read_to_string(data_dir.join(CLI_AUTH_STATE_FILE)) {
+        Ok(s) => s,
+        Err(_) => return (None, None),
+    };
+    match serde_json::from_str::<PersistedCliAuthErrors>(&raw) {
+        Ok(st) => (
+            st.claude.filter(|s| !s.trim().is_empty()),
+            st.antigravity.filter(|s| !s.trim().is_empty()),
+        ),
+        Err(_) => (None, None),
     }
 }
 

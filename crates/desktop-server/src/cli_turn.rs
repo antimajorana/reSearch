@@ -346,22 +346,32 @@ pub fn is_cli_auth_error(reason: &str) -> bool {
 
 /// Update [`DesktopState::claude_auth_error`] or [`DesktopState::agy_auth_error`] from a CLI turn outcome.
 pub fn record_cli_turn_auth(state: &DesktopState, kind: CliRouteKind, end: &TurnEnd) {
+    if kind == CliRouteKind::Claude {
+        if let Ok(mut cache) = state.claude_auth_cache.lock() {
+            *cache = None;
+        }
+    }
     let slot = match kind {
         CliRouteKind::Claude => &state.claude_auth_error,
         CliRouteKind::Antigravity => &state.agy_auth_error,
     };
+    let mut changed = false;
     match end {
         TurnEnd::Completed { .. } => {
             if let Ok(mut guard) = slot.lock() {
-                *guard = None;
+                changed = guard.take().is_some();
             }
         }
         TurnEnd::Aborted(reason) if is_cli_auth_error(reason) => {
             if let Ok(mut guard) = slot.lock() {
                 *guard = Some(reason.clone());
+                changed = true;
             }
         }
         _ => {}
+    }
+    if changed {
+        state.persist_cli_auth_errors();
     }
 }
 
