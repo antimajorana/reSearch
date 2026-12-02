@@ -1,7 +1,7 @@
 use super::*;
 use crate::solve_checks::{CheckExecError, CheckExecResult};
 use crate::solve_model::{
-    compute_math_sha256, RoleModel, SolveBudgets, SolveRoles, SolveSetup,
+    compute_math_sha256, ReviewIndependence, RoleModel, SolveBudgets, SolveRoles, SolveSetup,
     SolveTarget, SymbolSpec, TargetForm, TaskKind,
 };
 use serde_json::json;
