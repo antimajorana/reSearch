@@ -262,3 +262,41 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + (doe as i64) - 719_468
 }
+
+/// Extract a single-line, HTML-stripped diagnostic snippet (at most 200 chars) from a
+/// keyless provider's non-200 HTTP response body.
+pub(crate) fn sanitize_error_snippet(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let mut stripped = String::with_capacity(text.len().min(256));
+    let mut rest = text.as_ref();
+    while let Some(open) = rest.find('<') {
+        stripped.push_str(&rest[..open]);
+        if let Some(close) = rest[open + 1..].find('>') {
+            stripped.push(' ');
+            rest = &rest[open + 1 + close + 1..];
+        } else {
+            stripped.push_str(&rest[open..]);
+            rest = "";
+            break;
+        }
+    }
+    stripped.push_str(rest);
+    let (mut out, mut prev_space, mut count) = (String::new(), true, 0usize);
+    for ch in stripped.chars() {
+        if count >= 200 {
+            break;
+        }
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+                count += 1;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+            count += 1;
+        }
+    }
+    out.trim().to_string()
+}

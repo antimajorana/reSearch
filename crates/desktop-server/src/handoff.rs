@@ -46,6 +46,21 @@ pub fn handle_create_handoff(state: &DesktopState, session_id: &str, body: &[u8]
 
     let mut receipt = execute_handoff(&state.cfg.data_dir, &req).map_err(bad)?;
     let mut meta = state.load_meta(session_id).unwrap_or_default();
+    if let Ok(ledger) = state.open_ledger() {
+        if let Ok(events) = ledger.read_session(session_id) {
+            if let Some((provider, model)) = events.iter().rev().find_map(|ev| {
+                if !matches!(ev.kind.as_str(), "session.start" | "session.resume") {
+                    return None;
+                }
+                let p = ev.payload.get("provider").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())?;
+                let m = ev.payload.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())?;
+                Some((crate::usage_projection::normalize_provider(p), m.to_string()))
+            }) {
+                meta.default_provider = Some(provider);
+                meta.default_model = Some(model);
+            }
+        }
+    }
     meta.id = receipt.child_session.clone();
     meta.title = receipt.packet.title.chars().take(80).collect();
     meta.allow_model_title = Some(false);

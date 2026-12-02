@@ -468,6 +468,7 @@ impl IdeaProjection {
                             "http_status": r.get("http_status").cloned().unwrap_or(Value::Null),
                             "count": count,
                             "error": r.get("error").cloned().unwrap_or(Value::Null),
+                            "request_url": r.get("request_url").cloned().unwrap_or(Value::Null),
                         }),
                     );
                 }

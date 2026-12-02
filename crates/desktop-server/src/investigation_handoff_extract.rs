@@ -126,7 +126,7 @@ pub(super) fn collect_relevant_symbols(
         corpus.push_str(&item.text);
     }
     let mut seen = BTreeSet::new();
-    let (mut primary, mut earlier) = (Vec::new(), Vec::new());
+    let mut primary = Vec::new();
     for sym in &skeleton.symbols {
         let name = sym.symbol_tex.trim();
         if name.is_empty() {
@@ -137,20 +137,32 @@ pub(super) fn collect_relevant_symbols(
             .in_node
             .as_deref()
             .and_then(|t| skeleton.nodes.iter().find(|n| n.tag.as_deref() == Some(t)).map(|n| n.order));
-        if node_order.is_some_and(|o| o > target.order) || !seen.insert(norm_key.to_string()) {
+        if node_order.is_some_and(|o| o > target.order) {
             continue;
         }
-        let spec = SymbolSpec { name: name.to_string(), assumptions: Vec::new() };
         let in_scope = sym.in_node.as_deref().is_some_and(|t| scope_tags.contains(t));
-        if in_scope || corpus.contains(norm_key) || corpus.contains(name) {
-            primary.push(spec);
-        } else {
-            earlier.push(spec);
+        if (in_scope || tex_mentions(&corpus, name) || tex_mentions(&corpus, norm_key))
+            && seen.insert(norm_key.to_string())
+        {
+            primary.push(SymbolSpec { name: name.to_string(), assumptions: Vec::new() });
         }
     }
-    primary.extend(earlier);
     primary.truncate(MAX_ASK_ITEMS);
     primary
+}
+
+fn tex_mentions(tex: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let starts_word = name.starts_with(|c: char| c.is_ascii_alphabetic());
+    let ends_word = name.ends_with(|c: char| c.is_ascii_alphabetic());
+    tex.match_indices(name).any(|(idx, _)| {
+        let before = tex[..idx].chars().next_back();
+        let after = tex[idx + name.len()..].chars().next();
+        !(starts_word && before.is_some_and(|c| c.is_ascii_alphabetic() || c == '\\'))
+            && !(ends_word && after.is_some_and(|c| c.is_ascii_alphabetic()))
+    })
 }
 
 pub(super) fn collect_seed_papers(

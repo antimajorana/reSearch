@@ -311,6 +311,7 @@ where
                 "count": res.papers.len(),
                 "hits": res.papers.len(),
                 "error": res.error,
+                "request_url": res.request_url,
                 "retry_after_secs": res.retry_after_secs,
             });
             query_outcomes.push(outcome.clone());

@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 use std::fmt;
 use std::time::Duration;
 use tools::EVENT_SCHEMA_VERSION;
-use url::build_request_url;
+use url::{build_request_url, sanitize_error_snippet};
 
 /// Shared ledger event kind for raw literature fetches (`00-overview.md` 2.8, `explore.md` 4.2).
 pub const LITERATURE_FETCHED_EVENT: &str = "literature.fetched";
@@ -374,8 +374,12 @@ pub fn run_query_with_gate(
     }
 
     if resp.status != 200 {
-        // Provider error bodies can reflect request headers, including API keys.
-        let detail = format!("HTTP {} from `{}`", resp.status, query.provider);
+        // Keyless providers never receive API keys, so a sanitized body snippet is safe to keep.
+        let mut detail = format!("HTTP {} from `{}`", resp.status, query.provider);
+        if matches!(query.provider, LitProvider::Arxiv | LitProvider::Inspire | LitProvider::Crossref) {
+            let snippet = sanitize_error_snippet(&resp.body);
+            if !snippet.is_empty() { detail.push_str(": "); detail.push_str(&snippet); }
+        }
         let mut out =
             LitQueryResult::status_only(query.provider, query.offset, QueryStatus::Failed, detail);
         out.http_status = Some(resp.status);

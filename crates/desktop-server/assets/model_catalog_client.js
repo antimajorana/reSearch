@@ -3,6 +3,8 @@
 // equivalent catalog generically when mocks supply only flat `models` lists.
 // Zero hardcoded model IDs; zero innerHTML writes.
 
+export const GLOBAL_KEY = 're-search-model-choice';
+
 const EFFORT_ORDER = Object.freeze(['', 'low', 'medium', 'high', 'xhigh', 'max']);
 const EFFORT_LABELS = Object.freeze({ '': 'Default', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' });
 const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;

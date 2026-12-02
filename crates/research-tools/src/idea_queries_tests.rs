@@ -168,3 +168,49 @@ fn empty_idea_produces_no_queries() {
     assert!(build_semantic_scholar_queries(&empty, 4).is_empty());
     assert!(build_crossref_queries(&empty, 4).is_empty());
 }
+
+#[test]
+fn toric_code_idea_has_no_power_token_or_predicate_bigram() {
+    let idea = extract(
+        "Ground-state degeneracy of the toric code on a genus-g surface scales as $4^g$; \
+         which papers generalize this to non-abelian quantum double models?",
+    );
+    let planned = first_queries(&idea);
+    assert!(!planned.is_empty());
+    for pq in &planned {
+        let low = pq.q.to_ascii_lowercase();
+        assert!(!low.contains("4^g"), "bare power token leaked into query `{}`", pq.q);
+        assert!(!low.contains("surface scales"), "predicate bigram leaked into query `{}`", pq.q);
+        assert!(!low.contains("generalize"), "stop word `generalize` leaked into query `{}`", pq.q);
+    }
+    let arxiv_focused = planned
+        .iter()
+        .find(|p| p.provider == QueryService::Arxiv && p.label == "arXiv focused terms")
+        .expect("focused arXiv query");
+    assert!(
+        arxiv_focused.q.to_ascii_lowercase().contains("non-abelian")
+            || arxiv_focused.q.to_ascii_lowercase().contains("quantum double"),
+        "expected `non-abelian` or `quantum double` in focused arXiv query: {}",
+        arxiv_focused.q
+    );
+    let inspire_focused = planned
+        .iter()
+        .find(|p| p.provider == QueryService::Inspire && p.label == "INSPIRE focused terms")
+        .expect("focused INSPIRE query");
+    let ins_low = inspire_focused.q.to_ascii_lowercase();
+    assert!(
+        ins_low.contains("non-abelian") && ins_low.contains("quantum double"),
+        "expected `non-abelian` and `quantum double` in focused INSPIRE query: {}",
+        inspire_focused.q
+    );
+
+    // Non-bare math tokens stay while bare single-letter powers like $x^2$ are dropped.
+    let mixed = extract(
+        r"Compare $\operatorname{Tr}(F^2)$, $\mathbb{Z}_2$, $\mathcal{N}=4$, $\mathrm{SU}(N)$ with $x^2$.",
+    );
+    let qt = collect_query_terms(&mixed);
+    assert!(!qt.math.iter().any(|t| t == "x^2"), "bare power `x^2` must be dropped: {:?}", qt.math);
+    for keep in ["Tr(F^2)", "Z_2", "N=4", "SU(N)"] {
+        assert!(qt.math.iter().any(|t| t == keep), "expected `{keep}` in {:?}", qt.math);
+    }
+}

@@ -506,3 +506,63 @@ fn explore_handoff_child_receives_idea_stated_from_ask_idea_text_and_shows_idle(
     assert_eq!(sess["idea"]["run_bar"]["state"], "idle");
     assert_eq!(sess["idea"]["run_bar"]["label"], "Not started");
 }
+
+#[test]
+fn solve_handoff_child_defaults_solver_to_origin_session_model() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let srv = start_desktop_server(test_cfg(&data_dir, None, None, None)).unwrap();
+    let port = srv.addr.port();
+    let tok = srv.info.token.clone();
+    let auth = [("X-ReSearch-Token", tok.as_str())];
+
+    let origin = "s-inv-n7-model";
+    seed_origin_with_source(&data_dir, port, &tok, origin, "src-n7", "Line 1: Kernel def.\n");
+    let ledger = Ledger::open_existing(&data_dir).unwrap();
+    ledger
+        .append(
+            origin,
+            "session.start",
+            1,
+            &json!({ "provider": "chatgpt-responses", "model": "gpt-test", "route": "api" }),
+        )
+        .unwrap();
+
+    let req = serde_json::to_vec(&json!({
+        "packet": {
+            "from": { "session": origin, "mode": "investigate", "id": "n-1" },
+            "target_mode": "solve",
+            "title": "Derive Eq. (1)",
+            "statement": { "text": "Show that x = 1.", "quotes": [] },
+            "ask": {
+                "kind": "solve",
+                "fields": {
+                    "task_kind": "calculate",
+                    "target": { "description": "Compute x", "form": "closed_form" }
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{origin}/handoff"), &auth, &req);
+    assert_eq!(st, 201, "{}", String::from_utf8_lossy(&raw));
+    let child_id = serde_json::from_slice::<Value>(&raw).unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let pf_body = serde_json::to_vec(&json!({ "statement": "Show that x = 1." })).unwrap();
+    let (st_pf, _, pf_raw) = raw_http(
+        port,
+        "POST",
+        &format!("/api/sessions/{child_id}/solve/prefill"),
+        &auth,
+        &pf_body,
+    );
+    assert_eq!(st_pf, 200, "{}", String::from_utf8_lossy(&pf_raw));
+    let pf: Value = serde_json::from_slice(&pf_raw).unwrap();
+    assert_eq!(
+        pf["roles"]["solver"],
+        json!({ "provider": "chatgpt", "model": "gpt-test" })
+    );
+}

@@ -4,6 +4,7 @@
 // Zero hardcoded model IDs; zero innerHTML writes.
 import * as api from '/assets/api.js';
 import {
+  GLOBAL_KEY,
   formatShortModelLabel,
   getCatalogSnapshot,
   getPickerSettings,
@@ -17,7 +18,7 @@ import {
 } from '/assets/model_catalog_client.js';
 import { createThreeStepModelPicker, mountInvestigationSetupPicker } from '/assets/model_picker_3step.js';
 
-export { formatShortModelLabel };
+export { GLOBAL_KEY, formatShortModelLabel };
 
 const CONNECT_VALUE = '__connect__';
 const REFRESH_VALUE = '__refresh__';
@@ -25,7 +26,6 @@ const PLACEHOLDER_VALUE = '__none__';
 const CLI_ROUTE_ID = 'claude-cli';
 const AGY_ROUTE_ID = 'antigravity';
 const LEDGER_ROUTES = { 'claude-code-cli': CLI_ROUTE_ID, antigravity: AGY_ROUTE_ID };
-const GLOBAL_KEY = 're-search-model-choice';
 const SESSION_KEY = 're-search-model-by-session';
 const KNOWN_MODELS_KEY = 're-search-known-models';
 const MAX_REMEMBERED_SESSIONS = 200;

@@ -61,7 +61,12 @@ function providerStateTone(state) {
   }
 }
 
-function formatQueryStatus(raw) {
+function isArxivBlocked403(q) {
+  return String(q?.provider || '').trim().toLowerCase() === 'arxiv' && Number(q?.http_status) === 403;
+}
+
+function formatQueryStatus(raw, q) {
+  if (isArxivBlocked403(q)) return 'Blocked by arXiv (HTTP 403)';
   const s = String(raw || '').trim().toLowerCase();
   const map = {
     rate_limited: 'rate limited',
@@ -488,6 +493,8 @@ export function renderWhereILooked(whereILooked, opts = {}) {
     panel.append(el('p', 'idea-card-meta', String(data.scope_summary)));
   }
 
+  const queries = Array.isArray(data.queries) ? data.queries : [];
+  const arxivBlocked403 = queries.some(isArxivBlocked403);
   const providers = Array.isArray(data.providers) ? data.providers : [];
   if (providers.length > 0) {
     const grid = el('div', 'idea-provider-grid');
@@ -496,17 +503,17 @@ export function renderWhereILooked(whereILooked, opts = {}) {
       const provName = String(p.name || '');
       const provLabel = String(p.label || formatProviderName(provName) || provName);
       cell.setAttribute('data-provider', provName);
-      const badgeSpec = providerStateTone(p.state);
+      const blockedArxiv = provName === 'arxiv' && arxivBlocked403 && p.state === 'failed';
+      const badgeSpec = blockedArxiv ? { icon: 'error', tone: 'err', text: 'blocked (403)' } : providerStateTone(p.state);
+      const summaryText = blockedArxiv
+        ? 'Blocked by arXiv (HTTP 403)'
+        : p.summary
+          ? String(p.summary)
+          : `${Number(p.queries_ok || 0)} ok · ${Number(p.queries_failed || 0)} failed · ${Number(p.hits || 0)} hits`;
       cell.append(
         el('strong', '', provLabel),
         createBadge(badgeSpec),
-        el(
-          'span',
-          'idea-card-meta',
-          p.summary
-            ? String(p.summary)
-            : `${Number(p.queries_ok || 0)} ok · ${Number(p.queries_failed || 0)} failed · ${Number(p.hits || 0)} hits`,
-        ),
+        el('span', 'idea-card-meta', summaryText),
       );
       if (p.retryable && onRetryService) {
         const retryBtn = el('button', 'pill-btn sm', `Retry ${provLabel}`);
@@ -546,15 +553,16 @@ export function renderWhereILooked(whereILooked, opts = {}) {
     }
   }
 
-  const queries = Array.isArray(data.queries) ? data.queries : [];
   if (queries.length > 0) {
     const qList = el('div', 'idea-query-list');
     for (const q of queries) {
       const row = el('div', 'idea-query-chip');
+      const qStatusEl = el('span', 'idea-card-meta', `${formatQueryStatus(q.status, q)} (${Number(q.count || 0)})`);
+      if (q.error) qStatusEl.title = String(q.error);
       row.append(
         el('span', 'idea-query-provider', `${q.qid || ''} ${formatProviderName(q.provider)}`.trim()),
         el('span', 'idea-query-text', q.q || ''),
-        el('span', 'idea-card-meta', `${formatQueryStatus(q.status)} (${Number(q.count || 0)})`),
+        qStatusEl,
       );
       qList.append(row);
     }
