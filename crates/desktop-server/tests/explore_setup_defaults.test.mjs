@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { syncTopbarSessionMenu, wireModeStageEvents } from '../assets/app_topbar.js';
 import { renderWhereILooked } from '../assets/idea_search.js';
 import { renderIdeaSetupCard } from '../assets/idea_setup.js';
+import { createModeStagesController } from '../assets/mode_stages.js';
 import { GLOBAL_KEY, setCatalogSnapshot } from '../assets/model_catalog_client.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -282,6 +283,53 @@ test('N9: renderWhereILooked classifies arXiv HTTP 403 distinctly as Blocked by 
     assert.match(text, /Blocked by arXiv \(HTTP 403\)/);
     assert.doesNotMatch(text, /no answer/);
   } finally {
+    dom.restore();
+  }
+});
+
+test('openExploreCreated suppresses stale session-activated event if navigation moved away', async () => {
+  const dom = makeDom();
+  const prevNav = globalThis.__reSearchNav;
+  const prevRail = globalThis.__reSearchSessionRail;
+  const prevCustomEvent = globalThis.CustomEvent;
+  const dispatched = [];
+  let navSeq = 1;
+  let releaseFile;
+  try {
+    globalThis.CustomEvent = class CustomEvent {
+      constructor(type, init) { this.type = type; this.detail = init?.detail; }
+    };
+    dom.doc.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
+    const hostMap = new Map([
+      ['explore-session-stage', dom.makeEl('div')],
+      ['solve-session-stage', dom.makeEl('div')],
+      ['app-shell', dom.makeEl('div')],
+      ['active-session-title', dom.makeEl('h1')],
+    ]);
+    globalThis.__reSearchNav = {
+      claim: () => ++navSeq,
+      current: () => navSeq,
+    };
+    globalThis.__reSearchSessionRail = {
+      upsertSession: async () => true,
+      fileAndRefresh: () => new Promise((resolve) => { releaseFile = resolve; }),
+    };
+    const ctrl = createModeStagesController({
+      getElementById: (id) => hostMap.get(id) || null,
+      fetchJson: async () => ({ idea: { text: 'test', stage: 'idea' }, view: {} }),
+    });
+    const p = ctrl.openExploreCreated({ id: 's-exp-1', title: 'Explore 1', idea: { text: 'test' } });
+    // Wait until fileAndRefresh is pending, then simulate user clicking New Solve (bumping nav).
+    for (let i = 0; i < 20 && !releaseFile; i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(typeof releaseFile, 'function', 'expected fileAndRefresh to be awaited');
+    globalThis.__reSearchNav.claim();
+    releaseFile();
+    await p;
+    assert.equal(dispatched.length, 0, 'stale re-search:session-activated must not fire after navigation moved');
+  } finally {
+    globalThis.__reSearchNav = prevNav;
+    globalThis.__reSearchSessionRail = prevRail;
+    globalThis.CustomEvent = prevCustomEvent;
     dom.restore();
   }
 });
