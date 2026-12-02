@@ -72,14 +72,17 @@ class WorkbenchBrowserShardTests(unittest.TestCase):
     def test_desktop_server_rust_integration_shards_cover_all_files(self):
         manifest = tomllib.loads((TESTS_DIR.parent / "Cargo.toml").read_text(encoding="utf-8"))
         self.assertNotIn("test", manifest, "Custom [[test]] targets must be added to shard discovery")
-        stems = sorted(p.stem for p in TESTS_DIR.glob("*.rs"))
-        self.assertGreaterEqual(len(stems), 100)
-        shard1 = select_shard(stems, "1/2")
-        shard2 = select_shard(stems, "2/2")
-        self.assertEqual(len(shard1) + len(shard2), len(stems))
+        all_stems = sorted(p.stem for p in TESTS_DIR.glob("*.rs"))
+        self.assertGreaterEqual(len(all_stems), 100)
+        self.assertIn("solve_cli_e2e_parity", all_stems)
+        sharded_pool = [s for s in all_stems if s != "solve_cli_e2e_parity"]
+        shard1 = select_shard(sharded_pool, "1/2")
+        shard2 = select_shard(sharded_pool, "2/2")
+        self.assertEqual(len(shard1) + len(shard2) + 1, len(all_stems))
         self.assertLessEqual(abs(len(shard1) - len(shard2)), 1)
         self.assertTrue(set(shard1).isdisjoint(shard2))
-        self.assertEqual(set(shard1) | set(shard2), set(stems))
+        self.assertNotIn("solve_cli_e2e_parity", set(shard1) | set(shard2))
+        self.assertEqual({"solve_cli_e2e_parity"} | set(shard1) | set(shard2), set(all_stems))
 
 
 if __name__ == "__main__":

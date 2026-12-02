@@ -57,15 +57,20 @@ jobs:
             python_tests: 'true'
             ds_shard: ''
           - label: desktop-server 1/2
-            cache_tier: ws-core
+            cache_tier: ws-srv
             mode: ds-1
             python_tests: 'false'
             ds_shard: '1/2'
           - label: desktop-server 2/2
-            cache_tier: ws-core
+            cache_tier: ws-srv
             mode: ds-2
             python_tests: 'false'
             ds_shard: '2/2'
+          - label: desktop-server e2e
+            cache_tier: ws-core
+            mode: ds-e2e
+            python_tests: 'false'
+            ds_shard: ''
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -146,9 +151,7 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-1' {
-              cargo build --locked -p mcp-server --bin core
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '1/2')))"
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '1/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
               cargo test --locked -p desktop-server --lib --bins @testArgs --no-fail-fast
@@ -157,12 +160,16 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-2' {
-              cargo build --locked -p mcp-server --bin core
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '2/2')))"
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '2/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
               cargo test --locked -p desktop-server @testArgs --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-e2e' {
+              cargo build --locked -p mcp-server --bin core
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              cargo test --locked -p desktop-server --test solve_cli_e2e_parity --no-fail-fast
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             default { throw "Unknown SLICE_MODE '$env:SLICE_MODE'" }
