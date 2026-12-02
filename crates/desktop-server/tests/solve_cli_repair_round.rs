@@ -27,8 +27,9 @@ fn cli_post_turn_repair_runs_once_with_repair_prompt_and_never_recurses() {
     let data = tmp.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     let fake_claude = FakeCli::new(tmp.path(), "claude-repair");
+    let research = Arc::new(ResearchEnv::new(&data));
 
-    let expected_tools: Vec<String> = cli_route::core_tools::core_tool_set_for_profile("solve/1")
+    let expected_tools: Vec<String> = cli_route::core_tools::core_tool_set_for_profile(Arc::clone(&research), "solve/1")
         .unwrap()
         .defs
         .into_iter()
@@ -73,7 +74,6 @@ fn cli_post_turn_repair_runs_once_with_repair_prompt_and_never_recurses() {
         Arc::new(SseHub::new()),
         chatgpt,
     ));
-    let research = Arc::new(ResearchEnv::new(&data));
     let ledger = Ledger::open(&data).unwrap();
     let sid = "s-m6-cli-repair";
 
