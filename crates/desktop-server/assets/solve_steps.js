@@ -119,6 +119,7 @@ export function mapRunStateToBarProps(runState, view = {}) {
   return {
     state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
     detail: sanitizeRunReason(rs.detail), elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
+    extras: rs.reason === 'leg_cap' && rs.leg_calls_max != null ? [`leg ${rs.leg_calls_used ?? rs.leg_calls_max}/${rs.leg_calls_max}`] : [],
     modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,
     modelCallsBreakdown: rs.model_calls_breakdown || null, openItems,
   };

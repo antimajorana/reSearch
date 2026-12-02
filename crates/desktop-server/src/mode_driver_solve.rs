@@ -274,7 +274,11 @@ impl ModeDriver for SolveModeDriver {
         _final_text: &str,
         stop: &StopHandle,
     ) -> Result<(), String> {
-        crate::cli_turn_solve::maybe_run_post_cli_solve_review(state, research, session_id, stop)
+        let review = crate::cli_turn_solve::maybe_run_post_cli_solve_review(
+            state, research, session_id, stop,
+        );
+        crate::cli_turn_solve::emit_cli_leg_pause(state, research, session_id)?;
+        review
     }
 
     fn view_snapshot(

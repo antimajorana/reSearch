@@ -420,3 +420,143 @@ fn gate_g4_enforces_cli_route_leg_cap_and_run_budget_in_flight() {
         .expect("expected G4 Budget for in-flight CLI tool_use calls");
     assert_eq!(budget_trig.reason, PauseReason::Budget);
 }
+
+#[test]
+fn gate_g4_lets_solve_finish_reach_g7_at_cli_leg_cap() {
+    let dir = TempDir::new().unwrap();
+    let env = Arc::new(ResearchEnv::new(dir.path()));
+    let ledger = Ledger::open(dir.path()).unwrap();
+    let sid = "s-g4-cli-finish";
+    let seq0 = seed_setup(
+        &ledger,
+        sid,
+        SolveBudgets {
+            max_model_calls: 24,
+            max_wall_minutes: 60,
+            max_model_calls_per_leg: 2,
+            max_review_loops: 2,
+            max_gate_bounces: 3,
+        },
+    );
+    let leg = ledger
+        .append_with_hash(sid, "session.start", 1, &json!({ "route": "antigravity" }))
+        .unwrap()
+        .seq;
+    // CLI stream records the gated call's own model.tool_use before core's router runs it (live: seq 144 -> 146).
+    for (id, name) in [("step-1", STEP_RECORD), ("step-2", SOLVE_FINISH)] {
+        ledger
+            .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": id, "name": name }))
+            .unwrap();
+    }
+    let gate = SolveGate::new(Arc::clone(&env), seq0, leg);
+    let ask = |tool_id: &str, args: &Value| {
+        gate.before(&tools::GateRequest {
+            session: sid,
+            caller: "solver:solve",
+            tool_id,
+            call_id: "c",
+            args,
+            canonical_args: "{}",
+            effect: policy::EffectClass::ObserveLocal,
+            approval_scope: tools::ApprovalScope::Once,
+        })
+    };
+    let finish = json!({ "final_entry_id": "e-missing", "summary_markdown": "x" });
+    match ask(SOLVE_FINISH, &finish) {
+        GateDecision::Block(r) => {
+            assert_eq!(r.gate, "G7", "solve_finish must pass G4 and reach G7: {}", r.message)
+        }
+        other => panic!("expected G7 (not G4) for solve_finish at leg cap, got {other:?}"),
+    }
+    match ask("sympy_eval", &json!({ "code": "1" })) {
+        GateDecision::Block(r) => assert_eq!(r.gate, "G4"),
+        other => panic!("non-terminal tools must stay G4-blocked, got {other:?}"),
+    }
+}
+
+#[test]
+fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
+    let dir = TempDir::new().unwrap();
+    let env = Arc::new(ResearchEnv::new(dir.path()));
+    let ledger = Ledger::open(dir.path()).unwrap();
+    let sid = "s-g4-cli-off-by-one";
+    let seq0 = seed_setup(
+        &ledger,
+        sid,
+        SolveBudgets {
+            max_model_calls: 24,
+            max_wall_minutes: 60,
+            max_model_calls_per_leg: 2,
+            max_review_loops: 2,
+            max_gate_bounces: 3,
+        },
+    );
+    let leg = ledger
+        .append_with_hash(sid, "session.start", 1, &json!({ "route": "antigravity" }))
+        .unwrap()
+        .seq;
+    // Call 1 completed.
+    ledger
+        .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": "step-1", "name": "mcp_core_sympy_eval" }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-1", "is_error": false }))
+        .unwrap();
+    // Call 2 is in flight (stream logged model.tool_use, router logged tool.request): 2nd call of cap=2 must be allowed!
+    ledger
+        .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": "step-2", "name": "mcp_core_sympy_eval" }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, "tool.request", 1, &json!({ "call_id": "req-2", "tool": "sympy_eval" }))
+        .unwrap();
+
+    let gate = SolveGate::new(Arc::clone(&env), seq0, leg);
+    let code_args = json!({ "code": "1 + 1" });
+    let req2 = tools::GateRequest {
+        session: sid,
+        caller: "antigravity:s-g4-cli-off-by-one",
+        tool_id: "sympy_eval",
+        call_id: "req-2",
+        args: &code_args,
+        canonical_args: "{}",
+        effect: policy::EffectClass::ExecuteCode,
+        approval_scope: tools::ApprovalScope::Once,
+    };
+    assert_eq!(gate.before(&req2), GateDecision::Allow, "2nd call of leg cap 2 must not count itself");
+
+    // Once Call 2 completes, Call 3 (non-terminal) sees 2 prior calls >= cap 2 -> G4 blocked.
+    ledger
+        .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-2", "is_error": false }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": "step-3", "name": "mcp_core_sympy_eval" }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, "tool.request", 1, &json!({ "call_id": "req-3", "tool": "sympy_eval" }))
+        .unwrap();
+    let req3 = tools::GateRequest { call_id: "req-3", ..req2 };
+    match gate.before(&req3) {
+        GateDecision::Block(r) => assert_eq!(r.gate, "G4"),
+        other => panic!("3rd non-terminal call past leg cap 2 must be G4-blocked, got {other:?}"),
+    }
+
+    // Even past cap 2, terminal `solve_finish` still passes G4 and reaches G7.
+    ledger
+        .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-3", "is_error": true }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": "step-4", "name": "mcp_core_solve_finish" }))
+        .unwrap();
+    let finish_args = json!({ "final_entry_id": "e-missing", "summary_markdown": "done" });
+    let req_fin = tools::GateRequest {
+        tool_id: SOLVE_FINISH,
+        call_id: "req-4",
+        args: &finish_args,
+        effect: policy::EffectClass::ObserveLocal,
+        ..req2
+    };
+    match gate.before(&req_fin) {
+        GateDecision::Block(r) => assert_eq!(r.gate, "G7", "solve_finish past leg cap must reach G7: {}", r.message),
+        other => panic!("expected G7 for solve_finish past cap, got {other:?}"),
+    }
+}

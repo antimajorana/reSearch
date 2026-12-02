@@ -256,6 +256,8 @@ struct Steps {
     core_steps: HashSet<u64>,
     expected_tools: Option<HashSet<String>>,
     expected_ids: HashSet<String>,
+    generation_seq: u64,
+    active_gen_tools: HashSet<u64>,
 }
 
 fn is_expected_core_tool_locked(steps: &Steps, name: &str, params: &Value) -> bool {
@@ -341,9 +343,22 @@ impl Antigravity {
             if is_core {
                 let id = step_idx.map(|i| format!("step-{i}")).unwrap_or_else(|| "step-unindexed".to_string());
                 if first {
-                    out.push(("model.tool_use".to_string(), json!({ "id": id, "name": name, "input": params })));
+                    let gen_id = format!("agy-gen-{}", steps.generation_seq);
+                    if let Some(i) = step_idx {
+                        steps.active_gen_tools.insert(i);
+                    }
+                    out.push((
+                        "model.tool_use".to_string(),
+                        json!({ "id": id, "name": name, "input": params, "generation_id": gen_id }),
+                    ));
                 }
                 if terminal {
+                    if let Some(i) = step_idx {
+                        steps.active_gen_tools.remove(&i);
+                    }
+                    if steps.active_gen_tools.is_empty() {
+                        steps.generation_seq = steps.generation_seq.saturating_add(1);
+                    }
                     let raw = match &error {
                         Some(e) => as_text(e.get("message").unwrap_or(e)),
                         None => as_text(&info["output"]),

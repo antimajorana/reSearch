@@ -23,6 +23,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tools::{Gate, GateChain, GateDecision, GateRefusal, GateRequest, WorkerEpoch};
 
+#[path = "solve_gates_cli.rs"]
+mod cli_inflight;
+
 const DEFAULT_MAX_GATE_BOUNCES: u32 = 3;
 const EVENT_SCHEMA_VERSION: u32 = 1;
 
@@ -320,13 +323,20 @@ impl Gate for SolveGate {
         };
         let state = SolveState::from_events(&events);
         if !matches!(req.caller, "user" | SOLVE_CHECK_CALLER) {
-            if let Some(trigger) = self.inspect_triggers(&state, &events) {
-                let gate_id = match trigger.reason {
-                    PauseReason::GateBounces => "G5",
-                    PauseReason::VerificationStuck => "G6",
-                    _ => "G4",
-                };
-                return GateDecision::Block(GateRefusal::new(gate_id, trigger.message));
+            let leg_start = self.leg_start_seq.load(Ordering::SeqCst);
+            let gate_events = cli_inflight::events_excluding_inflight_cli_self(&events, req, leg_start);
+            if let Some(trigger) = self.inspect_triggers(&state, &gate_events) {
+                // Terminal submission at the cap: let it through to G7 (mirrors in-core `leg_cap_override`).
+                let finishing_at_cap = req.tool_id == SOLVE_FINISH
+                    && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget);
+                if !finishing_at_cap {
+                    let gate_id = match trigger.reason {
+                        PauseReason::GateBounces => "G5",
+                        PauseReason::VerificationStuck => "G6",
+                        _ => "G4",
+                    };
+                    return GateDecision::Block(GateRefusal::new(gate_id, trigger.message));
+                }
             }
         }
         if req.tool_id == COMPUTE_BLIND {
