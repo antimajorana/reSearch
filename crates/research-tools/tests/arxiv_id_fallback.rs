@@ -53,7 +53,7 @@ fn arxiv_id_lookup_falls_back_to_abs_page_when_api_query_returns_403() {
     let (base, server) = spawn_mock_server(200, 4);
     let tmp = TempDir::new().unwrap();
     let mut env = ResearchEnv::new(tmp.path());
-    env.network_endpoints = LiteratureEndpoints::loopback_mock(&base);
+    env.network_endpoints = LiteratureEndpoints::loopback_mock(&base).unwrap();
     let gate = NetRateGate::new(Arc::new(FakeRateClock::new()));
 
     // 1. paper_fetch Metadata lookup by arXiv ID
@@ -94,7 +94,7 @@ fn arxiv_id_lookup_falls_back_to_inspire_when_both_api_query_and_abs_fail() {
     let (base, server) = spawn_mock_server(503, 3);
     let tmp = TempDir::new().unwrap();
     let mut env = ResearchEnv::new(tmp.path());
-    env.network_endpoints = LiteratureEndpoints::loopback_mock(&base);
+    env.network_endpoints = LiteratureEndpoints::loopback_mock(&base).unwrap();
     let gate = NetRateGate::new(Arc::new(FakeRateClock::new()));
 
     let paper = parse_paper_input("quant-ph/9707021").unwrap();

@@ -145,12 +145,12 @@ fn m9_explore_search_circuit_breaker_stops_after_first_arxiv_403() {
         author: "user".into(),
     };
     let planned = vec![
-        PlannedQuery { qid: "q-1".into(), provider: QueryService::Arxiv, q: "all:\"toric code\"".into(), label: "arXiv 1".into(), origin: QueryOrigin::Exact },
-        PlannedQuery { qid: "q-2".into(), provider: QueryService::Inspire, q: "\"toric code\"".into(), label: "INSPIRE 1".into(), origin: QueryOrigin::Exact },
-        PlannedQuery { qid: "q-3".into(), provider: QueryService::Arxiv, q: "all:\"ground state degeneracy\"".into(), label: "arXiv 2".into(), origin: QueryOrigin::OtherNames },
-        PlannedQuery { qid: "q-5".into(), provider: QueryService::Arxiv, q: "all:\"anyons\"".into(), label: "arXiv 3".into(), origin: QueryOrigin::OtherNames },
+        PlannedQuery { qid: "q-1".into(), provider: QueryService::Arxiv, q: "all:\"toric code\"".into(), label: "arXiv 1".into(), origin: QueryOrigin::User },
+        PlannedQuery { qid: "q-2".into(), provider: QueryService::Inspire, q: "\"toric code\"".into(), label: "INSPIRE 1".into(), origin: QueryOrigin::User },
+        PlannedQuery { qid: "q-3".into(), provider: QueryService::Arxiv, q: "all:\"ground state degeneracy\"".into(), label: "arXiv 2".into(), origin: QueryOrigin::User },
+        PlannedQuery { qid: "q-5".into(), provider: QueryService::Arxiv, q: "all:\"anyons\"".into(), label: "arXiv 3".into(), origin: QueryOrigin::User },
     ];
-    let endpoints = LiteratureEndpoints::loopback_mock(&format!("http://{addr}"));
+    let endpoints = LiteratureEndpoints::loopback_mock(&format!("http://{addr}")).unwrap();
     let gate = NetRateGate::new(Arc::new(FakeRateClock::new()));
     let mut progress: Vec<(String, Value)> = Vec::new();
     let cands = run_first_search_with_gate_and_config(
