@@ -131,7 +131,9 @@ export function createModeStagesController(deps = {}) {
 
       const encSid = encodeURIComponent(sessionId);
       let connectedModels = [];
+      let modelsLoaded = false;
       const modelsP = resolveConnectedModels().then((list) => {
+        modelsLoaded = true;
         connectedModels = list;
         if (seq === syncSeq) {
           if (activeSolveView) {
@@ -257,7 +259,7 @@ export function createModeStagesController(deps = {}) {
       const view = createSolveSetupView(setupSlot, {
         initial: {
           modelConnected: connectedModels.length > 0 || detectModelConnected(deps),
-          connectedModels,
+          connectedModels, modelsLoaded,
           ...(handoffSeed || {}),
         },
         onPrefill: (body) => (seq === syncSeq ? fetchJson('POST', `/api/sessions/${encSid}/solve/prefill`, body) : Promise.resolve(null)),

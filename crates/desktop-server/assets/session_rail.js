@@ -113,6 +113,21 @@ export function syncFolderFilterVisibility(
   return hasFolders;
 }
 
+/** Reconcile a cached rail row's `running` flag against an authoritative session fetch (M7). */
+export function reconcileRunning(sessions, id, running) {
+  if (!Array.isArray(sessions) || !id) return false;
+  const row = sessions.find((s) => s?.id === id);
+  const next = Boolean(running);
+  if (!row || Boolean(row.running) === next) return false;
+  row.running = next;
+  return true;
+}
+
+/** Whether any session currently shown in the rail is marked running (M7). */
+export function railHasRunning(sessions) {
+  return Array.isArray(sessions) && sessions.some((s) => Boolean(s?.running));
+}
+
 export function renderSessionRailList(containerEl, opts = {}) {
   if (!containerEl) return;
   lastRailCtx = { containerEl, opts };

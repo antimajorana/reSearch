@@ -21,6 +21,7 @@
 
 pub mod antigravity;
 pub mod claude;
+pub mod claude_auth;
 pub mod core_tools;
 pub mod env_auth;
 pub mod history;

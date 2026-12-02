@@ -20,7 +20,7 @@ import { closeProjects, initProjects, openProjects, refreshProjectSessions } fro
 import { buildRecoveryPrompt } from '/assets/trace_cards.js';
 import { renderCheckpointCard } from '/assets/hitl.js';
 import { applySessionTelemetry, finishLivePipeline, getWorkbenchSnapshot, initWorkbench, refreshConventionsState, setDrawerOpen, startLivePipeline, updateCanvasTabCounts } from '/assets/workbench.js';
-import { initSessionRail, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
+import { initSessionRail, railHasRunning, reconcileRunning, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
 import {
   activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isCanvasAllowedForMode,
   isExplicitWorkspace, isPipelineAllowedForMode, markExplicitWorkspace, normalizeSessionMode,
@@ -250,6 +250,8 @@ function wireShellControls() {
 
 function setActiveTitle(t) { if (el.sessionTitle?.dataset) el.sessionTitle.dataset.rawTitle = String(t ?? '').trim(); renderMathTextInto(el.sessionTitle, t); }
 
+let railRunPoll = null;
+
 async function refreshSessionList() {
   const request = ++sessionListRequest;
   try {
@@ -267,6 +269,11 @@ async function refreshSessionList() {
     if (request === sessionListRequest) state.sessionsLoaded = true;
   }
   renderSessionList();
+  clearTimeout(railRunPoll);
+  railRunPoll = null;
+  if (railHasRunning(state.sessions)) {
+    railRunPoll = setTimeout(refreshSessionList, 5000);
+  }
   refreshProjectSessions();
 }
 
@@ -420,6 +427,7 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
   try {
     const sess = await api.getSession(id);
     if (selection !== sessionSelection) return;
+    if (reconcileRunning(state.sessions, id, sess.running)) renderSessionList();
     applyModeChrome(sess.mode);
     showInvestigationSession(id, sess);
     setComposerLoading(false);

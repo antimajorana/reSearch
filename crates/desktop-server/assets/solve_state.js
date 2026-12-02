@@ -181,6 +181,7 @@ export function createInitialSolveState(initial = {}) {
     autoApproveTools,
     modelConnected: initial.modelConnected !== undefined ? Boolean(initial.modelConnected) : false,
     connectedModels,
+    modelsLoaded: initial.modelsLoaded !== undefined ? Boolean(initial.modelsLoaded) : connectedModels.length > 0,
     setup: initial.setup || null,
     steps: Array.isArray(initial.steps) ? initial.steps : [],
     graph: initial.graph || { nodes: [], edges: [], legend: [] },
@@ -351,6 +352,7 @@ export function applySolveViewToState(state, view) {
     modelConnected: (typeof view.model_connected === 'boolean' ? view.model_connected : state.modelConnected)
       || (Array.isArray(connectedModels) && connectedModels.length > 0),
     connectedModels,
+    modelsLoaded: Boolean(state.modelsLoaded || Array.isArray(view.connected_models)),
   };
   if (!setup && !next.verifierTouched && Array.isArray(view.connected_models)) {
     if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, connectedModels)) {
