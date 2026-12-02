@@ -15,7 +15,7 @@ test('Antigravity renders in Settings as Antigravity (Google) with no consent bo
     globalThis.window = previousWindow;
     delete globalThis.connectAgyApi;
   });
-  globalThis.document = dom;
+  globalThis.document = Object.assign(dom, { createTextNode: (txt) => ({ textContent: String(txt ?? '') }) });
   globalThis.window = {
     confirm: () => {
       confirmCalls += 1;
@@ -69,7 +69,7 @@ test('Composer retains only failed attachments and preserves the prompt after a 
     globalThis.document = previousDocument;
     delete globalThis.composerUpload;
   });
-  globalThis.document = dom;
+  globalThis.document = Object.assign(dom, { createTextNode: (txt) => ({ textContent: String(txt ?? '') }) });
   globalThis.composerUpload = async (id, files) => {
     uploads.push([id, files]);
     if (uploads.length === 1) {
@@ -124,7 +124,7 @@ async function initDraftComposer(t, { uploadFiles, onSendPrompt, onSteerTurn, en
     globalThis.document = previousDocument;
     delete globalThis.composerDraftUpload;
   });
-  globalThis.document = dom;
+  globalThis.document = Object.assign(dom, { createTextNode: (txt) => ({ textContent: String(txt ?? '') }) });
   globalThis.composerDraftUpload = uploadFiles || (async (_id, files) => ({ ingested: files, failed: [] }));
   const composer = await importAsset('composer.js', {
     "'/assets/api.js'": assetStub(`export const uploadFilesBase64 = globalThis.composerDraftUpload; // ${t.name}`),
@@ -439,7 +439,7 @@ test('Escape is left to native dialogs, and accepted Stop is sent once', async (
   assert.match(notices.at(-1), /current draft/);
 });
 
-test('#1 Composer never writes 0px while hidden, re-measures via ResizeObserver and setComposerVisible, and CSS enforces min-height', async (t) => {
+test('#1 Composer never writes 0px while hidden, defers RO via rAF without loops, and handles 400 -> 0 -> 400', async (t) => {
   const fs = await import('node:fs');
   const css = fs.readFileSync(path.join(assetsDir, 'components.css'), 'utf8');
   assert.match(css, /#composer-input\s*\{[\s\S]*?min-height:\s*calc\(1\.5em \+ 12px\)/);
@@ -448,22 +448,47 @@ test('#1 Composer never writes 0px while hidden, re-measures via ResizeObserver 
   const dom = mockDom(ids);
   const [form, input] = ids.map((id) => dom.getElementById(id));
   let hidden = true;
+  let heightVal = '';
+  let heightWrites = 0;
+  Object.defineProperty(input.style, 'height', {
+    get: () => heightVal,
+    set: (v) => { heightWrites += 1; heightVal = String(v); },
+  });
   Object.defineProperty(input, 'isConnected', { get: () => true });
   Object.defineProperty(input, 'scrollHeight', { get: () => (hidden ? 0 : 35) });
   input.getClientRects = () => (hidden ? [] : [{ width: 400, height: 35 }]);
 
   let roCallback = null;
-  let observedEl = null;
+  const observed = [];
+  let rafQueue = [];
+  let nextRafId = 1;
+  const flushRaf = () => {
+    const q = rafQueue;
+    rafQueue = [];
+    for (const item of q) item.cb();
+  };
   const prevDoc = globalThis.document;
   const prevRO = globalThis.ResizeObserver;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
   t.after(() => {
     globalThis.document = prevDoc;
     globalThis.ResizeObserver = prevRO;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
   });
-  globalThis.document = dom;
+  globalThis.document = Object.assign(dom, { createTextNode: (txt) => ({ textContent: String(txt ?? '') }) });
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.push({ id, cb });
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue = rafQueue.filter((item) => item.id !== id);
+  };
   globalThis.ResizeObserver = class StubResizeObserver {
     constructor(cb) { roCallback = cb; }
-    observe(el) { observedEl = el; }
+    observe(el) { observed.push(el); }
     disconnect() {}
   };
 
@@ -475,7 +500,7 @@ test('#1 Composer never writes 0px while hidden, re-measures via ResizeObserver 
   });
 
   composer.initComposer({});
-  assert.equal(observedEl, form, 'ResizeObserver should observe composer-pill form');
+  assert.deepEqual(observed, [form], 'ResizeObserver must observe ONLY composer-pill form');
   assert.equal(typeof roCallback, 'function');
 
   composer.setComposerSession('sess-a');
@@ -483,16 +508,92 @@ test('#1 Composer never writes 0px while hidden, re-measures via ResizeObserver 
   assert.notEqual(input.style.height, '0px', 'hidden resizeTextarea must never write 0px');
   assert.equal(input.style.height, '');
 
+  // Duplicate width 400 triggers only 1 height write after rAF flush
   hidden = false;
-  roCallback();
+  heightWrites = 0;
+  roCallback([{ contentRect: { width: 400, height: 60 } }]);
+  roCallback([{ contentRect: { width: 400, height: 60 } }]);
+  assert.equal(rafQueue.length, 1, 'duplicate width 400 queues only 1 rAF');
+  assert.equal(heightWrites, 0, 'height write is deferred to rAF');
+  flushRaf();
   assert.equal(input.style.height, '35px');
+  assert.equal(heightWrites, 1, 'duplicate 400 triggers exactly 1 height write');
 
+  // Height-only change at same width queues no rAF and no writes
+  roCallback([{ contentRect: { width: 400, height: 99 } }]);
+  assert.equal(rafQueue.length, 0, 'height-only change must not queue rAF');
+  assert.equal(heightWrites, 1);
+
+  // 400 -> 0 (hidden) -> 400 (shown) at constant width resets lastW and re-measures to >= 35px
   hidden = true;
   composer.setComposerSession('sess-c');
   assert.equal(input.style.height, '');
+  roCallback([{ contentRect: { width: 0, height: 0 } }]);
+  assert.equal(rafQueue.length, 0);
 
   hidden = false;
+  roCallback([{ contentRect: { width: 400, height: 60 } }]);
+  assert.equal(rafQueue.length, 1, '400 -> 0 -> 400 must schedule rAF');
+  flushRaf();
+  assert.ok(Number.parseInt(input.style.height, 10) >= 35, `expected >= 35px, got ${input.style.height}`);
+
   composer.setComposerVisible(false);
   composer.setComposerVisible(true);
   assert.equal(input.style.height, '35px');
+});
+
+test('N16 Empty hero hides Connect callout while connectionsKnown is false and reveals after failed or empty fetch', async (t) => {
+  const dom = mockDom(['settings-btn', 'app-shell']);
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  let fetchMode = 'reject';
+  globalThis.wbN16Api = {
+    getConnections: async () => (typeof fetchMode === 'function' ? fetchMode()
+      : fetchMode === 'reject' ? Promise.reject(new Error('offline'))
+      : fetchMode === 'connected' ? { connections: [{ id: 'openai', connected: true }] } : { connections: [] }),
+    getProviderSettings: async () => ({}),
+  };
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    delete globalThis.wbN16Api;
+  });
+  globalThis.document = Object.assign(dom, { createTextNode: (txt) => ({ textContent: String(txt ?? '') }) });
+  globalThis.window = { innerWidth: 1400, addEventListener() {} };
+
+  const wb = await importAsset('workbench.js', {
+    "'/assets/api.js'": assetStub('export const { getConnections, getProviderSettings } = globalThis.wbN16Api;'),
+    "'/assets/math.js'": mathAssetUrl,
+    "'/assets/workbench_canvas.js'": assetStub('export const wireCanvasResizerAndViews = () => {}; export const updateCanvasTabCounts = () => {};'),
+  });
+  const turns = await importAsset('stream_turns.js', {
+    "'/assets/math.js'": mathAssetUrl,
+    "'/assets/rich_render.js'": assetStub('export const renderRichBlock = () => {}; export const renderRichInline = () => {};'),
+    "'/assets/step_cites.js'": assetStub('export const linkStepCitations = () => {};'),
+    "'/assets/paper_cites.js'": assetStub('export const linkLineCitations = () => {};'),
+    "'/assets/trace_cards.js'": assetStub('export const buildHonestyNoticeCard = () => null; export const buildStructuredTraceCard = () => null; export const buildVerificationVerdictCard = () => null;'),
+  });
+
+  const hasCallout = (hero) => hero.children.some((c) => c.className === 'provider-callout');
+  assert.equal(wb.getWorkbenchSnapshot().connectionsKnown, false);
+  assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: wb.getWorkbenchSnapshot })), false, 'must not flash Connect before first fetch');
+
+  // Legacy callers omitting connectionsKnown keep existing behavior
+  assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: () => ({ connectedCount: 0 }) })), true);
+
+  // Failed fetch still marks connectionsKnown=true so UI does not stay stuck hiding Connect
+  await wb.refreshConnectionBadge(false);
+  assert.equal(wb.getWorkbenchSnapshot().connectionsKnown, true);
+  assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: wb.getWorkbenchSnapshot })), true);
+
+  // Connected provider hides Connect callout, and stale slower fetch must not overwrite newer state
+  let resSlow;
+  fetchMode = () => new Promise((r) => { resSlow = r; });
+  const pSlow = wb.refreshConnectionBadge(false);
+  fetchMode = 'connected';
+  await wb.refreshConnectionBadge(true);
+  resSlow({ connections: [] });
+  await pSlow;
+  assert.equal(wb.getWorkbenchSnapshot().connectedCount, 1);
+  assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: wb.getWorkbenchSnapshot })), false);
 });

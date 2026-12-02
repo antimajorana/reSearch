@@ -42,8 +42,10 @@ fn short_labels_and_bundled_fallbacks_cover_all_providers() {
     assert_eq!(gem, ["gemini-2.5-pro", "gemini-2.5-flash"]);
 }
 
+// Note: `antigravity::model_group` filters out orchestrator presets before calling `build_provider_catalog`;
+// this test verifies the generic catalog builder collapses effort variants and preserves unsuffixed IDs.
 #[test]
-fn antigravity_collapses_effort_variants_and_preserves_orchestrators() {
+fn antigravity_collapses_effort_variants_and_preserves_unsuffixed_ids() {
     let input = vec![
         item("gemini-4-neon-high", "Gemini 4 Neon (High)", None, false),
         item("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", None, false),

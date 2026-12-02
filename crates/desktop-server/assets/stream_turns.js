@@ -78,13 +78,14 @@ export function initWorkedExample() {
 export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigation, onOpenProjects, onPromptPick } = {}) {
   const info = getSetupInfo?.() || {};
   const hasProvider = Number(info.connectedCount) > 0;
+  const connectionsKnown = info.connectionsKnown !== false;
   const hasSympyWorker = info.sympyWorker === 'configured';
 
   const hero = makeEl('div', 'empty-hero');
   hero.appendChild(makeEl('h2', '', 'Start a research question'));
   hero.appendChild(makeEl('p', '', 'Choose an example to edit or write your own question below.'));
 
-  if (!hasProvider) {
+  if (connectionsKnown && !hasProvider) {
     const callout = makeEl('div', 'provider-callout');
     const copy = makeEl('div');
     copy.appendChild(makeEl('strong', '', 'Connect a model to run your first question'));

@@ -211,7 +211,7 @@ def check_pkg5a_shell(browser, binary):
             expect(ws_pill).to_be_visible()
             expect(ws_pill).to_have_text("GaugePaper")
 
-            # 6 & 7. Settings > Agents & Models + Settings > Advanced.
+            # 6 & 7. Settings > Agents + Settings > Advanced.
             page.locator("#settings-btn").click()
             expect(page.locator("#settings-dialog")).to_be_visible()
             page.locator("#settings-tab-subagents").click()

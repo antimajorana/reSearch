@@ -51,7 +51,14 @@ def check_pkg4(browser, binary):
         with open_install(browser, binary, root) as page:
             page.set_viewport_size({"width": 1440, "height": 900})
             errors = []
+            console_errors = []
             page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text)
+                if msg.type == "error" or "ResizeObserver" in msg.text
+                else None,
+            )
 
             # Seed two chats including a long title (#13) so one is active and one inactive.
             page.evaluate("""async () => {
@@ -159,9 +166,9 @@ def check_pkg4(browser, binary):
             expect(page.locator(".session-row.is-active .session-item-title")).to_contain_text("Compute the Berry curvature")
             _assert_all_visible_buttons_named(page, "solve view")
 
-            # Rename via ⋯ menu
-            page.get_by_role("button", name="Session actions").click()
-            page.locator("#topbar-rename-btn").click()
+            # Rename via title pencil button (#topbar-title-rename-btn); #topbar-rename-btn is removed (N17)
+            expect(page.locator("#topbar-rename-btn")).to_have_count(0)
+            page.locator("#topbar-title-rename-btn").click()
             expect(page.locator("#rename-session-dialog")).to_be_visible()
             page.locator("#rename-session-input").fill("Berry curvature notes")
             with page.expect_response("**/title"):
@@ -192,6 +199,9 @@ def check_pkg4(browser, binary):
             # 4. Settings > Guide removes stale Validation tab claim + #19 check across all Settings tabs
             page.locator("#settings-btn").click()
             expect(page.locator("#settings-dialog")).to_be_visible()
+            tabs = [t.strip() for t in page.locator("[data-settings-tab]").all_text_contents()]
+            assert tabs == ["Providers", "Model list", "Agents", "Usage", "User Guide", "Advanced"], f"Unexpected Settings tabs: {tabs}"
+            assert all("CLIs" not in t and "Agents & Models" not in t for t in tabs), f"Stale tab label in {tabs}"
             for tab_id in (
                 "#settings-tab-providers",
                 "#settings-tab-models",
@@ -237,7 +247,7 @@ def check_pkg4(browser, binary):
                 _assert_all_visible_buttons_named(page, f"projects {ptab}")
             page.locator("#project-tab-overview").click()
 
-            # 6. #21 & #22 Live Chromium check: Settings > Agents & Models + route-locked model picker filtering
+            # 6. #21 & #22 Live Chromium check: Settings > Agents + route-locked model picker filtering
             mock_models = {
                 "providers": [
                     {
@@ -343,4 +353,7 @@ def check_pkg4(browser, binary):
             page.unroute("**/api/models*")
 
             assert not errors, errors
+            ro_errors = [m for m in console_errors if "ResizeObserver" in m]
+            assert not ro_errors, f"Unexpected ResizeObserver console error(s): {ro_errors}"
+            assert not console_errors, f"Unexpected console error(s): {console_errors}"
         print("Pkg4 browser checks (#13-#16, #19-#22, Guide) passed")

@@ -119,7 +119,7 @@ fn pick_builder_model(state: &DesktopState, req: &Value) -> Result<(ProviderKind
     crate::agent_models::resolve_in_core_role_model(state, "subagent_builder", Some(req), true).map_err(
         |(st, msg)| {
             if st == 400 {
-                bad("Subagent Builder requires a connected in-core provider (Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, or Ollama). Connect one under Settings -> Providers, assign one under Settings -> Agents & Models, or fill in the Subagent form manually.")
+                bad("Subagent Builder requires a connected in-core provider (Anthropic API, OpenAI API, Sign in with ChatGPT, Gemini API, or Ollama). Connect one under Settings -> Providers, assign one under Settings -> Agents, or fill in the Subagent form manually.")
             } else {
                 (st, msg)
             }

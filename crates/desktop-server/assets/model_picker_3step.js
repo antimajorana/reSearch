@@ -73,6 +73,7 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
     : getCatalogSnapshot().providers;
   let pickerSettings = hasExplicitSettings ? opts.pickerSettings : null;
   let locked = Boolean(opts.disabled);
+  let isLoading = Boolean(opts.loading);
   const parseOptEffort = (v) => (v && typeof v.effort === 'string' ? normalizeEffortId(v.effort) : null);
   let selected = {
     provider: String(opts.value?.provider || '').trim(),
@@ -183,9 +184,15 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       displayProviderId = groups[0]?.group.id || '';
     }
 
+    const pending = isLoading && groups.length === 0 && !current?.detached;
+
     // Step 1: Provider select
     providerSelect.replaceChildren();
-    if (groups.length === 0 && !current?.detached) {
+    if (pending) {
+      providerSelect.append(makeOpt(doc, 'Loading models…', '', true, true));
+      providerSelect.value = '';
+      providerSelect.disabled = true;
+    } else if (groups.length === 0 && !current?.detached) {
       providerSelect.append(makeOpt(doc, 'No provider connected', '', true, true));
       if (includeActions) providerSelect.append(makeOpt(doc, 'Open Connect...', CONNECT_ACTION));
       providerSelect.value = '';
@@ -220,9 +227,11 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
     modelSelect.replaceChildren();
     const active = groups.find((x) => x.group.id === displayProviderId) || null;
     const hasModels = Boolean(active && active.visible.length > 0);
-    modelSelect.classList?.toggle?.('is-empty', groups.length === 0);
+    modelSelect.classList?.toggle?.('is-empty', groups.length === 0 && !pending);
 
-    if (allowEmpty) {
+    if (pending) {
+      modelSelect.append(makeOpt(doc, 'Loading models…', '', true, true));
+    } else if (allowEmpty) {
       modelSelect.append(makeOpt(doc, 'Not selected', '', !current));
     } else if (!hasModels) {
       modelSelect.append(makeOpt(doc, groups.length ? 'No model for this session' : 'No model connected', '', true, true));
@@ -250,7 +259,7 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       selectedVal = val;
     }
     modelSelect.value = current ? selectedVal : '';
-    modelSelect.disabled = locked || (!hasModels && !allowEmpty);
+    modelSelect.disabled = locked || pending || (!hasModels && !allowEmpty);
 
     // Step 3: Effort select (ONLY supported efforts for the active model)
     effortSelect.replaceChildren();
@@ -374,6 +383,7 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       if (patch.routeLock !== undefined) routeLock = patch.routeLock;
       if (patch.allowCli !== undefined) allowCli = Boolean(patch.allowCli);
       if (patch.disabled !== undefined) locked = Boolean(patch.disabled);
+      if (patch.loading !== undefined) isLoading = Boolean(patch.loading);
       if (patch.value !== undefined) {
         selected = {
           provider: String(patch.value?.provider || '').trim(),

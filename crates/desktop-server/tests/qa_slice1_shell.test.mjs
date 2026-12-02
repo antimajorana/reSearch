@@ -153,10 +153,10 @@ test('QA-01, QA-02, QA-08: postMessage guard, narrow rail focus, and rename moda
   // QA-08: rename modal resolves menu item opener to #topbar-session-menu-btn and restores focus on close
   const menu = makeEl('details', 'topbar-session-menu');
   const menuBtn = makeEl('summary', 'topbar-session-menu-btn');
-  const renameItem = makeEl('button', 'topbar-rename-btn');
+  const archiveItem = makeEl('button', 'topbar-archive-btn');
   const titleRenameBtn = makeEl('button', 'topbar-title-rename-btn');
   menu.open = true;
-  menu.append(menuBtn, renameItem);
+  menu.append(menuBtn, archiveItem);
   const dlg = makeEl('dialog', 'rename-session-dialog');
   makeEl('form', 'rename-session-form');
   makeEl('input', 'rename-session-input');
@@ -165,7 +165,7 @@ test('QA-01, QA-02, QA-08: postMessage guard, narrow rail focus, and rename moda
   const closeBtn = makeEl('button', 'rename-close-btn');
   makeEl('button', 'rename-cancel-btn');
 
-  renameItem.focus();
+  archiveItem.focus();
   openRenameSessionModal({ currentTitle: 'Alpha', onSave: async () => {} });
   assert.equal(menu.open, false);
   assert.equal(dlg.open, true);

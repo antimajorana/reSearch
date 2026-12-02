@@ -31,7 +31,7 @@ import {
 import { checkpointOpts, connectSessionSse, handleArchiveSessionAction, handleRevokeGrantsAction, handleSteerTurnAction, handleStopTurnAction, initAuxPanels } from '/assets/app_sse.js';
 
 const state = {
-  sessions: [], activeSessionId: null, activeSessionMode: 'research', activeProjectId: null, activeWorkspaceRoot: '',
+  sessions: [], sessionsLoaded: false, activeSessionId: null, activeSessionMode: 'research', activeProjectId: null, activeWorkspaceRoot: '',
   sessionQuery: '', railFilterMode: 'active', tabCounts: { dag: 0, sources: 0, sidetalk: 0 }, eventSource: null, theme: 'light',
 };
 
@@ -84,6 +84,7 @@ async function boot() {
   window.addEventListener('pagehide', closeSse);
   window.addEventListener('beforeunload', closeSse);
   initSessionRail({ onFilterMode: (mode) => { state.railFilterMode = mode; renderSessionList(); } });
+  renderSessionList();
   initAuxPanels(runtimeCtx());
   initStream({
     onPromptPick: (prompt) => setComposerPrompt(prompt, true),
@@ -156,7 +157,7 @@ function cacheElements() {
     shell: 'app-shell', railToggle: 'rail-toggle', canvasToggle: 'canvas-toggle', railClose: 'rail-close-btn', canvasClose: 'canvas-close-btn',
     newBtn: 'new-research-btn', sessionSearch: 'session-search', sessionList: 'session-list', sessionTitle: 'active-session-title',
     wsPill: 'active-workspace-pill', wsBtn: 'workspace-attach-btn', grantsPill: 'session-grants-pill',
-    topbarSessionMenu: 'topbar-session-menu', topbarSessionMenuBtn: 'topbar-session-menu-btn', topbarRenameBtn: 'topbar-rename-btn',
+    topbarSessionMenu: 'topbar-session-menu', topbarSessionMenuBtn: 'topbar-session-menu-btn',
     topbarTitleRenameBtn: 'topbar-title-rename-btn', topbarArchiveBtn: 'topbar-archive-btn', topbarDeleteBtn: 'topbar-delete-btn',
     healthBadge: 'health-badge', themeToggle: 'theme-toggle',
   };
@@ -262,6 +263,8 @@ async function refreshSessionList() {
     }
   } catch {
     if (request !== sessionListRequest) return;
+  } finally {
+    if (request === sessionListRequest) state.sessionsLoaded = true;
   }
   renderSessionList();
   refreshProjectSessions();
@@ -279,6 +282,7 @@ function renderSessionList() {
     query: state.sessionQuery,
     folderFiltered: isFolderFiltered(),
     filterMode: state.railFilterMode,
+    loading: !state.sessionsLoaded,
     onSelect: (id) => selectSession(id, { focus: true }),
     onArchive: handleArchiveSession,
     onDelete: handleDeleteSession,

@@ -161,14 +161,8 @@ def check_qa_slice1(browser, binary):
             page.locator("#projects-open-btn").click()
             expect(shell).not_to_have_attribute("data-project-overview", "true")
 
-            # QA-08: Rename modal focus restoration (both from topbar menu item and title rename button).
-            page.locator("#topbar-session-menu-btn").click()
-            page.locator("#topbar-rename-btn").click()
-            expect(page.locator("#rename-session-dialog")).to_be_visible()
-            page.keyboard.press("Escape")
-            expect(page.locator("#rename-session-dialog")).to_be_hidden()
-            assert page.evaluate("() => document.activeElement?.id") == "topbar-session-menu-btn"
-
+            # QA-08 & N17: Single rename control (#topbar-title-rename-btn) restores focus on close; #topbar-rename-btn is removed.
+            expect(page.locator("#topbar-rename-btn")).to_have_count(0)
             page.locator("#topbar-title-rename-btn").click()
             expect(page.locator("#rename-session-dialog")).to_be_visible()
             page.keyboard.press("Escape")

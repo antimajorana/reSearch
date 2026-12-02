@@ -33,6 +33,8 @@ let currentRoute = null;
 let defaultPlaceholder = 'Ask a derivation, verify a theorem, or audit a paper...';
 let placeholderOverride = null;
 let resizeObserver = null;
+let resizeRaf = null;
+let lastObservedWidth = 0;
 
 export function initComposer(opts = {}) {
   callbacks = opts;
@@ -62,12 +64,24 @@ export function initComposer(opts = {}) {
 
   resizeObserver?.disconnect();
   resizeObserver = null;
-  if (inputEl && typeof ResizeObserver === 'function') {
-    resizeObserver = new ResizeObserver(() => {
-      if (inputEl.isConnected && (inputEl.getClientRects?.()?.length ?? 1) > 0) resizeTextarea();
+  if (resizeRaf != null) { (globalThis.cancelAnimationFrame || clearTimeout)(resizeRaf); resizeRaf = null; }
+  lastObservedWidth = 0;
+  if (inputEl && formEl && typeof ResizeObserver === 'function') {
+    const schedule = globalThis.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
+    const cancel = globalThis.cancelAnimationFrame || clearTimeout;
+    resizeObserver = new ResizeObserver((entries) => {
+      const entry = Array.isArray(entries) && entries.length > 0 ? entries[entries.length - 1] : null;
+      const w = Math.round(entry?.contentRect?.width ?? formEl.getBoundingClientRect?.()?.width ?? inputEl.getClientRects?.()?.[0]?.width ?? 0);
+      if (w === 0) { lastObservedWidth = 0; return; }
+      if (w === lastObservedWidth) return;
+      lastObservedWidth = w;
+      if (resizeRaf != null) cancel(resizeRaf);
+      resizeRaf = schedule(() => {
+        resizeRaf = null;
+        if (inputEl.isConnected && (inputEl.getClientRects?.()?.length ?? 1) > 0) resizeTextarea();
+      });
     });
-    if (inputEl !== formEl) resizeObserver.observe(inputEl);
-    if (formEl) resizeObserver.observe(formEl);
+    resizeObserver.observe(formEl);
   }
 
   if (formEl) {
@@ -129,9 +143,11 @@ export function initComposer(opts = {}) {
 
 function resizeTextarea() {
   if (!inputEl) return;
-  inputEl.style.height = 'auto';
+  const prev = inputEl.style.height;
+  if (prev && prev !== 'auto') inputEl.style.height = 'auto';
   const h = inputEl.scrollHeight;
-  inputEl.style.height = h ? `${Math.min(h, 180)}px` : '';
+  const next = h ? `${Math.min(h, 180)}px` : '';
+  if (inputEl.style.height !== next) inputEl.style.height = next;
 }
 
 export function setComposerPrompt(text, focusInput = true) {

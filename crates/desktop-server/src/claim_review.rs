@@ -107,7 +107,7 @@ pub(crate) fn handle_review(state: &Arc<DesktopState>, session: &str, body: &[u8
     };
     let (provider, model) = crate::agent_models::resolve_in_core_role_model(state, "step_verifier", None, true)
         .map_err(|(status, msg)| if msg == crate::agent_models::NEEDS_API_PROVIDER {
-            bad("Claim review needs a connected model. Choose one in Settings → Providers or assign a Step Verifier in Agents & Models.")
+            bad("Claim review needs a connected model. Choose one in Settings → Providers or assign a Step Verifier in Agents.")
         } else { (status, msg) })?;
     let transport = state.build_transport(provider, &model).map_err(bad)?;
     let env = state.research_env_for_session(session).map_err(bad)?;
