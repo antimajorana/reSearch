@@ -1,5 +1,6 @@
 // Explore Verdict table, F12 chip resolution, note indexing, and live quote-chip open helpers (X12).
 // Split from idea_map.js to keep every file <= 600 lines. Zero innerHTML, zero Rule S8 forbidden words.
+import { sendExploreCitationsToSolve } from './api_idea.js';
 import { createQuoteChip } from './quote_chip.js';
 import {
   BORDER_DASHED,
@@ -27,6 +28,7 @@ export const REJECT_SAME_LABEL = 'Not the same';
 export const WHAT_DIFFERS_LABEL = `what differs ${MODEL_TEXT_SUFFIX}`;
 export const SUMMARY_MODEL_LABEL = `summary ${MODEL_TEXT_SUFFIX}`;
 export const NOT_IN_CURRENT_MAP_LABEL = 'not in current map';
+export const SEND_CITATIONS_TO_SOLVE_LABEL = 'Send citations to Solve';
 
 const JUDGED_STATUSES = new Set(['judged_same', 'judged_partial', 'judged_other_name']);
 
@@ -220,18 +222,137 @@ export async function openExplorePageImage(hostEl, sessionId, target) {
   return openFn(target);
 }
 
+/** Collect deduplicated full-text matched citations across verdict rows (excludes abstract-only xa-* items). */
+export function collectVerdictCitations(view) {
+  const rawVerdicts = Array.isArray(view?.verdicts?.verdicts) ? view.verdicts.verdicts : [];
+  const subclaimsById = buildSubclaimsMap(view);
+  const evidenceIndex = buildEvidenceIndex(view);
+  const citations = [];
+  const evidenceIds = [];
+  const subclaimIds = [];
+  const seenEv = new Set();
+  const seenSc = new Set();
+
+  for (const v of rawVerdicts) {
+    const scId = String(v?.subclaim_id || '').trim();
+    const sc = subclaimsById.get(scId) || null;
+    const scLabel = String(sc?.idea_quote || sc?.text || '').trim();
+    let scMatched = false;
+
+    for (const ov of Array.isArray(v?.overlaps) ? v.overlaps : []) {
+      const evIds = Array.isArray(ov?.evidence_ids)
+        ? ov.evidence_ids
+        : (Array.isArray(ov?.evidence) ? ov.evidence : []);
+      for (const rawId of evIds) {
+        const evId = String(rawId || '').trim();
+        if (!evId || evId.startsWith('xa-')) continue;
+        if (seenEv.has(evId)) {
+          scMatched = true;
+          continue;
+        }
+        const rec = evidenceIndex.get(evId);
+        if (!rec || rec._abstract) continue;
+        const startLine = Number(rec.start_line);
+        const endLine = Number(rec.end_line ?? rec.start_line);
+        const sourceId = rec.source_id ? String(rec.source_id).trim() : '';
+        const filePath = rec.path ? String(rec.path).trim() : '';
+        if ((!sourceId && !filePath) || !Number.isInteger(startLine) || startLine < 1 || !Number.isInteger(endLine) || endLine < 1) {
+          continue;
+        }
+        seenEv.add(evId);
+        evidenceIds.push(evId);
+        scMatched = true;
+        const paperKey = String(rec.paper_key || ov?.paper_key || '').trim();
+        const quote = String(rec.quote || '').trim();
+        const label = String(rec.gist || scLabel || '').trim();
+        const item = { evidence_id: evId, start_line: startLine, end_line: endLine };
+        if (sourceId) item.source_id = sourceId;
+        if (filePath) item.path = filePath;
+        if (paperKey) item.paper_key = paperKey;
+        if (quote) item.quote = quote;
+        if (label) item.label = label;
+        citations.push(item);
+      }
+    }
+    if (scMatched && scId && !seenSc.has(scId)) {
+      seenSc.add(scId);
+      subclaimIds.push(scId);
+    }
+  }
+  return { citations, evidence_ids: evidenceIds, subclaim_ids: subclaimIds };
+}
+
 /** Render the prior-work Verdict table (one row per subclaim, Rule V5 + Rule V6). */
 export function renderVerdictTable(view, callbacks = {}) {
   const section = el('section', 'idea-where-panel idea-verdict-section');
   section.setAttribute('data-idea-section', 'verdict-table');
+  const rawVerdicts = Array.isArray(view?.verdicts?.verdicts) ? view.verdicts.verdicts : [];
+  const collected = collectVerdictCitations(view);
   const head = el('div', 'idea-card-head');
   head.append(
     el('h3', 'idea-card-title', 'Prior-work verdicts'),
     createBadge({ text: 'by code', icon: 'code', tone: 'ok', border: BORDER_SOLID }),
   );
+  const sendBtn = el('button', 'pill-btn sm idea-send-cites-btn', SEND_CITATIONS_TO_SOLVE_LABEL);
+  sendBtn.type = 'button';
+  sendBtn.setAttribute('data-action', 'send-citations-to-solve');
+  sendBtn.setAttribute('data-testid', 'verdict-send-citations-to-solve-btn');
+  const statusEl = el('span', 'idea-card-meta idea-handoff-status', '');
+  statusEl.setAttribute('role', 'status');
+  statusEl.setAttribute('data-testid', 'verdict-handoff-status');
+  if (rawVerdicts.length === 0 || collected.citations.length === 0) {
+    sendBtn.disabled = true;
+    sendBtn.setAttribute('data-empty-citations', 'true');
+    sendBtn.title = 'No matched full-text citations to send to Solve';
+  }
+  let pending = false;
+  sendBtn.addEventListener('click', async () => {
+    if (pending) return;
+    if (collected.citations.length === 0) {
+      statusEl.textContent = 'No matched citations to send.';
+      return;
+    }
+    const rawStmt = typeof view?.statement === 'string' ? view.statement : view?.statement?.text;
+    const statement = String(callbacks.statement || rawStmt || '').trim();
+    const title = String(callbacks.title || view?.title || view?.brief?.title || '').trim();
+    const payload = {
+      ...(title ? { title } : {}),
+      ...(statement ? { statement } : {}),
+      evidence_ids: collected.evidence_ids,
+      subclaim_ids: collected.subclaim_ids,
+      citations: collected.citations,
+    };
+    pending = true;
+    sendBtn.disabled = true;
+    statusEl.textContent = 'Sending to Solve…';
+    try {
+      let res;
+      if (typeof callbacks.onSendCitationsToSolve === 'function') {
+        res = await callbacks.onSendCitationsToSolve(payload);
+      } else {
+        const sid = String(callbacks.sessionId || view?.session_id || globalThis.__reSearchActiveSessionId || '').trim();
+        if (!sid) {
+          statusEl.textContent = 'Session ID unavailable to send citations.';
+          return;
+        }
+        res = await sendExploreCitationsToSolve(sid, payload);
+      }
+      statusEl.textContent = 'Sent to Solve.';
+      if (typeof callbacks.onOpenChildSession === 'function') {
+        callbacks.onOpenChildSession(res);
+      } else if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('research:open-session', { detail: res }));
+      }
+    } catch (err) {
+      statusEl.textContent = String(err?.message || err || 'Could not send citations to Solve.');
+    } finally {
+      pending = false;
+      sendBtn.disabled = false;
+    }
+  });
+  head.append(sendBtn, statusEl);
   section.append(head);
 
-  const rawVerdicts = Array.isArray(view?.verdicts?.verdicts) ? view.verdicts.verdicts : [];
   if (rawVerdicts.length === 0) {
     section.append(el('p', 'idea-card-meta', 'No verdicts computed yet. Run Map after reading to evaluate each part of the idea.'));
     return section;

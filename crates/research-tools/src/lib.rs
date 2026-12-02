@@ -110,6 +110,7 @@ pub mod solve_artifacts;
 mod solve_artifacts_sniff;
 pub mod solve_receipts;
 pub mod solve_setup;
+pub mod solve_setup_cited;
 mod solve_setup_prefill;
 pub mod solve_state;
 pub mod solve_status;

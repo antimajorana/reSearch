@@ -7,6 +7,7 @@
 use research_tools::paper_key::{Mode, NodeRef, PaperRef};
 use research_tools::quote_core::QuoteRef;
 use research_tools::solve_model::{DoneCriterion, SolveTarget, SymbolSpec, TaskKind};
+pub use research_tools::solve_setup_cited::CitedPremiseSpec;
 use research_tools::tool_profile::{
     MARKER_IDEA_STARTED, MARKER_INVESTIGATION_STARTED, MARKER_SOLVE_STARTED,
 };
@@ -45,6 +46,20 @@ pub enum ContextRole {
     Uses,
     KnownResult,
     Convention,
+    Citation,
+}
+
+impl ContextRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Definition => "definition",
+            Self::Assumption => "assumption",
+            Self::Uses => "uses",
+            Self::KnownResult => "known_result",
+            Self::Convention => "convention",
+            Self::Citation => "citation",
+        }
+    }
 }
 
 /// Verbatim statement text and its quote pointers (`00-overview.md` 4.1).

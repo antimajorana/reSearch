@@ -1,6 +1,7 @@
 // Explore Conversation multi-paper line-citation UI (package X15).
 // Renders matched line-citation chips through F6 `quote_chip.js` and explicit unread/wrong-paper
 // warning badges through `ui_badge.js` using safe DOM node/text APIs only (Rule S8 compliant).
+import { sendExploreCitationsToSolve } from './api_idea.js';
 import {
   createQuoteChip,
   formatLineRange,
@@ -20,6 +21,7 @@ export const CHAT_CITE_UNREAD_WORD = 'unread';
 export const CHAT_CITE_UNREAD_DEFAULT_REASON = 'Lines not read from this paper in this conversation';
 export const CHAT_CITE_INLINE_TITLE =
   'Opens these matched lines in the source viewer. The model chose this citation.';
+export const SEND_CITATIONS_TO_SOLVE_LABEL = 'Send citations to Solve';
 
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'BUTTON', 'A', 'SCRIPT', 'STYLE']);
 const INLINE_CITE_BRACKET_RE = /\[([^\[\]\n]+)\]/g;
@@ -73,6 +75,7 @@ export function normalizeChatCitation(raw) {
     ocr_tag: ocr ? 'OCR' : null,
     text_basis: textBasis,
     quote: raw.quote ? String(raw.quote) : (raw.excerpt ? String(raw.excerpt) : ''),
+    label: raw.label ? String(raw.label).trim() : '',
   };
 }
 
@@ -86,6 +89,32 @@ export function partitionChatCitations(citations) {
     else unread.push(norm);
   }
   return { matched, unread };
+}
+
+export function buildChatCitationsHandoffPayload(citations, options = {}) {
+  const { matched } = partitionChatCitations(citations);
+  const items = [];
+  const seen = new Set();
+  for (const c of matched) {
+    if ((!c.source_id && !c.path) || !isPositiveInt(c.start_line) || !isPositiveInt(c.end_line)) continue;
+    const key = `${c.source_id || ''}|${c.path || ''}|${c.start_line}|${c.end_line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = { start_line: c.start_line, end_line: c.end_line };
+    if (c.source_id) entry.source_id = c.source_id;
+    if (c.path) entry.path = c.path;
+    if (c.quote) entry.quote = c.quote;
+    if (c.paper_key) entry.paper_key = c.paper_key;
+    if (c.label) entry.label = c.label;
+    items.push(entry);
+  }
+  const title = String(options.title || '').trim();
+  const statement = String(options.statement || '').trim();
+  return {
+    citations: items,
+    ...(title ? { title } : {}),
+    ...(statement ? { statement } : {}),
+  };
 }
 
 /**
@@ -219,6 +248,56 @@ export function renderExploreChatCitations(citations, options = {}) {
       }),
     );
   }
+  const sendBtn = el('button', 'pill-btn sm idea-send-cites-btn', SEND_CITATIONS_TO_SOLVE_LABEL);
+  sendBtn.type = 'button';
+  sendBtn.setAttribute('data-action', 'send-citations-to-solve');
+  sendBtn.setAttribute('data-testid', 'chat-send-citations-to-solve-btn');
+  const statusEl = el('span', 'idea-card-meta idea-handoff-status', '');
+  statusEl.setAttribute('role', 'status');
+  statusEl.setAttribute('data-testid', 'chat-handoff-status');
+  const initialPayload = buildChatCitationsHandoffPayload(matched, options);
+  if (matched.length === 0 || initialPayload.citations.length === 0) {
+    sendBtn.disabled = true;
+    sendBtn.setAttribute('data-empty-citations', 'true');
+    sendBtn.title = 'No matched citations available to send to Solve';
+  }
+  let pending = false;
+  sendBtn.addEventListener('click', async () => {
+    if (pending) return;
+    const payload = buildChatCitationsHandoffPayload(matched, options);
+    if (payload.citations.length === 0) {
+      statusEl.textContent = 'No matched citations to send.';
+      return;
+    }
+    pending = true;
+    sendBtn.disabled = true;
+    statusEl.textContent = 'Sending to Solve…';
+    try {
+      let res;
+      if (typeof options.onSendCitationsToSolve === 'function') {
+        res = await options.onSendCitationsToSolve(payload);
+      } else {
+        const sid = String(options.sessionId || globalThis.__reSearchActiveSessionId || '').trim();
+        if (!sid) {
+          statusEl.textContent = 'Session ID unavailable to send citations.';
+          return;
+        }
+        res = await sendExploreCitationsToSolve(sid, payload);
+      }
+      statusEl.textContent = 'Sent to Solve.';
+      if (typeof options.onOpenChildSession === 'function') {
+        options.onOpenChildSession(res);
+      } else if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('research:open-session', { detail: res }));
+      }
+    } catch (err) {
+      statusEl.textContent = String(err?.message || err || 'Could not send citations to Solve.');
+    } finally {
+      pending = false;
+      sendBtn.disabled = false;
+    }
+  });
+  head.append(sendBtn, statusEl);
   section.append(head);
 
   if (matched.length > 0) {

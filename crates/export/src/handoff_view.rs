@@ -2,16 +2,20 @@
 //! inspection for hand-off packets (package F7, `00-overview.md` section 4 rules 2, 3, 4, 5).
 
 use crate::handoff_types::{
-    ContextRole, ExploreQuestionKind, HandoffAsk, HandoffPacket, HANDOFF_PACKET_EVENT,
-    HANDOFF_SENT_EVENT,
+    CitedPremiseSpec, ContextRole, ExploreQuestionKind, HandoffAsk, HandoffContextItem,
+    HandoffPacket, HANDOFF_PACKET_EVENT, HANDOFF_SENT_EVENT,
 };
 use ledger::Ledger;
 use research_tools::paper_key::{Mode, NodeRef, PaperRef};
-use research_tools::quote_core::QuoteRef;
+use research_tools::quote_core::{clip_quote, clip_to_chars, QuoteRef};
 use research_tools::solve_model::{DoneCriterion, SolveTarget, SymbolSpec, TaskKind};
+use research_tools::solve_setup_cited::{
+    MAX_CITED_PREMISES, MAX_PREMISE_EXCERPT_CHARS, MAX_PREMISE_LABEL_CHARS, MAX_PREMISE_TEXT_CHARS,
+};
 use research_tools::tool_profile::session_mode_from_events;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Initial step kind created from a hand-off packet in Solve (Rule 2: never Verified or
 /// Numerically checked; only Given or Cited once its quote matched in the child).
@@ -55,6 +59,8 @@ pub struct SolvePrefill {
     pub risks: Vec<String>,
     pub stop_if: Vec<String>,
     pub steps: Vec<SolvePrefillStep>,
+    #[serde(default)]
+    pub cited_premises: Vec<CitedPremiseSpec>,
     pub papers: Vec<PaperRef>,
     pub model_notes: Vec<LabeledModelNote>,
     pub user_notes: Vec<String>,
@@ -112,6 +118,135 @@ fn format_model_notes(packet: &HandoffPacket) -> Vec<LabeledModelNote> {
         .collect()
 }
 
+fn quote_dedupe_key(q: &QuoteRef) -> (String, String, usize, usize, String) {
+    (
+        q.source_id.clone(),
+        q.path.clone(),
+        q.start_line,
+        q.end_line,
+        q.quote_sha256.clone(),
+    )
+}
+
+fn clipped_excerpt_for(
+    q: &QuoteRef,
+    quote_texts: Option<&BTreeMap<String, String>>,
+) -> Option<String> {
+    quote_texts
+        .and_then(|map| map.get(&q.quote_sha256))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| clip_to_chars(clip_quote(s), MAX_PREMISE_EXCERPT_CHARS).to_string())
+}
+
+fn context_premise_label(item: &HandoffContextItem) -> String {
+    let node_id = item.from.id.trim();
+    let raw = match &item.from.paper {
+        Some(paper) => format!("{node_id} ({})", paper.key.as_str()),
+        None => node_id.to_string(),
+    };
+    clip_to_chars(&raw, MAX_PREMISE_LABEL_CHARS).to_string()
+}
+
+/// Build structured [`CitedPremiseSpec`] records from a child-verified [`HandoffPacket`].
+///
+/// Emits statement quotes (deduped) followed by context quotes (deduped) and unquoted context
+/// items (`quote_ref: None`, `excerpt: None` for `Given` premises). Capped at [`MAX_CITED_PREMISES`].
+pub fn build_cited_premises_from_packet(
+    packet: &HandoffPacket,
+    quote_texts: Option<&BTreeMap<String, String>>,
+) -> Vec<CitedPremiseSpec> {
+    let mut out = Vec::new();
+    let mut seen_quotes: BTreeSet<(String, String, usize, usize, String)> = BTreeSet::new();
+
+    let stmt_label_raw = packet.title.trim();
+    let stmt_label = if stmt_label_raw.is_empty() {
+        clip_to_chars(packet.from.id.trim(), MAX_PREMISE_LABEL_CHARS).to_string()
+    } else {
+        clip_to_chars(stmt_label_raw, MAX_PREMISE_LABEL_CHARS).to_string()
+    };
+    let stmt_text_raw = packet.statement.text.trim();
+    let stmt_text = if stmt_text_raw.is_empty() {
+        clip_to_chars(&stmt_label, MAX_PREMISE_TEXT_CHARS).to_string()
+    } else {
+        clip_to_chars(stmt_text_raw, MAX_PREMISE_TEXT_CHARS).to_string()
+    };
+    let stmt_paper_key = packet.from.paper.as_ref().map(|p| p.key.as_str().to_string());
+
+    for q in &packet.statement.quotes {
+        if out.len() >= MAX_CITED_PREMISES {
+            return out;
+        }
+        if !seen_quotes.insert(quote_dedupe_key(q)) {
+            continue;
+        }
+        out.push(CitedPremiseSpec {
+            id: format!("cp-{}", out.len() + 1),
+            role: "statement".to_string(),
+            from_mode: packet.from.mode,
+            from_session: packet.from.session.clone(),
+            from_node_id: packet.from.id.clone(),
+            label: stmt_label.clone(),
+            text: stmt_text.clone(),
+            quote_ref: Some(q.clone()),
+            excerpt: clipped_excerpt_for(q, quote_texts),
+            paper_key: stmt_paper_key.clone(),
+        });
+    }
+
+    for item in &packet.context {
+        if out.len() >= MAX_CITED_PREMISES {
+            break;
+        }
+        let label = context_premise_label(item);
+        let text_raw = item.text.trim();
+        let text = if text_raw.is_empty() {
+            clip_to_chars(&label, MAX_PREMISE_TEXT_CHARS).to_string()
+        } else {
+            clip_to_chars(text_raw, MAX_PREMISE_TEXT_CHARS).to_string()
+        };
+        let paper_key = item.from.paper.as_ref().map(|p| p.key.as_str().to_string());
+
+        if item.quotes.is_empty() {
+            out.push(CitedPremiseSpec {
+                id: format!("cp-{}", out.len() + 1),
+                role: item.role.as_str().to_string(),
+                from_mode: item.from.mode,
+                from_session: item.from.session.clone(),
+                from_node_id: item.from.id.clone(),
+                label,
+                text,
+                quote_ref: None,
+                excerpt: None,
+                paper_key,
+            });
+        } else {
+            for q in &item.quotes {
+                if out.len() >= MAX_CITED_PREMISES {
+                    return out;
+                }
+                if !seen_quotes.insert(quote_dedupe_key(q)) {
+                    continue;
+                }
+                out.push(CitedPremiseSpec {
+                    id: format!("cp-{}", out.len() + 1),
+                    role: item.role.as_str().to_string(),
+                    from_mode: item.from.mode,
+                    from_session: item.from.session.clone(),
+                    from_node_id: item.from.id.clone(),
+                    label: label.clone(),
+                    text: text.clone(),
+                    quote_ref: Some(q.clone()),
+                    excerpt: clipped_excerpt_for(q, quote_texts),
+                    paper_key: paper_key.clone(),
+                });
+            }
+        }
+    }
+
+    out
+}
+
 /// Build the target mode's deterministic setup prefill from a child-verified `HandoffPacket`.
 pub fn build_prefill(packet: &HandoffPacket, quotes_dropped: usize) -> Result<HandoffPrefill, String> {
     packet.validate()?;
@@ -143,6 +278,7 @@ pub fn prefill_solve_setup(packet: &HandoffPacket, quotes_dropped: usize) -> Res
             quotes: item.quotes.clone(),
         })
         .collect();
+    let cited_premises = build_cited_premises_from_packet(packet, None);
     Ok(SolvePrefill {
         title: packet.title.clone(),
         origin: packet.from.clone(),
@@ -157,6 +293,7 @@ pub fn prefill_solve_setup(packet: &HandoffPacket, quotes_dropped: usize) -> Res
         risks: ask.risks.clone(),
         stop_if: ask.stop_if.clone(),
         steps,
+        cited_premises,
         papers: packet.papers.clone(),
         model_notes: format_model_notes(packet),
         user_notes: packet.user_notes.clone(),

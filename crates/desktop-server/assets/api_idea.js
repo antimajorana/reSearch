@@ -96,4 +96,13 @@ export function getExploreHandoffs(sessionId) {
   return ideaJson('GET', `/api/sessions/${encodeURIComponent(sessionId)}/handoffs`);
 }
 
-
+/** Send structured Explore citations into a new Solve session (`POST /api/sessions/{id}/idea/citations-to-solve`). */
+export function sendExploreCitationsToSolve(sessionId, payload = {}) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return Promise.reject(new Error('sessionId is required to send citations to Solve'));
+  return ideaJson(
+    'POST',
+    `/api/sessions/${encodeURIComponent(sid)}/idea/citations-to-solve`,
+    payload,
+  );
+}

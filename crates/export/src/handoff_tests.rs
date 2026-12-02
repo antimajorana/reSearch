@@ -484,3 +484,95 @@ fn rejects_research_target_mode_and_mismatched_ask_kind() {
     .expect_err("must reject mismatched ask kind");
     assert!(err.contains("does not match"));
 }
+
+#[test]
+fn solve_prefill_populates_structured_cited_premises_and_context_role_citation_round_trips() {
+    let encoded = serde_json::to_value(ContextRole::Citation).expect("encode citation role");
+    assert_eq!(encoded, json!("citation"));
+    assert_eq!(serde_json::from_value::<ContextRole>(encoded).expect("decode"), ContextRole::Citation);
+    assert_eq!(ContextRole::Citation.as_str(), "citation");
+
+    let tmp = TempDir::new().expect("tempdir");
+    let origin = "s-explore-cites";
+    let text = "Line 1: Toy theorem text.\nLine 2: Supporting lemma text.\nLine 3: Extra line.\n";
+    let (rel_path, file_hash) = seed_origin_session(
+        tmp.path(), origin, MARKER_IDEA_STARTED, "src-c1", "paper.tex", text,
+    );
+    let q_stmt_str = "Line 1: Toy theorem text.";
+    let q_cite_str = "Line 2: Supporting lemma text.";
+    let q_stmt = make_quote_ref("src-c1", &rel_path, &file_hash, 1, 1, q_stmt_str, Some(10));
+    let q_cite = make_quote_ref("src-c1", &rel_path, &file_hash, 2, 2, q_cite_str, Some(11));
+    let q_bad = make_quote_ref("src-c1", &rel_path, &file_hash, 3, 3, "Not in file.", Some(12));
+
+    let ledger = Ledger::open_existing(tmp.path()).expect("open ledger");
+    ledger
+        .append(origin, "idea.chat_citations", 1, &json!({ "citations": [{ "quote": q_cite_str }] }))
+        .expect("append idea.chat_citations");
+
+    let mut pkt = sample_solve_packet(origin, q_stmt.clone(), q_cite.clone(), q_bad);
+    pkt.from = origin_node(origin, Mode::Explore, "r-1");
+    pkt.context[0].role = ContextRole::Citation;
+    pkt.context[0].quotes.push(q_cite.clone()); // duplicate quote should be deduped
+
+    let receipt = execute_handoff(
+        tmp.path(),
+        &HandoffRequest { packet: pkt, quote_texts: BTreeMap::new(), extra_source_ids: Vec::new() },
+    )
+    .expect("execute_handoff");
+    let HandoffPrefill::Solve(prefill) =
+        build_prefill(&receipt.packet, receipt.quotes_dropped).expect("prefill")
+    else {
+        panic!("expected Solve prefill");
+    };
+
+    assert_eq!(prefill.cited_premises.len(), 3);
+    assert_eq!(prefill.cited_premises[0].role, "statement");
+    assert_eq!(prefill.cited_premises[0].from_mode, Mode::Explore);
+    assert!(prefill.cited_premises[0].quote_ref.is_some());
+    assert_eq!(prefill.cited_premises[0].quote_ref.as_ref().unwrap().evidence_seq, None);
+    assert_eq!(prefill.cited_premises[1].role, "citation");
+    assert!(prefill.cited_premises[1].quote_ref.is_some());
+    assert_eq!(prefill.cited_premises[2].role, "assumption");
+    assert_eq!(prefill.cited_premises[2].quote_ref, None);
+    assert_eq!(prefill.cited_premises[2].excerpt, None);
+
+    let mut texts = BTreeMap::new();
+    texts.insert(q_stmt.quote_sha256.clone(), q_stmt_str.to_string());
+    texts.insert(q_cite.quote_sha256.clone(), q_cite_str.to_string());
+    let with_excerpts = build_cited_premises_from_packet(&receipt.packet, Some(&texts));
+    assert_eq!(with_excerpts[0].excerpt.as_deref(), Some(q_stmt_str));
+    assert_eq!(with_excerpts[1].excerpt.as_deref(), Some(q_cite_str));
+    assert_eq!(with_excerpts[2].excerpt, None);
+    research_tools::solve_setup_cited::validate_cited_premises(&with_excerpts)
+        .expect("prefill premises must validate");
+}
+
+#[test]
+fn deny_unknown_fields_blocks_verdict_tier_and_badge_across_packet_context_and_cited_premise() {
+    for bad_key in ["verdict", "tier", "badge"] {
+        let mut pkt = json!({
+            "from": { "session": "s-1", "mode": "investigate", "id": "n-1" },
+            "target_mode": "solve", "title": "T",
+            "statement": { "text": "x = 1", "quotes": [] },
+            "ask": { "kind": "solve", "fields": { "task_kind": "prove", "target": { "description": "p", "form": "proof" } } }
+        });
+        pkt.as_object_mut().unwrap().insert(bad_key.into(), json!("verified"));
+        assert!(serde_json::from_value::<HandoffPacket>(pkt).is_err());
+
+        let mut ctx = json!({
+            "role": "citation",
+            "from": { "session": "s-1", "mode": "explore", "id": "c-1" },
+            "text": "y = 2"
+        });
+        ctx.as_object_mut().unwrap().insert(bad_key.into(), json!("verified"));
+        assert!(serde_json::from_value::<HandoffContextItem>(ctx).is_err());
+
+        let mut premise = json!({
+            "id": "cp-1", "role": "citation", "from_mode": "explore",
+            "from_session": "s-1", "from_node_id": "c-1", "label": "L", "text": "y = 2"
+        });
+        premise.as_object_mut().unwrap().insert(bad_key.into(), json!("verified"));
+        assert!(serde_json::from_value::<CitedPremiseSpec>(premise).is_err());
+    }
+}
+
