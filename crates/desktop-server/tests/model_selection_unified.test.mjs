@@ -330,7 +330,7 @@ test('all 4 modes (Chat, Investigate, Solve, Explore) share the 3-step picker an
     const solveView = createSolveSetupView(solveHost, { initial: { modelConnected: true, connectedModels } });
     assert.deepEqual(
       solveHost.querySelector('[data-testid="solve-solver-provider"]').querySelectorAll('option').map((o) => o.value),
-      ['', 'chatgpt', 'claude-cli', 'antigravity', 'ollama'],
+      ['chatgpt', 'claude-cli', 'antigravity', 'ollama'],
     );
     assert.deepEqual(
       solveHost.querySelector('[data-testid="solve-verifier-provider"]').querySelectorAll('option').map((o) => o.value),
@@ -399,9 +399,7 @@ test('Settings > Models checkboxes and Show older versions persist and immediate
 
     const solveHost = dom.makeEl('div');
     const connectedModels = normalizeConnectedModels(data.providers);
-    const solveView = createSolveSetupView(solveHost, {
-      initial: { modelConnected: true, connectedModels, solver: { provider: 'chatgpt', model: 'gpt-6.2-astra' } },
-    });
+    const solveView = createSolveSetupView(solveHost, { initial: { modelConnected: true, connectedModels } });
     dom.doc.addEventListener('research:models-updated', (ev) => {
       solveView.applyView({ connected_models: normalizeConnectedModels(ev.detail) });
     });

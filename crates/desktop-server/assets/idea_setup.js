@@ -206,6 +206,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   const modelPicker = createThreeStepModelPicker(modelHost, {
     testIdPrefix: 'explore-model',
     allowEmpty: true,
+    emptyProvider: true,
     allowCli: true,
     modelValueMode: 'key',
     value: initialModel,

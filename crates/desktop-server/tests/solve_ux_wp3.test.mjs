@@ -298,7 +298,7 @@ test('Items 6 & 7 & #22: Solve Solver AND Verifier expose all signed-in provider
     const solverProv = host.querySelector('[data-testid="solve-solver-provider"]');
     assert.deepEqual(
       solverProv.querySelectorAll('option').map((o) => o.value),
-      ['', 'claude-cli', 'antigravity', 'chatgpt', 'anthropic'],
+      ['claude-cli', 'antigravity', 'chatgpt', 'anthropic'],
       'Solver must offer all signed-in providers including Claude Code and Antigravity',
     );
     solverProv.value = 'chatgpt';

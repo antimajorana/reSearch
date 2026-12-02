@@ -354,7 +354,7 @@ test('mode_stages.js populates Solver dropdown with connected models, refreshes 
     await stages.syncFromRail('s-run-auto', [{ id: 's-run-auto', mode: 'solve' }]);
     const solverProvider = dom.solveStage.querySelector('[data-testid="solve-solver-provider"]');
     assert.ok(solverProvider && dom.solveStage.querySelector('[data-testid="solve-solver-effort"]'));
-    assert.deepEqual(solverProvider.querySelectorAll('option').map((o) => o.value), ['', 'claude-cli', 'chatgpt']);
+    assert.deepEqual(solverProvider.querySelectorAll('option').map((o) => o.value), ['claude-cli', 'chatgpt']);
     solverProvider.value = 'chatgpt';
     solverProvider.dispatch('change');
     const solverSelect = dom.solveStage.querySelector('[data-testid="solve-solver-select"]');
