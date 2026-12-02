@@ -389,7 +389,10 @@ pub fn build_solve_cli_prompt(
          (`Integral(...)`, `Derivative(...)`, `Sum(...)`, `UnevaluatedExpr(...)`) and build the \
          other side independently; identical sides return `trivial` and earn no tier. \
          If a tool returns `GATE <id>: ...`, follow the gate instruction (record via `step_record` \
-         or discard via `ledger_note` starting with `discard:`). Call `solve_finish` when done.\n",
+         or discard via `ledger_note` starting with `discard:`). \
+         Tool keys: `sympy_eval` takes `{\"code\"}`; `step_record` requires `{\"entry_type\",\"summary\",\"details\"}` \
+         plus optional `\"depends_on\"` and `\"claims\"`; `solve_finish` requires `{\"final_entry_id\",\"summary_markdown\"}`. \
+         Call `solve_finish` when done.\n",
     );
     if needs_title {
         out.push_str("Use `set_session_title` once with a concise title in the user's language.\n");
@@ -434,7 +437,7 @@ pub fn build_solve_cli_prompt(
             let _ = writeln!(out, "Done criteria: {}", ids.join(", "));
         }
         let workflow = match setup.task_kind {
-            TaskKind::Calculate => "Record cited computation steps first (`symbolic_computation`) with saved handles and `claims`, then a `final_answer` whose `claims` state the target before calling `solve_finish`.",
+            TaskKind::Calculate => "Record cited computation steps first (`symbolic_computation`) with saved handles and `claims`, then a `final_answer` whose `claims` state the target before calling `solve_finish` (put derivation prose in those steps' `details` rather than claim-less intermediate `derivation` steps, which lower `effective_tier` below Verified).",
             TaskKind::Prove => "Decompose the proof into steps, attach saved-handle `claims` wherever symbolic sub-identities occur, and conclude with a `final_answer` step before calling `solve_finish`.",
             TaskKind::CheckDerivation => "Check each derivation step with independent `save_expr` handles and `claims`, pinpointing any failing transition or confirming the target in `final_answer`.",
         };

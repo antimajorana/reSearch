@@ -28,9 +28,12 @@ later steps reference versioned handles rather than re-typed text.\n\
 or an unevaluated string `save_expr(\"lhs\", \"(x + 1)**2\", locals=...)`) against an \
 independently constructed RHS. Never save the same expected constant or simplified result on both sides: \
 identical-side claims return `trivial` and earn no tier.\n\
-- Record computation steps (`symbolic_computation` or `numerical_computation`) citing the \
-`sympy_eval` `tool_call_ref`, build supporting `derivation`/`result` steps, and conclude with a \
-`final_answer` step matching the requested target form, order, or digits.",
+- Attach structured `claims` over saved handles on every `symbolic_computation`, \
+`numerical_computation`, and `final_answer` step citing the `sympy_eval` `tool_call_ref`, and \
+conclude with a `final_answer` step matching the requested target form, order, or digits. Put \
+explanatory derivation prose in those checked steps' `details` rather than inserting separate \
+claim-less `derivation` steps into `depends_on`, because any unverified ancestor lowers \
+`final_answer`'s `effective_tier` below `Verified`.",
         TaskKind::Prove => "\
 Task Kind: prove\n\
 - Record foundational hypotheses and setup assumptions first (`assumption`), then construct a \
