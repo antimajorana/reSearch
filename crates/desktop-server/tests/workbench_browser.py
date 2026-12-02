@@ -9,29 +9,52 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from playwright.sync_api import expect, sync_playwright
-from research_display_browser import check_research_display
-from project_backup_browser import check_project_backup
-from pdf_preview_browser import check_pdf_preview
-from recovery_example_browser import check_recovery_example
-from investigation_browser import check_investigation
-from session_folders_browser import check_session_folders
-from mode_stages_browser import check_mode_stages
-from pkg3_browser import check_pkg3
-from pkg4_browser import check_pkg4
-from h5_stream_reconnect_browser import check_h5_stream_reconnect
-from h5_long_session_browser import check_h5_long_session
-from h5_audit_regressions_browser import check_h5_audit_regressions
-from pkg5a_shell_browser import check_pkg5a_shell
-from pkg5b_investigate_browser import check_pkg5b_investigate
-from pkg5c_solve_explore_browser import check_pkg5c
-from qa_slice1_browser import check_qa_slice1
-from qa_slice3_browser import check_qa_slice3
-from qa_slice4_browser import check_qa_slice4
-from qa_slice5_browser import check_slice5_explore
+JOURNEY_NAMES: tuple[str, ...] = (
+    "workbench 1440x900",
+    "workbench 1024x768",
+    "workbench 390x844",
+    "research display",
+    "pdf preview",
+    "recovery example",
+    "investigation",
+    "session folders",
+    "mode stages",
+    "pkg3 honesty rendering citations budgets",
+    "pkg4 shell polish accessibility rename folders",
+    "h5 stream reconnect",
+    "h5 long session fold",
+    "h5 audit regressions",
+    "pkg5a shell simplification and polish",
+    "pkg5b investigate cleanup explain menus polish",
+    "pkg5c solve why legend artifacts explore polish",
+    "qa slice 1 shell settings lessons library",
+    "qa slice 3 investigate v3 shell entry katex",
+    "qa slice 4 solve setup steps why remember",
+    "qa slice 5 explore views exports attachments",
+)
+
+
+def parse_shard_spec(spec: str) -> tuple[int, int]:
+    """Parse a 1-based INDEX/TOTAL shard specification strictly."""
+    if not isinstance(spec, str) or not re.fullmatch(r"[0-9]+/[0-9]+", spec):
+        raise ValueError(f"Invalid shard spec {spec!r}; expected INDEX/TOTAL (e.g. 1/2)")
+    index_str, total_str = spec.split("/", 1)
+    index, total = int(index_str), int(total_str)
+    if total < 1 or index < 1 or index > total:
+        raise ValueError(f"Shard spec {spec!r} out of range; expected 1 <= INDEX <= TOTAL")
+    return index, total
+
+
+def select_shard(items: list | tuple, spec: str) -> list:
+    """Return the round-robin interleaved slice for 1-based shard INDEX/TOTAL."""
+    index, total = parse_shard_spec(spec)
+    return list(items[index - 1 :: total])
 
 
 def check_workbench(browser, binary, width, height):
+    from playwright.sync_api import expect
+    from project_backup_browser import check_project_backup
+
     with tempfile.TemporaryDirectory(prefix="re-search-browser-") as temp:
         root = Path(temp)
         workspace = root / "manuscript"
@@ -157,17 +180,27 @@ def check_workbench(browser, binary, width, height):
             server.wait(timeout=10)
 
 
-def main():
-    import sys
-    import traceback
+def _build_journeys(binary: Path) -> list[tuple[str, object]]:
+    from research_display_browser import check_research_display
+    from pdf_preview_browser import check_pdf_preview
+    from recovery_example_browser import check_recovery_example
+    from investigation_browser import check_investigation
+    from session_folders_browser import check_session_folders
+    from mode_stages_browser import check_mode_stages
+    from pkg3_browser import check_pkg3
+    from pkg4_browser import check_pkg4
+    from h5_stream_reconnect_browser import check_h5_stream_reconnect
+    from h5_long_session_browser import check_h5_long_session
+    from h5_audit_regressions_browser import check_h5_audit_regressions
+    from pkg5a_shell_browser import check_pkg5a_shell
+    from pkg5b_investigate_browser import check_pkg5b_investigate
+    from pkg5c_solve_explore_browser import check_pkg5c
+    from qa_slice1_browser import check_qa_slice1
+    from qa_slice3_browser import check_qa_slice3
+    from qa_slice4_browser import check_qa_slice4
+    from qa_slice5_browser import check_slice5_explore
 
-    cli = argparse.ArgumentParser(description=__doc__)
-    executable = "re-search.exe" if os.name == "nt" else "re-search"
-    cli.add_argument("--binary", type=Path, default=Path("target/debug") / executable)
-    cli.add_argument("--chromium", help="Use a system Chromium executable")
-    args = cli.parse_args()
-    binary = args.binary.resolve()
-    journeys = [
+    all_journeys = [
         ("workbench 1440x900", lambda b: check_workbench(b, binary, 1440, 900)),
         ("workbench 1024x768", lambda b: check_workbench(b, binary, 1024, 768)),
         ("workbench 390x844", lambda b: check_workbench(b, binary, 390, 844)),
@@ -190,6 +223,27 @@ def main():
         ("qa slice 4 solve setup steps why remember", lambda b: check_qa_slice4(b, binary)),
         ("qa slice 5 explore views exports attachments", lambda b: check_slice5_explore(b, binary)),
     ]
+    assert [name for name, _ in all_journeys] == list(JOURNEY_NAMES), "JOURNEY_NAMES drifted from _build_journeys"
+    return all_journeys
+
+
+def main():
+    import sys
+    import traceback
+    from playwright.sync_api import sync_playwright
+
+    cli = argparse.ArgumentParser(description=__doc__)
+    executable = "re-search.exe" if os.name == "nt" else "re-search"
+    cli.add_argument("--binary", type=Path, default=Path("target/debug") / executable)
+    cli.add_argument("--chromium", help="Use a system Chromium executable")
+    cli.add_argument("--shard", default="1/1", help="1-based INDEX/TOTAL shard slice (default: 1/1)")
+    args = cli.parse_args()
+    try:
+        parse_shard_spec(args.shard)
+    except ValueError as exc:
+        cli.error(str(exc))
+    binary = args.binary.resolve()
+    journeys = select_shard(_build_journeys(binary), args.shard)
     failures = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
@@ -197,10 +251,10 @@ def main():
             for index, (name, run) in enumerate(journeys, 1):
                 try:
                     run(browser)
-                    print(f"[{index}/{len(journeys)}] PASS {name}", flush=True)
+                    print(f"[shard {args.shard}] [{index}/{len(journeys)}] PASS {name}", flush=True)
                 except Exception:
                     failures.append((name, traceback.format_exc()))
-                    print(f"[{index}/{len(journeys)}] FAIL {name}", flush=True)
+                    print(f"[shard {args.shard}] [{index}/{len(journeys)}] FAIL {name}", flush=True)
         finally:
             browser.close()
     if failures:

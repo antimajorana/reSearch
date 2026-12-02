@@ -12,27 +12,65 @@ concurrency:
   group: workbench-checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RUST_VERSION: '1.100.0'
+  PLAYWRIGHT_VERSION: '1.65.3'
+
 jobs:
   file-length:
     name: Touched source files stay within 600 lines
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Check the rule itself
         run: python3 scripts/check_file_length.py --self-test
       - name: Check the files this pull request touches
+        if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 scripts/check_file_length.py --base "origin/$BASE_REF"
-  windows:
-    name: Research workflows on Windows
+      - name: Check browser and Rust shard partitioning
+        run: python3 -m unittest crates/desktop-server/tests/test_workbench_browser_shards.py
+      - name: Check interface logic
+        run: node --test crates/desktop-server/tests/*.test.mjs
+
+  rust-tests:
+    name: Rust tests (${{ matrix.label }})
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: core & agent
+            cache_tier: ws-core
+            mode: core
+            python_tests: 'false'
+            ds_shard: ''
+          - label: tools & worker
+            cache_tier: ws-srv
+            mode: tools-worker
+            python_tests: 'true'
+            ds_shard: ''
+          - label: desktop-server 1/2
+            cache_tier: ws-srv
+            mode: ds-1
+            python_tests: 'false'
+            ds_shard: '1/2'
+          - label: desktop-server 2/2
+            cache_tier: ws-srv
+            mode: ds-2
+            python_tests: 'false'
+            ds_shard: '2/2'
+          - label: desktop-server e2e
+            cache_tier: ws-core
+            mode: ds-e2e
+            python_tests: 'false'
+            ds_shard: ''
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -42,41 +80,260 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Check interface logic
+      - name: Resolve Windows cache paths
+        id: paths
         run: |
-          $tests = (Get-ChildItem crates/desktop-server/tests/*.test.mjs).FullName
-          node --test @tests
-      - name: Prepare and test the packaged math runtime
-        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
           $runtime = Join-Path $env:RUNNER_TEMP 'math-runtime'
-          python packaging/windows/stage_runtime.py --output $runtime
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $worker = Join-Path $runtime 'python.exe'
-          "RE_SEARCH_PYTHON=$worker" >> $env:GITHUB_ENV
-          & $worker -m unittest discover -s python
-      - name: Test the Rust workspace and worker integrations
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
+          "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
+          "math_runtime=$runtime" >> $env:GITHUB_OUTPUT
+      - name: Cache packaged math runtime
+        id: math-runtime-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ steps.paths.outputs.math_runtime }}
+          key: math-runtime-ci-${{ runner.os }}-${{ hashFiles('packaging/windows/stage_runtime.py') }}
+      - name: Prepare and test the packaged math runtime
+        env:
+          MATH_RUNTIME_DIR: ${{ steps.paths.outputs.math_runtime }}
+          MATH_RUNTIME_HIT: ${{ steps.math-runtime-cache.outputs.cache-hit }}
+          RUN_PYTHON_TESTS: ${{ matrix.python_tests }}
         run: |
-          rustup toolchain install 1.100.0 --profile minimal
+          if ($env:MATH_RUNTIME_HIT -ne 'true') {
+            if (Test-Path -LiteralPath $env:MATH_RUNTIME_DIR) {
+              Remove-Item -LiteralPath $env:MATH_RUNTIME_DIR -Recurse -Force
+            }
+            python packaging/windows/stage_runtime.py --output $env:MATH_RUNTIME_DIR
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $worker = Join-Path $env:MATH_RUNTIME_DIR 'python.exe'
+          "RE_SEARCH_PYTHON=$worker" >> $env:GITHUB_ENV
+          if ($env:RUN_PYTHON_TESTS -eq 'true') {
+            & $worker -B -m unittest discover -s python
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.paths.outputs.cargo_home }}/registry/index
+            ${{ steps.paths.outputs.cargo_home }}/registry/cache
+            ${{ steps.paths.outputs.cargo_home }}/registry/src
+            ${{ steps.paths.outputs.cargo_home }}/git/db
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ matrix.cache_tier }}-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ matrix.cache_tier }}-
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-
+      - name: Test the Rust slice
+        env:
+          SLICE_MODE: ${{ matrix.mode }}
+          DS_SHARD: ${{ matrix.ds_shard }}
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup override set 1.100.0
+          rustup override set $env:RUST_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --workspace --no-fail-fast
-      - name: Exercise the workbench in Chromium
+          switch ($env:SLICE_MODE) {
+            'core' {
+              cargo test --locked --workspace --exclude desktop-server --exclude research-tools --exclude worker --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'tools-worker' {
+              cargo test --locked -p research-tools -p worker --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-1' {
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '1/2')))"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
+              cargo test --locked -p desktop-server --lib --bins @testArgs --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              cargo test --locked -p desktop-server --doc --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-2' {
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '2/2')))"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
+              cargo test --locked -p desktop-server @testArgs --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-e2e' {
+              cargo build --locked -p mcp-server --bin core
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              cargo test --locked -p desktop-server --test solve_cli_e2e_parity --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            default { throw "Unknown SLICE_MODE '$env:SLICE_MODE'" }
+          }
+      - name: Trim Cargo cache bloat before save
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
+          Remove-Item -LiteralPath 'target/debug/incremental' -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath 'target/debug/deps') {
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+            }
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($sub in '.fingerprint', 'build') {
+            $dir = Join-Path 'target/debug' $sub
+            if (Test-Path -LiteralPath $dir) {
+              Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+  browser:
+    name: Chromium workbench (${{ matrix.shard }})
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: 1
+            shard: '1/2'
+          - id: 2
+            shard: '2/2'
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Resolve Windows cache paths
+        id: paths
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          $runtime = Join-Path $env:RUNNER_TEMP 'math-runtime'
+          $msPlaywright = Join-Path $env:LOCALAPPDATA 'ms-playwright'
+          $pipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
+          "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
+          "math_runtime=$runtime" >> $env:GITHUB_OUTPUT
+          "ms_playwright=$msPlaywright" >> $env:GITHUB_OUTPUT
+          "pip_cache=$pipCache" >> $env:GITHUB_OUTPUT
+      - name: Cache packaged math runtime
+        id: math-runtime-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ steps.paths.outputs.math_runtime }}
+          key: math-runtime-ci-${{ runner.os }}-${{ hashFiles('packaging/windows/stage_runtime.py') }}
+      - name: Prepare packaged math runtime
+        env:
+          MATH_RUNTIME_DIR: ${{ steps.paths.outputs.math_runtime }}
+          MATH_RUNTIME_HIT: ${{ steps.math-runtime-cache.outputs.cache-hit }}
+        run: |
+          if ($env:MATH_RUNTIME_HIT -ne 'true') {
+            if (Test-Path -LiteralPath $env:MATH_RUNTIME_DIR) {
+              Remove-Item -LiteralPath $env:MATH_RUNTIME_DIR -Recurse -Force
+            }
+            python packaging/windows/stage_runtime.py --output $env:MATH_RUNTIME_DIR
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $worker = Join-Path $env:MATH_RUNTIME_DIR 'python.exe'
+          "RE_SEARCH_PYTHON=$worker" >> $env:GITHUB_ENV
+      - name: Cache Cargo dependencies for CLI
+        id: cargo-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.paths.outputs.cargo_home }}/registry/index
+            ${{ steps.paths.outputs.cargo_home }}/registry/cache
+            ${{ steps.paths.outputs.cargo_home }}/registry/src
+            ${{ steps.paths.outputs.cargo_home }}/git/db
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-
+      - name: Cache Playwright Chromium and pip wheels
+        id: playwright-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.paths.outputs.ms_playwright }}
+            ${{ steps.paths.outputs.pip_cache }}
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Build workbench CLI
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked -p cli --bin re-search
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise the workbench shard in Chromium
         run: |
           $env:RESEARCH_GRAPH_SCREENSHOTS = Join-Path $env:RUNNER_TEMP 'research-graph-views'
-          python -m pip install playwright
+          python -m pip install --disable-pip-version-check "playwright==$env:PLAYWRIGHT_VERSION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m playwright install chromium --only-shell
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python crates/desktop-server/tests/workbench_browser.py
+          python crates/desktop-server/tests/workbench_browser.py --shard ${{ matrix.shard }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Trim Cargo cache bloat before save
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
+          Remove-Item -LiteralPath 'target/debug/incremental' -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath 'target/debug/deps') {
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+            }
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($sub in '.fingerprint', 'build') {
+            $dir = Join-Path 'target/debug' $sub
+            if (Test-Path -LiteralPath $dir) {
+              Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
       - name: Keep the tested graph views
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: research-graph-views
+          name: research-graph-views-shard-${{ matrix.id }}
           path: ${{ runner.temp }}/research-graph-views/*.png
           if-no-files-found: ignore
           retention-days: 7
+
+  windows:
+    name: Research workflows on Windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [file-length, rust-tests, browser]
+    if: always()
+    steps:
+      - name: Require all checks to pass
+        env:
+          FILE_LENGTH: ${{ needs.file-length.result }}
+          RUST_TESTS: ${{ needs.rust-tests.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "file-length=$FILE_LENGTH rust-tests=$RUST_TESTS browser=$BROWSER"
+          if [[ "$FILE_LENGTH" != "success" || "$RUST_TESTS" != "success" || "$BROWSER" != "success" ]]; then
+            echo "One or more upstream workbench checks did not succeed." >&2
+            exit 1
+          fi

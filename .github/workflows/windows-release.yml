@@ -131,6 +131,40 @@ jobs:
             throw "Checked-out commit '$commit' differs from resolved commit '$env:EXPECTED_COMMIT'."
           }
 
+      - name: Resolve Windows cache paths
+        id: paths
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
+          "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
+          "math_runtime=$(Join-Path $env:RUNNER_TEMP 'cached-math-runtime')" >> $env:GITHUB_OUTPUT
+
+      - name: Cache Cargo release dependencies
+        id: cargo-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.paths.outputs.cargo_home }}/registry/index
+            ${{ steps.paths.outputs.cargo_home }}/registry/cache
+            ${{ steps.paths.outputs.cargo_home }}/registry/src
+            ${{ steps.paths.outputs.cargo_home }}/git/db
+            target/release/.fingerprint
+            target/release/build
+            target/release/deps
+            target/${{ env.WINDOWS_TARGET }}/release/.fingerprint
+            target/${{ env.WINDOWS_TARGET }}/release/build
+            target/${{ env.WINDOWS_TARGET }}/release/deps
+          key: cargo-${{ runner.os }}-${{ env.RELEASE_RUST_VERSION }}-release-crt-static-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RELEASE_RUST_VERSION }}-release-crt-static-
+
+      - name: Cache packaged math runtime
+        id: math-runtime-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ steps.paths.outputs.math_runtime }}
+          key: math-runtime-stage-${{ runner.os }}-${{ hashFiles('packaging/windows/stage_runtime.py') }}
+
       - name: Set up Rust for MSVC
         run: |
           $toolchain = "${env:RELEASE_RUST_VERSION}-${env:WINDOWS_TARGET}"
@@ -163,6 +197,9 @@ jobs:
           retention-days: 14
 
       - name: Stage the installer payload
+        env:
+          MATH_RUNTIME_DIR: ${{ steps.paths.outputs.math_runtime }}
+          MATH_RUNTIME_HIT: ${{ steps.math-runtime-cache.outputs.cache-hit }}
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'reSearch-payload'
           $release = Join-Path $PWD "target/$env:WINDOWS_TARGET/release"
@@ -179,7 +216,12 @@ jobs:
           foreach ($name in '__init__.py', 'srepr_safe.py', 'algebra.py', 'algebra_probe.py', 'physics.py', 'physics_helpers.py', 'physics_matrix.py') {
             Copy-Item -LiteralPath (Join-Path 'python/checks' $name) -Destination $checks.FullName
           }
-          python packaging/windows/stage_runtime.py --output (Join-Path $stage 'runtime')
+          if ($env:MATH_RUNTIME_HIT -ne 'true') {
+            if (Test-Path -LiteralPath $env:MATH_RUNTIME_DIR) { Remove-Item -LiteralPath $env:MATH_RUNTIME_DIR -Recurse -Force }
+            python packaging/windows/stage_runtime.py --output $env:MATH_RUNTIME_DIR
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Copy-Item -LiteralPath $env:MATH_RUNTIME_DIR -Destination (Join-Path $stage 'runtime') -Recurse
           python scripts/generate-third-party-notices.py --target $env:WINDOWS_TARGET --output-dir (Join-Path $stage 'licenses')
           "INSTALLER_STAGE=$stage" >> $env:GITHUB_ENV
 
@@ -393,6 +435,30 @@ jobs:
             $message = $message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Host "::error title=Windows installed-app smoke::$message"
             throw
+          }
+
+      - name: Trim Cargo release cache bloat before save
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
+          foreach ($root in 'target/release', "target/$env:WINDOWS_TARGET/release") {
+            Remove-Item -LiteralPath (Join-Path $root 'incremental') -Recurse -Force -ErrorAction SilentlyContinue
+            $deps = Join-Path $root 'deps'
+            if (Test-Path -LiteralPath $deps) {
+              Get-ChildItem -LiteralPath $deps -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+              }
+              Get-ChildItem -LiteralPath $deps -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+              Get-ChildItem -LiteralPath $deps -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+              Get-ChildItem -LiteralPath $deps -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            foreach ($sub in '.fingerprint', 'build') {
+              $dir = Join-Path $root $sub
+              if (Test-Path -LiteralPath $dir) {
+                Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+              }
+            }
           }
 
       - name: Save verified release payload
