@@ -516,3 +516,43 @@ fn subset_claim_refuses_renamed_srepr_duplicate_but_allows_correction_step() {
     .unwrap();
     assert_eq!(corr["entry_id"], "e-2");
 }
+
+#[test]
+fn final_answer_without_claims_reports_own_tier_reason() {
+    let (_tmp, env, ledger, sid) = setup_env();
+    seed_sympy_and_expr(&ledger, &sid, "c-1", true, &[]);
+
+    let asm = run_step_record(
+        &env,
+        &ledger,
+        &sid,
+        "solver",
+        &json!({
+            "entry_type": "assumption",
+            "summary": "x is real",
+            "details": "Integration variable x in [0, 1]"
+        }),
+    )
+    .unwrap();
+    assert_eq!(asm["entry_id"], "e-1");
+    assert!(asm.get("own_tier_reason").is_none(), "assumption without claims must not report own_tier_reason: {asm}");
+
+    let out = run_step_record(
+        &env,
+        &ledger,
+        &sid,
+        "solver",
+        &json!({
+            "entry_type": "final_answer",
+            "summary": "I = 1/3",
+            "details": "Prose answer without claims.",
+            "depends_on": ["e-1"],
+            "tool_call_refs": ["c-1"]
+        }),
+    )
+    .unwrap();
+    assert_eq!(out["own_tier"], "unchecked");
+    assert!(out["claim_sha256"].is_null());
+    let reason = out["own_tier_reason"].as_str().expect("claim-less final_answer must return own_tier_reason");
+    assert!(reason.contains("no `claims`") && reason.contains("save_expr"), "{reason}");
+}

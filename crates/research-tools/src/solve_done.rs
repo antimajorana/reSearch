@@ -6,6 +6,9 @@ mod criteria;
 
 pub use self::criteria::{active_prior_finals_outside_closure, evaluate_done_criteria};
 pub use crate::solve_dropped_deps::{compute_dropped_dependencies, DroppedDependency};
+pub use crate::solve_repair::{
+    format_repair_round_prompt, has_repair_round, repair_round_payload, repairable_open_items,
+};
 
 use crate::proof_closure::closure_for_target;
 use crate::run_budget::{count_model_calls_breakdown, RunScope};
@@ -39,7 +42,7 @@ pub fn run_solve_finish(
     _env: &ResearchEnv,
     ledger: &Ledger,
     session: &str,
-    _caller: &str,
+    caller: &str,
     args: &Value,
 ) -> Result<Value, String> {
     let parsed = parse_finish_args(args)?;
@@ -107,6 +110,25 @@ pub fn run_solve_finish(
     out["seq"] = json!(appended.seq);
     if let Some(badge) = badge_for_step(&state, &parsed.final_entry_id) {
         out["badge"] = json!(badge);
+    }
+    // M6: On MCP/CLI routes (non-in-core callers), emit `solve.repair_round` once and return
+    // the `<solve_repair_round>` hint inline so the solver can repair unchecked/open items.
+    if status == SolveDoneStatus::FinishedOpenItems
+        && !matches!(caller, "user" | "solver:solve")
+        && !has_repair_round(&events)
+    {
+        if let Some((below_target, unmet_ids)) = repairable_open_items(&out) {
+            let rp = repair_round_payload(&parsed.final_entry_id, &unmet_ids, &below_target);
+            ledger
+                .append_with_hash(session, event_kinds::SOLVE_REPAIR_ROUND, EVENT_SCHEMA_VERSION, &rp)
+                .map_err(|e| format!("failed to record `solve.repair_round`: {e}"))?;
+            let hint = format_repair_round_prompt(
+                &unmet_ids,
+                &below_target,
+                out.get("criteria").unwrap_or(&Value::Null),
+            );
+            out["repair_round"] = Value::String(hint);
+        }
     }
     Ok(out)
 }

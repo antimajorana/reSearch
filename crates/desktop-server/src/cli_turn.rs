@@ -269,6 +269,9 @@ pub(crate) fn run_cli_turn(
     if !allowed_env.is_empty() {
         start_fields["env_auth_vars_allowed"] = json!(allowed_env);
     }
+    if req.get("solve_repair_continuation").and_then(Value::as_bool) == Some(true) {
+        start_fields["repair_round"] = json!(true);
+    }
     let tool_config = match kind {
         CliRouteKind::Claude => sdir.join(cli_route::TOOL_CONFIG_FILE),
         CliRouteKind::Antigravity => work.join(cli_route::antigravity::TOOL_CONFIG_REL),

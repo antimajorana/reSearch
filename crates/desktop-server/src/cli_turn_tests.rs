@@ -157,6 +157,18 @@ fn prompt_gating_keeps_research_instructions_strictly_out_of_solve_and_investiga
     assert!(solve_a.prompt.contains("Compute integral of x^2 from 0 to 1"));
     assert!(solve_a.prompt.contains(crate::cli_turn_setup::SOLVE_HANDLE_SURVIVAL_LINE));
     assert!(solve_a.prompt.contains("`step_record`") && solve_a.prompt.contains("`solve_finish`"));
+    assert!(
+        solve_a.prompt.contains("`claims`") && solve_a.prompt.contains("stays Unchecked"),
+        "M4: Solve CLI prompt must state claims contract:\n{}",
+        solve_a.prompt
+    );
+    assert!(
+        solve_a.prompt.contains("save_expr")
+            && solve_a.prompt.contains("Integral(")
+            && solve_a.prompt.contains("`final_answer`"),
+        "M4: Solve CLI prompt must guide Calculate workflow:\n{}",
+        solve_a.prompt
+    );
     for forbidden in ["search_formal_library", "check_symbolic_identity", "lean_check", "tool_call_ref"] {
         assert!(!solve_a.prompt.contains(forbidden), "Solve prompt leaked `{forbidden}`:\n{}", solve_a.prompt);
     }
