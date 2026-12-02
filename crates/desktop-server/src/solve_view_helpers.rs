@@ -133,6 +133,17 @@ pub fn run_calls_breakdown_json_from_breakdown(
     })
 }
 
+/// Extract per-leg call count from the latest `solve.paused` `leg_cap` open item, if present (`M2`).
+pub fn paused_leg_calls_used(state: &SolveState) -> Option<u64> {
+    state.last_paused.as_ref().and_then(|p| {
+        p.open_items.iter().find_map(|item| {
+            (item.get("kind").and_then(Value::as_str) == Some("leg_cap"))
+                .then(|| item.get("used").and_then(Value::as_u64))
+                .flatten()
+        })
+    })
+}
+
 pub fn badge_icon_and_tone(effective: Tier, stale: bool) -> (&'static str, &'static str) {
     if stale || effective == Tier::Stale {
         return ("warn", "muted");

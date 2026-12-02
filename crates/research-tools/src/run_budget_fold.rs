@@ -6,7 +6,10 @@ use ledger::{Event, SessionProjection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run_budget::{is_cli_route, ModelCallBreakdown, IDEA_EXCHANGE_EVENT};
+use crate::run_budget::{
+    cli_tool_generation_id, is_cli_route, is_housekeeping_cli_tool, ModelCallBreakdown,
+    IDEA_EXCHANGE_EVENT,
+};
 
 /// Pure incremental accumulator equivalent to [`crate::run_budget::count_model_calls_breakdown`]
 /// over `RunScope::All`.
@@ -24,6 +27,8 @@ pub struct ModelCallCounter {
     cli_turn: bool,
     #[serde(default)]
     cli_steps_this_turn: u64,
+    #[serde(default)]
+    last_cli_gen_id: Option<String>,
 }
 
 impl SessionProjection for ModelCallCounter {
@@ -41,11 +46,23 @@ impl ModelCallCounter {
         if matches!(ev.kind.as_str(), "session.start" | "session.resume") {
             self.cli_turn = is_cli_route(&ev.payload);
             self.cli_steps_this_turn = 0;
+            self.last_cli_gen_id = None;
             return;
         }
         match ev.kind.as_str() {
             "model.request" => self.main_loop = self.main_loop.saturating_add(1),
             "model.tool_use" if self.cli_turn => {
+                if is_housekeeping_cli_tool(&ev.payload) {
+                    return;
+                }
+                if let Some(gid) = cli_tool_generation_id(&ev.payload) {
+                    if self.last_cli_gen_id.as_deref() == Some(gid) {
+                        return;
+                    }
+                    self.last_cli_gen_id = Some(gid.to_string());
+                } else {
+                    self.last_cli_gen_id = None;
+                }
                 self.main_loop = self.main_loop.saturating_add(1);
                 self.cli_steps_this_turn = self.cli_steps_this_turn.saturating_add(1);
             }
@@ -56,6 +73,7 @@ impl ModelCallCounter {
                     .main_loop
                     .saturating_add(target.saturating_sub(self.cli_steps_this_turn));
                 self.cli_steps_this_turn = 0;
+                self.last_cli_gen_id = None;
             }
             "verifier.request" => self.verifier = self.verifier.saturating_add(1),
             "strategist.request" => self.strategist = self.strategist.saturating_add(1),

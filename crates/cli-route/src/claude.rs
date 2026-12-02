@@ -84,13 +84,27 @@ pub fn map_line(line: &Value) -> Vec<(String, Value)> {
             }),
         )),
         ("assistant", _) => {
-            for block in line["message"]["content"].as_array().into_iter().flatten() {
+            let blocks = line["message"]["content"].as_array();
+            let tool_use_ids: Vec<&str> = blocks
+                .into_iter()
+                .flatten()
+                .filter(|b| b["type"].as_str() == Some("tool_use"))
+                .filter_map(|b| b["id"].as_str().filter(|s| !s.is_empty()))
+                .collect();
+            let gen_id: Option<&str> = line["message"]["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| (tool_use_ids.len() > 1).then(|| tool_use_ids[0]));
+            for block in blocks.into_iter().flatten() {
                 match block["type"].as_str().unwrap_or("") {
                     "text" => out.push(("model.text".to_string(), json!({ "text": block["text"] }))),
-                    "tool_use" => out.push((
-                        "model.tool_use".to_string(),
-                        json!({ "id": block["id"], "name": block["name"], "input": block["input"] }),
-                    )),
+                    "tool_use" => {
+                        let mut payload = json!({ "id": block["id"], "name": block["name"], "input": block["input"] });
+                        if let Some(gid) = gen_id {
+                            payload["generation_id"] = json!(gid);
+                        }
+                        out.push(("model.tool_use".to_string(), payload));
+                    }
                     "thinking" => out.push((
                         "model.thinking".to_string(),
                         json!({ "chars": block["thinking"].as_str().map_or(0, |s| s.chars().count()) }),
@@ -529,5 +543,23 @@ mod tests {
         let (takes_value, desc) = help.get("--effort").expect("--effort documented in captured claude --help");
         assert!(*takes_value);
         assert!(desc.contains("high") && desc.contains("max"), "{desc}");
+    }
+
+    #[test]
+    fn batched_tool_uses_in_one_assistant_message_share_generation_id() {
+        let line = json!({
+            "type": "assistant",
+            "message": {
+                "id": "msg_01batch",
+                "content": [
+                    { "type": "tool_use", "id": "tu_1", "name": "mcp__core__sympy_eval", "input": {} },
+                    { "type": "tool_use", "id": "tu_2", "name": "mcp__core__step_record", "input": {} }
+                ]
+            }
+        });
+        let evs = map_line(&line);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].1["generation_id"], "msg_01batch");
+        assert_eq!(evs[1].1["generation_id"], "msg_01batch");
     }
 }

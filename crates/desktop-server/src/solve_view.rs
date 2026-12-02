@@ -128,6 +128,8 @@ fn build_run_state_json(
         "running": running,
         "model_calls_used": model_calls_used,
         "model_calls_max": model_calls_max,
+        "leg_calls_used": helpers::paused_leg_calls_used(state),
+        "leg_calls_max": state.setup.as_ref().map(|s| s.budgets.max_model_calls_per_leg),
         "model_calls_breakdown": model_calls_breakdown,
         "open_items": open_items,
     })

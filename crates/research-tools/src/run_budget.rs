@@ -130,6 +130,31 @@ pub(crate) fn is_cli_route(payload: &Value) -> bool {
     )
 }
 
+/// Whether a CLI `model.tool_use` event is pure session housekeeping (`set_session_title`)
+/// that should not consume a Solve or session model-call slot (`M3`).
+pub fn is_housekeeping_cli_tool(payload: &Value) -> bool {
+    let Some(name) = payload.get("name").and_then(Value::as_str) else {
+        return false;
+    };
+    if matches!(
+        name,
+        "set_session_title" | "mcp__core__set_session_title" | "mcp_core_set_session_title"
+    ) {
+        return true;
+    }
+    name == "call_mcp_tool"
+        && payload["input"].get("ToolName").and_then(Value::as_str) == Some("set_session_title")
+}
+
+/// Optional per-model-generation identifier attached by CLI codecs so parallel tool calls
+/// emitted in a single assistant generation count as one model call (`M3`).
+pub fn cli_tool_generation_id(payload: &Value) -> Option<&str> {
+    payload
+        .get("generation_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
 /// Count provider model calls within `scope`, broken down by emitter family.
 ///
 /// Turn-route state (`session.start` / `session.resume`) is inspected before `scope` filtering so
@@ -144,11 +169,13 @@ pub fn count_model_calls_breakdown(events: &[Event], scope: RunScope<'_>) -> Mod
     let mut unkeyed_delegated = 0u64;
     let mut cli_turn = false;
     let mut cli_steps_this_turn = 0u64;
+    let mut last_cli_gen_id: Option<&str> = None;
 
     for ev in events {
         if matches!(ev.kind.as_str(), "session.start" | "session.resume") {
             cli_turn = is_cli_route(&ev.payload);
             cli_steps_this_turn = 0;
+            last_cli_gen_id = None;
             continue;
         }
         if !matches_scope(ev, scope) {
@@ -157,6 +184,17 @@ pub fn count_model_calls_breakdown(events: &[Event], scope: RunScope<'_>) -> Mod
         match ev.kind.as_str() {
             "model.request" => out.main_loop = out.main_loop.saturating_add(1),
             "model.tool_use" if cli_turn => {
+                if is_housekeeping_cli_tool(&ev.payload) {
+                    continue;
+                }
+                if let Some(gid) = cli_tool_generation_id(&ev.payload) {
+                    if last_cli_gen_id == Some(gid) {
+                        continue;
+                    }
+                    last_cli_gen_id = Some(gid);
+                } else {
+                    last_cli_gen_id = None;
+                }
                 out.main_loop = out.main_loop.saturating_add(1);
                 cli_steps_this_turn = cli_steps_this_turn.saturating_add(1);
             }
@@ -167,6 +205,7 @@ pub fn count_model_calls_breakdown(events: &[Event], scope: RunScope<'_>) -> Mod
                     .main_loop
                     .saturating_add(target.saturating_sub(cli_steps_this_turn));
                 cli_steps_this_turn = 0;
+                last_cli_gen_id = None;
             }
             "verifier.request" => out.verifier = out.verifier.saturating_add(1),
             "strategist.request" => out.strategist = out.strategist.saturating_add(1),
@@ -490,3 +529,7 @@ impl From<SolveRunState> for RunState {
 #[cfg(test)]
 #[path = "run_budget_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "run_budget_cli_tests.rs"]
+mod cli_tests;

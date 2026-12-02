@@ -8,6 +8,7 @@
 use agent::usage::extract_usage;
 use ledger::{Event, SessionProjection};
 use research_tools::paper_key::Mode;
+use research_tools::run_budget::{cli_tool_generation_id, is_housekeeping_cli_tool};
 use research_tools::solve_model::event_kinds;
 use research_tools::tool_profile::{
     MARKER_IDEA_STARTED, MARKER_INVESTIGATION_HANDOFF, MARKER_INVESTIGATION_STARTED,
@@ -61,6 +62,7 @@ pub struct SessionUsageProjection {
     cli_turn: bool,
     cli_tool_uses: u64,
     cli_tool_last_ts_ms: Option<i64>,
+    last_cli_gen_id: Option<String>,
     raw_calls: Vec<RawUsageCall>,
 }
 
@@ -83,6 +85,7 @@ impl Default for SessionUsageProjection {
             cli_turn: false,
             cli_tool_uses: 0,
             cli_tool_last_ts_ms: None,
+            last_cli_gen_id: None,
             raw_calls: Vec::new(),
         }
     }
@@ -141,6 +144,7 @@ impl SessionProjection for SessionUsageProjection {
                     .is_some_and(|r| matches!(r, "antigravity" | "claude-code-cli"));
                 self.cli_tool_uses = 0;
                 self.cli_tool_last_ts_ms = None;
+                self.last_cli_gen_id = None;
                 if let Some(prov) = non_empty(p, &["provider"]) {
                     self.cur_provider = Some(normalize_provider(prov));
                 } else if let Some(r) = non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)) {
@@ -156,6 +160,17 @@ impl SessionProjection for SessionUsageProjection {
                 }
             }
             "model.tool_use" if self.cli_turn => {
+                if is_housekeeping_cli_tool(p) {
+                    return;
+                }
+                if let Some(gid) = cli_tool_generation_id(p) {
+                    if self.last_cli_gen_id.as_deref() == Some(gid) {
+                        return;
+                    }
+                    self.last_cli_gen_id = Some(gid.to_string());
+                } else {
+                    self.last_cli_gen_id = None;
+                }
                 self.cli_tool_uses = self.cli_tool_uses.saturating_add(1);
                 self.cli_tool_last_ts_ms = Some(ev.ts_ms);
             }
@@ -231,6 +246,7 @@ impl SessionProjection for SessionUsageProjection {
                 self.turn_had_response = true;
                 self.cli_tool_uses = 0;
                 self.cli_tool_last_ts_ms = None;
+                self.last_cli_gen_id = None;
                 self.raw_calls.push(parse_raw_call(
                     ev.ts_ms,
                     explicit_provider,
@@ -245,6 +261,7 @@ impl SessionProjection for SessionUsageProjection {
                     if !is_subscription_cli_route(cur_prov) {
                         self.cli_tool_uses = 0;
                         self.cli_tool_last_ts_ms = None;
+                        self.last_cli_gen_id = None;
                         return;
                     }
                 }
@@ -260,6 +277,7 @@ impl SessionProjection for SessionUsageProjection {
                 };
                 self.cli_tool_uses = 0;
                 self.cli_tool_last_ts_ms = None;
+                self.last_cli_gen_id = None;
                 let explicit_model = non_empty(p, &["used_model", "model"])
                     .map(str::to_string)
                     .or_else(|| self.cur_model.clone());
@@ -295,6 +313,7 @@ impl SessionUsageProjection {
         }
         self.cli_tool_uses = 0;
         self.cli_tool_last_ts_ms = None;
+        self.last_cli_gen_id = None;
     }
 
     pub(crate) fn resolve_calls(&self, meta: Option<&SessionMeta>) -> Vec<ResolvedCall> {

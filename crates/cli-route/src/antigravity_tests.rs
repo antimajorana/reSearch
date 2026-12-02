@@ -489,6 +489,21 @@ fn missing_core_tool_emits_cli_core_tool_unavailable_and_builtin_done_is_flagged
     assert_eq!(gen_evs[0].1["denied_or_failed"], false);
 }
 
+#[test]
+fn parallel_core_tool_steps_share_generation_id_until_batch_finishes() {
+    let a = Antigravity::new();
+    let info1 = json!({ "name": "mcp_core_sympy_eval", "parameters": {} });
+    let info2 = json!({ "name": "mcp_core_step_record", "parameters": {} });
+    let s1 = a.map_line(&step(2, "ACTIVE", "tool", json!({ "tool_name": "mcp_core_sympy_eval", "tool_info": info1 })));
+    let s2 = a.map_line(&step(3, "ACTIVE", "tool", json!({ "tool_name": "mcp_core_step_record", "tool_info": info2 })));
+    assert_eq!(s1[0].1["generation_id"], "agy-gen-0");
+    assert_eq!(s2[0].1["generation_id"], "agy-gen-0");
+    let _ = a.map_line(&step(2, "DONE", "tool", json!({ "tool_name": "mcp_core_sympy_eval", "tool_info": info1 })));
+    let _ = a.map_line(&step(3, "DONE", "tool", json!({ "tool_name": "mcp_core_step_record", "tool_info": info2 })));
+    let s3 = a.map_line(&step(5, "ACTIVE", "tool", json!({ "tool_name": "mcp_core_solve_finish", "tool_info": { "name": "mcp_core_solve_finish", "parameters": {} } })));
+    assert_eq!(s3[0].1["generation_id"], "agy-gen-1");
+}
+
 #[cfg(unix)]
 #[test]
 fn tool_config_file_permissions_are_0600_on_unix() {

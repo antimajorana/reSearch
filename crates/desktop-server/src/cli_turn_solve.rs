@@ -12,8 +12,9 @@ use agent::verifier_loop::{
 use agent::verifier_tools::IsolatedWorkerFactory;
 use agent::{CancelToken, ProviderKind, Transport};
 use cli_route::StopHandle;
+use research_tools::solve_gates::SolveGate;
 use research_tools::solve_model::{ReviewPolicy, RoleModel, SolveSetup, StepOrigin};
-use research_tools::solve_state::SolveState;
+use research_tools::solve_state::{SolveRunStatus, SolveState};
 use research_tools::solve_status::Tier;
 use research_tools::ResearchEnv;
 use serde_json::{json, Value};
@@ -422,4 +423,36 @@ pub fn maybe_run_post_cli_solve_review(
             Ok(())
         }
     }
+}
+
+/// CLI legs never write `solve.paused`; promote a pending G4/G5/G6 trigger so the run bar
+/// names the cap (e.g. `leg_cap`) instead of falling back to `"turn finished"` (`M2`).
+pub fn emit_cli_leg_pause(
+    state: &DesktopState,
+    research: &Arc<ResearchEnv>,
+    session_id: &str,
+) -> Result<(), String> {
+    let Some(ro_ledger) = state.open_ledger_readonly()? else {
+        return Ok(());
+    };
+    let events = ro_ledger.read_session(session_id).map_err(|e| e.to_string())?;
+    if SolveState::from_events(&events).run_status != SolveRunStatus::Running {
+        return Ok(());
+    }
+    let run_start = events
+        .iter()
+        .find(|e| matches!(e.kind.as_str(), "solve.setup" | "solve.started"))
+        .map_or(0, |e| e.seq);
+    let leg_start = events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume" | "solve.checkpoint"))
+        .map_or(run_start, |e| e.seq);
+    if SolveGate::new(Arc::clone(research), run_start, leg_start)
+        .check_and_emit_pause(session_id, 1, 0)?
+        .is_some()
+    {
+        state.sse.emit(session_id, "solve_updated", json!({ "session": session_id }));
+    }
+    Ok(())
 }
