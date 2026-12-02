@@ -58,7 +58,7 @@ pub const SOLVE_V1_CHECK_NAMES: &[&str; 11] = &[
     "matrix_property",
 ];
 
-const STEP_ENTRY_TYPES: &[&str; 9] = &[
+const STEP_ENTRY_TYPES: &[&str; 10] = &[
     "assumption",
     "derivation",
     "result",
@@ -68,7 +68,12 @@ const STEP_ENTRY_TYPES: &[&str; 9] = &[
     "verification",
     "correction",
     "final_answer",
+    "blocked",
 ];
+
+/// Prior frozen `step_record` `def_hash` before adding `blocked` / `blocked_reason` (PR 7a).
+pub const GOLDEN_STEP_RECORD_PRE_BLOCKED: &str =
+    "241aaf6b2ffb79aa21082fcacded252385eec25260323dc480ca5a75f7b1e5f8";
 
 /// Canonical frozen definition of `expr_show` (`solve.md` 5.1, package S7).
 pub fn expr_show_def() -> ToolDef {
@@ -208,6 +213,11 @@ pub fn step_record_def() -> ToolDef {
                         "required": ["title"],
                         "additionalProperties": false
                     }
+                },
+                "blocked_reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why this step is blocked (used when entry_type is `blocked`)."
                 }
             },
             "required": ["entry_type", "summary", "details"],
@@ -216,6 +226,22 @@ pub fn step_record_def() -> ToolDef {
         effect: EffectClass::ObserveLocal,
         approval_scope: ApprovalScope::Once,
     }
+}
+
+/// Prior released `step_record` definitions accepted on session resume (`earlier_defs`).
+pub fn step_record_earlier_defs() -> Vec<ToolDef> {
+    let mut prev = step_record_def();
+    if let Some(props) = prev.input_schema["properties"].as_object_mut() {
+        props.remove("blocked_reason");
+        if let Some(arr) = props
+            .get_mut("entry_type")
+            .and_then(|v| v.get_mut("enum"))
+            .and_then(Value::as_array_mut)
+        {
+            arr.retain(|v| v.as_str() != Some("blocked"));
+        }
+    }
+    vec![prev]
 }
 
 /// Canonical frozen definition of `check_run` (`solve.md` 5.1, rules R3 & R18; wired in S9).

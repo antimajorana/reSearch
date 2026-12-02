@@ -53,7 +53,8 @@ fn compact_step_record_schema(schema: &Value) -> Map<String, Value> {
                 "reference_lookup",
                 "verification",
                 "correction",
-                "final_answer"
+                "final_answer",
+                "blocked"
             ])
         });
     let mut props = Map::new();
@@ -284,13 +285,21 @@ mod tests {
         });
         let wire_bytes = envelope.to_string().len();
         assert!(
-            wire_bytes < 1200,
-            "compact step_record MCP wire envelope must stay well under 2 KiB, got {wire_bytes} B"
+            wire_bytes < 1350,
+            "compact step_record MCP wire envelope must stay under 1350 B, got {wire_bytes} B"
+        );
+        let entry_enum = wire_schema["properties"]["entry_type"]["enum"]
+            .as_array()
+            .expect("entry_type enum");
+        assert!(entry_enum.iter().any(|v| v == "blocked"), "wire enum must include blocked");
+        assert!(
+            wire_schema["properties"].get("blocked_reason").is_some(),
+            "wire schema must include blocked_reason"
         );
         assert_eq!(def.def_hash(), before_hash);
         assert_eq!(
             before_hash,
-            "241aaf6b2ffb79aa21082fcacded252385eec25260323dc480ca5a75f7b1e5f8"
+            "5b0a8dc34932a2d33d1718eef4b3fac30ad46c222d00056a61397e2cdbe63e93"
         );
 
         let mut flat_args = serde_json::json!({
