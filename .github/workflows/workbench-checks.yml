@@ -224,7 +224,7 @@ jobs:
           python crates/desktop-server/tests/workbench_browser.py --shard ${{ matrix.shard }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Trim Cargo cache bloat before save
-        if: steps.cargo-cache.outputs.cache-hit != 'true' && matrix.id == 1
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
           $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app|webview2_com_sys)-[0-9a-f]+\.'
           $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app|webview2[-_]com[-_]sys)-[0-9a-f]+$'
