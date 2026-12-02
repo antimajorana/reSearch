@@ -281,6 +281,22 @@ pub(crate) fn explain_unchecked_own_tier(
     }
     let entry = state.entry(entry_id)?;
     if entry.claims.is_empty() {
+        let expects_claims = entry.source_ref.is_none()
+            && matches!(
+                entry.entry_type,
+                StepEntryType::SymbolicComputation
+                    | StepEntryType::NumericalComputation
+                    | StepEntryType::Result
+                    | StepEntryType::FinalAnswer
+                    | StepEntryType::Verification
+                    | StepEntryType::Correction
+            );
+        if expects_claims {
+            return Some(
+                "step stayed Unchecked: no `claims` were attached, so no host auto-check ran; save both sides with `save_expr` in `sympy_eval` and re-record (or supersede via `ledger_supersede`) this step with `claims` naming those handles"
+                    .to_string(),
+            );
+        }
         return None;
     }
     if let Some(note) = &tier.check_note {

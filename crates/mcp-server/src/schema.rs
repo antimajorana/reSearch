@@ -11,7 +11,7 @@
 use serde_json::{json, Map, Value};
 
 const COMPACT_STEP_RECORD_DESC: &str =
-    "Record a Solve derivation step with dependencies, tool_call_refs, and optional claims over handles (no raw LaTeX).";
+    "Record a Solve step with dependencies, tool_call_refs, and claims over handles (no raw LaTeX). Host auto-checks run only on claims; steps without claims stay Unchecked.";
 
 /// Normalize a [`tools::ToolDef`] (`description`, `input_schema`) for MCP `tools/list`.
 ///
@@ -287,6 +287,11 @@ mod tests {
         assert!(
             wire_bytes < 1350,
             "compact step_record MCP wire envelope must stay under 1350 B, got {wire_bytes} B"
+        );
+        assert!(
+            wire_desc.contains("Host auto-checks run only on claims")
+                && wire_desc.contains("stay Unchecked"),
+            "step_record wire description must state claims contract: {wire_desc}"
         );
         let entry_enum = wire_schema["properties"]["entry_type"]["enum"]
             .as_array()

@@ -12,8 +12,13 @@ use agent::verifier_loop::{
 use agent::verifier_tools::IsolatedWorkerFactory;
 use agent::{CancelToken, ProviderKind, Transport};
 use cli_route::StopHandle;
-use research_tools::solve_gates::SolveGate;
-use research_tools::solve_model::{ReviewPolicy, RoleModel, SolveRunStatus, SolveSetup, StepOrigin};
+use research_tools::solve_done::{
+    format_repair_round_prompt, has_repair_round, repair_round_payload, repairable_open_items,
+};
+use research_tools::solve_gates::{inspect_pause_triggers, SolveGate};
+use research_tools::solve_model::{
+    event_kinds, ReviewPolicy, RoleModel, SolveDoneStatus, SolveRunStatus, SolveSetup, StepOrigin,
+};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::Tier;
 use research_tools::ResearchEnv;
@@ -455,4 +460,96 @@ pub fn emit_cli_leg_pause(
         state.sse.emit(session_id, "solve_updated", json!({ "session": session_id }));
     }
     Ok(())
+}
+
+/// M6: If a CLI Solve turn ended with repairable `finished_open_items` (and did not already
+/// submit a repaired `solve.done` inline), automatically run one continuation CLI turn with the
+/// `<solve_repair_round>` directive inside remaining budget, matching the in-core repair round.
+pub fn maybe_run_cli_solve_repair_turn(
+    state: &Arc<DesktopState>,
+    _research: &Arc<ResearchEnv>,
+    session_id: &str,
+    caller: &str,
+    stop: &StopHandle,
+) -> Result<bool, String> {
+    if stop.is_stopped() {
+        return Ok(false);
+    }
+    let kind = if caller.starts_with("claude-code-cli:") {
+        CliRouteKind::Claude
+    } else if caller.starts_with("antigravity:") {
+        CliRouteKind::Antigravity
+    } else {
+        return Ok(false);
+    };
+    let events = {
+        let Some(ro) = state.open_ledger_readonly()? else {
+            return Ok(false);
+        };
+        ro.read_session(session_id).map_err(|e| e.to_string())?
+    };
+    // Never run more than one automatic post-turn CLI repair continuation per session.
+    if events
+        .iter()
+        .any(|e| e.kind == "session.resume" && e.payload.get("repair_round") == Some(&json!(true)))
+    {
+        return Ok(false);
+    }
+    // If the CLI model already called `solve_finish` again after `solve.repair_round`, skip.
+    let repair_seq = events
+        .iter()
+        .find(|e| e.kind == event_kinds::SOLVE_REPAIR_ROUND)
+        .map(|e| e.seq);
+    if let Some(rseq) = repair_seq {
+        if events
+            .iter()
+            .any(|e| e.kind == event_kinds::SOLVE_DONE && e.seq > rseq)
+        {
+            return Ok(false);
+        }
+    }
+    let folded = SolveState::from_events(&events);
+    let (Some(ref setup), Some(live)) = (&folded.setup, project_live_done(&folded)) else {
+        return Ok(false);
+    };
+    if live.effective_status != SolveDoneStatus::FinishedOpenItems {
+        return Ok(false);
+    }
+    let live_finish = json!({
+        "status": "finished_open_items",
+        "final_entry_id": live.final_entry_id,
+        "criteria": live.criteria,
+    });
+    let Some((below_target, unmet_ids)) = repairable_open_items(&live_finish) else {
+        return Ok(false);
+    };
+    let run_start = events
+        .iter()
+        .find(|e| matches!(e.kind.as_str(), "solve.setup" | "solve.started"))
+        .map_or(0, |e| e.seq);
+    let leg_start = events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume" | "solve.checkpoint"))
+        .map_or(run_start, |e| e.seq);
+    if inspect_pause_triggers(&folded, &events, leg_start, run_start, std::time::Duration::ZERO)
+        .is_some()
+    {
+        return Ok(false);
+    }
+    if !has_repair_round(&events) {
+        let ledger = state.open_ledger_readwrite()?;
+        let rp = repair_round_payload(&live.final_entry_id, &unmet_ids, &below_target);
+        ledger
+            .append_with_hash(session_id, event_kinds::SOLVE_REPAIR_ROUND, 1, &rp)
+            .map_err(|e| format!("failed to append solve.repair_round: {e}"))?;
+    }
+    let prompt = format_repair_round_prompt(&unmet_ids, &below_target, &live.criteria);
+    let req = json!({
+        "model": setup.roles.solver.model,
+        "solve_repair_continuation": true,
+    });
+    state.sse.emit(session_id, "solve_updated", json!({ "session": session_id, "repair_round": true }));
+    crate::cli_turn::run_cli_turn(state, session_id, &req, &prompt, stop, kind)?;
+    Ok(true)
 }

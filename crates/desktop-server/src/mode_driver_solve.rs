@@ -17,7 +17,7 @@ use cli_route::StopHandle;
 use ledger::{Event, Ledger};
 use research_tools::paper_key::Mode;
 use research_tools::policy_preset::SOLVE_CHECK_CALLER;
-use research_tools::solve_model::{CheckOutcome, ReviewVerdict, StepOrigin};
+use research_tools::solve_model::{CheckOutcome, ReviewVerdict, StepOrigin, TaskKind};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::Tier;
 use research_tools::tool_profile::MARKER_SOLVE_STARTED;
@@ -270,13 +270,20 @@ impl ModeDriver for SolveModeDriver {
         research: &Arc<ResearchEnv>,
         session_id: &str,
         _turn_start_seq: u64,
-        _caller: &str,
+        caller: &str,
         _final_text: &str,
         stop: &StopHandle,
     ) -> Result<(), String> {
         let review = crate::cli_turn_solve::maybe_run_post_cli_solve_review(
             state, research, session_id, stop,
         );
+        if review.is_ok() {
+            if crate::cli_turn_solve::maybe_run_cli_solve_repair_turn(
+                state, research, session_id, caller, stop,
+            )? {
+                return Ok(());
+            }
+        }
         crate::cli_turn_solve::emit_cli_leg_pause(state, research, session_id)?;
         review
     }
@@ -376,7 +383,11 @@ pub fn build_solve_cli_prompt(
     out.push_str(
         "Solve mode (`solve/1`): use `sympy_eval` (`save_expr`/`expr`), `expr_show`, `step_record`, \
          `check_run`, `solve_finish`, `ledger_note`, `ledger_query`, and `ledger_supersede`. \
-         Formulas come from saved handles; host auto-checks run after `step_record`. \
+         Host auto-checks run after `step_record` only on its `claims`: each claim names two saved \
+         handles, e.g. {\"form\":\"equation\",\"lhs\":\"integral_lhs@1\",\"relation\":\"eq\",\"rhs\":\"closed_form@1\"}. \
+         A step without `claims` stays Unchecked. Keep the side under test unevaluated \
+         (`Integral(...)`, `Derivative(...)`, `Sum(...)`, `UnevaluatedExpr(...)`) and build the \
+         other side independently; identical sides return `trivial` and earn no tier. \
          If a tool returns `GATE <id>: ...`, follow the gate instruction (record via `step_record` \
          or discard via `ledger_note` starting with `discard:`). Call `solve_finish` when done.\n",
     );
@@ -422,6 +433,12 @@ pub fn build_solve_cli_prompt(
             let ids: Vec<&str> = setup.done.iter().map(|c| c.id.as_str()).collect();
             let _ = writeln!(out, "Done criteria: {}", ids.join(", "));
         }
+        let workflow = match setup.task_kind {
+            TaskKind::Calculate => "Record cited computation steps first (`symbolic_computation`) with saved handles and `claims`, then a `final_answer` whose `claims` state the target before calling `solve_finish`.",
+            TaskKind::Prove => "Decompose the proof into steps, attach saved-handle `claims` wherever symbolic sub-identities occur, and conclude with a `final_answer` step before calling `solve_finish`.",
+            TaskKind::CheckDerivation => "Check each derivation step with independent `save_expr` handles and `claims`, pinpointing any failing transition or confirming the target in `final_answer`.",
+        };
+        let _ = writeln!(out, "Workflow: {workflow}");
     } else if let Some(conv) = conventions.map(str::trim).filter(|s| !s.is_empty()) {
         let _ = writeln!(out, "\nPinned conventions\n{conv}");
     }
