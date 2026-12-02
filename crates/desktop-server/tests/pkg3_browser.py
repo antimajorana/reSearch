@@ -166,7 +166,9 @@ def check_pkg3(browser, binary):
             expect(why).to_be_visible()
             c1 = why.locator('[data-check-id="chk-1"]')
             expect(c1.locator('[data-testid="solve-why-check-claim"] .katex')).to_be_visible()
-            expect(c1.locator('[data-testid="solve-why-check-claim"]')).to_contain_text("lhs@1 [call-1] vs rhs@1 [call-2]")
+            expect(c1.locator('[data-testid="solve-why-check-claim"]')).to_contain_text(
+                "lhs@1 from calculation call-1 vs rhs@1 from calculation call-2"
+            )
             expect(c1.locator('[data-testid="solve-why-trivial-warning"]')).to_have_count(0)
             c2 = why.locator('[data-check-id="chk-2"]')
             expect(c2.locator('[data-testid="solve-why-trivial-warning"]')).to_have_count(0)
