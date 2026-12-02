@@ -222,7 +222,7 @@ pub struct SolveSetup {
     pub math_sha256: String,
 }
 
-/// The 9 existing `proof.entry` types (`proof_dag.rs`, none added).
+/// Proof-entry step types (the 9 base ledger types plus Solve-mode `blocked`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepEntryType {
@@ -235,10 +235,11 @@ pub enum StepEntryType {
     Verification,
     Correction,
     FinalAnswer,
+    Blocked,
 }
 
 impl StepEntryType {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Assumption,
         Self::Derivation,
         Self::Result,
@@ -248,6 +249,7 @@ impl StepEntryType {
         Self::Verification,
         Self::Correction,
         Self::FinalAnswer,
+        Self::Blocked,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -261,6 +263,7 @@ impl StepEntryType {
             Self::Verification => "verification",
             Self::Correction => "correction",
             Self::FinalAnswer => "final_answer",
+            Self::Blocked => "blocked",
         }
     }
 
@@ -355,6 +358,8 @@ pub struct SolveEntry {
     pub transcription: Option<TranscriptionMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
 }
 
 /// Payload of `solve.expr` v1 (`solve.md` 4.1).

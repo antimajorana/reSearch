@@ -221,7 +221,10 @@ fn build_quote_text_lookup(
             }
         } else if matches!(
             ev.kind.as_str(),
-            "investigation.map" | "investigation.branch" | "investigation.summary"
+            "investigation.map"
+                | "investigation.branch"
+                | "investigation.summary"
+                | "idea.chat_citations"
         ) {
             collect_quotes_from_json(&ev.payload, &mut map);
         }

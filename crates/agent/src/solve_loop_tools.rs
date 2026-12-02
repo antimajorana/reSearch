@@ -1,145 +1,91 @@
-//! Tool dispatch, `sympy_eval` outbox harvesting, checkpoints, and pause helpers for `solve_loop`.
+//! Tool dispatch, `sympy_eval` outbox harvesting, and D6 repair inspection for `solve_loop`.
 
-use super::{LegContext, SolveLoopConfig, SOLVE_CALLER, SOLVE_ROUTER_CALLER};
-use crate::dispatch::clip_text;
+use super::{LegContext, SolveLoopConfig, SOLVE_ROUTER_CALLER};
+use crate::dispatch::{clip_text, NOT_RUN_CAP_TEXT};
 use crate::interaction::{is_human_tool, run_ask_user_tool};
-use crate::resume_brief::build_resume_brief;
-use crate::runner::{tool_defs_json, Audit, SessionOutcome};
-use crate::transport::{CancelToken, ContentBlock, Message, ToolSpec, Transport, TransportError};
-use ledger::{sha256_hex, Event};
-use research_tools::run_budget::{count_model_calls, RunScope};
-use research_tools::solve_defs::SOLVE_FINISH;
+use crate::runner::Audit;
+use crate::transport::{CancelToken, ContentBlock, Message, Role};
+use research_tools::solve_defs::{SOLVE_FINISH, STEP_RECORD};
 use research_tools::solve_exprs::{
     attach_harvest_previews, harvest_from_sympy_result, CheckCanonicalizer,
 };
-use research_tools::solve_gates::{emit_solve_paused, PauseTrigger, SolveGate};
-use research_tools::solve_model::{event_kinds, PauseReason, ReceiptRef, SolveSetup};
+use research_tools::solve_gates::{check_g1_pending_runs, PauseTrigger, SolveGate};
+use research_tools::solve_model::{event_kinds, PauseReason, ReceiptRef};
 use research_tools::solve_state::SolveState;
-use research_tools::tool_profile::PROFILE_SOLVE_V1;
+use research_tools::solve_steps::run_step_record;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tools::canon::canonical_json;
 use tools::{CallOutcome, Router};
 
-const RESUME_MODE_BRIEF: &str = "brief";
-
-pub(super) enum DispatchStep {
-    Continue(Vec<ContentBlock>),
+pub(super) enum TurnToolOutcome {
+    Continue,
+    CompletedSolveFinish,
     Pause(PauseTrigger),
 }
 
-pub(super) fn validate_solve_cfg(router: &Router, cfg: &SolveLoopConfig<'_>) -> Result<String, String> {
-    let model = crate::admission::admit_turn_limits_and_model(&cfg.model, 1, cfg.max_tokens)?;
-    if let Some(p) = router.tool_profile() {
-        if p != PROFILE_SOLVE_V1 {
-            return Err(format!(
-                "`solve_loop` requires tool_profile `{PROFILE_SOLVE_V1}`, got `{p}`"
-            ));
-        }
-    }
-    Ok(model)
+enum DispatchStep {
+    Continue {
+        results: Vec<ContentBlock>,
+        finished_cleanly: bool,
+    },
+    Pause(PauseTrigger),
+}
+
+struct ToolDispatch {
+    is_error: bool,
+    content_text: String,
+    pause_after: Option<PauseTrigger>,
+    finished_cleanly: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_brief_resume(
+pub(super) fn run_tool_use_turn(
     audit: &mut Audit<'_>,
-    transport: &dyn Transport,
     router: &Router,
+    gate: &Arc<SolveGate>,
     cfg: &SolveLoopConfig<'_>,
-    setup: &SolveSetup,
-    leg: u32,
-    run_id: &str,
-    brief: &str,
-    brief_sha256: &str,
-) -> Result<ledger::AppendedEvent, String> {
-    let info = transport.info();
-    let defs = router.registry().defs();
-    let max_turns = setup.budgets.max_model_calls_per_leg;
-    let prompt_val = if cfg.prompt.trim().is_empty() {
-        brief
-    } else {
-        cfg.prompt.trim()
-    };
-    audit.emit(
-        "session.resume",
-        json!({
-            "route": "api",
-            "provenance": "in-core loop, full provenance",
-            "provider": info.provider,
-            "endpoint": info.endpoint,
-            "api_key_env": info.api_key_env,
-            "model_requested": cfg.model_requested,
-            "model": cfg.model.trim(),
-            "prompt": prompt_val,
-            "max_turns": max_turns,
-            "max_tokens": cfg.max_tokens,
-            "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
-            "policy_version": router.policy().version.as_str(),
-            "tool_profile": PROFILE_SOLVE_V1,
-            "resume_mode": RESUME_MODE_BRIEF,
-            "brief_sha256": brief_sha256,
-            "leg": leg,
-            "run_id": run_id,
-            "caller": SOLVE_CALLER,
-            "tool_defs": tool_defs_json(&defs),
-        }),
-    )
-}
+    ctx: &mut LegContext,
+    turn: u32,
+    req_seq: u64,
+    content: &[ContentBlock],
+) -> Result<TurnToolOutcome, String> {
+    let pre_dispatch_pause = gate.check_pause_trigger(audit.session)?;
+    let leg_cap_override = pre_dispatch_pause
+        .as_ref()
+        .is_some_and(|t| t.reason == PauseReason::LegCap);
+    let budget_final_turn = pre_dispatch_pause
+        .as_ref()
+        .is_some_and(|t| t.reason == PauseReason::Budget);
 
-pub(super) fn write_checkpoint(
-    audit: &mut Audit<'_>,
-    events: &[Event],
-    leg: u32,
-    reason: &str,
-    budget_chars: usize,
-) -> Result<(String, String), String> {
-    let upto_seq = events.last().map_or(audit.last_seq, |e| e.seq);
-    let brief = build_resume_brief(events, upto_seq, budget_chars);
-    let brief_sha256 = sha256_hex(brief.as_bytes());
-    let brief_blob = audit.put_blob(brief.as_bytes())?;
-    audit.emit(
-        event_kinds::SOLVE_CHECKPOINT,
-        json!({
-            "leg": leg,
-            "upto_seq": upto_seq,
-            "brief_blob": brief_blob,
-            "raw_blob": brief_blob,
-            "brief_sha256": brief_sha256,
-            "reason": reason,
-        }),
-    )?;
-    Ok((brief, brief_sha256))
-}
+    if leg_cap_override {
+        gate.set_leg_start_seq(req_seq);
+    }
+    let dispatch_res =
+        dispatch_solve_tools(audit, router, gate, cfg, ctx, turn, content, budget_final_turn);
+    if leg_cap_override {
+        gate.set_leg_start_seq(ctx.leg_start_seq);
+    }
 
-pub(super) fn preview_or_load_brief(
-    ledger: &ledger::Ledger,
-    state: &SolveState,
-    events: &[Event],
-    last_seq: u64,
-    budget_chars: usize,
-) -> (String, Option<String>) {
-    match &state.last_checkpoint {
-        Some(cp) if cp.upto_seq == last_seq => {
-            let loaded = ledger
-                .get_blob(&cp.brief_blob)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-                .unwrap_or_else(|| build_resume_brief(events, cp.upto_seq, budget_chars));
-            (loaded, Some(cp.brief_sha256.clone()))
+    match dispatch_res? {
+        DispatchStep::Continue { results, finished_cleanly } => {
+            ctx.messages.push(Message { role: Role::User, content: results });
+            if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
+                if finished_cleanly
+                    && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget)
+                {
+                    return Ok(TurnToolOutcome::CompletedSolveFinish);
+                }
+                return Ok(TurnToolOutcome::Pause(trigger));
+            }
+            Ok(TurnToolOutcome::Continue)
         }
-        _ => (build_resume_brief(events, last_seq, budget_chars), None),
+        DispatchStep::Pause(trigger) => Ok(TurnToolOutcome::Pause(trigger)),
     }
 }
 
-pub(super) fn compose_resume_user_msg(brief: String, prompt: &str) -> String {
-    if prompt.trim().is_empty() {
-        brief
-    } else {
-        format!("{brief}\n\n## User Continuation Note\n{}", prompt.trim())
-    }
-}
-
-pub(super) fn dispatch_solve_tools(
+#[allow(clippy::too_many_arguments)]
+fn dispatch_solve_tools(
     audit: &mut Audit<'_>,
     router: &Router,
     gate: &Arc<SolveGate>,
@@ -147,8 +93,10 @@ pub(super) fn dispatch_solve_tools(
     ctx: &mut LegContext,
     turn: u32,
     content: &[ContentBlock],
+    budget_final_turn: bool,
 ) -> Result<DispatchStep, String> {
     let mut results = Vec::new();
+    let mut finished_cleanly = false;
     for block in content {
         let ContentBlock::ToolUse { id, name, input } = block else {
             continue;
@@ -160,48 +108,54 @@ pub(super) fn dispatch_solve_tools(
                 open_items: Vec::new(),
             }));
         }
-        let (is_error, content_text, pause_after) = if is_human_tool(name) {
-            let (err, txt) = run_ask_user_tool(audit, cfg.human, id, input, cfg.cancel)?;
-            (err, txt, None)
+        let dispatched = if is_human_tool(name) {
+            let (is_error, content_text) = run_ask_user_tool(audit, cfg.human, id, input, cfg.cancel)?;
+            ToolDispatch { is_error, content_text, pause_after: None, finished_cleanly: false }
         } else if let Some(hooks) = cfg.hooks {
             if let Some(res) =
                 hooks.handle_host_tool(audit.ledger, audit.session, name, id, input, cfg.cancel)
             {
                 audit.flush_interleaved()?;
-                let (err, txt) = res?;
-                (err, txt, None)
+                let (is_error, content_text) = res?;
+                ToolDispatch { is_error, content_text, pause_after: None, finished_cleanly: false }
             } else {
-                dispatch_router_tool(audit, router, cfg, ctx, name, input)?
+                dispatch_router_tool(audit, router, cfg, ctx, name, input, budget_final_turn)?
             }
         } else {
-            dispatch_router_tool(audit, router, cfg, ctx, name, input)?
+            dispatch_router_tool(audit, router, cfg, ctx, name, input, budget_final_turn)?
         };
+        if dispatched.finished_cleanly {
+            finished_cleanly = true;
+        }
 
-        let (clipped, truncated) = clip_text(&content_text);
+        let (clipped, truncated) = clip_text(&dispatched.content_text);
         audit.emit(
             "model.tool_result",
             json!({
                 "turn": turn,
                 "tool_use_id": id,
-                "is_error": is_error,
+                "is_error": dispatched.is_error,
                 "text": clipped,
                 "truncated": truncated,
             }),
         )?;
         results.push(ContentBlock::ToolResult {
             tool_use_id: id.clone(),
-            is_error,
-            content: content_text,
+            is_error: dispatched.is_error,
+            content: dispatched.content_text,
         });
 
-        if let Some(trigger) = pause_after {
+        if let Some(trigger) = dispatched.pause_after {
             return Ok(DispatchStep::Pause(trigger));
         }
         if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
-            return Ok(DispatchStep::Pause(trigger));
+            // Never drop sibling tool calls in the same response on LegCap or Budget.
+            if !matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget) {
+                return Ok(DispatchStep::Pause(trigger));
+            }
         }
     }
-    Ok(DispatchStep::Continue(results))
+    Ok(DispatchStep::Continue { results, finished_cleanly })
 }
 
 fn dispatch_router_tool(
@@ -211,22 +165,60 @@ fn dispatch_router_tool(
     ctx: &mut LegContext,
     name: &str,
     input: &Value,
-) -> Result<(bool, String, Option<PauseTrigger>), String> {
+    budget_final_turn: bool,
+) -> Result<ToolDispatch, String> {
     if name == SOLVE_FINISH {
         if let Some(hooks) = cfg.hooks {
             let pause = hooks.before_solve_finish(audit.ledger, audit.session, input, cfg.cancel)?;
             audit.flush_interleaved()?;
             if let Some(trigger) = pause {
-                return Ok((
-                    true,
-                    format!("PAUSED ({}): {}", trigger.reason.as_str(), trigger.message),
-                    Some(trigger),
-                ));
+                return Ok(ToolDispatch {
+                    is_error: true,
+                    content_text: format!("PAUSED ({}): {}", trigger.reason.as_str(), trigger.message),
+                    pause_after: Some(trigger),
+                    finished_cleanly: false,
+                });
             }
         }
     }
     let prev_epoch = current_sympy_epoch(router, cfg.worker_runtime);
-    let outcome = router.try_call(SOLVE_ROUTER_CALLER, name, input)?;
+    let is_budget_submission = budget_final_turn
+        && matches!(name, STEP_RECORD | SOLVE_FINISH | "ledger_supersede" | "ledger_note");
+    if budget_final_turn && !is_budget_submission {
+        // Never run non-submission tools after the final budgeted model call: a G4 refusal
+        // would increment gate_bounces and could trigger G5, dropping sibling submissions.
+        return Ok(ToolDispatch {
+            is_error: true,
+            content_text: NOT_RUN_CAP_TEXT.to_string(),
+            pause_after: None,
+            finished_cleanly: false,
+        });
+    }
+    if is_budget_submission {
+        let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
+        let state = SolveState::from_events(&events);
+        if let Err(msg) = check_g1_pending_runs(&state, SOLVE_ROUTER_CALLER, name) {
+            return Ok(ToolDispatch {
+                is_error: true,
+                content_text: format!("DENIED: blocked by guardrail G1: {msg}"),
+                pause_after: None,
+                finished_cleanly: false,
+            });
+        }
+    }
+    let outcome = if is_budget_submission
+        && name == STEP_RECORD
+        && input.get("source_ref").is_some_and(|v| !v.is_null())
+    {
+        match run_step_record(&cfg.env, audit.ledger, audit.session, SOLVE_ROUTER_CALLER, input) {
+            Ok(val) => CallOutcome::Ok(val),
+            Err(err) => CallOutcome::Error(err),
+        }
+    } else if is_budget_submission {
+        router.try_call("user", name, input)?
+    } else {
+        router.try_call(SOLVE_ROUTER_CALLER, name, input)?
+    };
     audit.flush_interleaved()?;
 
     match outcome {
@@ -285,7 +277,13 @@ fn dispatch_router_tool(
                     }
                 }
             }
-            Ok((false, canonical_json(&val), None))
+            let finished_cleanly = name == SOLVE_FINISH && ctx.pending_repair_prompt.is_none();
+            Ok(ToolDispatch {
+                is_error: false,
+                content_text: canonical_json(&val),
+                pause_after: None,
+                finished_cleanly,
+            })
         }
         CallOutcome::Denied(why) => {
             let pause = (!cfg.cancel.is_some_and(CancelToken::is_cancelled)).then(|| PauseTrigger {
@@ -293,7 +291,12 @@ fn dispatch_router_tool(
                 message: format!("approval needed for `{name}`: {why}"),
                 open_items: vec![json!({ "kind": "approval_needed", "tool": name, "reason": why })],
             });
-            Ok((true, format!("DENIED: {why}"), pause))
+            Ok(ToolDispatch {
+                is_error: true,
+                content_text: format!("DENIED: {why}"),
+                pause_after: pause,
+                finished_cleanly: false,
+            })
         }
         CallOutcome::Error(why) => {
             let pause = if name == "sympy_eval" && is_worker_restart_error(&why) {
@@ -323,7 +326,12 @@ fn dispatch_router_tool(
             } else {
                 None
             };
-            Ok((true, format!("ERROR: {why}"), pause))
+            Ok(ToolDispatch {
+                is_error: true,
+                content_text: format!("ERROR: {why}"),
+                pause_after: pause,
+                finished_cleanly: false,
+            })
         }
     }
 }
@@ -358,57 +366,6 @@ fn harvest_sympy(
     Ok(())
 }
 
-pub(super) fn pause_on_transport(
-    audit: &mut Audit<'_>,
-    leg: u32,
-    turn: u32,
-    total_turns: u32,
-    err: TransportError,
-) -> Result<SessionOutcome, String> {
-    let raw_blob = match &err.raw_body {
-        Some(bytes) if !bytes.is_empty() => Some(audit.put_blob(bytes)?),
-        _ => None,
-    };
-    let mut err_payload = json!({
-        "turn": turn,
-        "kind": err.kind.as_str(),
-        "status": err.status,
-        "message": err.message,
-    });
-    if let (Some(h), Some(obj)) = (raw_blob, err_payload.as_object_mut()) {
-        obj.insert("raw_blob".into(), json!(h));
-    }
-    audit.emit("model.error", err_payload)?;
-    pause_solve(
-        audit,
-        leg,
-        turn,
-        total_turns,
-        PauseTrigger {
-            reason: PauseReason::TransportError,
-            message: err.to_string(),
-            open_items: Vec::new(),
-        },
-    )
-}
-
-pub(super) fn pause_solve(
-    audit: &mut Audit<'_>,
-    leg: u32,
-    turn: u32,
-    turns: u32,
-    trigger: PauseTrigger,
-) -> Result<SessionOutcome, String> {
-    let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
-    let used = u32::try_from(count_model_calls(&events, RunScope::All)).unwrap_or(u32::MAX);
-    emit_solve_paused(audit.ledger, audit.session, &trigger, leg, turn, used)?;
-    audit.flush_interleaved()?;
-    Ok(SessionOutcome::Paused {
-        turns,
-        reason: trigger.reason.as_str().to_string(),
-    })
-}
-
 fn current_sympy_epoch(
     _router: &Router,
     rt: Option<&dyn super::SolveWorkerRuntime>,
@@ -424,57 +381,6 @@ fn is_worker_restart_error(err: &str) -> bool {
             || low.contains("worker exited")
             || low.contains("epoch")
             || low.contains("restarted"))
-}
-
-pub(super) fn estimate_prompt_chars(system: &str, messages: &[Message], tools: &[ToolSpec]) -> usize {
-    let mut chars = system.chars().count();
-    for m in messages {
-        for b in &m.content {
-            chars += match b {
-                ContentBlock::Text { text } => text.chars().count(),
-                ContentBlock::Thinking { thinking, .. } => thinking.chars().count(),
-                ContentBlock::RedactedThinking { data } => data.chars().count(),
-                ContentBlock::ToolUse { name, input, .. } => {
-                    name.chars().count() + input.to_string().chars().count()
-                }
-                ContentBlock::ToolResult { content, .. } => content.chars().count(),
-                ContentBlock::Image { media_type, data_base64 } => {
-                    media_type.chars().count() + data_base64.chars().count()
-                }
-                ContentBlock::Other { raw, .. } => raw.to_string().chars().count(),
-            };
-        }
-    }
-    for t in tools {
-        chars += t.name.chars().count() + t.description.chars().count();
-    }
-    chars
-}
-
-pub(super) fn latest_leg(events: &[Event]) -> u32 {
-    events
-        .iter()
-        .rev()
-        .find_map(|e| e.payload.get("leg").and_then(Value::as_u64))
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(1)
-}
-
-pub(super) fn latest_turn(events: &[Event]) -> u32 {
-    events
-        .iter()
-        .rev()
-        .find(|e| e.kind == "model.request")
-        .and_then(|e| e.payload.get("turn").and_then(Value::as_u64))
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(0)
-}
-
-pub(super) fn latest_run_id(events: &[Event]) -> Option<String> {
-    events
-        .iter()
-        .rev()
-        .find_map(|e| e.payload.get("run_id").and_then(Value::as_str).map(str::to_string))
 }
 
 fn is_user_only_flag(flag: &str) -> bool {
@@ -520,12 +426,18 @@ pub(crate) fn repairable_open_items(finish_val: &Value) -> Option<(Vec<String>, 
                         && rows.iter().all(|row| {
                             row.get("flags")
                                 .and_then(Value::as_array)
-                                .is_some_and(|fs| !fs.is_empty() && fs.iter().all(|f| f.as_str().is_some_and(is_user_only_flag)))
+                                .is_some_and(|fs| {
+                                    !fs.is_empty()
+                                        && fs.iter().all(|f| f.as_str().is_some_and(is_user_only_flag))
+                                })
                         })
                 }),
             "closure_tier_at_least" => {
                 let req = ev.get("required").and_then(Value::as_str).unwrap_or("");
-                let req_diff = ev.get("require_different_model").and_then(Value::as_bool).unwrap_or(false);
+                let req_diff = ev
+                    .get("require_different_model")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let items = ev.get("below_target").and_then(Value::as_array);
                 let mut all_user_only = !has_reroot && items.is_some_and(|a| !a.is_empty());
                 if let Some(arr) = items {
@@ -544,7 +456,10 @@ pub(crate) fn repairable_open_items(finish_val: &Value) -> Option<(Vec<String>, 
             }
             "final_tier_at_least" => {
                 let req = ev.get("required").and_then(Value::as_str).unwrap_or("");
-                let req_diff = ev.get("require_different_model").and_then(Value::as_bool).unwrap_or(false);
+                let req_diff = ev
+                    .get("require_different_model")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let actual = ev.get("actual").and_then(Value::as_str).unwrap_or("");
                 if let Some(eid) = ev.get("final_entry_id").and_then(Value::as_str) {
                     if !eid.is_empty() && !below_target.iter().any(|s| s == eid) {

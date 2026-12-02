@@ -15,6 +15,7 @@ const MAX_SUMMARY_CHARS: usize = 500;
 const MAX_DETAILS_CHARS: usize = 16_000;
 const MAX_DOMAIN_HOW_CHARS: usize = 500;
 const MAX_PLAN_TITLE_CHARS: usize = 200;
+const MAX_BLOCKED_REASON_CHARS: usize = 500;
 const ALLOWED_TOP_KEYS: &[&str] = &[
     "entry_type",
     "summary",
@@ -24,6 +25,7 @@ const ALLOWED_TOP_KEYS: &[&str] = &[
     "claims",
     "source_ref",
     "plan",
+    "blocked_reason",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +70,7 @@ pub(super) struct ParsedStepInput {
     pub claims: Vec<Claim>,
     pub source_ref: Option<QuoteRef>,
     pub plan: Option<Vec<PlanItem>>,
+    pub blocked_reason: Option<String>,
 }
 
 pub(super) fn parse_step_input(args: &Value) -> Result<ParsedStepInput, String> {
@@ -119,6 +122,7 @@ pub(super) fn parse_step_input(args: &Value) -> Result<ParsedStepInput, String> 
     let claims = parse_claims(obj.get("claims"))?;
     let source_ref = parse_source_ref(obj.get("source_ref"))?;
     let plan = parse_plan(obj.get("plan"))?;
+    let blocked_reason = parse_blocked_reason(entry_type, obj.get("blocked_reason"))?;
 
     Ok(ParsedStepInput {
         entry_type,
@@ -129,6 +133,7 @@ pub(super) fn parse_step_input(args: &Value) -> Result<ParsedStepInput, String> 
         claims,
         source_ref,
         plan,
+        blocked_reason,
     })
 }
 
@@ -280,4 +285,34 @@ fn parse_plan(val: Option<&Value>) -> Result<Option<Vec<PlanItem>>, String> {
         out.push(PlanItem { title });
     }
     Ok(Some(out))
+}
+
+fn parse_blocked_reason(
+    entry_type: StepEntryType,
+    val: Option<&Value>,
+) -> Result<Option<String>, String> {
+    let raw = match val.filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let text = v.as_str().ok_or("`blocked_reason` must be a string")?;
+            let trimmed = text.trim().to_string();
+            if trimmed.chars().count() > MAX_BLOCKED_REASON_CHARS {
+                return Err(format!(
+                    "`blocked_reason` exceeds {MAX_BLOCKED_REASON_CHARS} characters"
+                ));
+            }
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+    };
+    if entry_type == StepEntryType::Blocked {
+        if raw.is_none() {
+            return Err("`blocked` step requires a non-empty `blocked_reason`".to_string());
+        }
+    } else if raw.is_some() {
+        return Err(format!(
+            "`blocked_reason` is only allowed when `entry_type` is `blocked` (got `{}`)",
+            entry_type.as_str()
+        ));
+    }
+    Ok(raw)
 }

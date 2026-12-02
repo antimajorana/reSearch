@@ -351,6 +351,7 @@ pub fn handle_idea_op(
         "map" => crate::idea_map_exchange::handle_map_op(state, &ledger, session_id, body),
         "directions" => crate::idea_directions_exchange::handle_directions_op(state, &ledger, session_id, body),
         "handoff" => crate::idea_handoff::handle_idea_handoff_op(state, &ledger, session_id, body),
+        "citations-to-solve" => crate::idea_handoff::handle_citations_to_solve_op(state, &ledger, session_id, body),
         "more" => Err(not_implemented(
             "Explore `more` (citation expansion / second round) is not built yet (owned by package X16).",
         )),

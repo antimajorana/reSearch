@@ -14,6 +14,7 @@ use self::fold::{
     parse_tool_result,
 };
 use crate::proof_dag::tool_reference_matches;
+use crate::solve_checkpoint::{compute_all_node_states, StepNodeState};
 use crate::solve_model::{
     event_kinds, EvidenceQuoteRecord, HandleRef, QuoteRef, ReceiptProcess, SolveAck, SolveArtifact,
     SolveCheck, SolveCheckpoint, SolveDone, SolveEntry, SolveExpr, SolveLockedTarget, SolvePaused,
@@ -52,6 +53,8 @@ pub struct SolveState {
     pub receipts: BTreeMap<String, SolveReceipt>,
     pub in_flight_tools: BTreeMap<String, InFlightTool>,
     pub tiers: BTreeMap<String, StepTier>,
+    #[serde(default)]
+    pub node_states: BTreeMap<String, StepNodeState>,
     pub pending_runs: Vec<String>,
     pub gate_bounces: u32,
     pub run_status: SolveRunStatus,
@@ -89,6 +92,14 @@ impl SolveState {
         self.tiers.get(entry_id)
     }
 
+    pub fn node_state(&self, entry_id: &str) -> Option<&StepNodeState> {
+        self.node_states.get(entry_id)
+    }
+
+    pub fn checkpoint_summary(&self) -> crate::solve_checkpoint::SolveCheckpoint {
+        crate::solve_checkpoint::SolveCheckpoint::from_state(self)
+    }
+
     pub fn badge(&self, entry_id: &str) -> Option<StepBadge> {
         badge_for_step(self, entry_id)
     }
@@ -97,9 +108,10 @@ impl SolveState {
         self.entries.iter().filter(|e| e.superseded_by.is_none()).collect()
     }
 
-    /// Recompute `self.tiers` from the current folded records.
+    /// Recompute `self.tiers` and `self.node_states` from the current folded records.
     pub fn recompute_tiers(&mut self) {
         self.tiers = compute_all_tiers(self);
+        self.node_states = compute_all_node_states(self);
     }
 
     /// Apply one ledger event incrementally.

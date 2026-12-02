@@ -126,8 +126,14 @@ export function mapRunStateToBarProps(runState, view = {}) {
 
 function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, checksByStep, opts) {
   const card = el(doc, 'article', 'solve-step-card');
+  const isBlocked = step.entry_type === 'blocked' || step.node_state?.state === 'blocked';
+  const blockedReason = String(step.blocked_reason || (step.node_state?.state === 'blocked' ? step.node_state.reason : '') || '').trim();
   if (opts.selectedStepId === step.entry_id) card.classList.add('is-selected');
   if (step.superseded_by) card.classList.add('is-superseded');
+  if (isBlocked) {
+    card.classList.add('is-blocked');
+    card.setAttribute('data-node-state', 'blocked');
+  }
   if (opts.outsideFinal) {
     card.classList.add('is-outside-final');
     card.setAttribute('data-outside-final', 'true');
@@ -141,6 +147,11 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
   idBtn.type = 'button';
   idBtn.addEventListener('click', () => opts.onSelectStep?.(String(step.entry_id)));
   head.append(idBtn, el(doc, 'span', 'solve-step-type', formatEntryTypeLabel(step.entry_type)));
+  if (isBlocked) {
+    const blk = el(doc, 'span', 'solve-blocked-badge', 'Blocked');
+    blk.setAttribute('data-testid', 'solve-blocked-badge');
+    head.append(blk);
+  }
   if (step.superseded_by) head.append(el(doc, 'span', 'solve-flag-chip', `superseded by ${step.superseded_by}`));
   if (opts.outsideFinal) head.append(el(doc, 'span', 'solve-flag-chip', 'not used by the final answer'));
 
@@ -157,6 +168,11 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
 
   const summaryText = String(step.summary || '').trim();
   if (summaryText) { const sEl = el(doc, 'p', 'solve-step-summary'); renderRich(sEl, summaryText, opts.katex); card.append(sEl); }
+  if (isBlocked && blockedReason) {
+    const rEl = el(doc, 'p', 'solve-blocked-reason', `Blocked: ${blockedReason}`);
+    rEl.setAttribute('data-testid', 'solve-blocked-reason');
+    card.append(rEl);
+  }
 
   // Rule R5: render claims STRICTLY from solve.expr.latex via math_katex.js; ignore step.latex.
   const claims = Array.isArray(step.claims) ? step.claims : [];

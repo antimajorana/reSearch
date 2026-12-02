@@ -571,3 +571,9 @@
 .solve-result-export-label { font-size: 12px; font-weight: 600; color: var(--ink-secondary, #444746); }
 .solve-result-sheet .writeup-btn-bar { background: var(--bg-surface, #f8fafd); }
 .solve-confinement-note { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--ink-muted, #606569); }
+
+/* Blocked step card highlight, badge, and reason banner */
+.solve-step-card.is-blocked { border-color: var(--status-warn-border, #f6d57a); border-left: 3px solid var(--status-warn, #9a5b00); background: var(--status-warn-bg, #fef7e0); }
+.solve-blocked-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--status-warn-border, #f6d57a); background: var(--status-warn-bg, #fef7e0); color: var(--status-warn, #9a5b00); }
+.solve-blocked-reason { margin: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--status-warn-border, #f6d57a); background: var(--status-warn-bg, #fef7e0); color: var(--ink-primary, #1f1f1f); font-size: 12.5px; line-height: 1.4; }
+

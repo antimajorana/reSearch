@@ -30,9 +30,17 @@ use research_tools::solve_model::{DoneCriterion, DoneCriterionKind, SolveTarget}
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "idea_handoff_citations.rs"]
+mod citations;
+pub use citations::{
+    build_citations_to_solve_request, handle_citations_to_solve_op, CitationsToSolveRequest,
+    ExploreCitationInput,
+};
+
 /// `POST /api/sessions/{id}/idea/handoff`: build an F7 [`HandoffRequest`] for either:
 /// - `action: "open_in_solve"` (Concrete or Loose direction `direction_id: "r-N"` -> Solve)
 /// - `action: "investigate_paper"` (`paper_key`, optional `node_id` -> Investigate)
+/// - `action: "citations_to_solve"` (structured Explore citations -> Solve)
 ///
 /// Delegates child session creation + `handoff.sent` directly to F7 (`handoff.rs`).
 pub fn handle_idea_handoff_op(
@@ -43,6 +51,18 @@ pub fn handle_idea_handoff_op(
 ) -> ApiResult {
     let val = parse_json_body(body)?;
     let action = val.get("action").or_else(|| val.get("kind")).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if matches!(action, "citations_to_solve" | "send_citations_to_solve" | "citations") {
+        let mut cleaned = val.clone();
+        if let Some(obj) = cleaned.as_object_mut() {
+            if obj.contains_key("action") {
+                obj.remove("action");
+            } else {
+                obj.remove("kind");
+            }
+        }
+        let cleaned_bytes = serde_json::to_vec(&cleaned).map_err(|e| internal(e.to_string()))?;
+        return handle_citations_to_solve_op(state, ledger, session_id, &cleaned_bytes);
+    }
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
 
     let req = match action {
@@ -60,7 +80,7 @@ pub fn handle_idea_handoff_op(
             build_investigate_paper_request(session_id, &events, paper_key, node_id)?
         }
         other => return Err(bad(format!(
-            "unknown Explore handoff action `{other}` (expected `open_in_solve` or `investigate_paper`)"
+            "unknown Explore handoff action `{other}` (expected `open_in_solve`, `investigate_paper`, or `citations_to_solve`)"
         ))),
     };
 

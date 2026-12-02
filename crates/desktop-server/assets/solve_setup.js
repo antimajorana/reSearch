@@ -35,22 +35,121 @@ import {
   summarizeCollapsedSetup,
   switchTaskKind,
 } from './solve_state.js';
-import { createBadge } from './ui_badge.js';
+import { BORDER_SOLID, createBadge } from './ui_badge.js';
 
 export { renderSafeMathPreview };
 
 function isGivenSetupStep(s) {
   if (!s || s.superseded_by) return false;
   const origin = String(s.origin || '').trim().toLowerCase();
-  if (origin === 'setup' || origin === 'given' || origin === 'user') return true;
+  if (origin === 'setup' || origin === 'given' || origin === 'user' || origin === 'handoff' || origin === 'inherited') return true;
   if (origin === 'solver' || origin === 'worker') return false;
   return s.badge?.own === 'given' || s.badge?.label === 'Given';
+}
+
+function isCitedReferenceStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  if (step.entry_type === 'reference_lookup' && step.source_ref) return true;
+  const own = String(step.badge?.own || '').trim().toLowerCase();
+  const label = String(step.badge?.label || '').trim().toLowerCase();
+  return own === 'cited' || label === 'found' || label === 'cited';
+}
+
+function formatSourceProvenance(rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const ref = rec.source_ref && typeof rec.source_ref === 'object' ? rec.source_ref : rec;
+  const pathStr = String(ref.path || rec.path || ref.source_id || rec.source_id || '').trim();
+  const sLine = Number(ref.start_line ?? rec.start_line);
+  const eLine = Number(ref.end_line ?? rec.end_line ?? sLine);
+  const hasLines = Number.isInteger(sLine) && sLine >= 1 && Number.isInteger(eLine) && eLine >= 1;
+  const linePart = hasLines ? (sLine === eLine ? `L${sLine}` : `L${sLine}-L${eLine}`) : '';
+  const loc = pathStr && linePart ? `${pathStr}:${linePart}` : (pathStr || linePart);
+  const paperKey = String(ref.paper_key || rec.paper_key || '').trim();
+  if (loc && paperKey && !loc.includes(paperKey)) return `${loc} · ${paperKey}`;
+  return loc || paperKey;
+}
+
+function resolveInheritedPremises(src, fallback = null) {
+  if (src && typeof src === 'object') {
+    if (src.inherited_premises !== undefined) return src.inherited_premises;
+    if (src.inheritedPremises !== undefined) return src.inheritedPremises;
+  }
+  return fallback ?? null;
+}
+
+function renderInheritedPremisesSection(card, inherited) {
+  const premises = Array.isArray(inherited?.premises) ? inherited.premises : [];
+  if (premises.length === 0) return;
+
+  const box = el('section', 'solve-inherited-premises');
+  box.setAttribute('data-testid', 'solve-inherited-premises');
+  box.setAttribute('aria-label', 'Inherited premises');
+
+  const head = el('div', 'solve-inherited-head');
+  const sourceMode = String(inherited?.source_mode || '').trim().toLowerCase();
+  const defaultHeading = sourceMode === 'investigate'
+    ? 'Premises from Investigate'
+    : (sourceMode === 'explore' ? 'Premises from Explore' : 'Inherited premises');
+  head.append(el('h3', 'solve-inherited-title', String(inherited?.heading || defaultHeading).trim() || defaultHeading));
+
+  const dropped = Number(inherited?.quotes_dropped || 0);
+  if (dropped > 0) {
+    const warn = el(
+      'span',
+      'mini-pill solve-inherited-dropped',
+      `${dropped} quote(s) not matched — downgraded to Given`,
+    );
+    warn.setAttribute('data-testid', 'solve-inherited-dropped');
+    head.append(warn);
+  }
+  box.append(head);
+
+  const list = el('ul', 'solve-inherited-list');
+  for (const p of premises) {
+    if (!p || typeof p !== 'object') continue;
+    const isCited = String(p.status || '').trim().toLowerCase() === 'cited';
+    const item = el('li', 'solve-inherited-item');
+    item.setAttribute('data-premise-status', isCited ? 'cited' : 'given');
+
+    const row = el('div', 'solve-inherited-row');
+    const badgeText = String(p.badge_label || '').trim() || (isCited ? 'Found' : 'Given');
+    row.append(createBadge(
+      isCited
+        ? { text: badgeText, icon: 'quote', tone: 'ok', border: BORDER_SOLID }
+        : { text: badgeText, icon: 'user', tone: 'neutral', border: BORDER_SOLID },
+    ));
+    const labelText = String(p.label || p.text || p.summary || p.id || 'Premise').trim();
+    row.append(el('span', 'solve-inherited-label', labelText));
+    item.append(row);
+    const bodyText = p.label && p.text && String(p.text).trim() !== labelText ? String(p.text).trim() : '';
+    if (bodyText) item.append(el('p', 'solve-inherited-text', bodyText));
+
+    if (isCited) {
+      const prov = formatSourceProvenance(p);
+      if (prov) {
+        const provEl = el('div', 'solve-inherited-provenance', prov);
+        provEl.setAttribute('data-testid', 'solve-inherited-provenance');
+        item.append(provEl);
+      }
+      const rawQuote = String(p.quote || p.excerpt || p.source_ref?.quote || '').trim();
+      if (rawQuote) {
+        const clipped = rawQuote.length > 220 ? `${rawQuote.slice(0, 219).trimEnd()}…` : rawQuote;
+        const quoteEl = el('blockquote', 'solve-inherited-quote', clipped);
+        quoteEl.setAttribute('data-testid', 'solve-inherited-quote');
+        item.append(quoteEl);
+      }
+    }
+    list.append(item);
+  }
+  box.append(list);
+  card.append(box);
 }
 
 export function createSolveSetupView(host, options = {}) {
   if (!host) throw new Error('createSolveSetupView requires a host element');
 
   let state = createInitialSolveState(options.initial || {});
+  state.inheritedPremises = resolveInheritedPremises(options.initial, null);
   const onPrefill = typeof options.onPrefill === 'function' ? options.onPrefill : null;
   const onSubmitSetup = typeof options.onSubmitSetup === 'function' ? options.onSubmitSetup : null;
   const onAllowGrant = typeof options.onAllowGrant === 'function' ? options.onAllowGrant : null;
@@ -91,7 +190,12 @@ export function createSolveSetupView(host, options = {}) {
         allow_numeric_target: state.allowNumericTarget,
       });
       if (seq !== prefillSeq) return;
-      if (resp) { state = applyPrefillToState(state, resp); render(); }
+      if (resp) {
+        const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
+        state = applyPrefillToState(state, resp);
+        state.inheritedPremises = nextInherited;
+        render();
+      }
     } catch (err) {
       if (seq !== prefillSeq) return;
       state.error = String(err?.message || err || 'Prefill failed');
@@ -133,8 +237,10 @@ export function createSolveSetupView(host, options = {}) {
         setup: res?.setup || { ...payload, revision: (state.setup?.revision || 0) + 1 },
         steps: res?.steps || buildLocalGivenPreviewSteps(payload),
       };
+      const nextInherited = resolveInheritedPremises(view, resolveInheritedPremises(res, state.inheritedPremises));
       state.phase = 'collapsed';
       state = applySolveViewToState(state, view);
+      state.inheritedPremises = nextInherited;
       return res;
     } catch (err) {
       state.error = String(err?.message || err || 'Setup submission failed');
@@ -198,20 +304,32 @@ export function createSolveSetupView(host, options = {}) {
         const sumEl = el('strong', 'solve-step-summary');
         renderStepRich(sumEl, String(step.summary || ''), false);
         head.append(sumEl);
-        const badgeLabel = step.badge?.label || 'Given';
+        const isCitedStep = isCitedReferenceStep(step);
+        const badgeLabel = step.badge?.label || (isCitedStep ? 'Found' : 'Given');
         head.append(createBadge({
           text: badgeLabel,
-          icon: step.badge?.icon || 'user',
-          tone: step.badge?.tone || 'neutral',
+          icon: isCitedStep ? 'quote' : (step.badge?.icon || 'user'),
+          tone: isCitedStep ? 'ok' : (step.badge?.tone || 'neutral'),
+          border: BORDER_SOLID,
         }));
         if (step.badge?.provenance_tag) {
           head.append(el('span', 'mini-pill solve-tag-you', String(step.badge.provenance_tag)));
         }
         card.append(head);
+        const provText = formatSourceProvenance(step);
+        if (provText) {
+          const provEl = el('div', 'solve-step-source-ref', provText);
+          provEl.setAttribute('data-testid', 'solve-step-source-ref');
+          card.append(provEl);
+        }
         if (step.details) {
           const detEl = el('div', 'solve-step-details rich-prose');
           renderStepRich(detEl, String(step.details), true);
           card.append(detEl);
+        } else if (isCitedStep && step.source_ref?.quote) {
+          const rawQ = String(step.source_ref.quote).trim();
+          const clippedQ = rawQ.length > 220 ? `${rawQ.slice(0, 219).trimEnd()}…` : rawQ;
+          card.append(el('blockquote', 'solve-inherited-quote', clippedQ));
         }
         givenWrap.append(card);
       }
@@ -280,6 +398,7 @@ export function createSolveSetupView(host, options = {}) {
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
 
+    renderInheritedPremisesSection(card, state.inheritedPremises);
     renderModelsSection(card, state, updateSameModelFlags, render);
 
     // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
@@ -414,16 +533,28 @@ export function createSolveSetupView(host, options = {}) {
     getState: () => ({ ...state }),
     getApprovalCard: () => approvalCardApi,
     applyPrefill(resp) {
+      const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
       state = applyPrefillToState(state, resp);
+      state.inheritedPremises = nextInherited;
       render();
     },
     applyView(view) {
       const prevPhase = state.phase;
       const prevSig = setupCardSig(state);
+      const prevInheritedSig = JSON.stringify(state.inheritedPremises ?? null);
       const prevPicker = lastPickerSig;
+      const nextInherited = resolveInheritedPremises(view, state.inheritedPremises);
       const next = applySolveViewToState(state, view);
+      next.inheritedPremises = nextInherited;
+      const nextInheritedSig = JSON.stringify(next.inheritedPremises ?? null);
       const nextPicker = JSON.stringify(getPickerSettings());
-      if (prevPhase !== 'collapsed' && next.phase !== 'collapsed' && setupCardSig(next) === prevSig && nextPicker === prevPicker) {
+      if (
+        prevPhase !== 'collapsed'
+        && next.phase !== 'collapsed'
+        && setupCardSig(next) === prevSig
+        && nextInheritedSig === prevInheritedSig
+        && nextPicker === prevPicker
+      ) {
         Object.assign(state, next);
         return;
       }

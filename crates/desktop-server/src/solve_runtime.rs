@@ -4,6 +4,7 @@ use crate::approver::UiApprover;
 use crate::state::DesktopState;
 use agent::SolveWorkerRuntime;
 use ledger::Ledger;
+use research_tools::solve_checkpoint::SolveCheckpoint;
 use research_tools::solve_checks::{
     CheckExecError, CheckExecResult, CheckProcessRunner, DEFAULT_CHECK_TIMEOUT,
 };
@@ -227,6 +228,47 @@ pub(crate) struct SolveRouterBundle {
     pub gate: Arc<SolveGate>,
     pub check_bridge: Option<Arc<DesktopCheckBridge>>,
     pub worker_runtime: Option<Arc<DesktopSolverRuntime>>,
+    #[allow(dead_code)]
+    pub checkpoint: SolveCheckpoint,
+}
+
+/// Format a concise continuation hint from a durable [`SolveCheckpoint`] summarizing completed
+/// steps (not to be repeated), blocked branches (with reasons), and the active resume frontier.
+pub fn format_continue_frontier_hint(cp: &SolveCheckpoint) -> Option<String> {
+    if cp.proved_step_ids.is_empty()
+        && cp.blocked_steps.is_empty()
+        && cp.open_leaf_step_ids.is_empty()
+        && cp.frontier_step_ids.is_empty()
+    {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if !cp.proved_step_ids.is_empty() {
+        lines.push(format!(
+            "Completed steps (do not repeat): {}",
+            cp.proved_step_ids.join(", ")
+        ));
+    }
+    if !cp.blocked_steps.is_empty() {
+        let items: Vec<String> = cp
+            .blocked_steps
+            .iter()
+            .map(|b| format!("{} ({})", b.entry_id, b.reason))
+            .collect();
+        lines.push(format!("Blocked steps: {}", items.join("; ")));
+    }
+    if !cp.open_leaf_step_ids.is_empty() {
+        lines.push(format!(
+            "Open leaf steps (resume frontier): {}",
+            cp.open_leaf_step_ids.join(", ")
+        ));
+    } else if !cp.frontier_step_ids.is_empty() {
+        lines.push(format!(
+            "Frontier steps (resume from): {}",
+            cp.frontier_step_ids.join(", ")
+        ));
+    }
+    Some(lines.join("\n"))
 }
 
 pub(crate) fn build_solve_router(
@@ -289,6 +331,7 @@ pub(crate) fn build_solve_router(
 
     let ledger = state.open_ledger()?;
     let existing = ledger.read_session(session).map_err(|e| e.to_string())?;
+    let checkpoint = SolveCheckpoint::from_events(&existing);
     let run_start_seq = existing
         .iter()
         .find(|e| e.kind == "session.start")
@@ -318,5 +361,42 @@ pub(crate) fn build_solve_router(
                 timeout,
             })
         }),
+        checkpoint,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_continue_frontier_hint;
+    use research_tools::solve_checkpoint::{BlockedStepSummary, SolveCheckpoint};
+
+    #[test]
+    fn format_continue_frontier_hint_summarizes_checkpoint_and_handles_empty() {
+        assert_eq!(format_continue_frontier_hint(&SolveCheckpoint::default()), None);
+
+        let cp = SolveCheckpoint {
+            upto_seq: 5,
+            proved_step_ids: vec!["e-1".into(), "e-2".into()],
+            blocked_steps: vec![BlockedStepSummary {
+                entry_id: "e-3".into(),
+                reason: "Missing spectral gap bound".into(),
+            }],
+            open_leaf_step_ids: vec!["e-4".into()],
+            frontier_step_ids: vec!["e-4".into()],
+            ..SolveCheckpoint::default()
+        };
+        let hint = format_continue_frontier_hint(&cp).expect("non-empty checkpoint yields hint");
+        assert!(hint.contains("do not repeat") && hint.contains("e-1, e-2"), "{hint}");
+        assert!(hint.contains("e-3 (Missing spectral gap bound)"), "{hint}");
+        assert!(hint.contains("Open leaf steps") && hint.contains("e-4"), "{hint}");
+
+        let cp_frontier_only = SolveCheckpoint {
+            upto_seq: 3,
+            proved_step_ids: vec!["e-1".into()],
+            frontier_step_ids: vec!["e-1".into()],
+            ..SolveCheckpoint::default()
+        };
+        let fallback = format_continue_frontier_hint(&cp_frontier_only).expect("frontier fallback");
+        assert!(fallback.contains("Frontier steps") && fallback.contains("e-1"), "{fallback}");
+    }
 }

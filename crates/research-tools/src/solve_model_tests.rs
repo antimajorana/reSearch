@@ -49,16 +49,29 @@ fn step_ids_match_solve_prefix_and_positive_integers() {
 }
 
 #[test]
-fn step_entry_types_match_ledger_append_schema_exactly() {
-    let def = ledger_append_def();
-    let expected: Vec<String> = def.input_schema["properties"]["entry_type"]["enum"]
+fn step_entry_types_match_step_record_and_ledger_append_schemas() {
+    let step_def = crate::solve_defs::step_record_def();
+    let expected_step: Vec<String> = step_def.input_schema["properties"]["entry_type"]["enum"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     let actual: Vec<String> = StepEntryType::ALL.iter().map(|t| t.as_str().to_string()).collect();
-    assert_eq!(actual, expected);
+    assert_eq!(actual, expected_step);
+
+    let ledger_def = ledger_append_def();
+    let expected_ledger: Vec<String> = ledger_def.input_schema["properties"]["entry_type"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let first_nine: Vec<String> =
+        StepEntryType::ALL[..9].iter().map(|t| t.as_str().to_string()).collect();
+    assert_eq!(first_nine, expected_ledger);
+    assert_eq!(StepEntryType::ALL[9], StepEntryType::Blocked);
+
     for t in StepEntryType::ALL {
         let v = serde_json::to_value(t).unwrap();
         assert_eq!(v, Value::String(t.as_str().to_string()));

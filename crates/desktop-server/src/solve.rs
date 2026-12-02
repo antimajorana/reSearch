@@ -37,6 +37,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[path = "solve_handoff_seed.rs"]
+mod handoff_seed;
+
 /// Single sub-dispatcher for `/api/sessions/{id}/solve/..`.
 pub fn handle_solve(
     state: &Arc<DesktopState>,
@@ -144,6 +147,13 @@ pub fn session_solve_view_from_projection(
     if let Some(obj) = view.as_object_mut() {
         obj.insert("cli_review".into(), cli_review);
     }
+    handoff_seed::enrich_solve_view_with_handoff_premises(
+        &state.cfg.data_dir,
+        &mut view,
+        proj,
+        ledger,
+        session_id,
+    );
     view
 }
 
@@ -239,6 +249,25 @@ fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRes
         verifier.as_ref(),
     );
 
+    let inherited_premises = state
+        .open_ledger_readonly()
+        .ok()
+        .flatten()
+        .and_then(|ro_ledger| {
+            let proj = crate::projection_cache::get_or_empty(
+                &state.projections.solve,
+                Some(&ro_ledger),
+                session_id,
+            )
+            .ok()?;
+            handoff_seed::build_inherited_premises_view(
+                &state.cfg.data_dir,
+                &proj,
+                Some(&ro_ledger),
+                session_id,
+            )
+        });
+
     Ok((
         200,
         json!({
@@ -249,6 +278,7 @@ fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRes
             "auto_approve_tools": ui.auto_approve_tools,
             "model_connected": has_connected_model(state),
             "cli_review": cli_review,
+            "inherited_premises": inherited_premises,
         }),
     ))
 }
@@ -259,6 +289,7 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     if !input.conventions.trim().is_empty() {
         agent::validate_pinned_conventions(input.conventions.trim()).map_err(bad)?;
     }
+    let explicit_premises = handoff_seed::parse_explicit_cited_premises(body)?;
 
     let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
     let ledger = state.open_ledger().map_err(internal)?;
@@ -282,6 +313,16 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
         record_solve_target(&ledger, session_id, &setup, &existing).map_err(internal)?;
 
     let given_entry_ids = sync_setup_given_steps(&ledger, session_id, &folded, &setup)?;
+    let after_given = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+    let folded_after_given = SolveState::from_events(&after_given);
+    let seeded = handoff_seed::seed_handoff_premises_on_setup(
+        state,
+        &ledger,
+        session_id,
+        &after_given,
+        &folded_after_given,
+        &explicit_premises,
+    )?;
     let updated_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     drop(_guard);
 
@@ -318,6 +359,9 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
             "locked_target": locked_target,
             "ask_before_running": input.ask_before_running,
             "given_entry_ids": given_entry_ids,
+            "cited_entry_ids": seeded.cited_entry_ids,
+            "inherited_given_entry_ids": seeded.given_entry_ids,
+            "dropped_quotes": seeded.dropped_quotes,
             "view": view,
         }),
     ))

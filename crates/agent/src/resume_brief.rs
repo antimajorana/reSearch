@@ -6,6 +6,7 @@
 
 use ledger::Event;
 use research_tools::proof_closure::{all_deps, closure_ids};
+use research_tools::solve_checkpoint::SolveCheckpoint;
 use research_tools::solve_done::evaluate_done_criteria;
 use research_tools::solve_model::{
     event_kinds, CheckOutcome, Claim, ReviewVerdict, SolveEntry, SolveSetup, StepEntryType,
@@ -35,6 +36,7 @@ pub fn build_resume_brief(events: &[Event], upto_seq: u64, budget_chars: usize) 
     );
     let setup_sec = render_setup_section(state.setup.as_ref());
     let lessons_sec = render_lessons_section(&prefix);
+    let checkpoint_sec = render_checkpoint_frontier_section(&state);
     let table_sec = render_active_steps_table(&state);
     let open_sec = render_open_items_section(&state);
     let handles_sec = render_handles_section(&state);
@@ -46,6 +48,7 @@ pub fn build_resume_brief(events: &[Event], upto_seq: u64, budget_chars: usize) 
         header,
         setup_sec,
         lessons_sec,
+        checkpoint_sec,
         open_sec,
         handles_sec,
         table_sec,
@@ -200,6 +203,62 @@ fn render_lessons_section(events: &[Event]) -> String {
     out
 }
 
+fn render_checkpoint_frontier_section(state: &SolveState) -> String {
+    let cp = SolveCheckpoint::from_state(state);
+    let mut out = String::from("## Checkpoint Frontier\n");
+    let proved = if cp.proved_step_ids.is_empty() {
+        "(none)".to_string()
+    } else {
+        cp.proved_step_ids.join(", ")
+    };
+    out.push_str(&format!("Proved / completed steps (do NOT repeat): {proved}\n"));
+
+    out.push_str("Blocked steps:\n");
+    if cp.blocked_steps.is_empty() {
+        out.push_str("(none)\n");
+    } else {
+        for blk in &cp.blocked_steps {
+            out.push_str(&format!("- {}: {}\n", blk.entry_id, blk.reason.trim()));
+        }
+    }
+
+    out.push_str("Open leaf steps (resume from here):\n");
+    if !cp.open_leaf_step_ids.is_empty() {
+        for id in &cp.open_leaf_step_ids {
+            if let Some(entry) = state.entry(id) {
+                out.push_str(&format!(
+                    "- {} ({}): {}\n",
+                    entry.entry_id,
+                    entry.entry_type.as_str(),
+                    entry.summary.trim()
+                ));
+            } else {
+                out.push_str(&format!("- {id}\n"));
+            }
+        }
+    } else if !cp.frontier_step_ids.is_empty() {
+        for id in &cp.frontier_step_ids {
+            if let Some(entry) = state.entry(id) {
+                out.push_str(&format!(
+                    "- {} ({}, proved frontier — extend toward final answer): {}\n",
+                    entry.entry_id,
+                    entry.entry_type.as_str(),
+                    entry.summary.trim()
+                ));
+            } else {
+                out.push_str(&format!("- {id} (proved frontier — extend toward final answer)\n"));
+            }
+        }
+    } else {
+        out.push_str("(none)\n");
+    }
+
+    out.push_str(
+        "Resume from the open leaf steps above (or extend the current frontier toward the final answer). Do NOT repeat already completed/proved steps.\n",
+    );
+    out
+}
+
 fn render_active_steps_table(state: &SolveState) -> String {
     let active = state.active_entries();
     if active.is_empty() {
@@ -321,6 +380,10 @@ fn render_open_items_section(state: &SolveState) -> String {
         if state.tier(&e.entry_id).is_some_and(|t| t.stale) {
             lines.push(format!("- Stale step `{}` ({})", e.entry_id, e.summary.trim()));
         }
+    }
+    let cp = SolveCheckpoint::from_state(state);
+    for blk in &cp.blocked_steps {
+        lines.push(format!("- Blocked step `{}`: {}", blk.entry_id, blk.reason.trim()));
     }
     if let Some(setup) = &state.setup {
         let target: Option<&SolveEntry> = state

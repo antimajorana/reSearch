@@ -3,6 +3,8 @@
 //! Never emits `session.abort` (R16): every limit, cancellation, worker restart, or
 //! transport failure emits `solve.paused` v1 and returns [`SessionOutcome::Paused`].
 
+#[path = "solve_loop_checkpoint.rs"]
+mod loop_checkpoint;
 #[path = "solve_loop_tools.rs"]
 pub(crate) mod loop_tools;
 
@@ -21,11 +23,12 @@ use crate::transport::{
     TransportErrorKind,
 };
 use ledger::Ledger;
-use loop_tools::{
-    compose_resume_user_msg, dispatch_solve_tools, emit_brief_resume, estimate_prompt_chars,
-    latest_leg, latest_run_id, latest_turn, pause_on_transport, pause_solve, preview_or_load_brief,
-    validate_solve_cfg, write_checkpoint, DispatchStep,
+use loop_checkpoint::{
+    compose_resume_user_msg, emit_brief_resume, estimate_prompt_chars, latest_leg, latest_run_id,
+    latest_turn, pause_on_transport, pause_solve, preview_or_load_brief, validate_solve_cfg,
+    write_checkpoint,
 };
+use loop_tools::{run_tool_use_turn, TurnToolOutcome};
 use research_tools::lessons_prompt::{
     extract_solve_match_context, prepare_mode_lessons, LESSONS_SUPPLIED_EVENT,
 };
@@ -125,6 +128,7 @@ pub struct SolveLoopConfig<'a> {
 
 pub(super) struct LegContext {
     pub(super) leg: u32,
+    pub(super) leg_start_seq: u64,
     pub(super) run_id: String,
     pub(super) start_turn: u32,
     pub(super) total_turns_before: u32,
@@ -238,6 +242,7 @@ pub fn run_solve_loop(
     };
     let ctx = LegContext {
         leg: 1,
+        leg_start_seq: start_ev.seq,
         run_id,
         start_turn: 1,
         total_turns_before: 0,
@@ -333,6 +338,7 @@ pub fn resume_solve_loop(
     }];
     let ctx = LegContext {
         leg: next_leg,
+        leg_start_seq: resume_ev.seq,
         run_id,
         start_turn: next_turn,
         total_turns_before: 0,
@@ -386,20 +392,11 @@ fn run_solve_legs(
             });
         }
         if cfg.cancel.is_some_and(CancelToken::is_cancelled) {
-            return pause_solve(
-                audit,
-                ctx.leg,
-                ctx.start_turn,
-                total_turns,
-                PauseTrigger {
-                    reason: PauseReason::User,
-                    message: "stopped by user".into(),
-                    open_items: Vec::new(),
-                },
-            );
+            let trig = PauseTrigger { reason: PauseReason::User, message: "stopped by user".into(), open_items: Vec::new() };
+            return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trig, cfg.brief_budget_chars);
         }
         if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
-            return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger);
+            return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
         }
 
         if let Some(h) = cfg.human {
@@ -416,12 +413,13 @@ fn run_solve_legs(
             let resume_ev =
                 emit_brief_resume(audit, transport, router, cfg, setup, ctx.leg, &ctx.run_id, &brief, &sha)?;
             gate.set_leg_start_seq(resume_ev.seq);
+            ctx.leg_start_seq = resume_ev.seq;
             ctx.messages = vec![Message {
                 role: Role::User,
                 content: vec![ContentBlock::Text { text: brief }],
             }];
             if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
-                return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger);
+                return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
             }
         }
 
@@ -435,17 +433,17 @@ fn run_solve_legs(
             reasoning_effort: cfg.reasoning_effort.clone(),
         };
         if let Err(err) = admit_model_request_in_place(&mut req) {
-            return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
+            return pause_on_transport(audit, ctx.leg, turn, total_turns, err, cfg.brief_budget_chars);
         }
         let prepared = match transport.prepare_request(&req) {
             Ok(p) => p,
             Err(err) => {
                 record_terminal_attempt_failure(audit, turn, info.provider, &req.model, 1, 0, &err)?;
-                return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
+                return pause_on_transport(audit, ctx.leg, turn, total_turns, err, cfg.brief_budget_chars);
             }
         };
         let req_blob = audit.put_blob(&prepared.body)?;
-        audit.emit(
+        let req_ev = audit.emit(
             "model.request",
             json!({
                 "turn": turn,
@@ -477,19 +475,10 @@ fn run_solve_legs(
             Err(err) => {
                 record_terminal_attempt_failure(audit, turn, info.provider, &req.model, next_attempt, attempt_ms, &err)?;
                 if err.kind == TransportErrorKind::Cancelled {
-                    return pause_solve(
-                        audit,
-                        ctx.leg,
-                        turn,
-                        total_turns,
-                        PauseTrigger {
-                            reason: PauseReason::User,
-                            message: "stopped by user".into(),
-                            open_items: Vec::new(),
-                        },
-                    );
+                    let trig = PauseTrigger { reason: PauseReason::User, message: "stopped by user".into(), open_items: Vec::new() };
+                    return pause_solve(audit, ctx.leg, turn, total_turns, trig, cfg.brief_budget_chars);
                 }
-                return pause_on_transport(audit, ctx.leg, turn, total_turns, err);
+                return pause_on_transport(audit, ctx.leg, turn, total_turns, err, cfg.brief_budget_chars);
             }
         };
         total_turns = total_turns.saturating_add(1);
@@ -528,17 +517,8 @@ fn run_solve_legs(
         }
 
         if let Some(reason) = validate_turn(&resp) {
-            return pause_solve(
-                audit,
-                ctx.leg,
-                turn,
-                total_turns,
-                PauseTrigger {
-                    reason: PauseReason::TransportError,
-                    message: reason,
-                    open_items: Vec::new(),
-                },
-            );
+            let trig = PauseTrigger { reason: PauseReason::TransportError, message: reason, open_items: Vec::new() };
+            return pause_solve(audit, ctx.leg, turn, total_turns, trig, cfg.brief_budget_chars);
         }
 
         match resp.stop_reason {
@@ -558,12 +538,26 @@ fn run_solve_legs(
             }
             StopReason::ToolUse => {
                 ctx.messages.push(Message { role: Role::Assistant, content: resp.content.clone() });
-                match dispatch_solve_tools(audit, router, gate, cfg, &mut ctx, turn, &resp.content)? {
-                    DispatchStep::Continue(results) => {
-                        ctx.messages.push(Message { role: Role::User, content: results });
+                match run_tool_use_turn(audit, router, gate, cfg, &mut ctx, turn, req_ev.seq, &resp.content)? {
+                    TurnToolOutcome::Continue => {}
+                    TurnToolOutcome::CompletedSolveFinish => {
+                        audit.emit(
+                            "session.end",
+                            json!({
+                                "outcome": "completed",
+                                "stop_reason": "solve_finish",
+                                "num_turns": total_turns,
+                                "last_turn": turn,
+                                "duration_ms": started.elapsed().as_millis() as u64,
+                            }),
+                        )?;
+                        return Ok(SessionOutcome::Completed {
+                            turns: total_turns,
+                            stop_reason: "solve_finish".into(),
+                        });
                     }
-                    DispatchStep::Pause(trigger) => {
-                        return pause_solve(audit, ctx.leg, turn, total_turns, trigger);
+                    TurnToolOutcome::Pause(trigger) => {
+                        return pause_solve(audit, ctx.leg, turn, total_turns, trigger, cfg.brief_budget_chars);
                     }
                 }
             }
