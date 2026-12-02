@@ -209,7 +209,14 @@ pub fn tally_reviews_for_entry(state: &SolveState, entry: &SolveEntry, required_
         let sha_ok = match (&entry.entry_sha256, &r.entry_sha256) {
             (Some(e), Some(rv)) => e == rv,
             (None, None) => true,
-            _ => false,
+            (None, Some(rv)) => {
+                rv == &crate::solve_model::compute_entry_sha256(
+                    entry.claim_sha256.as_deref(),
+                    &entry.summary,
+                    &entry.details,
+                )
+            }
+            (Some(_), None) => false,
         };
         if r.target_entry_id != entry.entry_id || !sha_ok {
             continue;
