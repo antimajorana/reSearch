@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "release": "v0.3.0-baseline",
-  "crate_version": "0.3.0",
+  "crate_version": "0.3.1",
   "suite_name": "reSearch Anti-Cheat, Calibration & Release Scorecard",
   "correct_set": {
     "total": 5,
