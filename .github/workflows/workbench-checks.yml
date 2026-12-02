@@ -57,12 +57,12 @@ jobs:
             python_tests: 'true'
             ds_shard: ''
           - label: desktop-server 1/2
-            cache_tier: ws-srv
+            cache_tier: ws-core
             mode: ds-1
             python_tests: 'false'
             ds_shard: '1/2'
           - label: desktop-server 2/2
-            cache_tier: ws-srv
+            cache_tier: ws-core
             mode: ds-2
             python_tests: 'false'
             ds_shard: '2/2'
@@ -146,6 +146,8 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-1' {
+              cargo build --locked -p mcp-server --bin core
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '1/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
@@ -155,6 +157,8 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-2' {
+              cargo build --locked -p mcp-server --bin core
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '2/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
