@@ -15,9 +15,10 @@ mod support;
 
 pub use self::finish::{
     batch_review_targets, count_review_loops, handle_review_steps, run_finish_review_batches,
-    select_finish_review_targets, select_finish_review_targets_for, FinishReviewSummary,
+    run_finish_review_batches_with_tally, select_finish_review_targets,
+    select_finish_review_targets_for, FinishReviewSummary, FinishReviewTallyReport,
 };
-pub use self::support::build_solve_review_prompt;
+pub use self::support::{build_solve_review_prompt, SolveTallyOutcome};
 pub use research_tools::solve_verifier_core::{
     SolveStepVerdictRecord, EVENT_VERIFIER_INCOMPLETE, SOLVE_VERIFIER_CLOSURE_CHAR_BUDGET,
     SOLVE_VERIFIER_KIND, SOLVE_VERIFIER_MAX_BATCH_SIZE, SOLVE_VERIFIER_MAX_MODEL_CALLS,
@@ -26,8 +27,9 @@ pub use research_tools::solve_verifier_core::{
 
 use self::handle_sources::extract_sympy_code_by_call;
 use self::support::{
-    build_solve_review_prompt_with_code, entry_digest, pause_trigger_json, persist_solve_verdicts,
-    solve_verifier_system_prompt, validate_report_verdict, validate_target_batch,
+    build_solve_review_prompt_with_code, compute_target_tallies, entry_digest, outcome_model_calls,
+    pause_trigger_json, persist_solve_verdicts, review_role_for_run, solve_verifier_system_prompt,
+    validate_report_verdict, validate_target_batch,
 };
 use crate::runner::EVENT_VERSION;
 use crate::transport::{
@@ -43,6 +45,10 @@ use research_tools::proof_closure::closure_entries;
 use research_tools::solve_gates::detect_g6_verification_stuck;
 use research_tools::solve_model::{compute_review_independence, ReviewIndependence, RoleModel};
 use research_tools::solve_state::SolveState;
+use research_tools::solve_tally::{
+    clamp_review_count, estimated_extra_review_calls, DEFAULT_CALLS_PER_REVIEW,
+    DEFAULT_REVIEW_COUNT,
+};
 use research_tools::solve_verifier_core::effective_solver_role;
 use research_tools::ResearchEnv;
 use serde::Serialize;
@@ -66,6 +72,7 @@ pub struct SolveVerifierConfig {
     pub max_tokens: u32,
     pub closure_char_budget: usize,
     pub run_id: Option<String>,
+    pub review_count: u8,
 }
 
 impl SolveVerifierConfig {
@@ -76,7 +83,19 @@ impl SolveVerifierConfig {
             max_tokens: SOLVE_VERIFIER_MAX_TOKENS,
             closure_char_budget: SOLVE_VERIFIER_CLOSURE_CHAR_BUDGET,
             run_id: None,
+            review_count: DEFAULT_REVIEW_COUNT,
         }
+    }
+
+    /// Set the number of independent review passes (`1..=5`, clamped).
+    pub fn with_review_count(mut self, count: u8) -> Self {
+        self.review_count = clamp_review_count(count);
+        self
+    }
+
+    /// Estimated extra model calls beyond the baseline single review pass.
+    pub fn estimated_extra_review_calls(&self) -> u32 {
+        estimated_extra_review_calls(self.review_count, DEFAULT_CALLS_PER_REVIEW)
     }
 }
 
@@ -423,6 +442,62 @@ pub fn run_solve_verifier_loop(
     lazy_worker.shutdown();
     drop(router);
     loop_result
+}
+
+/// Run `clamp_review_count(ctx.config.review_count)` independent verifier passes over
+/// `target_entry_ids`, cycling `[ctx.config.verifier_role, extra_roles...]` and tallying votes
+/// per step (Lesson 6). Stops early on G6 `verification_stuck`.
+pub fn run_solve_verifier_tally(
+    ctx: &SolveVerifierRunCtx<'_>,
+    target_entry_ids: &[String],
+    extra_roles: &[RoleModel],
+) -> Result<SolveTallyOutcome, String> {
+    let targets = validate_target_batch(target_entry_ids)?;
+    let review_count = clamp_review_count(ctx.config.review_count);
+    let mut outcomes = Vec::with_capacity(usize::from(review_count));
+    let mut total_model_calls = 0u32;
+    let mut verification_stuck = None;
+
+    for run_idx in 0..usize::from(review_count) {
+        let mut run_cfg = ctx.config.clone();
+        run_cfg.verifier_role =
+            review_role_for_run(&ctx.config.verifier_role, extra_roles, run_idx).clone();
+        let run_ctx = SolveVerifierRunCtx {
+            transport: ctx.transport,
+            ledger: ctx.ledger,
+            env: Arc::clone(&ctx.env),
+            session: ctx.session,
+            config: &run_cfg,
+            approver: Arc::clone(&ctx.approver),
+            factory: ctx.factory,
+            cancel: ctx.cancel,
+        };
+        let outcome = run_solve_verifier_loop(&run_ctx, &targets)?;
+        total_model_calls = total_model_calls.saturating_add(outcome_model_calls(&outcome));
+        if let SolveReviewOutcome::Completed {
+            verification_stuck: Some(ref stuck),
+            ..
+        } = outcome
+        {
+            verification_stuck = Some(stuck.clone());
+            outcomes.push(outcome);
+            break;
+        }
+        outcomes.push(outcome);
+    }
+
+    let tallies = compute_target_tallies(ctx.ledger, ctx.session, &targets, review_count)?;
+    let runs_executed = u8::try_from(outcomes.len()).unwrap_or(u8::MAX);
+    Ok(SolveTallyOutcome {
+        target_entry_ids: targets,
+        review_count,
+        runs_executed,
+        outcomes,
+        tallies,
+        total_model_calls,
+        estimated_extra_review_calls: ctx.config.estimated_extra_review_calls(),
+        verification_stuck,
+    })
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ mod solve_setup_prefill;
 pub mod solve_state;
 pub mod solve_status;
 pub mod solve_steps;
+pub mod solve_tally;
 pub mod solve_target;
 pub mod solve_verifier_core;
 pub mod source_bibtex;

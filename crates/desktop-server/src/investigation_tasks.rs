@@ -6,15 +6,17 @@
 //! `investigation.task_requested` / `investigation.task_finished` lifecycle markers
 //! (`investigate.md` §4.4, §5.2–5.3).
 
-use crate::investigation::{is_investigation, latest};
-use crate::investigation_skeleton::{EVENT_INVESTIGATION_PAPER, EVENT_INVESTIGATION_SKELETON};
+#[path = "investigation_tasks_pilot.rs"]
+pub mod pilot;
+
+use crate::investigation::is_investigation;
 use crate::investigation_task_context::{
     build_task_context_with_events, compute_unresolved_rejected, parse_and_resolve_continue_from,
     record_context_supplied, DEFAULT_CONTEXT_CHAR_BUDGET,
 };
 use crate::routes_session::{bad, conflict, internal, not_found, parse_json_body, ApiResult};
 use crate::state::DesktopState;
-use ledger::{Event, Ledger};
+use ledger::Event;
 use research_tools::investigation_markers::{
     InvestigationTaskKind, EVENT_INVESTIGATION_READING, MARKER_TASK_FINISHED,
     MARKER_TASK_REQUESTED,
@@ -23,10 +25,8 @@ use research_tools::lines_sent::SuppliedRange;
 use research_tools::run_budget::{
     count_model_calls, investigate_task_run_state, InvestigateTaskState, RunScope,
 };
-use research_tools::skeleton::PaperSkeleton;
 use research_tools::validate_session_id;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Internal request field carrying the validated Investigate v2 task spec from `handle`
@@ -35,16 +35,11 @@ pub const TASK_SPEC_FIELD: &str = "_investigation_task_spec";
 /// Internal request field storing the `investigation.task_requested` ledger sequence number
 /// (`investigate.md` §4.4).
 pub const TASK_REQUEST_SEQ_FIELD: &str = "_investigation_task_request";
-/// Internal request field storing the task's model-call cap (`investigate.md` §5.3, rule 6.15).
+/// Internal request field storing the task's full model-call cap (`investigate.md` §5.3, rule 6.15).
 pub const TASK_CAP_FIELD: &str = "_investigation_task_cap";
 /// Internal request field carrying serialized [`SuppliedRange`] entries injected into the
 /// turn prompt (`investigate.md` §5.1, rule 6.17).
 pub const TASK_SUPPLIED_RANGES_FIELD: &str = "_investigation_task_supplied_ranges";
-
-const EVENT_SOURCE_INGESTED: &str = "source.ingested";
-const MAX_DEPTH_CHARS: usize = 64;
-const MAX_FOCUS_CHARS: usize = 2_000;
-const MAX_NEARBY_TAGS: usize = 8;
 
 /// Returns `true` when `req` represents an Investigate v2 task turn.
 pub fn is_task_turn(req: &Value) -> bool {
@@ -75,14 +70,14 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
         return Err(bad("Task request body must be a JSON object."));
     }
 
-    let task = parse_task_kind(req_json.get("task").and_then(Value::as_str))?;
+    let task = pilot::parse_task_kind(req_json.get("task").and_then(Value::as_str))?;
     if let Some(p) = req_json.get("provider").and_then(Value::as_str).map(str::trim) {
         if matches!(p, crate::state::CLAUDE_CLI_ROUTE | crate::state::ANTIGRAVITY_ROUTE | "claude-code-cli") {
             return Err(bad("Background Investigate tasks require an in-core API or ChatGPT provider (subscription CLI routes are not supported)."));
         }
     }
-    let depth = parse_optional_text(req_json.get("depth"), "depth", MAX_DEPTH_CHARS)?;
-    let raw_focus = parse_optional_text(req_json.get("focus"), "focus", MAX_FOCUS_CHARS)?;
+    let depth = pilot::parse_optional_text(req_json.get("depth"), "depth", pilot::MAX_DEPTH_CHARS)?;
+    let raw_focus = pilot::parse_optional_text(req_json.get("focus"), "focus", pilot::MAX_FOCUS_CHARS)?;
     let focus = crate::investigation_context_tasks::canonicalize_task_focus(task, raw_focus);
 
     let ledger = state.open_ledger_readwrite().map_err(storage)?;
@@ -95,21 +90,25 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
     // Rule 6.1 (deterministic first): refuse any task until a pinned skeleton exists
     // (auto-building from hash-verified ingested source on older pinned Investigation sessions per §8.4).
     let (source_id, skeleton_seq, skeleton) =
-        load_pinned_skeleton(state, session_id, &ledger, &events, None)?;
-    let tags = parse_and_validate_tags(req_json.get("tags"), task, &skeleton, &events)?;
+        pilot::load_pinned_skeleton(state, session_id, &ledger, &events, None)?;
+    let tags = pilot::parse_and_validate_tags(req_json.get("tags"), task, &skeleton, &events)?;
     let continue_from = parse_and_resolve_continue_from(req_json.get("continue_from"), &events, task)?;
-    let cap = clamp_cap(req_json.get("max_turns").and_then(Value::as_u64), task_cap_for_state(state, task));
+    let cap = pilot::clamp_cap(req_json.get("max_turns").and_then(Value::as_u64), task_cap_for_state(state, task));
+    let stage_caps = pilot::resolve_stage_caps(cap, req_json.get("stage").and_then(Value::as_str), continue_from);
     let prev_last_seq = events.last().map_or(0, |e| e.seq).max(skeleton_seq);
 
     strip_internal_task_fields(&mut req_json);
     crate::turn_runner::strip_internal_paper_fields(&mut req_json);
-    require_task_provider_configured(state, session_id, &req_json)?;
+    pilot::require_task_provider_configured(state, session_id, &req_json)?;
     req_json[TASK_SPEC_FIELD] = json!({
         "task": task.as_str(), "tags": tags, "depth": depth, "focus": focus,
         "source_id": source_id, "skeleton_seq": skeleton_seq, "cap": cap,
+        "stage": stage_caps.stage.as_str(),
+        "pilot_cap": stage_caps.pilot_max_turns,
+        "full_cap": stage_caps.full_max_turns,
         "continue_from": continue_from,
     });
-    req_json["max_turns"] = json!(cap);
+    req_json["max_turns"] = json!(stage_caps.active_cap);
 
     let prompt = build_task_prompt(task, &tags, focus.as_deref());
     drop(ledger);
@@ -126,7 +125,11 @@ pub fn handle(state: &Arc<DesktopState>, session_id: &str, body: &[u8]) -> ApiRe
 
     Ok((202, json!({
         "session": session_id, "status": "running", "task": task.as_str(),
-        "request_seq": req_seq, "source_id": source_id, "skeleton_seq": skeleton_seq, "cap": cap,
+        "request_seq": req_seq, "source_id": source_id, "skeleton_seq": skeleton_seq,
+        "cap": cap,
+        "stage": stage_caps.stage.as_str(),
+        "pilot_cap": stage_caps.pilot_max_turns,
+        "full_cap": stage_caps.full_max_turns,
     })))
 }
 
@@ -145,16 +148,16 @@ pub(crate) fn prepare_task(
         return Ok(false);
     };
 
-    let task = parse_task_kind(spec.get("task").and_then(Value::as_str))?;
+    let task = pilot::parse_task_kind(spec.get("task").and_then(Value::as_str))?;
     let expected_source = spec.get("source_id").and_then(Value::as_str)
         .map(str::trim).filter(|s| !s.is_empty())
         .ok_or_else(|| bad("Investigate task spec missing `source_id`."))?.to_string();
     let expected_skel_seq = spec.get("skeleton_seq").and_then(Value::as_u64)
         .ok_or_else(|| bad("Investigate task spec missing `skeleton_seq`."))?;
-    let depth = parse_optional_text(spec.get("depth"), "depth", MAX_DEPTH_CHARS)?;
-    let raw_focus = parse_optional_text(spec.get("focus"), "focus", MAX_FOCUS_CHARS)?;
+    let depth = pilot::parse_optional_text(spec.get("depth"), "depth", pilot::MAX_DEPTH_CHARS)?;
+    let raw_focus = pilot::parse_optional_text(spec.get("focus"), "focus", pilot::MAX_FOCUS_CHARS)?;
     let focus = crate::investigation_context_tasks::canonicalize_task_focus(task, raw_focus);
-    let cap = clamp_cap(spec.get("cap").and_then(Value::as_u64), task_cap_for_state(state, task));
+    let cap = pilot::clamp_cap(spec.get("cap").and_then(Value::as_u64), task_cap_for_state(state, task));
 
     let ledger = state.open_ledger_readwrite().map_err(storage)?;
     let events = ledger.read_session(session_id).map_err(storage)?;
@@ -163,20 +166,24 @@ pub(crate) fn prepare_task(
     }
     require_map_tools_profile(&events)?;
     let (source_id, skeleton_seq, skeleton) =
-        load_pinned_skeleton(state, session_id, &ledger, &events, Some(expected_skel_seq))?;
+        pilot::load_pinned_skeleton(state, session_id, &ledger, &events, Some(expected_skel_seq))?;
     if source_id != expected_source {
         return Err(conflict("The pinned paper changed before the Investigate task started."));
     }
-    let tags = parse_and_validate_tags(spec.get("tags"), task, &skeleton, &events)?;
+    let tags = pilot::parse_and_validate_tags(spec.get("tags"), task, &skeleton, &events)?;
     let continue_from = parse_and_resolve_continue_from(spec.get("continue_from"), &events, task)?;
-    let receipt = find_source_receipt(&events, &source_id, Some(skeleton.source_seq))
-        .or_else(|| find_source_receipt(&events, &source_id, None))
+    let stage_caps = pilot::resolve_stage_caps(cap, spec.get("stage").and_then(Value::as_str), continue_from);
+    let receipt = pilot::find_source_receipt(&events, &source_id, Some(skeleton.source_seq))
+        .or_else(|| pilot::find_source_receipt(&events, &source_id, None))
         .ok_or_else(|| not_found(format!("source receipt `{source_id}` not found")))?;
     let env = state.research_env_for_session(session_id).map_err(internal)?;
 
     let mut marker_payload = json!({
         "task": task.as_str(), "tags": tags, "depth": depth, "focus": focus,
         "source_id": source_id, "skeleton_seq": skeleton_seq, "cap": cap,
+        "stage": stage_caps.stage.as_str(),
+        "pilot_cap": stage_caps.pilot_max_turns,
+        "full_cap": stage_caps.full_max_turns,
     });
     if let Some(prev_seq) = continue_from {
         marker_payload["continue_from"] = json!(prev_seq);
@@ -197,7 +204,13 @@ pub(crate) fn prepare_task(
                 "request_seq": request_seq,
                 "status": InvestigateTaskState::Failed.as_str(),
                 "run_state": investigate_task_run_state(InvestigateTaskState::Failed),
-                "counts": { "items": 0, "edges": 0, "rejected_items": 0, "rejected_edges": 0, "model_calls": 0, "cap": cap },
+                "stage": stage_caps.stage.as_str(),
+                "escalated": false,
+                "counts": {
+                    "items": 0, "edges": 0, "rejected_items": 0, "rejected_edges": 0,
+                    "model_calls": 0, "cap": cap,
+                    "pilot_cap": stage_caps.pilot_max_turns, "full_cap": stage_caps.full_max_turns,
+                },
                 "error": err,
             });
             if let Ok(_lock) = state.ledger_write_lock.lock() {
@@ -211,9 +224,12 @@ pub(crate) fn prepare_task(
     strip_internal_task_fields(req);
     req[TASK_REQUEST_SEQ_FIELD] = json!(request_seq);
     req[TASK_CAP_FIELD] = json!(cap);
+    req[pilot::TASK_STAGE_FIELD] = json!(stage_caps.stage.as_str());
+    req[pilot::TASK_PILOT_CAP_FIELD] = json!(stage_caps.pilot_max_turns);
+    req[pilot::TASK_FULL_CAP_FIELD] = json!(stage_caps.full_max_turns);
     req[TASK_SUPPLIED_RANGES_FIELD] = ranges_json;
     req["_paper_context"] = json!(built.instructions);
-    req["max_turns"] = json!(cap);
+    req["max_turns"] = json!(stage_caps.active_cap);
     req["verification_mode"] = json!(false);
     req["calculation_mode"] = json!(false);
     req["use_strategist"] = json!(false);
@@ -232,13 +248,24 @@ pub(crate) fn fail_task_on_spawn_error(
         return;
     };
     let cap = req.get(TASK_CAP_FIELD).and_then(Value::as_u64).unwrap_or(8);
+    let full_cap = req.get(pilot::TASK_FULL_CAP_FIELD).and_then(Value::as_u64).unwrap_or(cap) as u32;
+    let pilot_cap = req
+        .get(pilot::TASK_PILOT_CAP_FIELD)
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or_else(|| pilot::PILOT_MAX_TURNS.min(full_cap.max(1)));
+    let stage = pilot::InvestigationStage::from_str_opt(
+        req.get(pilot::TASK_STAGE_FIELD).and_then(Value::as_str),
+    );
     let payload = json!({
         "request_seq": request_seq,
         "status": InvestigateTaskState::Failed.as_str(),
         "run_state": investigate_task_run_state(InvestigateTaskState::Failed),
+        "stage": stage.as_str(),
+        "escalated": false,
         "counts": {
             "items": 0, "edges": 0, "rejected_items": 0, "rejected_edges": 0,
-            "model_calls": 0, "cap": cap,
+            "model_calls": 0, "cap": cap, "pilot_cap": pilot_cap, "full_cap": full_cap,
         },
         "error": err,
     });
@@ -272,7 +299,7 @@ pub(crate) fn record_supplied_for_caller(
 }
 
 /// Host finish hook recording `investigation.task_finished` with F9 model-call counts,
-/// saved reading counts, and rule 6.15 / overview 3.3 state transitions.
+/// saved reading counts, Lesson 4 pilot escalation, and rule 6.15 / overview 3.3 transitions.
 pub(crate) fn finish_task(
     state: &DesktopState,
     session_id: &str,
@@ -284,10 +311,25 @@ pub(crate) fn finish_task(
         return outcome;
     };
     let cap = req.get(TASK_CAP_FIELD).and_then(Value::as_u64).unwrap_or(8);
+    let full_cap = req.get(pilot::TASK_FULL_CAP_FIELD).and_then(Value::as_u64).unwrap_or(cap) as u32;
+    let pilot_cap = req
+        .get(pilot::TASK_PILOT_CAP_FIELD)
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or_else(|| pilot::PILOT_MAX_TURNS.min(full_cap.max(1)));
+    let stage = pilot::InvestigationStage::from_str_opt(
+        req.get(pilot::TASK_STAGE_FIELD).and_then(Value::as_str),
+    );
 
     let ledger = state.open_ledger()?;
     let events = ledger.read_session(session_id).map_err(|e| e.to_string())?;
     let model_calls = count_model_calls(&events, RunScope::AfterSeq(request_seq));
+    let task_kind = events
+        .iter()
+        .find(|e| e.seq == request_seq && e.kind == MARKER_TASK_REQUESTED)
+        .and_then(|e| e.payload["task"].as_str())
+        .and_then(InvestigationTaskKind::from_str_exact)
+        .unwrap_or(InvestigationTaskKind::Orient);
 
     let (mut saved_items, mut saved_edges, mut saved_limitations) = (0u64, 0u64, 0u64);
     let (mut rejected_items, mut rejected_edges, mut any_done) = (0u64, 0u64, false);
@@ -324,6 +366,13 @@ pub(crate) fn finish_task(
             let low = e.to_ascii_lowercase();
             low.contains("stopped by user") || low.contains("stopped by the user")
         });
+    let settled = has_documented_done || (outcome.is_ok() && has_saved);
+    let hit_turn_cap = outcome
+        .as_ref()
+        .err()
+        .is_some_and(|e| e.starts_with("reached max_turns ("));
+    let escalated = !stopped_by_user
+        && pilot::should_escalate_pilot(stage, settled, model_calls, pilot_cap, full_cap, hit_turn_cap);
 
     let (status, final_outcome, ledger_error) = if stopped_by_user {
         let err = outcome.as_ref().err().cloned();
@@ -339,7 +388,7 @@ pub(crate) fn finish_task(
                 (InvestigateTaskState::Done, Ok(String::new()), None)
             }
             Err(err) if has_saved => (InvestigateTaskState::Partial, Ok(String::new()), Some(err)),
-            Err(err) if is_interruption_error(&err) => {
+            Err(err) if pilot::is_interruption_error(&err) => {
                 (InvestigateTaskState::Interrupted, Err(err.clone()), Some(err))
             }
             Err(err) => (InvestigateTaskState::Failed, Err(err.clone()), Some(err)),
@@ -351,17 +400,26 @@ pub(crate) fn finish_task(
         "request_seq": request_seq,
         "status": status.as_str(),
         "run_state": run_state,
+        "stage": stage.as_str(),
+        "escalated": escalated,
         "counts": {
             "items": saved_items, "edges": saved_edges,
             "rejected_items": rejected_items,
             "unresolved_rejected_items": unresolved_rejected_items,
             "rejected_edges": rejected_edges,
             "model_calls": model_calls, "cap": cap,
+            "pilot_cap": pilot_cap, "full_cap": full_cap,
         },
         "error": ledger_error,
     });
     {
         let _lock = state.ledger_write_lock.lock().map_err(|_| "ledger lock poisoned".to_string())?;
+        if escalated {
+            let reason = if hit_turn_cap { "pilot_turn_cap_reached" } else { "pilot_unsettled_at_cap" };
+            pilot::emit_stage_escalated(
+                &ledger, session_id, request_seq, task_kind, pilot_cap, full_cap, model_calls, reason,
+            )?;
+        }
         ledger.append(session_id, MARKER_TASK_FINISHED, 1, &payload).map_err(|e| e.to_string())?;
     }
     final_outcome
@@ -385,143 +443,6 @@ fn storage(err: impl ToString) -> (u16, String) {
     internal(err.to_string())
 }
 
-fn parse_task_kind(raw: Option<&str>) -> Result<InvestigationTaskKind, (u16, String)> {
-    let name = raw.map(str::trim).filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("Provide `task` (`orient`, `open`, or `context`)."))?;
-    if name == "prior_work" {
-        return Err(bad("Prior-work tasks inside Investigate are deferred (V14); use Explore instead."));
-    }
-    match InvestigationTaskKind::from_str_exact(name) {
-        Some(k @ (InvestigationTaskKind::Orient | InvestigationTaskKind::Open | InvestigationTaskKind::Context)) => Ok(k),
-        _ => Err(bad(format!("Unknown Investigate task `{name}`; expected `orient`, `open`, or `context`."))),
-    }
-}
-
-fn parse_optional_text(val: Option<&Value>, field: &str, limit: usize) -> Result<Option<String>, (u16, String)> {
-    match val {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() { return Ok(None); }
-            if trimmed.chars().count() > limit {
-                return Err(bad(format!("`{field}` must be at most {limit} characters.")));
-            }
-            Ok(Some(trimmed.to_string()))
-        }
-        Some(_) => Err(bad(format!("`{field}` must be a string."))),
-    }
-}
-
-fn parse_and_validate_tags(
-    val: Option<&Value>, task: InvestigationTaskKind, skeleton: &PaperSkeleton, events: &[Event],
-) -> Result<Vec<String>, (u16, String)> {
-    let mut tags = Vec::new();
-    let mut seen = HashSet::new();
-    match val {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(items)) => {
-            for item in items {
-                let raw = item.as_str().map(str::trim).filter(|s| !s.is_empty())
-                    .ok_or_else(|| bad("`tags` must be an array of non-empty tag strings."))?;
-                if seen.insert(raw.to_string()) {
-                    tags.push(raw.to_string());
-                }
-            }
-        }
-        Some(_) => return Err(bad("`tags` must be an array of tag strings.")),
-    }
-    if matches!(task, InvestigationTaskKind::Open | InvestigationTaskKind::Context) && tags.is_empty() {
-        return Err(bad(format!("Task `{}` requires at least one node tag in `tags`.", task.as_str())));
-    }
-
-    let model_nodes = research_tools::map_model_nodes::collect_existing_model_nodes(skeleton, events);
-    let mut valid_tags: Vec<&str> = skeleton.nodes.iter().filter_map(|n| n.tag.as_deref()).collect();
-    valid_tags.extend(model_nodes.keys().map(String::as_str));
-    let valid_set: HashSet<&str> = valid_tags.iter().copied().collect();
-    for tag in &tags {
-        if !valid_set.contains(tag.as_str()) {
-            let nearby = suggest_nearby_tags(tag, &valid_tags);
-            let hint = if nearby.is_empty() { String::new() } else { format!(" Valid tags include: {}.", nearby.join(", ")) };
-            return Err(bad(format!("Unknown node tag `{tag}` for this pinned paper.{hint}")));
-        }
-    }
-    Ok(tags)
-}
-
-fn suggest_nearby_tags<'a>(needle: &str, valid: &[&'a str]) -> Vec<&'a str> {
-    let low = needle.to_ascii_lowercase();
-    let mut out: Vec<&str> = valid.iter().copied()
-        .filter(|t| { let tl = t.to_ascii_lowercase(); tl.contains(&low) || low.contains(&tl) })
-        .take(MAX_NEARBY_TAGS).collect();
-    for &t in valid {
-        if out.len() >= MAX_NEARBY_TAGS { break; }
-        if !out.contains(&t) { out.push(t); }
-    }
-    out
-}
-
-fn load_pinned_skeleton(
-    state: &DesktopState,
-    session_id: &str,
-    ledger: &Ledger,
-    events: &[Event],
-    required_seq: Option<u64>,
-) -> Result<(String, u64, PaperSkeleton), (u16, String)> {
-    const NEED_SKEL: &str = "Build or pin the deterministic paper skeleton before starting an Investigate task.";
-    let source_id = latest(events, EVENT_INVESTIGATION_PAPER)
-        .and_then(|e| e.payload["source_id"].as_str()).map(str::trim).filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(NEED_SKEL))?.to_string();
-
-    let skel_ev = match required_seq {
-        Some(seq) => events.iter().find(|e| {
-            e.seq == seq && e.kind == EVENT_INVESTIGATION_SKELETON && e.payload["source_id"].as_str() == Some(source_id.as_str())
-        }).ok_or_else(|| conflict(format!("Pinned skeleton seq {seq} is no longer available.")))?,
-        None => {
-            if let Some(ev) = events.iter().rev().find(|e| {
-                e.kind == EVENT_INVESTIGATION_SKELETON && e.payload["source_id"].as_str() == Some(source_id.as_str())
-            }) {
-                ev
-            } else {
-                // Older Investigation sessions (`investigate.md` §8.4) may have `investigation.paper`
-                // and hash-verified `source.ingested` files without an `investigation.skeleton` event yet.
-                let built = crate::investigation_skeleton::ensure_skeleton_on_open(state, session_id)?
-                    .filter(|rec| rec.skeleton.source_id == source_id)
-                    .ok_or_else(|| bad(NEED_SKEL))?;
-                return Ok((source_id, built.event_seq, built.skeleton));
-            }
-        }
-    };
-
-    let blob_hash = skel_ev.payload["blob"].as_str()
-        .ok_or_else(|| internal("stored investigation.skeleton missing `blob` hash"))?;
-    let bytes = ledger.get_blob(blob_hash)
-        .map_err(|e| internal(format!("failed to read skeleton blob `{blob_hash}`: {e}")))?;
-    if ledger::sha256_hex(&bytes) != blob_hash {
-        return Err(internal(format!("skeleton blob hash mismatch for `{blob_hash}`")));
-    }
-    let skeleton: PaperSkeleton = serde_json::from_slice(&bytes)
-        .map_err(|e| internal(format!("failed to decode skeleton blob: {e}")))?;
-    if skeleton.source_id != source_id {
-        return Err(internal("skeleton blob source_id does not match pinned paper"));
-    }
-    Ok((source_id, skel_ev.seq, skeleton))
-}
-
-fn find_source_receipt<'a>(events: &'a [Event], source_id: &str, seq: Option<u64>) -> Option<&'a Event> {
-    events.iter().rev().find(|e| {
-        e.kind == EVENT_SOURCE_INGESTED
-            && e.payload["source_id"].as_str() == Some(source_id)
-            && seq.is_none_or(|s| e.seq == s)
-    })
-}
-
-fn clamp_cap(requested: Option<u64>, default_cap: u32) -> u32 {
-    match requested {
-        Some(n) if n >= 1 && n <= u64::from(default_cap) => n as u32,
-        _ => default_cap,
-    }
-}
-
 pub(crate) fn strip_internal_task_fields(req: &mut Value) {
     if let Some(obj) = req.as_object_mut() {
         obj.retain(|k, _| {
@@ -536,57 +457,4 @@ pub(crate) fn strip_internal_task_fields(req: &mut Value) {
 
 fn build_task_prompt(task: InvestigationTaskKind, tags: &[String], focus: Option<&str>) -> String {
     crate::investigation_task_prompts::build_user_task_prompt(task, tags, focus)
-}
-
-fn require_task_provider_configured(
-    state: &DesktopState,
-    session_id: &str,
-    req: &Value,
-) -> Result<(), (u16, String)> {
-    if let Some(p) = req
-        .get("provider")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        agent::ProviderKind::parse(p).map_err(bad)?;
-        return Ok(());
-    }
-    let meta = state.load_meta(session_id);
-    let has_meta_p = meta
-        .as_ref()
-        .and_then(|m| m.default_provider.as_deref())
-        .is_some_and(|s| !s.trim().is_empty());
-    let ui = state.load_ui_settings();
-    let has_am_orch = ui
-        .agent_models
-        .get("orchestrator")
-        .is_some_and(|s| agent::ProviderKind::parse(&s.provider).is_ok());
-    let has_ui_p = ui
-        .default_provider
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if has_meta_p || has_am_orch || has_ui_p {
-        return Ok(());
-    }
-    let store = agent::ProviderKeyStore::load_from_data_dir(&state.cfg.data_dir).unwrap_or_default();
-    let anthropic_ready =
-        crate::connections::credential(state, agent::ProviderKind::Anthropic, &store)
-            .ok()
-            .is_some_and(|c| c.key.is_some());
-    if anthropic_ready {
-        return Ok(());
-    }
-    Err(bad(
-        "Choose a provider before starting an Investigate task: pass `provider` in the request, select a model in the toolbar, or set `default_provider` in Settings (re:Search never falls back silently to another provider).",
-    ))
-}
-
-fn is_interruption_error(err: &str) -> bool {
-    let low = err.to_ascii_lowercase();
-    low.contains("transport")
-        || low.contains("interrupted")
-        || low.contains("connection")
-        || low.contains("timed out")
-        || low.contains("timeout")
 }

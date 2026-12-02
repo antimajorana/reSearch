@@ -177,7 +177,58 @@ pub fn view_from_projection(proj: &DesktopInvestigationProjection, running: bool
         "page_start":paper.and_then(|p|p.get("page_start")), "page_end":paper.and_then(|p|p.get("page_end")),
         "skeleton_seq":skeleton.map(|e| e.seq), "skeleton":skeleton.map(|e| &e.payload),
         "map_seq":map.map(|e| e.seq), "map":map.map(|e|research_tools::investigation::expanded_map(events,e)),
+        "stage_caps":stage_caps_view(events),
         "branches":branch_history(events,running), "corrections":corrections, "activities":activities, "answers":answers})
+}
+
+fn stage_caps_view(events: &[Event]) -> Value {
+    let default_pilot = crate::investigation_tasks::pilot::PILOT_MAX_TURNS;
+    let default_full =
+        research_tools::investigation_markers::InvestigationTaskKind::Orient.default_call_cap();
+    let (mut pilot_max_turns, mut full_max_turns) = (default_pilot, default_full);
+    let (mut current_stage, mut escalated) = ("pilot".to_string(), false);
+    let (mut escalations, mut latest_req): (Vec<Value>, Option<u64>) = (Vec::new(), None);
+    for ev in events {
+        let matches_latest = || latest_req.is_none() || ev.payload.get("request_seq").and_then(Value::as_u64) == latest_req;
+        match ev.kind.as_str() {
+            "investigation.task_requested" => {
+                latest_req = Some(ev.seq);
+                if let Some(f) = ev.payload.get("full_cap").or_else(|| ev.payload.get("cap")).and_then(Value::as_u64) {
+                    full_max_turns = f as u32;
+                }
+                pilot_max_turns = ev.payload.get("pilot_cap").and_then(Value::as_u64)
+                    .map_or_else(|| default_pilot.min(full_max_turns.max(1)), |v| v as u32);
+                current_stage = ev.payload.get("stage").and_then(Value::as_str).unwrap_or("pilot").to_string();
+                escalated = false;
+            }
+            "investigation.stage_escalated" => {
+                let mut row = ev.payload.clone();
+                row["seq"] = json!(ev.seq);
+                escalations.push(row);
+                if let Some(p) = ev.payload.get("pilot_cap").and_then(Value::as_u64) { pilot_max_turns = p as u32; }
+                if let Some(f) = ev.payload.get("full_cap").and_then(Value::as_u64) { full_max_turns = f as u32; }
+                if matches_latest() {
+                    current_stage = ev.payload.get("to_stage").and_then(Value::as_str).unwrap_or("full").to_string();
+                    escalated = true;
+                }
+            }
+            "investigation.task_finished" if matches_latest() => {
+                if let Some(c) = ev.payload.get("counts") {
+                    if let Some(p) = c.get("pilot_cap").and_then(Value::as_u64) { pilot_max_turns = p as u32; }
+                    if let Some(f) = c.get("full_cap").or_else(|| c.get("cap")).and_then(Value::as_u64) { full_max_turns = f as u32; }
+                }
+                if ev.payload.get("escalated").and_then(Value::as_bool) == Some(true) {
+                    escalated = true;
+                    current_stage = "full".to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+    json!({
+        "pilot_max_turns": pilot_max_turns, "full_max_turns": full_max_turns,
+        "current_stage": current_stage, "escalated": escalated, "escalations": escalations,
+    })
 }
 
 fn mark_last_running(rows: &mut [Value], events: &[Event]) {
@@ -409,5 +460,35 @@ mod tests {
             "interrupted activity resurrected as running during question turn: {v}"
         );
         assert_eq!(v["answers"][0]["status"], "running");
+    }
+
+    #[test]
+    fn stage_caps_tracks_pilot_and_escalation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger = Ledger::open(tmp.path()).unwrap();
+        let sid = "s-view-stage-caps";
+        ledger.append(sid, "investigation.started", 1, &json!({})).unwrap();
+        let v0 = view(&ledger.read_session(sid).unwrap(), false);
+        assert_eq!(v0["stage_caps"]["pilot_max_turns"], 4);
+        assert_eq!(v0["stage_caps"]["full_max_turns"], 8);
+        assert_eq!(v0["stage_caps"]["current_stage"], "pilot");
+        assert_eq!(v0["stage_caps"]["escalated"], false);
+        assert_eq!(v0["stage_caps"]["escalations"], json!([]));
+
+        let req_seq = ledger.append(sid, "investigation.task_requested", 1, &json!({
+            "task": "open", "cap": 10, "stage": "pilot", "pilot_cap": 4, "full_cap": 10
+        })).unwrap();
+        let v1 = view(&ledger.read_session(sid).unwrap(), true);
+        assert_eq!(v1["stage_caps"]["full_max_turns"], 10);
+        assert_eq!(v1["stage_caps"]["escalated"], false);
+
+        ledger.append(sid, "investigation.stage_escalated", 1, &json!({
+            "request_seq": req_seq, "task": "open", "from_stage": "pilot", "to_stage": "full",
+            "pilot_cap": 4, "full_cap": 10, "model_calls": 4, "reason": "pilot_turn_cap_reached"
+        })).unwrap();
+        let v2 = view(&ledger.read_session(sid).unwrap(), false);
+        assert_eq!(v2["stage_caps"]["current_stage"], "full");
+        assert_eq!(v2["stage_caps"]["escalated"], true);
+        assert_eq!(v2["stage_caps"]["escalations"].as_array().unwrap().len(), 1);
     }
 }

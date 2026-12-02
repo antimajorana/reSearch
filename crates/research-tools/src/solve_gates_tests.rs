@@ -42,7 +42,7 @@ impl Approver for OkApprover {
     }
 }
 
-fn seed_setup(ledger: &Ledger, sid: &str, budgets: SolveBudgets) -> u64 {
+pub(super) fn seed_setup(ledger: &Ledger, sid: &str, budgets: SolveBudgets) -> u64 {
     let symbols = vec![SymbolSpec { name: "x".into(), assumptions: vec!["real".into()] }];
     let math_sha = compute_math_sha256(&symbols, &BTreeMap::new(), &[], "");
     let setup = SolveSetup {
