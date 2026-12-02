@@ -264,24 +264,26 @@ test('N10: empty Explore picker shows "Not selected" placeholder ("") instead of
   }
 });
 
-test('N9: renderWhereILooked classifies arXiv HTTP 403 distinctly as Blocked by arXiv (HTTP 403)', () => {
+test('M8/N9: renderWhereILooked classifies arXiv HTTP 403 as refused (HTTP 403), retry later without no answer', () => {
   const dom = makeDom();
   try {
     const panel = renderWhereILooked({
+      scope_summary: 'Scope (quick preset) — external services: arXiv: refused (HTTP 403 on 3 queries); the service is refusing requests from this machine, retry later; INSPIRE-HEP: answered (3 hits, 1 query).',
       providers: [
-        { name: 'arxiv', label: 'arXiv', state: 'failed', queries_ok: 0, queries_failed: 1, hits: 0, retryable: true, summary: 'arXiv: failed (no answer, 1 failed)' },
+        { name: 'arxiv', label: 'arXiv', state: 'failed', queries_ok: 0, queries_failed: 3, hits: 0, retryable: true, summary: 'arXiv: refused (HTTP 403 on 3 queries); the service is refusing requests from this machine, retry later' },
         { name: 'inspire', label: 'INSPIRE-HEP', state: 'ok', queries_ok: 1, queries_failed: 0, hits: 3, retryable: false, summary: 'INSPIRE-HEP: answered (3 hits, 1 query)' },
       ],
       queries: [
-        { qid: 'q-1', provider: 'arxiv', q: 'all:"toric code"', status: 'failed', http_status: 403, count: 0, error: 'HTTP 403 from `arxiv`: Rate exceeded.' },
+        { qid: 'q-1', provider: 'arxiv', q: 'all:"toric code"', status: 'failed', http_status: 403, count: 0, error: 'HTTP 403 from `arxiv`: 403 Forbidden' },
         { qid: 'q-2', provider: 'inspire', q: '"toric code"', status: 'ok', http_status: 200, count: 3, error: null },
       ],
       library: { hits: 0, owned_hits: 0 },
       not_searched: [],
     });
     const text = panel.textContent;
-    assert.match(text, /Blocked by arXiv \(HTTP 403\)/);
-    assert.doesNotMatch(text, /no answer/);
+    assert.match(text, /refused \(HTTP 403\)/i);
+    assert.match(text, /retry later/i);
+    assert.doesNotMatch(text, /no answer/i);
   } finally {
     dom.restore();
   }

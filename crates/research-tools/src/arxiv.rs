@@ -98,8 +98,7 @@ pub fn run_arxiv_search_with_gate(
     req: &ArxivSearchRequest,
     gate: &NetRateGate,
 ) -> Result<Vec<ArxivPaper>, String> {
-    let raw_bytes = fetch_atom_feed(env, req, gate)?;
-    let mut papers = parse_atom_feed(&raw_bytes)?;
+    let (raw_bytes, mut papers, fallback) = fetch_papers_or_id_fallback(env, req, gate)?;
 
     let blob_hash = ledger
         .put_blob(&raw_bytes)
@@ -115,6 +114,7 @@ pub fn run_arxiv_search_with_gate(
                 "field": req.field,
                 "count": papers.len(),
                 "raw_blob": blob_hash,
+                "fallback": fallback,
                 "papers": papers.iter().map(|p| json!({
                     "id": p.id,
                     "base_id": p.base_id,
@@ -143,8 +143,7 @@ fn run_arxiv_search_locked(
     req: &ArxivSearchRequest,
     gate: &NetRateGate,
 ) -> Result<Vec<ArxivPaper>, String> {
-    let raw_bytes = fetch_atom_feed(env, req, gate)?;
-    let mut papers = parse_atom_feed(&raw_bytes)?;
+    let (raw_bytes, mut papers, fallback) = fetch_papers_or_id_fallback(env, req, gate)?;
 
     {
         let guard = ledger.lock().map_err(|_| "ledger lock poisoned".to_string())?;
@@ -162,6 +161,7 @@ fn run_arxiv_search_locked(
                     "field": req.field,
                     "count": papers.len(),
                     "raw_blob": blob_hash,
+                    "fallback": fallback,
                     "papers": papers.iter().map(|p| json!({
                         "id": p.id,
                         "base_id": p.base_id,
@@ -178,6 +178,35 @@ fn run_arxiv_search_locked(
         ingest_eprints_locked(env, ledger, session, &mut papers, req.section_filter.as_deref(), gate)?;
     }
     Ok(papers)
+}
+
+fn fetch_papers_or_id_fallback(
+    env: &ResearchEnv,
+    req: &ArxivSearchRequest,
+    gate: &NetRateGate,
+) -> Result<(Vec<u8>, Vec<ArxivPaper>, Option<&'static str>), String> {
+    match fetch_atom_feed(env, req, gate) {
+        Ok(raw) => Ok((raw.clone(), parse_atom_feed(&raw)?, None)),
+        Err(err) if err.contains("HTTP 403") => {
+            let q = req.query.trim();
+            if req.field.as_deref() == Some("id") || normalize_arxiv_id(q).is_some() {
+                if let Ok((base, ver)) = crate::paper_key::split_arxiv_id(q) {
+                    if let Ok(found) = crate::arxiv_abs_fallback::fetch_arxiv_paper_by_id_fallback(
+                        &base,
+                        ver.as_deref(),
+                        &env.network_endpoints,
+                        gate,
+                    ) {
+                        let papers: Vec<ArxivPaper> = found.into_iter().map(|(p, _)| p).collect();
+                        let raw = serde_json::to_vec(&papers).unwrap_or_else(|_| b"[]".to_vec());
+                        return Ok((raw, papers, Some("arxiv_abs_or_inspire")));
+                    }
+                }
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn fetch_atom_feed(
@@ -392,7 +421,7 @@ fn is_withdrawn(comment: Option<&str>, summary: &str) -> bool {
     comment.is_some_and(check) || check(summary)
 }
 
-fn build_arxiv_bibtex(
+pub(crate) fn build_arxiv_bibtex(
     id: &str,
     title: &str,
     authors: &[String],

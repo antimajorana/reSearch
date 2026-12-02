@@ -6,7 +6,8 @@
 use ledger::Event;
 use research_tools::idea_brief::{EVENT_IDEA_ANSWER, UI_SHARPENED_IDEA_LABEL};
 use research_tools::prior_work_wording::{
-    format_coverage_scope, format_library_coverage, format_provider_coverage,
+    format_coverage_scope_with, format_library_coverage, format_provider_coverage,
+    format_refused_provider,
 };
 use research_tools::search_coverage::{
     compute_coverage_from_events, ProviderCoverageState, SearchCoverage,
@@ -223,15 +224,11 @@ fn finish_where_i_looked(
                 "not_configured"
             };
             let retryable = !offline && matches!(state, "partial" | "failed" | "rate_limited");
-            let arxiv_blocked_403 = id == "arxiv"
-                && query_rows.iter().any(|q| {
-                    q.get("provider").and_then(Value::as_str) == Some("arxiv")
-                        && q.get("http_status").and_then(Value::as_u64) == Some(403)
-                });
-            let summary = if arxiv_blocked_403 && state == "failed" {
-                Some("Blocked by arXiv (HTTP 403)".to_string())
-            } else {
-                cov_prov.map(format_provider_coverage)
+            let summary = match cov_prov {
+                Some(cp) if state == "failed" && refused_403(query_rows, id) => {
+                    Some(format_refused_provider(cp))
+                }
+                _ => cov_prov.map(format_provider_coverage),
             };
             json!({
                 "name": id,
@@ -256,6 +253,15 @@ fn finish_where_i_looked(
         .filter(|c| c.get("owned").and_then(Value::as_bool).unwrap_or(false))
         .count();
 
+    let refused: Vec<LitProvider> = coverage
+        .providers
+        .iter()
+        .filter(|cp| {
+            cp.state == ProviderCoverageState::Failed && refused_403(query_rows, cp.provider.as_str())
+        })
+        .map(|cp| cp.provider)
+        .collect();
+
     let where_val = json!({
         "offline": offline,
         "providers": providers,
@@ -272,10 +278,26 @@ fn finish_where_i_looked(
         "citation_net": citation_net_view,
         "round2": round2_view,
         "gate": coverage.gate,
-        "scope_summary": format_coverage_scope(&coverage),
+        "scope_summary": format_coverage_scope_with(&coverage, &refused),
         "not_searched": NOT_SEARCHED_ITEMS,
     });
     (where_val, coverage)
+}
+
+fn refused_403(rows: &[Value], id: &str) -> bool {
+    let mut saw_failed = false;
+    for q in rows {
+        if q.get("provider").and_then(Value::as_str) != Some(id) {
+            continue;
+        }
+        if q.get("status").and_then(Value::as_str) == Some("failed") {
+            saw_failed = true;
+            if q.get("http_status").and_then(Value::as_u64) != Some(403) {
+                return false;
+            }
+        }
+    }
+    saw_failed
 }
 
 /// Build the batched-approval descriptor for the shared `approval_card.js` component when

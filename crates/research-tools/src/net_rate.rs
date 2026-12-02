@@ -13,8 +13,10 @@
 //! service via explicit [`Service`] hints, unique endpoint origins, or known service
 //! URL path prefixes.
 
+use crate::arxiv_etiquette::{ArxivConnectionGuard, ArxivEtiquette};
 use crate::LiteratureEndpoints;
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use ureq::http::Uri;
@@ -357,6 +359,7 @@ pub struct NetRateGate {
     state: Mutex<GateState>,
     /// Whether a request to a loopback mock waits like the service it stands for.
     wait_on_loopback: bool,
+    arxiv_etiquette: ArxivEtiquette,
 }
 
 impl NetRateGate {
@@ -365,6 +368,7 @@ impl NetRateGate {
             clock,
             state: Mutex::new(GateState::default()),
             wait_on_loopback: true,
+            arxiv_etiquette: ArxivEtiquette::disabled(),
         }
     }
 
@@ -376,8 +380,40 @@ impl NetRateGate {
     pub fn process_wide() -> Self {
         Self {
             wait_on_loopback: false,
+            arxiv_etiquette: ArxivEtiquette::process_wide(),
             ..Self::system()
         }
+    }
+
+    /// Enable cross-process OS lock-file coordination for arXiv requests on this gate (`M9`).
+    pub fn with_arxiv_lock_path(mut self, path: PathBuf) -> Self {
+        self.arxiv_etiquette = self.arxiv_etiquette.with_lock_path(path);
+        self
+    }
+
+    /// Enable `/api/query` HTTP 403 cooldown backoff on this gate (`M9`).
+    pub fn with_arxiv_api_403_backoff(mut self, backoff: Duration) -> Self {
+        self.arxiv_etiquette = self.arxiv_etiquette.with_api_403_backoff(backoff);
+        self
+    }
+
+    /// Acquire the single-connection arXiv etiquette guard for `uri`, enforcing finish-to-start
+    /// spacing and `/api/query` 403 backoff across processes (`M9`).
+    pub(crate) fn acquire_arxiv_connection(
+        &self,
+        uri: &Uri,
+        endpoints: &LiteratureEndpoints,
+        service_hint: Option<Service>,
+    ) -> Result<Option<ArxivConnectionGuard<'_>>, String> {
+        let bucket = resolve_bucket(uri, endpoints, service_hint);
+        if bucket != RateBucket::Service(Service::Arxiv) {
+            return Ok(None);
+        }
+        let host = uri.authority().map(|a| a.host().to_ascii_lowercase()).unwrap_or_default();
+        let is_loopback = host == "127.0.0.1" || host == "localhost";
+        let path = uri.path();
+        let is_api_query = path == "/api/query" || path.starts_with("/api/query/");
+        self.arxiv_etiquette.acquire(&self.clock, is_loopback, is_api_query)
     }
 
     pub fn system() -> Self {

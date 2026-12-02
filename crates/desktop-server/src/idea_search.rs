@@ -266,11 +266,22 @@ where
         let snap = budget_snapshot(&existing, true);
         let prior_used = snap.queries_used as usize;
         let max_q = snap.max_queries as usize;
+        let mut refused: Vec<(&'static str, u16, QueryStatus)> = Vec::new();
 
         for pq in effective_planned {
             if cancel.is_some_and(CancelToken::is_cancelled) {
                 cancelled = true;
                 break;
+            }
+            if let Some(&(_, code, status)) = refused.iter().find(|&&(p, _, _)| p == pq.provider.as_str()) {
+                let outcome = json!({
+                    "qid": pq.qid, "provider": pq.provider.as_str(), "q": pq.q,
+                    "status": status, "http_status": code, "count": 0, "hits": 0, "sent": false,
+                    "error": format!("not sent: {} refused an earlier query in this batch (HTTP {code}); retry later", pq.provider.as_str()),
+                });
+                query_outcomes.push(outcome.clone());
+                on_progress("idea.query_result", outcome);
+                continue;
             }
             if prior_used.saturating_add(attempted_total) >= max_q {
                 hit_cap = true;
@@ -292,6 +303,9 @@ where
                 .with_tracking(Some(pq.qid.clone()), Some(request_id.clone()));
             let res: LitQueryResult =
                 run_query_and_record_with_gate(endpoints, ledger, session_id, &lq, cfg, gate)?;
+            if matches!(res.http_status, Some(403 | 429)) && !refused.iter().any(|&(p, _, _)| p == pq.provider.as_str()) {
+                refused.push((pq.provider.as_str(), res.http_status.unwrap_or(403), res.status));
+            }
             if res.status == QueryStatus::Ok {
                 attempted_ok += 1;
                 let hits: Vec<RawHit> = res.papers.iter().map(lit_paper_to_raw_hit).collect();

@@ -345,13 +345,28 @@ pub(crate) fn fetch_arxiv_metadata(
     if resp.status == 404 {
         return Ok(None);
     }
-    if resp.status != 200 {
+    let (entry, licence) = if resp.status == 200 {
+        let lic = extract_atom_license(&resp.body);
+        let mut entries = parse_atom_feed(&resp.body)?;
+        let Some(entry) = entries.pop() else {
+            return Ok(None);
+        };
+        (entry, lic)
+    } else if resp.status == 403 {
+        match crate::arxiv_abs_fallback::fetch_arxiv_paper_by_id_fallback(
+            base_id,
+            paper.version.as_deref(),
+            endpoints,
+            gate,
+        ) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return Ok(None),
+            Err(_) => {
+                return Err(format!("arXiv metadata HTTP {} from `{}`", resp.status, resp.final_url));
+            }
+        }
+    } else {
         return Err(format!("arXiv metadata HTTP {} from `{}`", resp.status, resp.final_url));
-    }
-    let licence = extract_atom_license(&resp.body);
-    let mut entries = parse_atom_feed(&resp.body)?;
-    let Some(entry) = entries.pop() else {
-        return Ok(None);
     };
     let (norm_base, latest_version) = match split_arxiv_id(&entry.id) {
         Ok(pair) => pair,
