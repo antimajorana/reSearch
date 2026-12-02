@@ -7,7 +7,7 @@
 //!   so `tier`/`badge`/`verdict` are rejected with HTTP 400.
 //! - Rule F4: NEVER writes `evidence.quote` or `StepEntryType::ReferenceLookup` unless
 //!   `research_tools::quote_core::verify_quote_ref` succeeds against the child's copied sources.
-//! - R22: Cited premises use `wording::BADGE_CITED` (`"Cited"`) or `wording::BADGE_GIVEN` (`"Given"`).
+//! - R22: Cited premises use `wording::BADGE_CITED` (`"Found"`) or `wording::BADGE_GIVEN` (`"Given"`).
 
 use crate::routes_session::{bad, internal};
 use crate::solve_projection::SolveViewProjection;
@@ -30,7 +30,7 @@ use research_tools::solve_setup_cited::{
     validate_cited_premises, CitedPremiseSpec,
 };
 use research_tools::solve_state::SolveState;
-use research_tools::solve_status::wording;
+use research_tools::solve_status::{wording, Tier};
 use research_tools::{SandboxRoot, WorkspaceSandbox};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -226,13 +226,31 @@ pub fn build_inherited_premises_view(
         }
     }
 
+    let setup_done = proj.solve.setup.is_some();
+    let mut extra_dropped = 0usize;
     let premises_json: Vec<Value> = specs
         .iter()
         .map(|spec| {
             if let Some(ref qref) = spec.quote_ref {
                 let seeded = cited_by_qkey.get(&quote_key(qref));
-                let entry_id = seeded.map(|(eid, _)| eid.clone());
-                let excerpt = seeded
+                let active_cited = seeded.and_then(|(eid, ev_seq)| {
+                    proj.solve.tier(eid).is_some_and(|t| t.own == Tier::Cited).then_some((eid, *ev_seq))
+                });
+                if setup_done && active_cited.is_none() {
+                    extra_dropped += 1;
+                    let key = (format_premise_summary(spec), format_premise_details(spec, None, None));
+                    let entry_id = given_by_text.get(&key).cloned();
+                    return json!({
+                        "id": spec.id, "role": spec.role, "label": spec.label, "text": spec.text,
+                        "status": "given", "badge_label": wording::BADGE_GIVEN, "entry_id": entry_id,
+                        "downgraded": true,
+                        "source_id": Value::Null, "path": Value::Null,
+                        "start_line": Value::Null, "end_line": Value::Null,
+                        "paper_key": spec.paper_key, "excerpt": Value::Null,
+                    });
+                }
+                let entry_id = active_cited.map(|(eid, _)| eid.clone());
+                let excerpt = active_cited
                     .and_then(|(_, ev_seq)| ev_seq.and_then(|s| child_excerpts.get(&s)).cloned())
                     .or_else(|| origin_quote_texts.get(&qref.quote_sha256).cloned())
                     .or_else(|| (quote_sha256(&spec.text) == qref.quote_sha256).then(|| spec.text.clone()))
@@ -265,7 +283,7 @@ pub fn build_inherited_premises_view(
         "source_mode": packet.from.mode,
         "from_session": packet.from.session,
         "from_node_id": packet.from.id,
-        "quotes_dropped": quotes_dropped,
+        "quotes_dropped": quotes_dropped + extra_dropped,
         "premises": premises_json,
     }))
 }

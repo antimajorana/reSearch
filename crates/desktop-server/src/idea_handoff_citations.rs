@@ -20,11 +20,14 @@ use export::handoff::{
 };
 use ledger::{Event, Ledger};
 use research_tools::paper_key::{Mode, NodeRef, PaperRef};
-use research_tools::quote_core::{quote_sha256, QuoteRef, EVIDENCE_QUOTE_EVENT};
+use research_tools::quote_core::{quote_sha256, verify_quote, QuoteRef, EVIDENCE_QUOTE_EVENT};
 use research_tools::solve_model::{SolveTarget, TargetForm, TaskKind};
+use research_tools::{SandboxRoot, WorkspaceSandbox};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
 
 /// Strict request body for `POST /api/sessions/{id}/idea/citations-to-solve` and
 /// `POST /api/sessions/{id}/idea/handoff` (`action: "citations_to_solve"`).
@@ -129,7 +132,7 @@ impl HandoffBuilderAcc {
     ) {
         let mut clean_qref = origin_ev.qref.clone();
         clean_qref.evidence_seq = None;
-        if !origin_ev.quote_text.is_empty() {
+        if !origin_ev.quote_text.is_empty() && quote_sha256(&origin_ev.quote_text) == clean_qref.quote_sha256 {
             self.quote_texts
                 .entry(clean_qref.quote_sha256.clone())
                 .or_insert_with(|| origin_ev.quote_text.clone());
@@ -168,7 +171,7 @@ pub fn handle_citations_to_solve_op(
             .map_err(|e| bad(format!("invalid citations handoff payload: {e}")))?
     };
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
-    let req = build_citations_to_solve_request(session_id, &events, &payload)?;
+    let req = build_citations_to_solve_request(&state.cfg.data_dir, session_id, &events, &payload)?;
     let req_bytes = serde_json::to_vec(&req).map_err(|e| internal(e.to_string()))?;
     let (status, mut resp) = handle_create_handoff(state, session_id, &req_bytes)?;
     let updated = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
@@ -180,6 +183,7 @@ pub fn handle_citations_to_solve_op(
 
 /// Deterministically construct an F7 [`HandoffRequest`] carrying Explore citations into Solve.
 pub fn build_citations_to_solve_request(
+    data_dir: &Path,
     session_id: &str,
     events: &[Event],
     req: &CitationsToSolveRequest,
@@ -188,6 +192,7 @@ pub fn build_citations_to_solve_request(
     let (ordered_quotes, quotes_by_id) = index_origin_quotes(events);
     let paper_refs = index_session_paper_refs(events);
     let paper_sources = index_paper_source_ids(events);
+    let sandbox = WorkspaceSandbox::new(data_dir, None);
 
     let mut acc = HandoffBuilderAcc::default();
     let mut seen_evidence_ids: BTreeSet<String> = BTreeSet::new();
@@ -219,7 +224,8 @@ pub fn build_citations_to_solve_request(
         let start_line = cite.start_line.or_else(|| origin_ev.map(|o| o.qref.start_line)).unwrap_or(0);
         let end_line = cite.end_line.or_else(|| origin_ev.map(|o| o.qref.end_line)).unwrap_or(start_line);
 
-        let file_sha256 = trimmed_opt(cite.file_sha256.as_deref())
+        let caller_file_sha = trimmed_opt(cite.file_sha256.as_deref());
+        let file_sha256 = caller_file_sha
             .map(str::to_string)
             .or_else(|| {
                 origin_ev
@@ -234,21 +240,62 @@ pub fn build_citations_to_solve_request(
             .unwrap_or_default();
 
         let caller_quote = trimmed_opt(cite.quote.as_deref());
-        let effective_quote = caller_quote.or_else(|| origin_ev.map(|o| o.quote_text.as_str())).unwrap_or("");
-        let q_sha = trimmed_opt(cite.quote_sha256.as_deref())
-            .map(str::to_string)
-            .or_else(|| caller_quote.map(quote_sha256))
-            .or_else(|| origin_ev.map(|o| o.qref.quote_sha256.clone()))
-            .unwrap_or_default();
+        let caller_q_sha = trimmed_opt(cite.quote_sha256.as_deref());
 
-        if !effective_quote.is_empty() && !q_sha.is_empty() {
-            if caller_quote.is_some() {
-                acc.quote_texts.insert(q_sha.clone(), effective_quote.to_string());
+        let (qref, effective_quote) = if caller_quote.is_none() && caller_q_sha.is_none() && origin_ev.is_none() {
+            // Live Explore chat citation shape `{ source_id, path, start_line, end_line, paper_key }`:
+            // read and verify lines from the origin sandbox; on failure leave `quote_sha256` empty so F4 drops it.
+            if let Some((mut verified_qref, slice)) = read_and_verify_live_citation(
+                &sandbox, session_id, events, &source_id, &path, start_line, end_line,
+            ) {
+                verified_qref.evidence_seq = None;
+                if let Some(req_fsha) = caller_file_sha {
+                    if req_fsha != verified_qref.file_sha256 {
+                        verified_qref.file_sha256 = req_fsha.to_string();
+                    }
+                }
+                if !slice.is_empty() && quote_sha256(&slice) == verified_qref.quote_sha256 {
+                    acc.quote_texts
+                        .entry(verified_qref.quote_sha256.clone())
+                        .or_insert_with(|| slice.clone());
+                }
+                (verified_qref, slice)
             } else {
-                acc.quote_texts.entry(q_sha.clone()).or_insert_with(|| effective_quote.to_string());
+                (
+                    QuoteRef {
+                        source_id, path, start_line, end_line, file_sha256,
+                        quote_sha256: String::new(), evidence_seq: None,
+                    },
+                    String::new(),
+                )
             }
-        }
-        acc.extra_source_ids.insert(source_id.clone());
+        } else {
+            // Caller supplied `quote`/`quote_sha256` or referenced `origin_ev`: NEVER substitute file lines.
+            let eff_quote = caller_quote
+                .or_else(|| origin_ev.map(|o| o.quote_text.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let q_sha = match (caller_quote, caller_q_sha) {
+                (Some(cq), Some(csha)) => {
+                    // Reject mismatched explicit hash+quote pairs so F4 drops cleanly without poisoning `quote_texts`.
+                    if quote_sha256(cq) == csha { csha.to_string() } else { String::new() }
+                }
+                (Some(cq), None) => quote_sha256(cq),
+                (None, Some(csha)) => csha.to_string(),
+                (None, None) => origin_ev.map(|o| o.qref.quote_sha256.clone()).unwrap_or_default(),
+            };
+            if !eff_quote.is_empty() && !q_sha.is_empty() && quote_sha256(&eff_quote) == q_sha {
+                acc.quote_texts.entry(q_sha.clone()).or_insert_with(|| eff_quote.clone());
+            }
+            (
+                QuoteRef {
+                    source_id, path, start_line, end_line, file_sha256,
+                    quote_sha256: q_sha, evidence_seq: None,
+                },
+                eff_quote,
+            )
+        };
+        acc.extra_source_ids.insert(qref.source_id.clone());
 
         let label = trimmed_opt(cite.label.as_deref());
         let from_id = evidence_id
@@ -257,19 +304,16 @@ pub fn build_citations_to_solve_request(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("cite-{}", idx + 1));
         let item_text = if !effective_quote.is_empty() {
-            clip_chars(effective_quote, MAX_CONTEXT_TEXT_CHARS)
+            clip_chars(&effective_quote, MAX_CONTEXT_TEXT_CHARS)
         } else if let Some(lbl) = label {
             clip_chars(lbl, MAX_CONTEXT_TEXT_CHARS)
         } else {
-            format!("{path}:L{start_line}-{end_line}")
+            format!("{}:L{}-{}", qref.path, qref.start_line, qref.end_line)
         };
         if let Some(gist) = origin_ev.and_then(|o| o.gist.as_deref()) {
             push_model_note(&mut acc.model_text, &format!("Quote gist {from_id}"), gist);
         }
 
-        let qref = QuoteRef {
-            source_id, path, start_line, end_line, file_sha256, quote_sha256: q_sha, evidence_seq: None,
-        };
         acc.context.push(HandoffContextItem {
             role: ContextRole::Citation,
             from: NodeRef {
@@ -479,6 +523,35 @@ fn resolve_citation_path(
         .filter(|i| !i.primary_path.is_empty())
         .map(|i| i.primary_path.clone())
         .unwrap_or_else(|| format!("{source_id}/source"))
+}
+
+fn read_and_verify_live_citation(
+    sandbox: &WorkspaceSandbox,
+    session_id: &str,
+    events: &[Event],
+    source_id: &str,
+    path: &str,
+    start_line: usize,
+    end_line: usize,
+) -> Option<(QuoteRef, String)> {
+    if start_line == 0 || end_line < start_line {
+        return None;
+    }
+    let resolved = sandbox.resolve_existing(SandboxRoot::Sources, session_id, path, false).ok()?;
+    if !resolved.metadata.is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(&resolved.canonical_target).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    if end_line > lines.len() {
+        return None;
+    }
+    let slice = lines[start_line - 1..end_line].join("\n");
+    if slice.trim().is_empty() {
+        return None;
+    }
+    let verified = verify_quote(sandbox, session_id, events, source_id, path, start_line, end_line, &slice).ok()?;
+    Some((verified.quote_ref, slice))
 }
 
 fn trimmed_opt(raw: Option<&str>) -> Option<&str> {

@@ -52,7 +52,7 @@ function isCitedReferenceStep(step) {
   if (step.entry_type === 'reference_lookup' && step.source_ref) return true;
   const own = String(step.badge?.own || '').trim().toLowerCase();
   const label = String(step.badge?.label || '').trim().toLowerCase();
-  return own === 'cited' || label === 'cited';
+  return own === 'cited' || label === 'found' || label === 'cited';
 }
 
 function formatSourceProvenance(rec) {
@@ -112,10 +112,11 @@ function renderInheritedPremisesSection(card, inherited) {
     item.setAttribute('data-premise-status', isCited ? 'cited' : 'given');
 
     const row = el('div', 'solve-inherited-row');
+    const badgeText = String(p.badge_label || '').trim() || (isCited ? 'Found' : 'Given');
     row.append(createBadge(
       isCited
-        ? { text: 'Cited', icon: 'quote', tone: 'ok', border: BORDER_SOLID }
-        : { text: 'Given', icon: 'user', tone: 'neutral', border: BORDER_SOLID },
+        ? { text: badgeText, icon: 'quote', tone: 'ok', border: BORDER_SOLID }
+        : { text: badgeText, icon: 'user', tone: 'neutral', border: BORDER_SOLID },
     ));
     const labelText = String(p.label || p.text || p.summary || p.id || 'Premise').trim();
     row.append(el('span', 'solve-inherited-label', labelText));
@@ -304,7 +305,7 @@ export function createSolveSetupView(host, options = {}) {
         renderStepRich(sumEl, String(step.summary || ''), false);
         head.append(sumEl);
         const isCitedStep = isCitedReferenceStep(step);
-        const badgeLabel = isCitedStep ? 'Cited' : (step.badge?.label || 'Given');
+        const badgeLabel = step.badge?.label || (isCitedStep ? 'Found' : 'Given');
         head.append(createBadge({
           text: badgeLabel,
           icon: isCitedStep ? 'quote' : (step.badge?.icon || 'user'),

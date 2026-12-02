@@ -54,8 +54,11 @@ pub fn handle_idea_handoff_op(
     if matches!(action, "citations_to_solve" | "send_citations_to_solve" | "citations") {
         let mut cleaned = val.clone();
         if let Some(obj) = cleaned.as_object_mut() {
-            obj.remove("action");
-            obj.remove("kind");
+            if obj.contains_key("action") {
+                obj.remove("action");
+            } else {
+                obj.remove("kind");
+            }
         }
         let cleaned_bytes = serde_json::to_vec(&cleaned).map_err(|e| internal(e.to_string()))?;
         return handle_citations_to_solve_op(state, ledger, session_id, &cleaned_bytes);

@@ -196,14 +196,15 @@ fn pkg7_investigate_to_solve_result_sheet_e2e() {
     let first_cited_id = cited_ids[0].clone();
     let seeded_step = setup_res["view"]["steps"].as_array().unwrap().iter()
         .find(|s| s["entry_id"] == first_cited_id).expect("seeded cited step");
+    assert_eq!(wording::BADGE_CITED, "Found");
     assert_eq!(seeded_step["entry_type"], "reference_lookup");
     assert_eq!(seeded_step["badge"]["own"], "cited");
-    assert_eq!(seeded_step["badge"]["label"], wording::BADGE_CITED);
+    assert_eq!(seeded_step["badge"]["label"], "Found");
     assert_ne!(seeded_step["badge"]["label"], "Verified");
 
     let ci_setup = setup_res["view"]["result_sheet"]["cited_inputs"].as_array().unwrap();
     assert!(ci_setup.iter().any(|ci| {
-        ci["entry_id"] == first_cited_id && ci["badge_label"] == wording::BADGE_CITED
+        ci["entry_id"] == first_cited_id && ci["badge_label"] == "Found"
             && ci["origin_mode"] == "investigate" && ci["source_id"] == ing.source_id
             && ci["start_line"].as_u64().unwrap_or(0) >= 1
     }));
@@ -231,7 +232,7 @@ fn pkg7_investigate_to_solve_result_sheet_e2e() {
     assert!(matched_ci["path"].as_str().unwrap().contains("paper.tex"));
     assert!(matched_ci["start_line"].as_u64().unwrap() >= 1);
     assert!(matched_ci["evidence_seq"].as_u64().is_some());
-    assert_eq!(matched_ci["badge_label"], wording::BADGE_CITED);
+    assert_eq!(matched_ci["badge_label"], "Found");
 }
 
 #[test]
@@ -250,6 +251,8 @@ fn pkg7_explore_citations_to_solve_e2e() {
     let (rel_path, file_hash, good_quote, xe_id_opt) = seed_explore_with_source(&data_dir, port, &tok, exp_id, true);
     let xe_id = xe_id_opt.unwrap();
 
+    // Send: (1) evidence-backed citation, (2) live-shape Explore chat citation (no quote/hash/evidence_id),
+    // and (3) forged citation that F4 must drop.
     let (st_c2s, c2s_res) = post_json(
         port, &format!("/api/sessions/{exp_id}/idea/citations-to-solve"), &tok,
         &json!({
@@ -262,7 +265,12 @@ fn pkg7_explore_citations_to_solve_e2e() {
                     "paper_key": "arxiv:2405.01111", "label": "Linear growth result"
                 },
                 {
-                    "source_id": "src-exp-1", "path": rel_path, "start_line": 3, "end_line": 3,
+                    "source_id": "src-exp-1", "path": rel_path,
+                    "start_line": 3, "end_line": 3,
+                    "paper_key": "arxiv:2405.01111"
+                },
+                {
+                    "source_id": "src-exp-1", "path": rel_path, "start_line": 1, "end_line": 1,
                     "file_sha256": file_hash, "quote": "Completely fabricated line not in paper.tex.",
                     "label": "Forged claim"
                 }
@@ -271,7 +279,7 @@ fn pkg7_explore_citations_to_solve_e2e() {
     );
     assert_eq!(st_c2s, 201, "citations-to-solve failed: {c2s_res}");
     assert_eq!(c2s_res["mode"], "solve");
-    assert_eq!(c2s_res["receipt"]["quotes_matched"], 1);
+    assert_eq!(c2s_res["receipt"]["quotes_matched"], 2);
     assert!(c2s_res["receipt"]["quotes_dropped"].as_u64().unwrap() >= 1);
     let solve_child = c2s_res["session_id"].as_str().unwrap().to_string();
 
@@ -288,7 +296,7 @@ fn pkg7_explore_citations_to_solve_e2e() {
     assert_eq!(alt_res["receipt"]["quotes_matched"], 1);
     assert_eq!(alt_res["receipt"]["quotes_dropped"], 0);
 
-    // Submit POST /solve/setup rev 1 -> matched quote becomes Cited, forged quote stays Given.
+    // Submit POST /solve/setup rev 1 -> evidence + live-shape quotes become Cited ("Found"), forged stays Given.
     let setup_rev1 = json!({
         "statement": "Compute b_n for the free Majorana chain.", "task_kind": "calculate",
         "target": { "description": "Closed form for b_n", "form": "closed_form" },
@@ -301,16 +309,22 @@ fn pkg7_explore_citations_to_solve_e2e() {
 
     let cited_rev1: Vec<String> = s1["cited_entry_ids"].as_array().unwrap().iter()
         .map(|v| v.as_str().unwrap().to_string()).collect();
-    assert_eq!(cited_rev1.len(), 1);
-    let cited_id = &cited_rev1[0];
+    assert_eq!(cited_rev1.len(), 2, "both evidence and live-shape citations must seed: {s1}");
 
     let steps = s1["view"]["steps"].as_array().unwrap();
     let cited_steps: Vec<&Value> = steps.iter().filter(|s| s["badge"]["own"] == "cited").collect();
-    assert_eq!(cited_steps.len(), 1);
-    assert_eq!(cited_steps[0]["entry_id"], *cited_id);
-    assert_eq!(cited_steps[0]["entry_type"], "reference_lookup");
-    assert_eq!(cited_steps[0]["source_ref"]["start_line"], 2);
-    assert_eq!(cited_steps[0]["badge"]["label"], wording::BADGE_CITED);
+    assert_eq!(cited_steps.len(), 2);
+    for cs in &cited_steps {
+        assert_eq!(cs["entry_type"], "reference_lookup");
+        assert_eq!(cs["badge"]["label"], "Found");
+        assert_ne!(cs["badge"]["label"], "Verified");
+    }
+    let live_step = cited_steps.iter()
+        .find(|s| s["source_ref"]["start_line"] == 3 && s["source_ref"]["end_line"] == 3)
+        .expect("live-shape chat citation must survive F4 into Solve as Tier::Cited");
+    assert_eq!(live_step["source_ref"]["source_id"], "src-exp-1");
+    assert_eq!(live_step["source_ref"]["path"], rel_path);
+    assert_eq!(live_step["badge"]["label"], "Found");
 
     let forged_step = steps.iter()
         .find(|s| s["summary"].as_str().unwrap_or("").contains("Forged claim"))
@@ -320,14 +334,15 @@ fn pkg7_explore_citations_to_solve_e2e() {
     assert!(forged_step["source_ref"].is_null());
 
     let ci_arr = s1["view"]["result_sheet"]["cited_inputs"].as_array().unwrap();
-    assert_eq!(ci_arr.len(), 1);
-    assert_eq!(ci_arr[0]["entry_id"], *cited_id);
-    assert_eq!(ci_arr[0]["origin_mode"], "explore");
-    assert_eq!(ci_arr[0]["start_line"], 2);
-    assert_eq!(ci_arr[0]["badge_label"], wording::BADGE_CITED);
-    assert_eq!(ledger.read_session(&solve_child).unwrap().iter().filter(|e| e.kind == EVIDENCE_QUOTE_EVENT).count(), 1);
+    assert_eq!(ci_arr.len(), 2);
+    assert_eq!(ci_arr[0]["badge_label"], "Found");
+    assert_ne!(ci_arr[0]["badge_label"], "Verified");
+    assert!(ci_arr.iter().all(|ci| ci["origin_mode"] == "explore" && ci["badge_label"] == "Found"));
+    assert!(ci_arr.iter().any(|ci| ci["start_line"] == 2));
+    assert!(ci_arr.iter().any(|ci| ci["start_line"] == 3 && ci["source_id"] == "src-exp-1" && ci["path"] == rel_path));
+    assert_eq!(ledger.read_session(&solve_child).unwrap().iter().filter(|e| e.kind == EVIDENCE_QUOTE_EVENT).count(), 2);
 
-    // Setup revision 2 -> idempotent: no duplicate cited entries, original not superseded.
+    // Setup revision 2 -> idempotent: no duplicate cited entries, originals not superseded.
     let setup_rev2 = json!({
         "statement": "Compute b_n for the free Majorana chain (rev 2).", "task_kind": "calculate",
         "target": { "description": "Closed form for b_n", "form": "closed_form" },
@@ -338,10 +353,12 @@ fn pkg7_explore_citations_to_solve_e2e() {
     let cited_rev2: Vec<String> = s2["cited_entry_ids"].as_array().unwrap().iter()
         .map(|v| v.as_str().unwrap().to_string()).collect();
     assert_eq!(cited_rev2, cited_rev1);
-    let step_after_rev2 = s2["view"]["steps"].as_array().unwrap().iter()
-        .find(|s| s["entry_id"] == *cited_id).expect("cited entry present after rev 2");
-    assert!(step_after_rev2["superseded_by"].is_null());
-    assert_eq!(ledger.read_session(&solve_child).unwrap().iter().filter(|e| e.kind == EVIDENCE_QUOTE_EVENT).count(), 1);
+    for cid in &cited_rev1 {
+        let step_after_rev2 = s2["view"]["steps"].as_array().unwrap().iter()
+            .find(|s| s["entry_id"] == *cid).expect("cited entry present after rev 2");
+        assert!(step_after_rev2["superseded_by"].is_null());
+    }
+    assert_eq!(ledger.read_session(&solve_child).unwrap().iter().filter(|e| e.kind == EVIDENCE_QUOTE_EVENT).count(), 2);
 }
 
 #[test]
@@ -356,7 +373,14 @@ fn pkg7_rule2_and_f4_guard_rejects_smuggled_fields_and_fabricated_quotes() {
     let (rel_path, file_hash, good_quote, _) = seed_explore_with_source(&data_dir, port, &tok, exp_id, true);
     assert_eq!(post_json(port, "/api/sessions", &tok, &json!({ "id": solve_id, "mode": "solve" })).0, 200);
 
-    // 1. Rule 2: smuggled `tier`/`badge`/`verdict` -> HTTP 400 on all four routes.
+    // 1. Rule 2: smuggled `tier`/`badge`/`verdict` -> HTTP 400 on all four routes, plus simultaneous action+kind.
+    assert_eq!(
+        post_json(
+            port, &format!("/api/sessions/{exp_id}/idea/handoff"), &tok,
+            &json!({ "action": "citations_to_solve", "kind": "unexpected", "citations": [{ "source_id": "src-exp-1", "path": rel_path, "start_line": 2, "end_line": 2, "quote": good_quote }] }),
+        ).0,
+        400,
+    );
     for forbidden in ["tier", "badge", "verdict"] {
         let mut pkt = json!({
             "from": { "session": inv_id, "mode": "investigate", "id": "n-1" },
@@ -391,7 +415,21 @@ fn pkg7_rule2_and_f4_guard_rejects_smuggled_fields_and_fabricated_quotes() {
         assert_eq!(st_su, 400, "POST /solve/setup cited_premises must reject `{forbidden}`");
     }
 
-    // 2. F4 guard: fabricated QuoteRef in POST /solve/setup `cited_premises` is rejected by F4.
+    // 2. Mismatched explicit quote_sha256 + forged quote must NOT poison valid citation and must be dropped by F4.
+    let (st_mix, mix_res) = post_json(
+        port, &format!("/api/sessions/{exp_id}/idea/citations-to-solve"), &tok,
+        &json!({
+            "citations": [
+                { "source_id": "src-exp-1", "path": rel_path, "start_line": 2, "end_line": 2, "quote": good_quote },
+                { "source_id": "src-exp-1", "path": rel_path, "start_line": 2, "end_line": 2, "quote_sha256": quote_sha256(&good_quote), "quote": "Poisoned text." }
+            ]
+        }),
+    );
+    assert_eq!(st_mix, 201, "mixed citations request failed: {mix_res}");
+    assert_eq!(mix_res["receipt"]["quotes_matched"], 1);
+    assert_eq!(mix_res["receipt"]["quotes_dropped"], 1);
+
+    // 3. F4 guard: fabricated QuoteRef in POST /solve/setup `cited_premises` is rejected by F4.
     let fabricated_text = "Fabricated theorem that does not exist in any ingested source.";
     let (st_fab, fab_res) = post_json(
         port, &format!("/api/sessions/{solve_id}/solve/setup"), &tok,

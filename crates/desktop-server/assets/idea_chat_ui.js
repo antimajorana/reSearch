@@ -1,7 +1,11 @@
 // Explore Conversation multi-paper line-citation UI (package X15).
 // Renders matched line-citation chips through F6 `quote_chip.js` and explicit unread/wrong-paper
 // warning badges through `ui_badge.js` using safe DOM node/text APIs only (Rule S8 compliant).
-import { sendExploreCitationsToSolve } from './api_idea.js';
+import {
+  getActiveExploreSessionId,
+  openExploreChildSession,
+  sendExploreCitationsToSolve,
+} from './api_idea.js';
 import {
   createQuoteChip,
   formatLineRange,
@@ -277,7 +281,7 @@ export function renderExploreChatCitations(citations, options = {}) {
       if (typeof options.onSendCitationsToSolve === 'function') {
         res = await options.onSendCitationsToSolve(payload);
       } else {
-        const sid = String(options.sessionId || globalThis.__reSearchActiveSessionId || '').trim();
+        const sid = String(options.sessionId || getActiveExploreSessionId() || '').trim();
         if (!sid) {
           statusEl.textContent = 'Session ID unavailable to send citations.';
           return;
@@ -285,10 +289,11 @@ export function renderExploreChatCitations(citations, options = {}) {
         res = await sendExploreCitationsToSolve(sid, payload);
       }
       statusEl.textContent = 'Sent to Solve.';
+      const childInfo = res && typeof res === 'object' ? res : {};
       if (typeof options.onOpenChildSession === 'function') {
-        options.onOpenChildSession(res);
-      } else if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-        document.dispatchEvent(new CustomEvent('research:open-session', { detail: res }));
+        await options.onOpenChildSession(childInfo);
+      } else {
+        await openExploreChildSession(childInfo);
       }
     } catch (err) {
       statusEl.textContent = String(err?.message || err || 'Could not send citations to Solve.');

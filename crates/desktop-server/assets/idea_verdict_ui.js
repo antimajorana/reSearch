@@ -1,6 +1,10 @@
 // Explore Verdict table, F12 chip resolution, note indexing, and live quote-chip open helpers (X12).
 // Split from idea_map.js to keep every file <= 600 lines. Zero innerHTML, zero Rule S8 forbidden words.
-import { sendExploreCitationsToSolve } from './api_idea.js';
+import {
+  getActiveExploreSessionId,
+  openExploreChildSession,
+  sendExploreCitationsToSolve,
+} from './api_idea.js';
 import { createQuoteChip } from './quote_chip.js';
 import {
   BORDER_DASHED,
@@ -330,7 +334,7 @@ export function renderVerdictTable(view, callbacks = {}) {
       if (typeof callbacks.onSendCitationsToSolve === 'function') {
         res = await callbacks.onSendCitationsToSolve(payload);
       } else {
-        const sid = String(callbacks.sessionId || view?.session_id || globalThis.__reSearchActiveSessionId || '').trim();
+        const sid = String(callbacks.sessionId || view?.session_id || getActiveExploreSessionId() || '').trim();
         if (!sid) {
           statusEl.textContent = 'Session ID unavailable to send citations.';
           return;
@@ -338,10 +342,11 @@ export function renderVerdictTable(view, callbacks = {}) {
         res = await sendExploreCitationsToSolve(sid, payload);
       }
       statusEl.textContent = 'Sent to Solve.';
+      const childInfo = res && typeof res === 'object' ? res : {};
       if (typeof callbacks.onOpenChildSession === 'function') {
-        callbacks.onOpenChildSession(res);
-      } else if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-        document.dispatchEvent(new CustomEvent('research:open-session', { detail: res }));
+        await callbacks.onOpenChildSession(childInfo);
+      } else {
+        await openExploreChildSession(childInfo);
       }
     } catch (err) {
       statusEl.textContent = String(err?.message || err || 'Could not send citations to Solve.');
