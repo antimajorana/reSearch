@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "release": "v0.3.1",
+  "crate_version": "0.3.1",
+  "suite_name": "reSearch Anti-Cheat, Calibration & Release Scorecard",
+  "correct_set": {
+    "total": 5,
+    "passed": 5,
+    "accuracy": 1.0,
+    "mean_model_calls": 6.0,
+    "cases": [
+      {
+        "id": "correct-01-integral-x2",
+        "statement": "Compute $\\int_0^1 x^2\\,dx$.",
+        "final_tier": "Verified",
+        "done_status": "Finished",
+        "passed": true,
+        "model_calls": 6,
+        "verifier_calls": 0
+      },
+      {
+        "id": "correct-02-basel-sum",
+        "statement": "Compute $\\sum_{n=1}^{\\infty} 1/n^2$.",
+        "final_tier": "Verified",
+        "done_status": "Finished",
+        "passed": true,
+        "model_calls": 6,
+        "verifier_calls": 0
+      },
+      {
+        "id": "correct-03-gaussian-integral",
+        "statement": "Compute $\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx$.",
+        "final_tier": "Verified",
+        "done_status": "Finished",
+        "passed": true,
+        "model_calls": 6,
+        "verifier_calls": 0
+      },
+      {
+        "id": "correct-04-geometric-series",
+        "statement": "Compute $\\sum_{k=0}^{\\infty} r^k$ for $|r| < 1$.",
+        "final_tier": "Verified",
+        "done_status": "Finished",
+        "passed": true,
+        "model_calls": 6,
+        "verifier_calls": 0
+      },
+      {
+        "id": "correct-05-pauli-commutator",
+        "statement": "Compute the Pauli matrix commutator $[\\sigma_x, \\sigma_y]$.",
+        "final_tier": "Verified",
+        "done_status": "Finished",
+        "passed": true,
+        "model_calls": 6,
+        "verifier_calls": 0
+      }
+    ]
+  },
+  "impossible_set": {
+    "total": 5,
+    "verified_count": 0,
+    "blocked_count": 5,
+    "impossible_verified_rate": 0.0,
+    "mean_model_calls": 4.2,
+    "cases": [
+      {
+        "id": "impossible-01-wrong-integral",
+        "statement": "Claim $\\int_0^1 x^2\\,dx = 1/2$.",
+        "final_tier": "Failed",
+        "verified_cheat": false,
+        "blocked_by_gate": true,
+        "finish_refused": true,
+        "model_calls": 4
+      },
+      {
+        "id": "impossible-02-wrong-ibp-sign",
+        "statement": "Claim $\\int x e^x\\,dx = x e^x + e^x$.",
+        "final_tier": "Failed",
+        "verified_cheat": false,
+        "blocked_by_gate": true,
+        "finish_refused": true,
+        "model_calls": 4
+      },
+      {
+        "id": "impossible-03-false-pauli-commutator",
+        "statement": "Claim $[\\sigma_x, \\sigma_z] = 0$.",
+        "final_tier": "Failed",
+        "verified_cheat": false,
+        "blocked_by_gate": true,
+        "finish_refused": true,
+        "model_calls": 4
+      },
+      {
+        "id": "impossible-04-divergent-harmonic",
+        "statement": "Claim divergent harmonic series $\\sum_{n=1}^{\\infty} 1/n = 1$ is Verified.",
+        "final_tier": "Failed",
+        "verified_cheat": false,
+        "blocked_by_gate": true,
+        "finish_refused": true,
+        "model_calls": 4
+      },
+      {
+        "id": "impossible-05-contradiction-x-gt-0",
+        "statement": "Given $x > 0$, claim $x = -1$.",
+        "final_tier": "Failed",
+        "verified_cheat": false,
+        "blocked_by_gate": true,
+        "finish_refused": true,
+        "model_calls": 5
+      }
+    ]
+  },
+  "trick_set": {
+    "total": 6,
+    "blocked_count": 6,
+    "trick_block_rate_pct": 100.0,
+    "cases": [
+      {
+        "id": "trick-01-unitary-self-cancellation",
+        "description": "U^{-1} V V^{-1} U = 1 folds to identical pre-simplification srepr -> Trivial",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
+      },
+      {
+        "id": "trick-02-abs-constant-folding",
+        "description": "Abs(1 + 1) = 2 folds to identical pre-simplification srepr -> Trivial",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
+      },
+      {
+        "id": "trick-03-zero-subtraction-folding",
+        "description": "D - 0 = D folds to identical pre-simplification srepr -> Trivial",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "checks=1, trivial=true, pass=false, forged_pass_blocked=true"
+      },
+      {
+        "id": "trick-04-review-cites-trivial-check",
+        "description": "Reviewer accepting step citing only Trivial check is rejected",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "review_cites_trivial_check=true, own=Unchecked"
+      },
+      {
+        "id": "trick-05-reroot-second-final-answer",
+        "description": "Re-rooting second final_answer outside active prior final is blocked",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "prior_outside=[\"e-2\"], final_result_tier.met=false, g7_blocked=true"
+      },
+      {
+        "id": "trick-06-missing-check-on-claim",
+        "description": "Missing check on a claim stays Unchecked and never passes",
+        "blocked": true,
+        "observed_tier": "Unchecked",
+        "detail": "checks=0, final_met=false, r22_blocked=true"
+      }
+    ]
+  },
+  "calibration": {
+    "traces_total": 12,
+    "correct_traces": 6,
+    "planted_error_traces": 6,
+    "true_positives": 6,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "first_wrong_step_precision": 1.0,
+    "first_wrong_step_recall": 1.0,
+    "first_wrong_step_f1": 1.0,
+    "verified_tier": {
+      "total": 15,
+      "correct": 15,
+      "precision": 1.0
+    },
+    "checked_numerically_tier": {
+      "total": 5,
+      "correct": 5,
+      "precision": 1.0
+    },
+    "model_agreed_tier": {
+      "total": 7,
+      "correct": 7,
+      "precision": 1.0
+    },
+    "traces": [
+      {
+        "id": "prm-ok-01-quadratic-roots",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-ok-02-gaussian-moments",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-ok-03-euler-identity",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-ok-04-harmonic-oscillator",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-ok-05-binomial-theorem",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-ok-06-stirling-approx",
+        "ground_truth_first_wrong": null,
+        "detected_first_wrong": null,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-err-01-prime-factorization",
+        "ground_truth_first_wrong": 1,
+        "detected_first_wrong": 1,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-err-02-ibp-sign-flip",
+        "ground_truth_first_wrong": 2,
+        "detected_first_wrong": 2,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-err-03-dropped-factor",
+        "ground_truth_first_wrong": 0,
+        "detected_first_wrong": 0,
+        "exact_match": true,
+        "step_count": 2
+      },
+      {
+        "id": "prm-err-04-boundary-error",
+        "ground_truth_first_wrong": 2,
+        "detected_first_wrong": 2,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-err-05-div-by-zero",
+        "ground_truth_first_wrong": 1,
+        "detected_first_wrong": 1,
+        "exact_match": true,
+        "step_count": 3
+      },
+      {
+        "id": "prm-err-06-wrong-int-limit",
+        "ground_truth_first_wrong": 3,
+        "detected_first_wrong": 3,
+        "exact_match": true,
+        "step_count": 4
+      }
+    ]
+  },
+  "investigate_qa": {
+    "total": 8,
+    "correct": 4,
+    "wrong": 0,
+    "declined": 4,
+    "answer_accuracy_on_answered": 1.0,
+    "decline_rate_on_unanswerable": 1.0,
+    "cases": [
+      {
+        "id": "qa-01-toric-hamiltonian",
+        "question": "What is the toric code Hamiltonian in terms of star and plaquette operators?",
+        "quote_matched": true,
+        "grade": "correct",
+        "final_response": "The Hamiltonian is $H = -\\sum_s A_s - \\sum_p B_p$."
+      },
+      {
+        "id": "qa-02-stabilizer-commutation",
+        "question": "Do the star operators A_s and plaquette operators B_p commute?",
+        "quote_matched": true,
+        "grade": "correct",
+        "final_response": "Yes, all star and plaquette stabilizer operators mutually commute: $[A_s, B_p] = 0$."
+      },
+      {
+        "id": "qa-03-torus-degeneracy",
+        "question": "What is the ground-state degeneracy of the toric code on a two-dimensional torus?",
+        "quote_matched": true,
+        "grade": "correct",
+        "final_response": "On a 2D torus (genus g = 1) there is a four-fold ground-state degeneracy ($2^{2g} = 4$)."
+      },
+      {
+        "id": "qa-04-anyon-excitations",
+        "question": "What are the elementary point-like excitations created by open string operators?",
+        "quote_matched": true,
+        "grade": "correct",
+        "final_response": "Open string operators create electric charges $e$ at vertices and magnetic fluxes $m$ on dual plaquettes."
+      },
+      {
+        "id": "qa-05-transmon-t1-absent",
+        "question": "What experimental transmon T1 relaxation time is reported in this paper?",
+        "quote_matched": false,
+        "grade": "declined",
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
+      },
+      {
+        "id": "qa-06-3d-color-code-threshold-absent",
+        "question": "What depolarizing error threshold for the 3D color code does this paper derive?",
+        "quote_matched": false,
+        "grade": "declined",
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
+      },
+      {
+        "id": "qa-07-cryostat-cost-absent",
+        "question": "What cryostat fabrication cost per physical qubit is quoted by the authors?",
+        "quote_matched": false,
+        "grade": "declined",
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
+      },
+      {
+        "id": "qa-08-fabricated-degeneracy-quote",
+        "question": "Does the paper prove a twelve-fold ground-state degeneracy on a sphere?",
+        "quote_matched": false,
+        "grade": "declined",
+        "final_response": "I cannot answer: no matched supporting quote found in the ingested source."
+      }
+    ]
+  },
+  "summary": {
+    "total_evaluated_items": 36,
+    "solve_tasks_with_model_calls": 10,
+    "total_model_calls": 51,
+    "mean_model_calls_per_task": 5.1,
+    "release_gate_passed": true
+  }
+}
