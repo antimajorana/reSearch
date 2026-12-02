@@ -379,3 +379,108 @@ fn h2_cli_route_admission_rejects_empty_inputs_and_pre_stop_writes_zero_ledger_e
     assert!(rec.ledger.read_session("s-cli-h2").unwrap().is_empty(), "pre-stopped CLI turn must write 0 ledger events");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn n1_n2_n4_turn_aborts_on_missing_core_tool_unconfined_builtin_and_claude_result_error() {
+    use crate::antigravity::{eager_name, Antigravity};
+    use crate::claude::ClaudeCode;
+
+    let dir = std::env::temp_dir().join(format!("cli-route-n1n2n4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ledger = Ledger::open(&dir).unwrap();
+    let version = VersionInfo { raw: "1.5.21".into(), detected: "1.5.21".into(), tested: "1.5.14".into() };
+    let stop = StopHandle::new();
+
+    // N1a: Antigravity missing core tool `step_record` aborts cleanly (never session.end).
+    let rec1 = Recorder { ledger: Ledger::open(&dir).unwrap(), session: "s-n1a".into() };
+    let mut sink = NoopSink;
+    rec1.emit_into(&mut sink, "session.start", json!({ "route": "antigravity" }), None).unwrap();
+    let agy_lines = [
+        json!({"event":"init","conversation_id":"c1","init":{"cwd":"C:/w","tools":["call_mcp_tool","generate_image"],"permission_mode":"request-review"}}),
+        json!({"event":"step_update","step_update":{"conversation_id":"c1","step_index":36,"state":"ERROR","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"core","ToolName":"step_record","Arguments":{}},"error":{"message":"tool step_record is not enabled for server core"}}}}),
+        json!({"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done","num_turns":1}}),
+    ]
+    .iter()
+    .map(|v| format!("{v}\n"))
+    .collect::<String>();
+    let expected = vec![eager_name("step_record")];
+    let mut proc1 = StubProc { code: Some(0), killed: false, stop_on_wait: None };
+    let r1 = drive_turn_stream(
+        &Antigravity::new(),
+        &rec1,
+        &mut sink,
+        &version,
+        &expected,
+        false,
+        &stop,
+        &mut Cursor::new(agy_lines.into_bytes()),
+        &mut proc1,
+    )
+    .unwrap();
+    assert!(matches!(&r1.end, TurnEnd::Aborted(msg) if msg.contains("step_record")), "{:?}", r1.end);
+    assert_eq!(last_kinds(&rec1, 1), ["session.abort"]);
+
+    // N2: Non-denied vendor built-in tool execution aborts fail-closed.
+    let rec2 = Recorder { ledger: Ledger::open(&dir).unwrap(), session: "s-n2".into() };
+    rec2.emit_into(&mut sink, "session.start", json!({ "route": "antigravity" }), None).unwrap();
+    let agy_builtin = [
+        json!({"event":"init","conversation_id":"c2","init":{"cwd":"C:/w","tools":["call_mcp_tool","generate_image"],"permission_mode":"request-review"}}),
+        json!({"event":"step_update","step_update":{"conversation_id":"c2","step_index":5,"state":"DONE","step_type":"tool","tool_name":"generate_image","tool_info":{"name":"generate_image","parameters":{"prompt":"cat"}}}}),
+        json!({"event":"result","result":{"conversation_id":"c2","status":"SUCCESS","response":"done","num_turns":1}}),
+    ]
+    .iter()
+    .map(|v| format!("{v}\n"))
+    .collect::<String>();
+    let mut proc2 = StubProc { code: Some(0), killed: false, stop_on_wait: None };
+    let r2 = drive_turn_stream(
+        &Antigravity::new(),
+        &rec2,
+        &mut sink,
+        &version,
+        &expected,
+        false,
+        &stop,
+        &mut Cursor::new(agy_builtin.into_bytes()),
+        &mut proc2,
+    )
+    .unwrap();
+    assert!(matches!(&r2.end, TurnEnd::Aborted(msg) if msg.contains("generate_image")), "{:?}", r2.end);
+    assert_eq!(last_kinds(&rec2, 1), ["session.abort"]);
+
+    // N4: Claude Code is_error:true with error text in `result` (no `error` field) preserves auth message.
+    let rec3 = Recorder { ledger, session: "s-n4".into() };
+    rec3.emit_into(&mut sink, "session.start", json!({ "route": "claude-code-cli" }), None).unwrap();
+    let claude_lines = [
+        json!({"type":"system","subtype":"init","session_id":"c3","tools":["mcp__core__step_record"],"mcp_servers":[{"name":"core","status":"connected"}],"apiKeySource":"none"}),
+        json!({"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed","num_turns":1}),
+    ]
+    .iter()
+    .map(|v| format!("{v}\n"))
+    .collect::<String>();
+    let claude_expected = vec!["mcp__core__step_record".to_string()];
+    let mut proc3 = StubProc { code: Some(0), killed: false, stop_on_wait: None };
+    let r3 = drive_turn_stream(
+        &ClaudeCode,
+        &rec3,
+        &mut sink,
+        &version,
+        &claude_expected,
+        false,
+        &stop,
+        &mut Cursor::new(claude_lines.into_bytes()),
+        &mut proc3,
+    )
+    .unwrap();
+    match &r3.end {
+        TurnEnd::Aborted(msg) => {
+            assert!(msg.contains("Failed to authenticate"), "{msg}");
+            assert!(msg.contains("sign-in expired"), "{msg}");
+        }
+        other => panic!("expected Aborted, got {other:?}"),
+    }
+    let abort_ev = rec3.ledger.read_session("s-n4").unwrap().pop().unwrap();
+    assert_eq!(abort_ev.kind, "session.abort");
+    assert!(abort_ev.payload["reason"].as_str().unwrap().contains("Failed to authenticate"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

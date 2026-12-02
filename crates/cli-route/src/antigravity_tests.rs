@@ -19,14 +19,15 @@ fn flags_are_pinned_and_the_settings_deny_every_builtin_kind() {
     assert_eq!(pair("--model"), Some("gemini-4-neon-high"));
     assert!(args.iter().any(|a| a == "--sandbox") && args.iter().any(|a| a == "--disable-slash-commands"));
     assert!(!args.iter().any(|a| a.contains("dangerously") || a == "--mode" || a == "--continue" || a == "-c"), "{args:?}");
-    assert_eq!(args.len(), 10);
+    assert_eq!(pair("--agent"), Some(CONFINED_AGENT_NAME));
+    assert_eq!(args.len(), 12);
     let settings: Value = serde_json::from_str(pair("--settings").unwrap()).unwrap();
     assert_eq!(settings["agentMode"].as_str(), Some(""));
     assert_eq!(settings["toolPermission"], "request-review");
     assert_eq!(settings["enableTerminalSandbox"], true);
     assert_eq!(settings["permissions"]["allow"], json!(["mcp(core/*)"]));
     let deny: Vec<&str> = settings["permissions"]["deny"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    assert_eq!(deny, ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"]);
+    assert_eq!(deny, ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]);
     assert!(!deny.iter().any(|d| d.starts_with("mcp(")), "a deny on mcp would beat the core allow");
 }
 
@@ -448,6 +449,44 @@ fn core_tool_done_with_error_and_single_frame_done_builtin() {
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].0, "vendor.builtin_tool");
     assert_eq!(evs[0].1["denied_or_failed"], false);
+}
+
+#[test]
+fn missing_core_tool_emits_cli_core_tool_unavailable_and_builtin_done_is_flagged() {
+    let a = Antigravity::new();
+    let expected_solve = vec![eager_name("sympy_eval"), eager_name("step_record")];
+    a.check_handshake(&init(&["call_mcp_tool", "view_file"], "request-review"), &expected_solve).unwrap();
+    let err_step = step(
+        36,
+        "ERROR",
+        "tool",
+        json!({
+            "tool_name": "call_mcp_tool",
+            "tool_info": {
+                "name": "call_mcp_tool",
+                "parameters": { "ServerName": "core", "ToolName": "step_record", "Arguments": {} },
+                "error": { "message": "declaring permissions: model output error: invalid tool call error (invalid_args) tool step_record is not enabled for server core" }
+            }
+        }),
+    );
+    let evs = a.map_line(&err_step);
+    let unavail = evs.iter().find(|(k, _)| k == "cli.core_tool_unavailable").expect("must emit unavailable");
+    assert_eq!(unavail.1["tool"], "step_record");
+
+    let gen_step = step(
+        50,
+        "DONE",
+        "tool",
+        json!({
+            "tool_name": "generate_image",
+            "tool_info": { "name": "generate_image", "parameters": { "prompt": "cat" } }
+        }),
+    );
+    let gen_evs = a.map_line(&gen_step);
+    assert_eq!(gen_evs.len(), 1);
+    assert_eq!(gen_evs[0].0, "vendor.builtin_tool");
+    assert_eq!(gen_evs[0].1["tool_name"], "generate_image");
+    assert_eq!(gen_evs[0].1["denied_or_failed"], false);
 }
 
 #[cfg(unix)]

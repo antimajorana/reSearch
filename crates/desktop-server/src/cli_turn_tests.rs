@@ -392,3 +392,85 @@ fn h2_pre_stopped_and_empty_cli_turns_write_zero_ledger_events() {
     assert!(!tmp.path().join("ledger.db").exists(), "empty CLI turn must not create ledger.db");
     assert!(!tmp.path().join("sessions").join("s-empty-cli").exists());
 }
+
+#[test]
+fn cli_auth_error_detection_records_and_clears_per_route() {
+    for positive in [
+        "Failed to authenticate: OAuth session expired",
+        "You are not logged in; run /login",
+        "Authentication required for this account",
+        "You are not logged into Antigravity",
+        "Invalid API key supplied",
+        "Claude Code: sign-in expired — run `claude` in a terminal",
+        "Antigravity CLI: sign-in required — run `agy` in a terminal",
+    ] {
+        assert!(is_cli_auth_error(positive), "expected auth error: {positive}");
+    }
+    for negative in [
+        "CLI timed out with an incomplete response",
+        "handshake failed: tool list mismatch",
+        "turn stopped by the user",
+    ] {
+        assert!(!is_cli_auth_error(negative), "unexpected auth error: {negative}");
+    }
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let cfg = DesktopConfig {
+        port: 0,
+        data_dir: tmp.path().to_path_buf(),
+        workspace_root: None,
+        python: None,
+        worker_script: None,
+        api_base_override: None,
+        literature_endpoints: LiteratureEndpoints::default(),
+        open_window: false,
+        print_url_json: false,
+        eval_timeout_s: 30,
+        core_exe: None,
+        claude_exe: None,
+        agy_exe: None,
+        connection_env: Some(BTreeMap::new()),
+        chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
+    };
+    let chatgpt = crate::chatgpt::ChatGptHub::new(&cfg).unwrap();
+    let state = DesktopState::new(
+        cfg,
+        crate::auth::AuthGuard::new(1).unwrap(),
+        Arc::new(crate::sse::SseHub::new()),
+        chatgpt,
+    );
+
+    // Non-auth abort leaves auth error unset.
+    record_cli_turn_auth(
+        &state,
+        CliRouteKind::Claude,
+        &TurnEnd::Aborted("network timeout".into()),
+    );
+    assert!(state.claude_auth_error.lock().unwrap().is_none());
+
+    // Auth abort stores the reason on the matching route only.
+    let claude_err = "Failed to authenticate: OAuth token expired".to_string();
+    record_cli_turn_auth(&state, CliRouteKind::Claude, &TurnEnd::Aborted(claude_err.clone()));
+    assert_eq!(state.claude_auth_error.lock().unwrap().as_deref(), Some(claude_err.as_str()));
+    assert!(state.agy_auth_error.lock().unwrap().is_none());
+
+    let agy_err = "Authentication required: run agy to sign in".to_string();
+    record_cli_turn_auth(&state, CliRouteKind::Antigravity, &TurnEnd::Aborted(agy_err.clone()));
+    assert_eq!(state.agy_auth_error.lock().unwrap().as_deref(), Some(agy_err.as_str()));
+
+    // Completed turn clears only its own route.
+    record_cli_turn_auth(
+        &state,
+        CliRouteKind::Claude,
+        &TurnEnd::Completed { exit_code: Some(0), init_verified: true },
+    );
+    assert!(state.claude_auth_error.lock().unwrap().is_none());
+    assert_eq!(state.agy_auth_error.lock().unwrap().as_deref(), Some(agy_err.as_str()));
+
+    record_cli_turn_auth(
+        &state,
+        CliRouteKind::Antigravity,
+        &TurnEnd::Completed { exit_code: Some(0), init_verified: true },
+    );
+    assert!(state.agy_auth_error.lock().unwrap().is_none());
+}

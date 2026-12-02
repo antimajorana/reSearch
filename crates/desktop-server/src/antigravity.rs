@@ -102,10 +102,30 @@ pub fn agy_status(state: &DesktopState) -> AgyStatus {
             let _ = state.agy_version.set(v.clone());
         }),
     };
-    let mut status = match &version {
-        Ok(v) => format!("Antigravity CLI {v} ready."),
-        Err(e) => format!("Antigravity CLI detected (version check failed: {e})."),
+    let v = match version {
+        Ok(v) => v,
+        Err(e) => {
+            return AgyStatus {
+                connected: false,
+                found: true,
+                status: format!("Antigravity CLI detected (version check failed: {e})."),
+                how_to: Some(HOW_TO.to_string()),
+                version: None,
+                exe: Some(exe),
+            };
+        }
     };
+    if let Some(err) = state.agy_auth_error.lock().ok().and_then(|g| g.clone()) {
+        return AgyStatus {
+            connected: false,
+            found: true,
+            status: format!("Antigravity CLI is installed but its last turn could not sign in: {err}"),
+            how_to: Some("Run `agy` in a terminal and sign in again.".to_string()),
+            version: Some(v),
+            exe: Some(exe),
+        };
+    }
+    let mut status = format!("Antigravity CLI {v} ready.");
     if !allowed.is_empty() {
         status.push_str(&format!(
             " Using {} via {ALLOW_ENV_AUTH_VAR}.",
@@ -117,7 +137,7 @@ pub fn agy_status(state: &DesktopState) -> AgyStatus {
         found: true,
         status,
         how_to: None,
-        version: version.ok(),
+        version: Some(v),
         exe: Some(exe),
     }
 }

@@ -58,6 +58,9 @@ pub struct SessionUsageProjection {
     req_provider: Option<String>,
     req_model: Option<String>,
     turn_had_response: bool,
+    cli_turn: bool,
+    cli_tool_uses: u64,
+    cli_tool_last_ts_ms: Option<i64>,
     raw_calls: Vec<RawUsageCall>,
 }
 
@@ -77,6 +80,9 @@ impl Default for SessionUsageProjection {
             req_provider: None,
             req_model: None,
             turn_had_response: false,
+            cli_turn: false,
+            cli_tool_uses: 0,
+            cli_tool_last_ts_ms: None,
             raw_calls: Vec::new(),
         }
     }
@@ -122,6 +128,7 @@ impl SessionProjection for SessionUsageProjection {
                 }
             }
             "session.start" | "session.resume" => {
+                self.flush_inflight_cli_calls();
                 if self.first_turn_prompt_clipped.is_none() {
                     if let Some(prompt) = p["prompt"].as_str() {
                         self.first_turn_prompt_clipped = Some(clip_title(prompt, 52));
@@ -130,6 +137,10 @@ impl SessionProjection for SessionUsageProjection {
                 self.req_provider = None;
                 self.req_model = None;
                 self.turn_had_response = false;
+                self.cli_turn = non_empty(p, &["route"])
+                    .is_some_and(|r| matches!(r, "antigravity" | "claude-code-cli"));
+                self.cli_tool_uses = 0;
+                self.cli_tool_last_ts_ms = None;
                 if let Some(prov) = non_empty(p, &["provider"]) {
                     self.cur_provider = Some(normalize_provider(prov));
                 } else if let Some(r) = non_empty(p, &["route"]).filter(|r| is_subscription_cli_route(r)) {
@@ -144,11 +155,20 @@ impl SessionProjection for SessionUsageProjection {
                     self.cur_model = Some(m.to_string());
                 }
             }
+            "model.tool_use" if self.cli_turn => {
+                self.cli_tool_uses = self.cli_tool_uses.saturating_add(1);
+                self.cli_tool_last_ts_ms = Some(ev.ts_ms);
+            }
             "model.request" => {
                 self.req_provider = non_empty(p, &["provider"]).map(normalize_provider);
                 self.req_model = non_empty(p, &["model"]).map(str::to_string);
             }
-            "model.error" | "session.abort" | "session.end" => {
+            "model.error" => {
+                self.req_provider = None;
+                self.req_model = None;
+            }
+            "session.abort" | "session.end" => {
+                self.flush_inflight_cli_calls();
                 self.req_provider = None;
                 self.req_model = None;
             }
@@ -209,6 +229,8 @@ impl SessionProjection for SessionUsageProjection {
                 self.req_provider = None;
                 self.req_model = None;
                 self.turn_had_response = true;
+                self.cli_tool_uses = 0;
+                self.cli_tool_last_ts_ms = None;
                 self.raw_calls.push(parse_raw_call(
                     ev.ts_ms,
                     explicit_provider,
@@ -221,14 +243,23 @@ impl SessionProjection for SessionUsageProjection {
             "cli.result" if !self.turn_had_response => {
                 if let Some(ref cur_prov) = self.cur_provider {
                     if !is_subscription_cli_route(cur_prov) {
+                        self.cli_tool_uses = 0;
+                        self.cli_tool_last_ts_ms = None;
                         return;
                     }
                 }
-                let turns = p
+                let num_turns = p
                     .get("num_turns")
                     .and_then(Value::as_u64)
                     .filter(|&n| n > 0)
                     .unwrap_or(1);
+                let turns = if self.cli_turn {
+                    num_turns.max(self.cli_tool_uses.saturating_add(1))
+                } else {
+                    num_turns
+                };
+                self.cli_tool_uses = 0;
+                self.cli_tool_last_ts_ms = None;
                 let explicit_model = non_empty(p, &["used_model", "model"])
                     .map(str::to_string)
                     .or_else(|| self.cur_model.clone());
@@ -248,6 +279,24 @@ impl SessionProjection for SessionUsageProjection {
 }
 
 impl SessionUsageProjection {
+    fn flush_inflight_cli_calls(&mut self) {
+        if self.cli_turn && !self.turn_had_response && self.cli_tool_uses > 0 {
+            self.raw_calls.push(RawUsageCall {
+                ts_ms: self.cli_tool_last_ts_ms.or(self.last_ts_ms).unwrap_or(0),
+                explicit_provider: self.cur_provider.clone(),
+                explicit_model: self.cur_model.clone(),
+                calls: self.cli_tool_uses,
+                input_tokens: None,
+                output_tokens: None,
+                cached_tokens: None,
+                fully_known: false,
+                is_cli_fallback: self.cur_provider.is_none(),
+            });
+        }
+        self.cli_tool_uses = 0;
+        self.cli_tool_last_ts_ms = None;
+    }
+
     pub(crate) fn resolve_calls(&self, meta: Option<&SessionMeta>) -> Vec<ResolvedCall> {
         let default_provider = meta
             .and_then(|m| m.route.as_deref().or(m.default_provider.as_deref()))
@@ -260,51 +309,67 @@ impl SessionUsageProjection {
             .unwrap_or("unknown")
             .to_string();
 
-        self.raw_calls
-            .iter()
-            .filter_map(|raw| {
-                let provider = raw
-                    .explicit_provider
-                    .clone()
-                    .unwrap_or_else(|| default_provider.clone());
-                if raw.is_cli_fallback && !is_subscription_cli_route(&provider) {
-                    return None;
-                }
-                let model = raw
-                    .explicit_model
-                    .clone()
-                    .unwrap_or_else(|| default_model.clone());
-                let cached_val = raw.cached_tokens.unwrap_or(0);
-                let cli_zero = is_subscription_cli_route(&provider)
-                    && raw.input_tokens.unwrap_or(0) == 0
-                    && raw.output_tokens.unwrap_or(0) == 0
-                    && cached_val == 0;
-                let has_tokens = (raw.input_tokens.is_some()
-                    || raw.output_tokens.is_some()
-                    || raw.cached_tokens.is_some())
-                    && !cli_zero;
-                let fully_reported = raw.fully_known && !cli_zero;
-                Some(ResolvedCall {
-                    ts_ms: raw.ts_ms,
-                    provider,
-                    model,
-                    calls: raw.calls,
-                    input_tokens: if has_tokens {
-                        raw.input_tokens.unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    output_tokens: if has_tokens {
-                        raw.output_tokens.unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    cached_tokens: if has_tokens { cached_val } else { 0 },
-                    has_tokens,
-                    fully_reported,
-                })
+        let resolve_raw = |raw: &RawUsageCall| -> Option<ResolvedCall> {
+            let provider = raw
+                .explicit_provider
+                .clone()
+                .unwrap_or_else(|| default_provider.clone());
+            if raw.is_cli_fallback && !is_subscription_cli_route(&provider) {
+                return None;
+            }
+            let model = raw
+                .explicit_model
+                .clone()
+                .unwrap_or_else(|| default_model.clone());
+            let cached_val = raw.cached_tokens.unwrap_or(0);
+            let cli_zero = is_subscription_cli_route(&provider)
+                && raw.input_tokens.unwrap_or(0) == 0
+                && raw.output_tokens.unwrap_or(0) == 0
+                && cached_val == 0;
+            let has_tokens = (raw.input_tokens.is_some()
+                || raw.output_tokens.is_some()
+                || raw.cached_tokens.is_some())
+                && !cli_zero;
+            let fully_reported = raw.fully_known && !cli_zero;
+            Some(ResolvedCall {
+                ts_ms: raw.ts_ms,
+                provider,
+                model,
+                calls: raw.calls,
+                input_tokens: if has_tokens {
+                    raw.input_tokens.unwrap_or(0)
+                } else {
+                    0
+                },
+                output_tokens: if has_tokens {
+                    raw.output_tokens.unwrap_or(0)
+                } else {
+                    0
+                },
+                cached_tokens: if has_tokens { cached_val } else { 0 },
+                has_tokens,
+                fully_reported,
             })
-            .collect()
+        };
+
+        let mut out: Vec<ResolvedCall> = self.raw_calls.iter().filter_map(&resolve_raw).collect();
+        if self.cli_turn && !self.turn_had_response && self.cli_tool_uses > 0 {
+            let inflight = RawUsageCall {
+                ts_ms: self.cli_tool_last_ts_ms.or(self.last_ts_ms).unwrap_or(0),
+                explicit_provider: self.cur_provider.clone(),
+                explicit_model: self.cur_model.clone(),
+                calls: self.cli_tool_uses,
+                input_tokens: None,
+                output_tokens: None,
+                cached_tokens: None,
+                fully_known: false,
+                is_cli_fallback: self.cur_provider.is_none(),
+            };
+            if let Some(resolved) = resolve_raw(&inflight) {
+                out.push(resolved);
+            }
+        }
+        out
     }
 
     pub(crate) fn session_title(&self, meta: Option<&SessionMeta>, id: &str) -> String {

@@ -98,8 +98,9 @@ impl ServerHandler for CoreServer {
             .defs()
             .into_iter()
             .map(|d| {
-                let schema = mcp_server::schema::normalize_mcp_input_schema(&d.input_schema);
-                Tool::new(d.id.clone(), d.description.clone(), Arc::new(schema))
+                let (desc, schema) =
+                    mcp_server::schema::normalize_mcp_tool_for_wire(&d.id, &d.description, &d.input_schema);
+                Tool::new(d.id.clone(), desc, Arc::new(schema))
             })
             .collect();
         Ok(ListToolsResult::with_all_items(tools))
@@ -114,7 +115,9 @@ impl ServerHandler for CoreServer {
         let caller = self.caller.clone();
         let previews = self.harvest_previews.clone();
         let name = request.name.to_string();
-        let args = Value::Object(request.arguments.unwrap_or_default());
+        let mut arg_map = request.arguments.unwrap_or_default();
+        mcp_server::schema::denormalize_mcp_tool_args(&name, &mut arg_map);
+        let args = Value::Object(arg_map);
         // The router blocks (approval prompt, worker), so keep it off the
         // async thread that serves the MCP stream.
         let outcome = tokio::task::spawn_blocking(move || {

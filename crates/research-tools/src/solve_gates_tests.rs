@@ -333,3 +333,90 @@ fn g3_blind_compute_gate_refuses_leaks_and_records_guardrail_blocked() {
     }));
     assert_eq!(SolveState::from_events(&evs).gate_bounces, 1);
 }
+
+#[test]
+fn gate_g4_enforces_cli_route_leg_cap_and_run_budget_in_flight() {
+    let dir = TempDir::new().unwrap();
+    let env = Arc::new(ResearchEnv::new(dir.path()));
+    let ledger = Ledger::open(dir.path()).unwrap();
+
+    // Case 1: Per-leg cap (`max_model_calls_per_leg: 2`) with `leg_start_seq == session.start.seq`.
+    let sid_leg = "s-g4-cli-leg";
+    let seq0 = seed_setup(
+        &ledger,
+        sid_leg,
+        SolveBudgets {
+            max_model_calls: 6,
+            max_wall_minutes: 60,
+            max_model_calls_per_leg: 2,
+            max_review_loops: 6,
+            max_gate_bounces: 3,
+        },
+    );
+    let leg_start_seq = ledger
+        .append_with_hash(sid_leg, "session.start", 1, &json!({ "route": "antigravity" }))
+        .unwrap()
+        .seq;
+    ledger
+        .append_with_hash(sid_leg, "model.tool_use", 1, &json!({ "id": "c1", "name": "sympy_eval" }))
+        .unwrap();
+    let evs1 = ledger.read_session(sid_leg).unwrap();
+    let st1 = SolveState::from_events(&evs1);
+    assert!(detect_g4_budget(&st1, &evs1, leg_start_seq, seq0, Duration::ZERO).is_none());
+
+    ledger
+        .append_with_hash(sid_leg, "model.tool_use", 1, &json!({ "id": "c2", "name": "step_record" }))
+        .unwrap();
+    let evs2 = ledger.read_session(sid_leg).unwrap();
+    let st2 = SolveState::from_events(&evs2);
+    let leg_trig = detect_g4_budget(&st2, &evs2, leg_start_seq, seq0, Duration::ZERO)
+        .expect("expected G4 LegCap for in-flight CLI tool_use calls");
+    assert_eq!(leg_trig.reason, PauseReason::LegCap);
+
+    // SolveGate::before also blocks subsequent CLI tool calls with gate "G4".
+    let gate = SolveGate::new(Arc::clone(&env), seq0, leg_start_seq);
+    let args = json!({ "code": "1 + 1" });
+    let req = tools::GateRequest {
+        session: sid_leg,
+        caller: "solver:solve",
+        tool_id: "sympy_eval",
+        call_id: "c3",
+        args: &args,
+        canonical_args: "{}",
+        effect: policy::EffectClass::ExecuteCode,
+        approval_scope: tools::ApprovalScope::Once,
+    };
+    match gate.before(&req) {
+        GateDecision::Block(refusal) => assert_eq!(refusal.gate, "G4"),
+        other => panic!("expected G4 block on CLI leg cap, got {other:?}"),
+    }
+
+    // Case 2: Total run budget (`max_model_calls: 2`) scoped from `session.start.seq`.
+    let sid_budget = "s-g4-cli-budget";
+    seed_setup(
+        &ledger,
+        sid_budget,
+        SolveBudgets {
+            max_model_calls: 2,
+            max_wall_minutes: 60,
+            max_model_calls_per_leg: 10,
+            max_review_loops: 6,
+            max_gate_bounces: 3,
+        },
+    );
+    let start_seq = ledger
+        .append_with_hash(sid_budget, "session.start", 1, &json!({ "route": "antigravity" }))
+        .unwrap()
+        .seq;
+    ledger
+        .append_with_hash(sid_budget, "model.tool_use", 1, &json!({ "id": "b1", "name": "sympy_eval" }))
+        .unwrap();
+    ledger
+        .append_with_hash(sid_budget, "model.tool_use", 1, &json!({ "id": "b2", "name": "step_record" }))
+        .unwrap();
+    let evs_b = ledger.read_session(sid_budget).unwrap();
+    let st_b = SolveState::from_events(&evs_b);
+    let budget_trig = detect_g4_budget(&st_b, &evs_b, start_seq, start_seq, Duration::ZERO)
+        .expect("expected G4 Budget for in-flight CLI tool_use calls");
+    assert_eq!(budget_trig.reason, PauseReason::Budget);
+}

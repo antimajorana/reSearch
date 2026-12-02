@@ -35,7 +35,10 @@ pub struct SolveViewProjection {
     pub model_calls: ModelCallCounter,
     has_leg_start: bool,
     current_leg_stop_reason: Option<String>,
+    current_leg_abort_reason: Option<String>,
+    current_leg_is_antigravity: bool,
     has_orphan_before_start: bool,
+    pub antigravity_init_builtin_count: Option<usize>,
     pub ask_before_running: bool,
     pub sympy_code_sources: BTreeMap<String, SympyCodeSource>,
     pub supplied_records: Vec<SuppliedLessonsRecord>,
@@ -49,7 +52,10 @@ impl Default for SolveViewProjection {
             model_calls: ModelCallCounter::default(),
             has_leg_start: false,
             current_leg_stop_reason: None,
+            current_leg_abort_reason: None,
+            current_leg_is_antigravity: false,
             has_orphan_before_start: false,
+            antigravity_init_builtin_count: None,
             ask_before_running: false,
             sympy_code_sources: BTreeMap::new(),
             supplied_records: Vec::new(),
@@ -74,6 +80,30 @@ impl SessionProjection for SolveViewProjection {
             "session.start" | "session.resume" => {
                 self.has_leg_start = true;
                 self.current_leg_stop_reason = None;
+                self.current_leg_abort_reason = None;
+                self.current_leg_is_antigravity =
+                    ev.payload.get("route").and_then(Value::as_str) == Some("antigravity")
+                        || ev.payload.get("provider").and_then(Value::as_str) == Some("antigravity");
+            }
+            "cli.init" if self.current_leg_is_antigravity => {
+                if let Some(n) = ev
+                    .payload
+                    .get("builtin_tools")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .filter(|&n| n > 0)
+                {
+                    self.antigravity_init_builtin_count = Some(n);
+                }
+            }
+            "session.abort" if self.has_leg_start => {
+                self.current_leg_abort_reason = ev
+                    .payload
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
             }
             "session.end" if self.has_leg_start => {
                 let reason = ev
@@ -83,6 +113,7 @@ impl SessionProjection for SolveViewProjection {
                     .unwrap_or("end_turn")
                     .to_string();
                 self.current_leg_stop_reason = Some(reason);
+                self.current_leg_abort_reason = None;
             }
             "model.request" if !self.has_leg_start => {
                 self.has_orphan_before_start = true;
@@ -123,6 +154,11 @@ impl SolveViewProjection {
         } else {
             None
         }
+    }
+
+    /// Abort reason recorded by `session.abort` on the current Solve leg, if any.
+    pub fn last_abort_reason(&self) -> Option<&str> {
+        self.current_leg_abort_reason.as_deref()
     }
 
     fn record_sympy_tool_request(&mut self, ev: &Event) {

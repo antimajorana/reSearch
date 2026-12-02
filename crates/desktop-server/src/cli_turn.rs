@@ -260,8 +260,11 @@ pub(crate) fn run_cli_turn(
     driver.enrich_cli_start_fields(start_kind, &prompt_build.prompt, &mut start_fields);
     if kind == CliRouteKind::Antigravity {
         start_fields["route_label"] = json!(crate::antigravity::AGY_LABEL);
-        start_fields["vendor_builtin_tools"] =
-            json!("not removable; denied only through the CLI's own --settings deny rules, enforced by the CLI");
+        start_fields["vendor_builtin_tools"] = json!({
+            "policy": "not removable from CLI init; denied via session --settings and aborted fail-closed if executed",
+            "denied_permission_kinds": cli_route::antigravity::DENIED_KINDS,
+            "fail_closed_on_builtin_execution": true,
+        });
     }
     if !allowed_env.is_empty() {
         start_fields["env_auth_vars_allowed"] = json!(allowed_env);
@@ -291,6 +294,7 @@ pub(crate) fn run_cli_turn(
     let outcome = run_turn(vendor.as_ref(), &rec, &mut sink, &spec, stop);
     drop(relay);
     let report = outcome?;
+    record_cli_turn_auth(state, kind, &report.end);
     let cli = kind.cli_name();
     match report.end {
         TurnEnd::Completed { exit_code: Some(0), init_verified: true } => {
@@ -316,6 +320,45 @@ pub(crate) fn run_cli_turn(
         TurnEnd::Completed { exit_code, .. } => Err(format!("{cli} exited with code {exit_code:?}")),
         TurnEnd::Aborted(reason) => Err(format!("turn aborted: {reason}")),
         TurnEnd::Stopped => Err("turn stopped by the user".to_string()),
+    }
+}
+
+/// Whether a CLI abort reason indicates an authentication / sign-in failure.
+pub fn is_cli_auth_error(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    [
+        "failed to authenticate",
+        "oauth",
+        "not logged in",
+        "/login",
+        "authentication required",
+        "you are not logged into",
+        "invalid api key",
+        "sign-in expired",
+        "sign-in required",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Update [`DesktopState::claude_auth_error`] or [`DesktopState::agy_auth_error`] from a CLI turn outcome.
+pub fn record_cli_turn_auth(state: &DesktopState, kind: CliRouteKind, end: &TurnEnd) {
+    let slot = match kind {
+        CliRouteKind::Claude => &state.claude_auth_error,
+        CliRouteKind::Antigravity => &state.agy_auth_error,
+    };
+    match end {
+        TurnEnd::Completed { .. } => {
+            if let Ok(mut guard) = slot.lock() {
+                *guard = None;
+            }
+        }
+        TurnEnd::Aborted(reason) if is_cli_auth_error(reason) => {
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(reason.clone());
+            }
+        }
+        _ => {}
     }
 }
 
