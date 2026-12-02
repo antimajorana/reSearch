@@ -211,6 +211,15 @@ fn core_binary_verifier_role_isolates_tools_sandbox_checks_and_persists_verdict(
         }))
         .unwrap()
         .seq;
+    let res_seq = ledger
+        .append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({
+            "call_id": "call-sol-1",
+            "tool": "sympy_eval",
+            "ok": true,
+            "result": { "value": "(x + 1)**2", "error": null, "process": "solver" }
+        }))
+        .unwrap()
+        .seq;
     let lhs_srepr = "Pow(Add(Symbol('x', real=True), Integer(1)), Integer(2))";
     let rhs_srepr = "Add(Pow(Symbol('x', real=True), Integer(2)), Mul(Integer(2), Symbol('x', real=True)), Integer(1))";
     let lhs_blob = ledger.put_blob(lhs_srepr.as_bytes()).unwrap();
@@ -224,7 +233,7 @@ fn core_binary_verifier_role_isolates_tools_sandbox_checks_and_persists_verdict(
         owner_entry: None,
         portable: true, unevaluated_srepr: None, unevaluated_srepr_sha256: None,
         source_expr: Some("(x+1)**2".into()),
-        produced_by: research_tools::solve_model::ReceiptRef { call_id: "call-sol-1".into(), result_seq: req_seq },
+        produced_by: research_tools::solve_model::ReceiptRef { call_id: "call-sol-1".into(), result_seq: res_seq },
     };
     let expr_rhs = SolveExpr {
         name: "rhs".into(), version: 1, srepr_sha256: rhs_sha.clone(), srepr_blob: rhs_blob,
@@ -233,7 +242,7 @@ fn core_binary_verifier_role_isolates_tools_sandbox_checks_and_persists_verdict(
         owner_entry: None,
         portable: true, unevaluated_srepr: None, unevaluated_srepr_sha256: None,
         source_expr: Some("x**2 + 2*x + 1".into()),
-        produced_by: research_tools::solve_model::ReceiptRef { call_id: "call-sol-1".into(), result_seq: req_seq },
+        produced_by: research_tools::solve_model::ReceiptRef { call_id: "call-sol-1".into(), result_seq: res_seq },
     };
     ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &serde_json::to_value(&expr_lhs).unwrap()).unwrap();
     ledger.append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &serde_json::to_value(&expr_rhs).unwrap()).unwrap();
@@ -251,10 +260,16 @@ fn core_binary_verifier_role_isolates_tools_sandbox_checks_and_persists_verdict(
         _ => Some(rhs_sha.as_str()),
     })
     .unwrap();
+    let entry_sha = research_tools::solve_model::compute_entry_sha256(
+        Some(&claim_sha),
+        "Expand binomial",
+        "Standard expansion.",
+    );
     ledger.append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
         "entry_id": "e-1", "entry_type": StepEntryType::Derivation,
         "summary": "Expand binomial", "details": "Standard expansion.", "depends_on": [],
-        "claims": claims, "claim_sha256": claim_sha
+        "tool_call_refs": ["call-sol-1"],
+        "claims": claims, "claim_sha256": claim_sha, "entry_sha256": entry_sha
     })).unwrap();
     ledger.append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
         "entry_id": "e-2", "entry_type": StepEntryType::Derivation,

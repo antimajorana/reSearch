@@ -532,6 +532,7 @@ pub fn seed_solve_session(
                 "summary": "Identity step",
                 "details": "Details for e-1",
                 "depends_on": [],
+                "tool_call_refs": ["c-0"],
                 "claims": [claim],
                 "claim_sha256": claim_sha,
                 "entry_sha256": e1_sha,

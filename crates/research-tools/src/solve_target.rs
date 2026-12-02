@@ -174,9 +174,19 @@ pub fn record_solve_setup(
     if let Some(obj) = setup_payload.as_object_mut() {
         obj.insert("ask_before_running".into(), json!(ask_before_running));
     }
-    let setup_ev = ledger
+    let appended = ledger
         .append_with_hash(session, event_kinds::SOLVE_SETUP, EVENT_SCHEMA_VERSION, &setup_payload)
         .map_err(|e| format!("failed to write solve.setup: {e}"))?;
+    let setup_ev = Event {
+        session: session.to_string(),
+        seq: appended.seq,
+        ts_ms: appended.ts_ms,
+        kind: event_kinds::SOLVE_SETUP.to_string(),
+        schema_version: EVENT_SCHEMA_VERSION,
+        payload: setup_payload,
+        prev_hash: appended.prev_hash,
+        event_hash: appended.event_hash,
+    };
     let target = record_solve_target(ledger, session, setup, &existing)?;
     Ok((setup_ev, target))
 }

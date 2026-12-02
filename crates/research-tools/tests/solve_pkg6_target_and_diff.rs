@@ -88,6 +88,7 @@ fn append_given_step(ledger: &Ledger, sid: &str, eid: &str) {
         .unwrap();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_claimed_step(
     ledger: &Ledger,
     sid: &str,
