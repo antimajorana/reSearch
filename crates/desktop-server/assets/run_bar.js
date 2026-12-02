@@ -169,6 +169,18 @@ export function describeRunError(err, state, _modelCalls) {
   return text;
 }
 
+const SOLVE_PAUSE_WORDS = Object.freeze({
+  leg_cap: 'model-call limit for this leg reached',
+  budget: 'run budget reached',
+  gate_bounces: 'too many blocked steps',
+  verification_stuck: 'verification is not progressing',
+  approval_needed: 'waiting for approval',
+  worker_restarted: 'calculation worker restarted',
+  user: 'stopped by you',
+  interrupted: 'connection interrupted',
+  transport_error: 'connection interrupted',
+});
+
 export function sanitizeRunReason(rawReason, _stateKey) {
   const text = String(rawReason ?? '').trim();
   if (!text) return '';
@@ -182,6 +194,8 @@ export function sanitizeRunReason(rawReason, _stateKey) {
   if (/\b(?:final_different_model_review|solve\.[a-z_]+|proof\.[a-z_]+|idea\.[a-z_]+)\b/i.test(text)) {
     return 'stopped early';
   }
+  const pauseWord = SOLVE_PAUSE_WORDS[text.toLowerCase()];
+  if (pauseWord) return pauseWord;
   return text;
 }
 

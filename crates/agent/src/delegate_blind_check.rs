@@ -433,8 +433,10 @@ pub(crate) fn run_host_independent_comparison(
         }
     };
 
+    let distinct_handles = parsed.compare_with != *blind_handle;
     let exact_match = (sym_outcome.as_deref() == Some("pass") && sym_exact)
-        || (sym_outcome.as_deref() == Some("trivial") && parsed.compare_with != *blind_handle);
+        || (sym_outcome.as_deref() == Some("trivial") && distinct_handles);
+    let sym_ev = annotate_blind_symbolic_evidence(sym_outcome.as_deref(), distinct_handles, sym_ev);
     let (outcome, comparison, exact, evidence) = if exact_match {
         (
             CheckOutcome::Pass,
@@ -570,3 +572,25 @@ pub(crate) fn run_host_independent_comparison(
         model_calls_used,
     })
 }
+
+pub(crate) fn annotate_blind_symbolic_evidence(
+    sym_outcome: Option<&str>,
+    distinct_handles: bool,
+    sym_ev: Value,
+) -> Value {
+    if sym_outcome != Some("trivial") || !distinct_handles {
+        return sym_ev;
+    }
+    let note = "both independent computations produced identical simplified SymPy expressions";
+    match sym_ev {
+        Value::Object(mut map) => {
+            map.insert("reason".into(), Value::String(note.into()));
+            Value::Object(map)
+        }
+        other => json!({ "identical_sides": true, "reason": note, "raw": other }),
+    }
+}
+
+#[cfg(test)]
+#[path = "delegate_blind_check_tests.rs"]
+mod tests;

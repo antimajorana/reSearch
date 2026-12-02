@@ -89,7 +89,7 @@ function buildStepQuoteChip(step, onOpen) {
   }, { onOpen, onOpenPageImage: onOpen });
 }
 
-function mapRunStateToBarProps(runState, view = {}) {
+export function mapRunStateToBarProps(runState, view = {}) {
   const rs = runState && typeof runState === 'object' ? runState : {};
   const rawState = String(rs.state || 'paused');
   const setupCriteria = Array.isArray(view?.setup?.done) ? view.setup.done : [];
@@ -97,6 +97,11 @@ function mapRunStateToBarProps(runState, view = {}) {
   const openItems = Array.isArray(rs.open_items)
     ? rs.open_items.map((item) => {
         if (typeof item === 'string') return sanitizeRunReason(item);
+        if (item?.kind === 'leg_cap') {
+          return item.used != null && item.max != null
+            ? `Model-call limit for this leg reached (${item.used}/${item.max})`
+            : 'Model-call limit for this leg reached';
+        }
         if (item?.kind === 'unmet_criterion') {
           const match = (item?.evidence && typeof item.evidence === 'object' ? { id: item.id, evidence: item.evidence } : null)
             || doneCriteria.find((c) => c && String(c.id || '') === String(item.id || ''))

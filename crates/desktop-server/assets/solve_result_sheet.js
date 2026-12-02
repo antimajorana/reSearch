@@ -348,21 +348,44 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
     ? String(finalStep.summary || '').trim()
     : '';
   const summaryText = rawSummary || fallbackSummary;
+  const openItems = Array.isArray(done.open_items) ? done.open_items.filter((x) => String(x || '').trim()) : [];
+  const narrativeStale = Boolean(done.narrative_stale);
+  const narrativeTierLabel = SOLVE_TIER_LABELS[done.narrative_tier] || done.narrative_tier || 'earlier';
+  const narrativeHost = narrativeStale && (summaryText || openItems.length > 0)
+    ? el(doc, 'div', 'solve-narrative-stale')
+    : sheet;
+  if (narrativeHost !== sheet) narrativeHost.setAttribute('data-testid', 'solve-narrative-stale');
+
   if (summaryText) {
-    const sumWrap = el(doc, 'div', 'solve-result-summary-wrap');
-    sumWrap.append(el(doc, 'strong', 'solve-subhead', 'Summary (written by model)'));
+    const sumWrap = el(
+      doc,
+      'div',
+      narrativeStale ? 'solve-result-summary-wrap solve-narrative-stale' : 'solve-result-summary-wrap',
+    );
+    const sumSubhead = narrativeStale
+      ? `Summary (written by model when the result was ${narrativeTierLabel}; the result has changed since)`
+      : 'Summary (written by model)';
+    sumWrap.append(el(doc, 'strong', 'solve-subhead', sumSubhead));
     const sumEl = el(doc, 'div', 'solve-result-summary rich-prose');
     sumEl.setAttribute('data-testid', 'solve-result-summary');
     renderRich(sumEl, formatModelText(summaryText, { isVerdict: false }), opts.katex, true);
     sumWrap.append(sumEl);
-    sheet.append(sumWrap);
+    narrativeHost.append(sumWrap);
   }
 
-  const openItems = Array.isArray(done.open_items) ? done.open_items.filter((x) => String(x || '').trim()) : [];
   if (openItems.length > 0) {
-    const openSec = el(doc, 'div', 'solve-result-open-items');
+    const openSec = el(
+      doc,
+      'div',
+      narrativeStale ? 'solve-result-open-items solve-narrative-stale' : 'solve-result-open-items',
+    );
     openSec.setAttribute('data-testid', 'solve-result-open-items');
-    openSec.append(el(doc, 'strong', 'solve-subhead', 'Open items (written by model)'));
+    openSec.append(el(
+      doc,
+      'strong',
+      'solve-subhead',
+      narrativeStale ? 'Open items at that time (written by model)' : 'Open items (written by model)',
+    ));
     const ul = el(doc, 'ul', 'solve-result-open-items-list');
     for (const item of openItems) {
       const li = el(doc, 'li', 'solve-result-open-item');
@@ -370,7 +393,8 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       ul.append(li);
     }
     openSec.append(ul);
-    sheet.append(openSec);
+    narrativeHost.append(openSec);
   }
+  if (narrativeHost !== sheet) sheet.append(narrativeHost);
   return sheet;
 }

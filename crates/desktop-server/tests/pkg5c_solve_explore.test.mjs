@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createSolveLegend } from '../assets/solve_badges.js';
 import { createSolveWhyPopover } from '../assets/solve_why.js';
-import { createSolveWorkspace } from '../assets/solve_steps.js';
+import { createSolveWorkspace, mapRunStateToBarProps } from '../assets/solve_steps.js';
 import { renderSolveArtifacts, mountSolveArtifactsSection } from '../assets/solve_artifacts.js';
 import { formatCriterionLabel } from '../assets/solve_state_roles.js';
 import { formatRunStateLabel, renderRunBar } from '../assets/run_bar.js';
@@ -466,4 +466,33 @@ test('Pkg5C-6: Explore controls styled with tokens, RunBar owns status, accessib
     }
     assert.match(solveCss, /\[data-mode-stage="explore"\][^{]*#stream-status-pill/, 'solve.css must hide #stream-status-pill in Explore mode so RunBar owns status');
   });
+});
+
+test('N12: All 9 SolvePauseReason values and leg_cap open_items map to plain wording with zero underscores', () => {
+  assert.equal(
+    formatRunStateLabel({ state: 'paused', reason: 'leg_cap' }),
+    'Paused: model-call limit for this leg reached',
+  );
+  const allPauseReasons = [
+    'leg_cap',
+    'budget',
+    'gate_bounces',
+    'verification_stuck',
+    'approval_needed',
+    'worker_restarted',
+    'user',
+    'interrupted',
+    'transport_error',
+  ];
+  for (const reason of allPauseReasons) {
+    const label = formatRunStateLabel({ state: 'paused', reason });
+    assert.ok(label.startsWith('Paused: '), `expected Paused prefix for ${reason}, got: ${label}`);
+    assert.doesNotMatch(label, /_/, `pause reason ${reason} leaked underscore: ${label}`);
+  }
+  const barProps = mapRunStateToBarProps({
+    state: 'paused',
+    reason: 'leg_cap',
+    open_items: [{ kind: 'leg_cap', used: 17, max: 16 }],
+  });
+  assert.deepEqual(barProps.openItems, ['Model-call limit for this leg reached (17/16)']);
 });

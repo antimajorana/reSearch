@@ -140,6 +140,17 @@ export function getClaimHandleProvenance(claim, handleMap) {
   return { lhsKey, rhsKey, lhsExpr, rhsExpr, lhsCallId, rhsCallId };
 }
 
+export function formatHandleProvenance(lhsKey, lhsCallId, rhsKey, rhsCallId) {
+  const lhsName = lhsKey || '?';
+  const rhsName = rhsKey || '?';
+  if (lhsCallId && lhsCallId === rhsCallId) {
+    return ` (${lhsName} vs ${rhsName}; both from calculation ${lhsCallId.slice(0, 8)})`;
+  }
+  const lhsDesc = lhsCallId ? `${lhsName} from calculation ${lhsCallId.slice(0, 8)}` : lhsName;
+  const rhsDesc = rhsCallId ? `${rhsName} from calculation ${rhsCallId.slice(0, 8)}` : rhsName;
+  return ` (${lhsDesc} vs ${rhsDesc})`;
+}
+
 function normStr(v) {
   return typeof v === 'string' ? v.trim() : '';
 }

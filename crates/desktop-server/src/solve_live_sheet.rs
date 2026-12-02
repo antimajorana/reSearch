@@ -8,7 +8,7 @@ use research_tools::solve_done::{
     active_prior_finals_outside_closure, evaluate_done_criteria,
     unacked_solver_assumptions_outside_closure,
 };
-use research_tools::solve_model::SolveDoneStatus;
+use research_tools::solve_model::{PauseReason, SolveDoneStatus};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{rests_on_summary, Tier};
 use serde_json::{json, Value};
@@ -172,6 +172,20 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
     })
 }
 
+/// Returns `true` when a non-approval `solve.paused` occurred after `solve.done`, yet live
+/// re-evaluation (e.g. a late host check) has already lifted the result sheet to `Finished` (`N11`).
+pub(crate) fn paused_but_live_finished(
+    state: &SolveState,
+    live: Option<&LiveDoneProjection>,
+) -> bool {
+    let (Some(d), Some(p)) = (&state.done, &state.last_paused) else {
+        return false;
+    };
+    p.seq > d.seq
+        && p.reason != PauseReason::ApprovalNeeded
+        && live.is_some_and(|l| l.effective_status == SolveDoneStatus::Finished)
+}
+
 /// Compute the ledger-driven Solve result sheet strictly from `SolveState` (`solve.md` 5.4,
 /// 12 risk 13; rules R15 & R22).
 pub fn build_ledger_result_sheet(state: &SolveState) -> Value {
@@ -237,7 +251,7 @@ pub(crate) fn build_ledger_result_sheet_with_live(
 
 #[cfg(test)]
 mod tests {
-    use super::build_ledger_result_sheet;
+    use super::{build_ledger_result_sheet, paused_but_live_finished, project_live_done};
     use ledger::{Event, Ledger};
     use research_tools::solve_model::{
         compute_claim_sha256, compute_entry_sha256, compute_math_sha256, event_kinds, Claim,
@@ -248,11 +262,7 @@ mod tests {
     use std::collections::BTreeMap;
     use tempfile::TempDir;
 
-    #[test]
-    fn not_done_sheet_evaluates_live_criteria_after_dependency_superseded() {
-        let tmp = TempDir::new().unwrap();
-        let ledger = Ledger::open(&tmp.path().join("ledger")).unwrap();
-        let sid = "s-live-stale-crit";
+    fn init_verified_setup(ledger: &Ledger, sid: &str) -> String {
         ledger
             .append_with_hash(sid, "session.start", 1, &json!({ "mode": "solve" }))
             .unwrap();
@@ -290,17 +300,29 @@ mod tests {
                 }),
             )
             .unwrap();
+        math_v1
+    }
 
-        let add_expr = |name: &str, sha: &str, call_id: &str, seq: u64| -> HandleRef {
+    fn append_step_entry(
+        ledger: &Ledger,
+        sid: &str,
+        math_v1: &str,
+        eid: &str,
+        etype: StepEntryType,
+        deps: Vec<&str>,
+    ) -> String {
+        let mut handle_shas: BTreeMap<HandleRef, String> = BTreeMap::new();
+        let safe = eid.replace('-', "_");
+        let mut add_expr = |name: String, sha: String, seq: u64| -> HandleRef {
             let expr = SolveExpr {
-                name: name.into(),
+                name: name.clone(),
                 version: 1,
                 srepr_blob: format!("blob-{name}"),
-                srepr_sha256: sha.into(),
-                latex: name.into(),
-                str_preview: name.into(),
+                srepr_sha256: sha.clone(),
+                latex: name.clone(),
+                str_preview: name,
                 free_symbols: vec![],
-                produced_by: ReceiptRef { call_id: call_id.into(), result_seq: seq },
+                produced_by: ReceiptRef { call_id: format!("c-{eid}"), result_seq: seq },
                 owner_entry: None,
                 portable: true,
                 unevaluated_srepr: None,
@@ -308,74 +330,147 @@ mod tests {
                 source_expr: None,
             };
             let handle = expr.handle().unwrap();
+            handle_shas.insert(handle.clone(), sha);
             ledger
                 .append_with_hash(sid, event_kinds::SOLVE_EXPR, 1, &serde_json::to_value(expr).unwrap())
                 .unwrap();
             handle
         };
+        let lhs = add_expr(format!("lhs_{safe}"), format!("sha_l_{eid}"), 1);
+        let rhs = add_expr(format!("rhs_{safe}"), format!("sha_r_{eid}"), 2);
+        let claims = vec![Claim {
+            form: ClaimForm::Equation,
+            lhs,
+            relation: ClaimRelation::Eq,
+            rhs,
+            order: None,
+            domain: None,
+            how: None,
+        }];
+        let claim_sha = compute_claim_sha256(&claims, |h| handle_shas.get(h).map(String::as_str)).unwrap();
+        let entry_sha = compute_entry_sha256(Some(&claim_sha), &format!("Step {eid}"), "");
+        ledger
+            .append_with_hash(
+                sid,
+                event_kinds::PROOF_ENTRY,
+                1,
+                &json!({
+                    "entry_id": eid,
+                    "entry_type": etype.as_str(),
+                    "summary": format!("Step {eid}"),
+                    "depends_on": deps,
+                    "claims": claims,
+                    "claim_sha256": claim_sha,
+                    "entry_sha256": entry_sha,
+                    "origin": StepOrigin::Solver,
+                    "math_sha256": math_v1,
+                }),
+            )
+            .unwrap();
+        claim_sha
+    }
 
-        let mut handle_shas: BTreeMap<HandleRef, String> = BTreeMap::new();
-        let mut add_verified_step = |eid: &str, etype: StepEntryType, deps: Vec<&str>| {
-            let safe = eid.replace('-', "_");
-            let lhs = add_expr(&format!("lhs_{safe}"), &format!("sha_l_{eid}"), &format!("c-{eid}"), 1);
-            let rhs = add_expr(&format!("rhs_{safe}"), &format!("sha_r_{eid}"), &format!("c-{eid}"), 2);
-            handle_shas.insert(lhs.clone(), format!("sha_l_{eid}"));
-            handle_shas.insert(rhs.clone(), format!("sha_r_{eid}"));
-            let claims = vec![Claim {
-                form: ClaimForm::Equation,
-                lhs,
-                relation: ClaimRelation::Eq,
-                rhs,
-                order: None,
-                domain: None,
-                how: None,
-            }];
-            let claim_sha = compute_claim_sha256(&claims, |h| handle_shas.get(h).map(String::as_str)).unwrap();
-            let entry_sha = compute_entry_sha256(Some(&claim_sha), &format!("Step {eid}"), "");
-            ledger
-                .append_with_hash(
-                    sid,
-                    event_kinds::PROOF_ENTRY,
-                    1,
-                    &json!({
-                        "entry_id": eid,
-                        "entry_type": etype.as_str(),
-                        "summary": format!("Step {eid}"),
-                        "depends_on": deps,
-                        "claims": claims,
-                        "claim_sha256": claim_sha,
-                        "entry_sha256": entry_sha,
-                        "origin": StepOrigin::Solver,
-                        "math_sha256": math_v1,
-                    }),
-                )
-                .unwrap();
-            ledger
-                .append_with_hash(
-                    sid,
-                    event_kinds::SOLVE_CHECK,
-                    1,
-                    &json!({
-                        "check_id": format!("chk-{eid}"),
-                        "claim_sha256": claim_sha,
-                        "claim_index": 0,
-                        "entry_id": eid,
-                        "math_sha256": math_v1,
-                        "name": "identity_symbolic",
-                        "registry_sha256": "reg",
-                        "params": {},
-                        "outcome": "pass",
-                        "asked_by": "host",
-                        "receipt": { "call_id": format!("c-chk-{eid}"), "result_seq": 3 },
-                        "evidence": {},
-                        "evidence_sha256": "0".repeat(64)
-                    }),
-                )
-                .unwrap();
-        };
+    fn append_passing_check(ledger: &Ledger, sid: &str, math_v1: &str, eid: &str, claim_sha: &str) {
+        ledger
+            .append_with_hash(
+                sid,
+                event_kinds::SOLVE_CHECK,
+                1,
+                &json!({
+                    "check_id": format!("chk-{eid}"),
+                    "claim_sha256": claim_sha,
+                    "claim_index": 0,
+                    "entry_id": eid,
+                    "math_sha256": math_v1,
+                    "name": "identity_symbolic",
+                    "registry_sha256": "reg",
+                    "params": {},
+                    "outcome": "pass",
+                    "asked_by": "host",
+                    "receipt": { "call_id": format!("c-chk-{eid}"), "result_seq": 3 },
+                    "evidence": {},
+                    "evidence_sha256": "0".repeat(64)
+                }),
+            )
+            .unwrap();
+    }
 
-        add_verified_step("e-7", StepEntryType::Derivation, vec![]);
-        add_verified_step("e-8", StepEntryType::FinalAnswer, vec!["e-7"]);
+    fn seed_late_check_then_pause(apply_late_check: bool, pause_reason: &str) -> SolveState {
+        let tmp = TempDir::new().unwrap();
+        let ledger = Ledger::open(&tmp.path().join("ledger")).unwrap();
+        let sid = "s-late-check-pause";
+        let math_v1 = init_verified_setup(&ledger, sid);
+        let claim_sha = append_step_entry(&ledger, sid, &math_v1, "e-1", StepEntryType::FinalAnswer, vec![]);
+        ledger
+            .append_with_hash(
+                sid,
+                event_kinds::SOLVE_DONE,
+                1,
+                &json!({
+                    "final_entry_id": "e-1",
+                    "own_tier": "unchecked",
+                    "effective_tier": "unchecked",
+                    "criteria": [
+                        { "id": "final_result_tier", "met": false, "evidence": { "actual": "unchecked" } },
+                        { "id": "closure_verified", "met": false, "evidence": {} }
+                    ],
+                    "rests_on": { "given": [], "cited": [], "assumed_by_model": [], "weakest": [] },
+                    "status": "finished_open_items",
+                    "model_calls": { "solver": 1, "verifier": 0, "workers": 0 }
+                }),
+            )
+            .unwrap();
+        if apply_late_check {
+            append_passing_check(&ledger, sid, &math_v1, "e-1", &claim_sha);
+        }
+        ledger
+            .append_with_hash(
+                sid,
+                event_kinds::SOLVE_PAUSED,
+                1,
+                &json!({
+                    "reason": pause_reason,
+                    "leg": 1,
+                    "turn": 16,
+                    "model_calls_used": 16,
+                    "open_items": [{ "kind": "leg_cap", "used": 16, "max": 16 }]
+                }),
+            )
+            .unwrap();
+        let events: Vec<Event> = ledger.read_session(sid).unwrap();
+        SolveState::from_events(&events)
+    }
+
+    #[test]
+    fn paused_but_live_finished_handles_late_check_leg_cap_and_approval_needed() {
+        let state_lifted = seed_late_check_then_pause(true, "leg_cap");
+        let live_lifted = project_live_done(&state_lifted);
+        assert_eq!(build_ledger_result_sheet(&state_lifted)["status_line"], "Done");
+        assert!(paused_but_live_finished(&state_lifted, live_lifted.as_ref()));
+
+        let state_unchecked = seed_late_check_then_pause(false, "leg_cap");
+        let live_unchecked = project_live_done(&state_unchecked);
+        assert_eq!(
+            build_ledger_result_sheet(&state_unchecked)["status_line"],
+            "Done with open items"
+        );
+        assert!(!paused_but_live_finished(&state_unchecked, live_unchecked.as_ref()));
+
+        let state_approval = seed_late_check_then_pause(true, "approval_needed");
+        let live_approval = project_live_done(&state_approval);
+        assert!(!paused_but_live_finished(&state_approval, live_approval.as_ref()));
+    }
+
+    #[test]
+    fn not_done_sheet_evaluates_live_criteria_after_dependency_superseded() {
+        let tmp = TempDir::new().unwrap();
+        let ledger = Ledger::open(&tmp.path().join("ledger")).unwrap();
+        let sid = "s-live-stale-crit";
+        let math_v1 = init_verified_setup(&ledger, sid);
+        let c7 = append_step_entry(&ledger, sid, &math_v1, "e-7", StepEntryType::Derivation, vec![]);
+        append_passing_check(&ledger, sid, &math_v1, "e-7", &c7);
+        let c8 = append_step_entry(&ledger, sid, &math_v1, "e-8", StepEntryType::FinalAnswer, vec!["e-7"]);
+        append_passing_check(&ledger, sid, &math_v1, "e-8", &c8);
 
         ledger
             .append_with_hash(

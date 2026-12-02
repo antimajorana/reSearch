@@ -276,6 +276,31 @@ def _extract_save_expr_sources(tree, code):
     by_line_name = {}
     by_line_calls = {}
     by_name = {}
+    assigns = {}
+
+    def _collect_assigns(stmts):
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            target = val_node = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                target, val_node = stmt.targets[0].id, stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+                target, val_node = stmt.target.id, stmt.value
+            if target is not None and val_node is not None:
+                val_seg = ast.get_source_segment(code, val_node)
+                if val_seg is not None:
+                    end_pos = (getattr(stmt, "end_lineno", stmt.lineno), getattr(stmt, "end_col_offset", stmt.col_offset))
+                    assigns.setdefault(target, []).append((end_pos, val_seg))
+            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)):
+                for attr in ("body", "orelse", "finalbody"):
+                    sub = getattr(stmt, attr, None)
+                    if sub:
+                        _collect_assigns(sub)
+                for h in getattr(stmt, "handlers", ()):
+                    _collect_assigns(h.body)
+
+    _collect_assigns(getattr(tree, "body", ()))
 
     class _Visitor(ast.NodeVisitor):
         def visit_Call(self, node):
@@ -293,15 +318,25 @@ def _extract_save_expr_sources(tree, code):
                     elif kw.arg == "expr" and expr_node is None:
                         expr_node = kw.value
                 if expr_node is not None:
-                    seg = ast.get_source_segment(code, expr_node)
+                    source_var = None
+                    if isinstance(expr_node, ast.Name):
+                        source_var = expr_node.id
+                        call_pos = (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
+                        seg = expr_node.id
+                        for end_pos, val_seg in assigns.get(expr_node.id, ()):
+                            if end_pos < call_pos:
+                                seg = val_seg
+                    else:
+                        seg = ast.get_source_segment(code, expr_node)
                     if seg is not None:
+                        entry = (seg, source_var)
                         lineno = getattr(node, "lineno", None)
                         if lineno is not None:
-                            by_line_calls.setdefault(lineno, []).append(seg)
+                            by_line_calls.setdefault(lineno, []).append(entry)
                         if isinstance(name_node, ast.Constant) and isinstance(name_node.value, str):
-                            by_name[name_node.value] = seg
+                            by_name[name_node.value] = entry
                             if lineno is not None:
-                                by_line_name[(lineno, name_node.value)] = seg
+                                by_line_name[(lineno, name_node.value)] = entry
             self.generic_visit(node)
 
     _Visitor().visit(tree)

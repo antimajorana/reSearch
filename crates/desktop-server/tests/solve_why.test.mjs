@@ -296,3 +296,97 @@ test('#29: Why panel renders compared expressions via KaTeX, handles portable=fa
     dom.restore();
   }
 });
+
+test('N14: Why panel formats shared and distinct handle provenance in plain wording while preserving full call_id in check record', () => {
+  const dom = makeFakeDom();
+  try {
+    const view = {
+      setup: { math_sha256: 'm-basel' },
+      handles: [
+        {
+          handle: 'basel_sum@1', name: 'basel_sum', version: 1, portable: true,
+          latex: '\\sum_{n=1}^{\\infty} \\frac{1}{n^2}',
+          srepr_sha256: 'sha-basel-sum',
+          produced_by: { call_id: 'fef0d08656be9230', result_seq: 1 },
+        },
+        {
+          handle: 'parseval_integral@1', name: 'parseval_integral', version: 1, portable: true,
+          latex: '\\frac{\\pi^2}{6}',
+          srepr_sha256: 'sha-parseval-integral',
+          produced_by: { call_id: 'fef0d08656be9230', result_seq: 1 },
+        },
+        {
+          handle: 'indep_rhs@1', name: 'indep_rhs', version: 1, portable: true,
+          latex: '\\frac{\\pi^2}{6}',
+          srepr_sha256: 'sha-indep-rhs',
+          produced_by: { call_id: 'abcd123499887766', result_seq: 2 },
+        },
+      ],
+      receipts: [],
+      checks: [
+        {
+          check_id: 'chk-shared',
+          claim_sha256: 'csha-basel',
+          claim_index: 0,
+          entry_id: 'e-basel',
+          math_sha256: 'm-basel',
+          name: 'identity_symbolic',
+          outcome: 'pass',
+          asked_by: 'host',
+          receipt: { call_id: 'call-chk-shared', result_seq: 3 },
+          evidence: {},
+        },
+        {
+          check_id: 'chk-distinct',
+          claim_sha256: 'csha-basel',
+          claim_index: 1,
+          entry_id: 'e-basel',
+          math_sha256: 'm-basel',
+          name: 'identity_symbolic',
+          outcome: 'pass',
+          asked_by: 'host',
+          receipt: { call_id: 'call-chk-distinct', result_seq: 4 },
+          evidence: {},
+        },
+      ],
+    };
+    const step = {
+      entry_id: 'e-basel',
+      entry_type: 'derivation',
+      claim_sha256: 'csha-basel',
+      summary: 'Basel identity via Parseval',
+      claims: [
+        { lhs: 'basel_sum@1', relation: 'eq', rhs: 'parseval_integral@1' },
+        { lhs: 'basel_sum@1', relation: 'eq', rhs: 'indep_rhs@1' },
+      ],
+      badge: { own: 'verified', effective: 'verified', label: 'Verified' },
+    };
+
+    const host = dom.makeEl('div');
+    const pop = createSolveWhyPopover(host, { step, view, sessionId: 's-basel' });
+
+    const cShared = host.querySelector('[data-check-id="chk-shared"]');
+    const handlesShared = cShared.querySelector('.solve-why-claim-handles')?.textContent || '';
+    assert.ok(handlesShared.includes('both from calculation fef0d086'), `got: ${handlesShared}`);
+    assert.doesNotMatch(handlesShared, /\[fef0/, `unexpected raw bracketed id: ${handlesShared}`);
+    assert.equal(cShared.querySelector('[data-testid="solve-why-trivial-warning"]'), null);
+
+    // Full call_id remains intact in the expanded check record JSON.
+    cShared.querySelector('[data-action="toggle-code"]').dispatch('click');
+    const rec = JSON.parse(
+      host.querySelector('[data-check-id="chk-shared"]').querySelector('[data-testid="solve-why-code"]').textContent,
+    );
+    assert.equal(rec.claim.lhs_produced_by, 'fef0d08656be9230');
+    assert.equal(rec.claim.rhs_produced_by, 'fef0d08656be9230');
+
+    const cDistinct = host.querySelector('[data-check-id="chk-distinct"]');
+    const handlesDistinct = cDistinct.querySelector('.solve-why-claim-handles')?.textContent || '';
+    assert.ok(handlesDistinct.includes('basel_sum@1 from calculation fef0d086'), `got: ${handlesDistinct}`);
+    assert.ok(handlesDistinct.includes('indep_rhs@1 from calculation abcd1234'), `got: ${handlesDistinct}`);
+
+    pop.destroy();
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally {
+    dom.restore();
+  }
+});

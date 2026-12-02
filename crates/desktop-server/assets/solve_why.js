@@ -21,6 +21,7 @@ import {
   formatCheckNameLabel,
   formatEntryTypeLabel,
   formatEvidenceSummary,
+  formatHandleProvenance,
   formatMetricValue,
   getClaimHandleProvenance,
   partitionStepChecks,
@@ -196,9 +197,10 @@ export function createSolveWhyPopover(host, props = {}) {
       const formulaEl = el(doc, 'span', 'solve-why-claim-formula');
       renderClaimFormula(formulaEl, claim, handleMap, currentProps.katex, { display: false, document: doc });
       claimRow.appendChild(formulaEl);
-      const lhsDesc = lhsCallId ? `${lhsKey} [${lhsCallId}]` : (lhsKey || '?');
-      const rhsDesc = rhsCallId ? `${rhsKey} [${rhsCallId}]` : (rhsKey || '?');
-      claimRow.appendChild(el(doc, 'span', 'solve-why-claim-handles', ` (${lhsDesc} vs ${rhsDesc})`));
+      claimRow.appendChild(el(
+        doc, 'span', 'solve-why-claim-handles',
+        formatHandleProvenance(lhsKey, lhsCallId, rhsKey, rhsCallId),
+      ));
       card.appendChild(claimRow);
     }
 
