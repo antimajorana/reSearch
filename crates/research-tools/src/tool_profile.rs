@@ -295,11 +295,16 @@ pub fn investigation_v2() -> ToolProfile {
 /// Profile `solve/1`: frozen 16-tool Solve tool list (12 reused `research/1` tools +
 /// `expr_show`, `step_record`, `check_run`, `solve_finish`) and `solve_policy()` (`v0.5-solve`).
 pub fn solve_v1() -> ToolProfile {
+    let mut earlier_defs = BTreeMap::new();
+    earlier_defs.insert(
+        solve_defs::STEP_RECORD.to_string(),
+        solve_defs::step_record_earlier_defs(),
+    );
     ToolProfile {
         name: PROFILE_SOLVE_V1,
         defs: solve_defs::solve_v1_defs(),
         may_gain: Vec::new(),
-        earlier_defs: BTreeMap::new(),
+        earlier_defs,
         policy: solve_policy(),
     }
 }

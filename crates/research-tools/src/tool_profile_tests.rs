@@ -212,7 +212,12 @@ fn solve_v1_contains_16_tools_excludes_forbidden_and_preserves_reused_def_hashes
     assert_eq!(s1.policy.version, crate::SOLVE_POLICY_VERSION);
     assert_eq!(s1.defs.len(), 16);
     assert!(s1.may_gain.is_empty());
-    assert!(s1.earlier_defs.is_empty());
+    let prev_step_record: Vec<String> = s1
+        .earlier_defs_for(crate::solve_defs::STEP_RECORD)
+        .iter()
+        .map(ToolDef::def_hash)
+        .collect();
+    assert_eq!(prev_step_record, vec![crate::solve_defs::GOLDEN_STEP_RECORD_PRE_BLOCKED]);
 
     for pair in s1.defs.windows(2) {
         assert!(pair[0].id < pair[1].id, "not strictly sorted: {} >= {}", pair[0].id, pair[1].id);
