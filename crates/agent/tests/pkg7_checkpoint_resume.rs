@@ -498,3 +498,83 @@ fn blocked_step_persists_durable_node_state_and_surfaces_in_checkpoint_and_brief
     assert!(brief[open_idx..].contains(&format!("- Blocked step `e-2`: {reason}")));
     ledger.verify_session(sid).unwrap();
 }
+
+#[test]
+fn budget_final_turn_prevents_g5_sibling_drop_enforces_g1_and_covers_proved_frontier() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+
+    // Part A: Mixed [sympy_eval, step_record, solve_finish] on a max_model_calls=1 turn with
+    // gate_bounces already at max_gate_bounces-1 must NOT cascade into G5 or drop submissions.
+    let sid_sib = "s-pkg7-budget-sibling";
+    seed_solve_session_with_handles(&ledger, sid_sib, 1, 1);
+    for _ in 0..2 {
+        ledger
+            .append_with_hash(sid_sib, event_kinds::GUARDRAIL_BLOCKED, 1, &json!({ "gate": "G1", "tool": "sympy_eval" }))
+            .unwrap();
+    }
+    let (env_s, router_s, gate_s) = build_solve_router(tmp.path(), sid_sib);
+    let tr_sib = QueueTransport::new(ProviderKind::Anthropic.wire_id(), vec![
+        reply_blocks("ms-1", StopReason::ToolUse, vec![
+            tool_call("s_sym", "sympy_eval", json!({ "code": "1+1" })),
+            tool_call("s_e1", STEP_RECORD, json!({
+                "entry_type": "symbolic_computation", "summary": "Compute 1 + 1 = 2",
+                "details": "Exact identity.", "depends_on": [], "tool_call_refs": ["c-sym-1"],
+                "claims": [{ "form": "equation", "lhs": "lhs_expr@1", "rhs": "rhs_expr@1", "relation": "eq" }]
+            })),
+            tool_call("s_e2", STEP_RECORD, json!({
+                "entry_type": "final_answer", "summary": "Final value is 2",
+                "details": "From e-1.", "depends_on": ["e-1"]
+            })),
+            tool_call("s_fin", "solve_finish", json!({
+                "outcome": "finished", "final_entry_id": "e-2", "summary_markdown": "Identity holds."
+            })),
+        ]),
+    ]);
+    let cfg_s = make_solve_cfg(env_s, gate_s, "Finish cleanly.");
+    let out_s = run_solve_loop(&tr_sib, &router_s, &ledger, &cfg_s, &mut NoopSink).unwrap();
+    assert_eq!(out_s, SessionOutcome::Completed { turns: 1, stop_reason: "solve_finish".into() });
+    let evs_s = ledger.read_session(sid_sib).unwrap();
+    assert!(evs_s.iter().any(|e| {
+        e.kind == "model.tool_result"
+            && e.payload["tool_use_id"] == "s_sym"
+            && e.payload["text"].as_str().unwrap_or("").contains("NOT RUN: model-call cap reached")
+    }));
+    assert_eq!(SolveState::from_events(&evs_s).done.as_ref().map(|d| d.status), Some(SolveDoneStatus::Finished));
+
+    // Part B: G1 still refuses `solve_finish` on a Budget final turn when >3 un-cited sympy runs exist.
+    let sid_g1 = "s-pkg7-budget-g1";
+    seed_solve_session_with_handles(&ledger, sid_g1, 1, 1);
+    for i in 1..=4 {
+        ledger
+            .append_with_hash(sid_g1, event_kinds::TOOL_RESULT, 1, &json!({
+                "call_id": format!("uncited-{i}"), "tool": "sympy_eval", "ok": true,
+                "result": { "value": "1", "error": null, "process": "solver" }
+            }))
+            .unwrap();
+    }
+    let (env_g, router_g, gate_g) = build_solve_router(tmp.path(), sid_g1);
+    let tr_g = QueueTransport::new(ProviderKind::Anthropic.wire_id(), vec![
+        reply_blocks("mg-1", StopReason::ToolUse, vec![
+            tool_call("g_fin", "solve_finish", json!({
+                "final_entry_id": "e-1", "summary_markdown": "Trying to bypass G1."
+            })),
+        ]),
+    ]);
+    let cfg_g = make_solve_cfg(env_g, gate_g, "Try finish.");
+    let out_g = run_solve_loop(&tr_g, &router_g, &ledger, &cfg_g, &mut NoopSink).unwrap();
+    assert_eq!(out_g, SessionOutcome::Paused { turns: 1, reason: "budget".into() });
+    let evs_g = ledger.read_session(sid_g1).unwrap();
+    assert!(evs_g.iter().any(|e| {
+        e.kind == "model.tool_result"
+            && e.payload["tool_use_id"] == "g_fin"
+            && e.payload["text"].as_str().unwrap_or("").contains("blocked by guardrail G1")
+    }));
+    assert!(SolveState::from_events(&evs_g).done.is_none());
+
+    // Part C: `build_resume_brief` proved-frontier fallback when all active steps are Proved.
+    let brief_proved = build_resume_brief(&evs_s, evs_s.last().unwrap().seq, 16_000);
+    assert!(brief_proved.contains("## Checkpoint Frontier"));
+    assert!(brief_proved.contains("Proved / completed steps (do NOT repeat):"));
+    assert!(brief_proved.contains("e-1"));
+}

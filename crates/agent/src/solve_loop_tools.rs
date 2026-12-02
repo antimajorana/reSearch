@@ -1,7 +1,7 @@
 //! Tool dispatch, `sympy_eval` outbox harvesting, and D6 repair inspection for `solve_loop`.
 
 use super::{LegContext, SolveLoopConfig, SOLVE_ROUTER_CALLER};
-use crate::dispatch::clip_text;
+use crate::dispatch::{clip_text, NOT_RUN_CAP_TEXT};
 use crate::interaction::{is_human_tool, run_ask_user_tool};
 use crate::runner::Audit;
 use crate::transport::{CancelToken, ContentBlock, Message, Role};
@@ -9,7 +9,7 @@ use research_tools::solve_defs::{SOLVE_FINISH, STEP_RECORD};
 use research_tools::solve_exprs::{
     attach_harvest_previews, harvest_from_sympy_result, CheckCanonicalizer,
 };
-use research_tools::solve_gates::{PauseTrigger, SolveGate};
+use research_tools::solve_gates::{check_g1_pending_runs, PauseTrigger, SolveGate};
 use research_tools::solve_model::{event_kinds, PauseReason, ReceiptRef};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_steps::run_step_record;
@@ -184,6 +184,28 @@ fn dispatch_router_tool(
     let prev_epoch = current_sympy_epoch(router, cfg.worker_runtime);
     let is_budget_submission = budget_final_turn
         && matches!(name, STEP_RECORD | SOLVE_FINISH | "ledger_supersede" | "ledger_note");
+    if budget_final_turn && !is_budget_submission {
+        // Never run non-submission tools after the final budgeted model call: a G4 refusal
+        // would increment gate_bounces and could trigger G5, dropping sibling submissions.
+        return Ok(ToolDispatch {
+            is_error: true,
+            content_text: NOT_RUN_CAP_TEXT.to_string(),
+            pause_after: None,
+            finished_cleanly: false,
+        });
+    }
+    if is_budget_submission {
+        let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
+        let state = SolveState::from_events(&events);
+        if let Err(msg) = check_g1_pending_runs(&state, SOLVE_ROUTER_CALLER, name) {
+            return Ok(ToolDispatch {
+                is_error: true,
+                content_text: format!("DENIED: blocked by guardrail G1: {msg}"),
+                pause_after: None,
+                finished_cleanly: false,
+            });
+        }
+    }
     let outcome = if is_budget_submission
         && name == STEP_RECORD
         && input.get("source_ref").is_some_and(|v| !v.is_null())

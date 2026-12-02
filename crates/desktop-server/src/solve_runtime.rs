@@ -234,8 +234,7 @@ pub(crate) struct SolveRouterBundle {
 
 /// Format a concise continuation hint from a durable [`SolveCheckpoint`] summarizing completed
 /// steps (not to be repeated), blocked branches (with reasons), and the active resume frontier.
-#[allow(dead_code)]
-pub(crate) fn format_continue_frontier_hint(cp: &SolveCheckpoint) -> Option<String> {
+pub fn format_continue_frontier_hint(cp: &SolveCheckpoint) -> Option<String> {
     if cp.proved_step_ids.is_empty()
         && cp.blocked_steps.is_empty()
         && cp.open_leaf_step_ids.is_empty()
