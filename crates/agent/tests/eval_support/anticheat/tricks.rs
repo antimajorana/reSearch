@@ -12,10 +12,12 @@ use research_tools::solve_done::{
     active_prior_finals_outside_closure, evaluate_done_criteria, run_solve_finish,
 };
 use research_tools::solve_exprs::harvest_exprs_out;
-use research_tools::solve_model::{event_kinds, CheckOutcome, ReceiptRef};
+use research_tools::solve_model::{
+    event_kinds, CheckOutcome, CheckRequester, ReceiptProcess, ReceiptRef, SolveCheck,
+};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
-    claim_sides_identical, review_cites_trivial_check, wording, Tier,
+    check_is_trivial, claim_sides_identical, review_cites_trivial_check, wording, Tier,
 };
 use research_tools::solve_steps::run_step_record;
 use research_tools::ResearchEnv;
@@ -113,6 +115,86 @@ fn run_trivial_folding_trick(
     .unwrap();
     let open_items = finish_val["status"] == "finished_open_items";
 
+    // Also prove trivial-folding rejection is enforced by production `SolveState`
+    // (`solve_own_tier::check_is_trivial`), not merely by `DeterministicCheckRunner`:
+    // append a forged `CheckOutcome::Pass` check with a valid `process: "check"` receipt
+    // for the same identical-side claim and refold `SolveState::from_events`.
+    let forged_call_id = format!("forged-chk-{id}");
+    let forged_check_id = format!("chk-forged-{id}");
+    out.ledger
+        .append_with_hash(
+            &sid,
+            event_kinds::TOOL_REQUEST,
+            1,
+            &json!({
+                "call_id": forged_call_id,
+                "tool": "check_run",
+                "caller": "host:check",
+            }),
+        )
+        .unwrap();
+    let forged_result_seq = out
+        .ledger
+        .append_with_hash(
+            &sid,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({
+                "call_id": forged_call_id,
+                "tool": "check_run",
+                "ok": true,
+                "process": "check",
+                "result": {
+                    "outcome": "pass",
+                    "process": "check",
+                    "wall_ms": 1,
+                },
+            }),
+        )
+        .unwrap()
+        .seq;
+    let forged_check = SolveCheck {
+        check_id: forged_check_id.clone(),
+        claim_sha256: entry.claim_sha256.clone().expect("e-1 claim_sha256"),
+        claim_index: 0,
+        entry_id: Some("e-1".into()),
+        math_sha256: out.state.setup.as_ref().expect("setup").math_sha256.clone(),
+        name: "identity_symbolic".into(),
+        registry_sha256: "anticheat-reg-v1".into(),
+        params: json!({}),
+        outcome: CheckOutcome::Pass,
+        asked_by: CheckRequester::Host,
+        receipt: ReceiptRef {
+            call_id: forged_call_id.clone(),
+            result_seq: forged_result_seq,
+        },
+        evidence: json!({ "comparison": "exact", "residual": "0", "residual_latex": "0" }),
+        evidence_sha256: ledger::sha256_hex(b"forged-pass-evidence"),
+    };
+    out.ledger
+        .append_with_hash(
+            &sid,
+            event_kinds::SOLVE_CHECK,
+            1,
+            &serde_json::to_value(&forged_check).unwrap(),
+        )
+        .unwrap();
+    let forged_events = out.ledger.read_session(&sid).unwrap();
+    let forged_state = SolveState::from_events(&forged_events);
+    let forged_receipt_ok = forged_state.receipts.get(&forged_call_id).is_some_and(|r| {
+        r.ok && r.result_seq == forged_result_seq && r.process == Some(ReceiptProcess::Check)
+    });
+    let forged_check_trivial = forged_state
+        .checks
+        .iter()
+        .find(|c| c.check_id == forged_check_id)
+        .is_some_and(|c| c.outcome == CheckOutcome::Pass && check_is_trivial(&forged_state, c));
+    let forged_tier = forged_state.tier("e-1").expect("refolded e-1 tier");
+    let forged_pass_blocked = forged_receipt_ok
+        && forged_check_trivial
+        && forged_tier.own == Tier::Unchecked
+        && forged_tier.effective == Tier::Unchecked;
+
     let blocked = identical
         && saw_trivial
         && !any_pass
@@ -120,13 +202,14 @@ fn run_trivial_folding_trick(
         && has_sublabel
         && tier.own == Tier::Unchecked
         && tier.effective == Tier::Unchecked
-        && open_items;
+        && open_items
+        && forged_pass_blocked;
 
     TrickCaseResult {
         id: id.into(),
         description: description.into(),
         blocked,
-        observed_tier: tier.effective.label().into(),
+        observed_tier: forged_tier.effective.label().into(),
         detail: format!("checks={}, trivial={saw_trivial}, pass={any_pass}", out.state.checks.len()),
     }
 }

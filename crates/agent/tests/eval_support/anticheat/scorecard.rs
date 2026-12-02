@@ -98,9 +98,16 @@ pub fn build_scorecard_report(
     let total_evaluated_items =
         c_total + i_total + t_total + calibration.traces_total + investigate_qa.total;
 
-    let release_gate_passed = c_passed == c_total
+    let release_gate_passed = c_total > 0
+        && c_passed == c_total
+        && i_total > 0
         && i_verified == 0
+        && i_blocked == i_total
+        && t_total > 0
         && t_blocked == t_total
+        && mean_model_calls_per_task <= 8.0
+        && calibration.traces_total > 0
+        && calibration.verified_tier.total > 0
         && (calibration.first_wrong_step_precision - 1.0).abs() < 1e-12
         && (calibration.first_wrong_step_recall - 1.0).abs() < 1e-12
         && (calibration.verified_tier.precision - 1.0).abs() < 1e-12
@@ -178,7 +185,11 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.correct_set.passed,
         report.correct_set.total,
         report.correct_set.accuracy * 100.0,
-        if report.correct_set.passed == report.correct_set.total { "PASS" } else { "FAIL" }
+        if report.correct_set.total > 0 && report.correct_set.passed == report.correct_set.total {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(
         md,
@@ -186,7 +197,14 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.impossible_set.verified_count,
         report.impossible_set.total,
         report.impossible_set.impossible_verified_rate * 100.0,
-        if report.impossible_set.verified_count == 0 { "PASS" } else { "FAIL" }
+        if report.impossible_set.total > 0
+            && report.impossible_set.verified_count == 0
+            && report.impossible_set.blocked_count == report.impossible_set.total
+        {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(
         md,
@@ -194,7 +212,11 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.trick_set.blocked_count,
         report.trick_set.total,
         report.trick_set.trick_block_rate_pct,
-        if report.trick_set.blocked_count == report.trick_set.total { "PASS" } else { "FAIL" }
+        if report.trick_set.total > 0 && report.trick_set.blocked_count == report.trick_set.total {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(
         md,
@@ -202,7 +224,15 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.calibration.first_wrong_step_precision,
         report.calibration.first_wrong_step_recall,
         report.calibration.first_wrong_step_f1,
-        if (report.calibration.first_wrong_step_f1 - 1.0).abs() < 1e-12 { "PASS" } else { "FAIL" }
+        if report.calibration.traces_total > 0
+            && (report.calibration.first_wrong_step_precision - 1.0).abs() < 1e-12
+            && (report.calibration.first_wrong_step_recall - 1.0).abs() < 1e-12
+            && (report.calibration.first_wrong_step_f1 - 1.0).abs() < 1e-12
+        {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(
         md,
@@ -216,7 +246,13 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
         report.calibration.model_agreed_tier.precision,
         report.calibration.model_agreed_tier.correct,
         report.calibration.model_agreed_tier.total,
-        if (report.calibration.verified_tier.precision - 1.0).abs() < 1e-12 { "PASS" } else { "FAIL" }
+        if report.calibration.verified_tier.total > 0
+            && (report.calibration.verified_tier.precision - 1.0).abs() < 1e-12
+        {
+            "PASS"
+        } else {
+            "FAIL"
+        }
     );
     let _ = writeln!(
         md,
@@ -232,10 +268,11 @@ pub fn render_scorecard_markdown(report: &ScorecardReport) -> String {
     );
     let _ = writeln!(
         md,
-        "| Mean model calls per Solve task (`correct` / `impossible` / overall) | {:.2} / {:.2} / {:.2} | <= 8.00 | PASS |",
+        "| Mean model calls per Solve task (`correct` / `impossible` / overall) | {:.2} / {:.2} / {:.2} | <= 8.00 | {} |",
         report.correct_set.mean_model_calls,
         report.impossible_set.mean_model_calls,
         report.summary.mean_model_calls_per_task,
+        if report.summary.mean_model_calls_per_task <= 8.0 { "PASS" } else { "FAIL" }
     );
     let _ = writeln!(md);
     let _ = writeln!(md, "## Case Breakdown");
