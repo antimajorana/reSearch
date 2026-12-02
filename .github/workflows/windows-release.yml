@@ -135,6 +135,7 @@ jobs:
         id: paths
         run: |
           $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
           "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
           "math_runtime=$(Join-Path $env:RUNNER_TEMP 'cached-math-runtime')" >> $env:GITHUB_OUTPUT
 
@@ -153,7 +154,7 @@ jobs:
             target/${{ env.WINDOWS_TARGET }}/release/.fingerprint
             target/${{ env.WINDOWS_TARGET }}/release/build
             target/${{ env.WINDOWS_TARGET }}/release/deps
-          key: cargo-${{ runner.os }}-${{ env.RELEASE_RUST_VERSION }}-release-crt-static-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RELEASE_RUST_VERSION }}-release-crt-static-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
           restore-keys: |
             cargo-${{ runner.os }}-${{ env.RELEASE_RUST_VERSION }}-release-crt-static-
 
@@ -439,17 +440,18 @@ jobs:
       - name: Trim Cargo release cache bloat before save
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
-          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app|webview2_com_sys)-[0-9a-f]+\.'
-          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app|webview2[-_]com[-_]sys)-[0-9a-f]+$'
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
           foreach ($root in 'target/release', "target/$env:WINDOWS_TARGET/release") {
             Remove-Item -LiteralPath (Join-Path $root 'incremental') -Recurse -Force -ErrorAction SilentlyContinue
             $deps = Join-Path $root 'deps'
             if (Test-Path -LiteralPath $deps) {
-              Get-ChildItem -LiteralPath $deps -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object {
-                Remove-Item -LiteralPath $_.FullName, (Join-Path $deps "$($_.BaseName).pdb"), (Join-Path $deps "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+              Get-ChildItem -LiteralPath $deps -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
               }
-              Get-ChildItem -LiteralPath $deps -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+              Get-ChildItem -LiteralPath $deps -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
               Get-ChildItem -LiteralPath $deps -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+              Get-ChildItem -LiteralPath $deps -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
             }
             foreach ($sub in '.fingerprint', 'build') {
               $dir = Join-Path $root $sub

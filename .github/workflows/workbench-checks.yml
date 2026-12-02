@@ -33,15 +33,39 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 scripts/check_file_length.py --base "origin/$BASE_REF"
-      - name: Check browser shard partitioning
+      - name: Check browser and Rust shard partitioning
         run: python3 -m unittest crates/desktop-server/tests/test_workbench_browser_shards.py
       - name: Check interface logic
         run: node --test crates/desktop-server/tests/*.test.mjs
 
   rust-tests:
-    name: Rust workspace and worker tests
+    name: Rust tests (${{ matrix.label }})
     runs-on: windows-2025
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: core & agent
+            cache_tier: ws-core
+            mode: core
+            python_tests: 'false'
+            ds_shard: ''
+          - label: tools & worker
+            cache_tier: ws-srv
+            mode: tools-worker
+            python_tests: 'true'
+            ds_shard: ''
+          - label: desktop-server 1/2
+            cache_tier: ws-srv
+            mode: ds-1
+            python_tests: 'false'
+            ds_shard: '1/2'
+          - label: desktop-server 2/2
+            cache_tier: ws-srv
+            mode: ds-2
+            python_tests: 'false'
+            ds_shard: '2/2'
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -59,6 +83,7 @@ jobs:
         run: |
           $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
           $runtime = Join-Path $env:RUNNER_TEMP 'math-runtime'
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
           "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
           "math_runtime=$runtime" >> $env:GITHUB_OUTPUT
       - name: Cache packaged math runtime
@@ -71,6 +96,7 @@ jobs:
         env:
           MATH_RUNTIME_DIR: ${{ steps.paths.outputs.math_runtime }}
           MATH_RUNTIME_HIT: ${{ steps.math-runtime-cache.outputs.cache-hit }}
+          RUN_PYTHON_TESTS: ${{ matrix.python_tests }}
         run: |
           if ($env:MATH_RUNTIME_HIT -ne 'true') {
             if (Test-Path -LiteralPath $env:MATH_RUNTIME_DIR) {
@@ -81,8 +107,10 @@ jobs:
           }
           $worker = Join-Path $env:MATH_RUNTIME_DIR 'python.exe'
           "RE_SEARCH_PYTHON=$worker" >> $env:GITHUB_ENV
-          & $worker -B -m unittest discover -s python
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:RUN_PYTHON_TESTS -eq 'true') {
+            & $worker -B -m unittest discover -s python
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Cache Cargo dependencies
         id: cargo-cache
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -95,31 +123,59 @@ jobs:
             target/debug/.fingerprint
             target/debug/build
             target/debug/deps
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-test-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ matrix.cache_tier }}-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-test-
-      - name: Test the Rust workspace and worker integrations
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ matrix.cache_tier }}-
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-
+      - name: Test the Rust slice
+        env:
+          SLICE_MODE: ${{ matrix.mode }}
+          DS_SHARD: ${{ matrix.ds_shard }}
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup override set $env:RUST_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --workspace --no-fail-fast
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          switch ($env:SLICE_MODE) {
+            'core' {
+              cargo test --locked --workspace --exclude desktop-server --exclude research-tools --exclude worker --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'tools-worker' {
+              cargo test --locked -p research-tools -p worker --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-1' {
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '1/2')))"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
+              cargo test --locked -p desktop-server --lib --bins @testArgs --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              cargo test --locked -p desktop-server --doc --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            'ds-2' {
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs')); print(' '.join(select_shard(files, '2/2')))"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
+              cargo test --locked -p desktop-server @testArgs --no-fail-fast
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            default { throw "Unknown SLICE_MODE '$env:SLICE_MODE'" }
+          }
       - name: Trim Cargo cache bloat before save
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
-          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app|webview2_com_sys)-[0-9a-f]+\.'
-          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app|webview2[-_]com[-_]sys)-[0-9a-f]+$'
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
           Remove-Item -LiteralPath 'target/debug/incremental' -Recurse -Force -ErrorAction SilentlyContinue
           if (Test-Path -LiteralPath 'target/debug/deps') {
-            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object {
-              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath (Join-Path $_.DirectoryName "$($_.BaseName).pdb") -Force -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
             }
-            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             Get-ChildItem -LiteralPath 'target/debug/deps' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           }
           foreach ($sub in '.fingerprint', 'build') {
             $dir = Join-Path 'target/debug' $sub
@@ -158,6 +214,7 @@ jobs:
           $runtime = Join-Path $env:RUNNER_TEMP 'math-runtime'
           $msPlaywright = Join-Path $env:LOCALAPPDATA 'ms-playwright'
           $pipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
+          Get-ChildItem -LiteralPath 'vendor/webview2-com-sys' -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2000-01-01T00:00:00Z' }
           "cargo_home=$cargoHome" >> $env:GITHUB_OUTPUT
           "math_runtime=$runtime" >> $env:GITHUB_OUTPUT
           "ms_playwright=$msPlaywright" >> $env:GITHUB_OUTPUT
@@ -194,10 +251,9 @@ jobs:
             target/debug/.fingerprint
             target/debug/build
             target/debug/deps
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-${{ hashFiles('**/Cargo.toml', 'Cargo.lock', 'vendor/webview2-com-sys/**') }}
           restore-keys: |
             cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-cli-
-            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-test-
       - name: Cache Playwright Chromium and pip wheels
         id: playwright-cache
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -226,17 +282,16 @@ jobs:
       - name: Trim Cargo cache bloat before save
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
-          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app|webview2_com_sys)-[0-9a-f]+\.'
-          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app|webview2[-_]com[-_]sys)-[0-9a-f]+$'
+          $localDeps = '^(lib)?(policy|ledger|tools|research_tools|worker|agent|chatgpt_auth|export|desktop_server|mcp_server|cli_route|cli|desktop_app)-[0-9a-f]+\.'
+          $localDirs = '^(policy|ledger|tools|research[-_]tools|worker|agent|chatgpt[-_]auth|export|desktop[-_]server|mcp[-_]server|cli[-_]route|cli|desktop[-_]app)([-_][0-9a-f]+)?$'
           Remove-Item -LiteralPath 'target/debug/incremental' -Recurse -Force -ErrorAction SilentlyContinue
           if (Test-Path -LiteralPath 'target/debug/deps') {
-            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -ErrorAction SilentlyContinue | ForEach-Object {
-              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath (Join-Path $_.DirectoryName "$($_.BaseName).pdb") -Force -ErrorAction SilentlyContinue
-              Remove-Item -LiteralPath (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName, (Join-Path $_.DirectoryName "$($_.BaseName).pdb"), (Join-Path $_.DirectoryName "$($_.BaseName).d") -Force -ErrorAction SilentlyContinue
             }
-            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Filter '*.pdb' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             Get-ChildItem -LiteralPath 'target/debug/deps' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDeps } | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath 'target/debug/deps' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $localDirs } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           }
           foreach ($sub in '.fingerprint', 'build') {
             $dir = Join-Path 'target/debug' $sub

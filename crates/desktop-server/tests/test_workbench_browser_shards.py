@@ -3,6 +3,7 @@
 import ast
 from pathlib import Path
 import sys
+import tomllib
 import unittest
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -67,6 +68,18 @@ class WorkbenchBrowserShardTests(unittest.TestCase):
             with self.subTest(spec=bad):
                 with self.assertRaises(ValueError):
                     parse_shard_spec(bad)
+
+    def test_desktop_server_rust_integration_shards_cover_all_files(self):
+        manifest = tomllib.loads((TESTS_DIR.parent / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("test", manifest, "Custom [[test]] targets must be added to shard discovery")
+        stems = sorted(p.stem for p in TESTS_DIR.glob("*.rs"))
+        self.assertGreaterEqual(len(stems), 100)
+        shard1 = select_shard(stems, "1/2")
+        shard2 = select_shard(stems, "2/2")
+        self.assertEqual(len(shard1) + len(shard2), len(stems))
+        self.assertLessEqual(abs(len(shard1) - len(shard2)), 1)
+        self.assertTrue(set(shard1).isdisjoint(shard2))
+        self.assertEqual(set(shard1) | set(shard2), set(stems))
 
 
 if __name__ == "__main__":
