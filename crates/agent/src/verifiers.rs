@@ -15,6 +15,10 @@ use crate::verifier_context::{
 };
 use crate::verifier_parse::{parse_verifier_response, raw_verdict, verifier_system_prompt};
 use ledger::{Event, Ledger};
+use research_tools::solve_model::{ReviewVerdict, RoleModel};
+use research_tools::solve_tally::{
+    clamp_review_count, estimated_extra_review_calls, tally_review_votes, ReviewTally, ReviewVote,
+};
 use research_tools::{
     format_deterministic_tex_audit_xml, AuditReport, ProofEntry, ProofStatus, ResearchEnv,
 };
@@ -436,3 +440,99 @@ fn verify_full(
         },
     )
 }
+
+/// Aggregated result of running `review_count` independent single-shot reviews (Lesson 6).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiReviewReport {
+    pub target_entry_id: String,
+    pub kind: String,
+    pub review_count: u8,
+    pub reports: Vec<VerificationReport>,
+    pub tally: ReviewTally,
+    pub estimated_extra_review_calls: u32,
+}
+
+fn run_multi_review<F>(
+    kind: &str,
+    default_target_entry_id: &str,
+    solver_role: &RoleModel,
+    reviewer_roles: &[RoleModel],
+    review_count: u8,
+    mut run_once: F,
+) -> Result<MultiReviewReport, String>
+where
+    F: FnMut(&RoleModel) -> Result<VerificationReport, String>,
+{
+    if reviewer_roles.is_empty() {
+        return Err("at least one reviewer role is required for multi-review".into());
+    }
+    let count = clamp_review_count(review_count);
+    let mut reports = Vec::with_capacity(usize::from(count));
+    let mut votes = Vec::with_capacity(usize::from(count));
+    for i in 0..usize::from(count) {
+        let role = &reviewer_roles[i % reviewer_roles.len()];
+        let report = run_once(role)?;
+        let verdict = match report.verdict {
+            VerificationVerdict::Accepted => ReviewVerdict::Accepted,
+            VerificationVerdict::Rejected => ReviewVerdict::Rejected,
+        };
+        votes.push(ReviewVote {
+            provider: role.provider.clone(),
+            model: role.model.clone(),
+            verdict,
+            independence: None,
+        });
+        reports.push(report);
+    }
+    let target_entry_id = if default_target_entry_id.is_empty() {
+        reports
+            .first()
+            .map(|r| r.target_entry_id.clone())
+            .unwrap_or_default()
+    } else {
+        default_target_entry_id.to_string()
+    };
+    let tally = tally_review_votes(solver_role, &votes, count);
+    Ok(MultiReviewReport {
+        target_entry_id,
+        kind: kind.to_string(),
+        review_count: count,
+        reports,
+        tally,
+        estimated_extra_review_calls: estimated_extra_review_calls(count, 1),
+    })
+}
+
+/// Run `review_count` (clamped `1..=5`) independent step reviews cycling `reviewer_roles`.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_step_multi(
+    transport: &dyn Transport,
+    ledger: &Ledger,
+    env: &ResearchEnv,
+    session: &str,
+    entry_id: &str,
+    solver_role: &RoleModel,
+    reviewer_roles: &[RoleModel],
+    review_count: u8,
+) -> Result<MultiReviewReport, String> {
+    run_multi_review("step", entry_id, solver_role, reviewer_roles, review_count, |role| {
+        verify_step(transport, ledger, env, session, entry_id, &role.model)
+    })
+}
+
+/// Run `review_count` (clamped `1..=5`) independent full-solution reviews cycling `reviewer_roles`.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_full_solution_multi(
+    transport: &dyn Transport,
+    ledger: &Ledger,
+    env: &ResearchEnv,
+    session: &str,
+    solver_role: &RoleModel,
+    reviewer_roles: &[RoleModel],
+    review_count: u8,
+) -> Result<MultiReviewReport, String> {
+    run_multi_review("full", "", solver_role, reviewer_roles, review_count, |role| {
+        verify_full_solution(transport, ledger, env, session, &role.model)
+    })
+}
+
