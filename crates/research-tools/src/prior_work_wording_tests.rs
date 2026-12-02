@@ -374,3 +374,44 @@ fn idea_prose_rejects_absolute_phrases_and_unicode_bypasses_and_allows_first_cal
         assert_eq!(check_model_prose_phrases(sample), Ok(()), "expected V8 acceptance for `{sample}`");
     }
 }
+
+#[test]
+fn format_coverage_scope_with_reports_http_403_refusal_instead_of_no_answer() {
+    let mut input = CoverageInput {
+        preset: ExplorePreset::Quick,
+        ..Default::default()
+    };
+    for i in 1..=3 {
+        input.queries.push(QueryCoverageRecord {
+            qid: format!("q-a-{i}"),
+            provider: LitProvider::Arxiv,
+            perspective_id: None,
+            perspective_kind: None,
+            status: QueryOutcomeStatus::Failed,
+            hits: 0,
+            cached: false,
+            is_seed_lookup: false,
+            found_papers: vec![],
+        });
+        input.queries.push(QueryCoverageRecord {
+            qid: format!("q-i-{i}"),
+            provider: LitProvider::Inspire,
+            perspective_id: None,
+            perspective_kind: None,
+            status: QueryOutcomeStatus::Ok,
+            hits: 4,
+            cached: false,
+            is_seed_lookup: false,
+            found_papers: vec![],
+        });
+    }
+    let cov = compute_coverage(&input);
+    let with_refused = format_coverage_scope_with(&cov, &[LitProvider::Arxiv]);
+    assert!(
+        with_refused.contains("arXiv: refused (HTTP 403 on 3 queries)") && with_refused.contains("retry later"),
+        "{with_refused}"
+    );
+    assert!(!with_refused.contains("no answer"), "{with_refused}");
+    let default_scope = format_coverage_scope(&cov);
+    assert!(default_scope.contains("arXiv: failed (no answer, 3 failed)"), "{default_scope}");
+}

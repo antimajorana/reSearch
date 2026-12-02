@@ -61,12 +61,12 @@ function providerStateTone(state) {
   }
 }
 
-function isArxivBlocked403(q) {
-  return String(q?.provider || '').trim().toLowerCase() === 'arxiv' && Number(q?.http_status) === 403;
+function isRefused403(q) {
+  return Number(q?.http_status) === 403 && String(q?.status || '').trim().toLowerCase() === 'failed';
 }
 
 function formatQueryStatus(raw, q) {
-  if (isArxivBlocked403(q)) return 'Blocked by arXiv (HTTP 403)';
+  if (isRefused403(q)) return `Refused by ${formatProviderName(q?.provider || 'service')} (HTTP 403), retry later`;
   const s = String(raw || '').trim().toLowerCase();
   const map = {
     rate_limited: 'rate limited',
@@ -494,7 +494,6 @@ export function renderWhereILooked(whereILooked, opts = {}) {
   }
 
   const queries = Array.isArray(data.queries) ? data.queries : [];
-  const arxivBlocked403 = queries.some(isArxivBlocked403);
   const providers = Array.isArray(data.providers) ? data.providers : [];
   if (providers.length > 0) {
     const grid = el('div', 'idea-provider-grid');
@@ -503,13 +502,11 @@ export function renderWhereILooked(whereILooked, opts = {}) {
       const provName = String(p.name || '');
       const provLabel = String(p.label || formatProviderName(provName) || provName);
       cell.setAttribute('data-provider', provName);
-      const blockedArxiv = provName === 'arxiv' && arxivBlocked403 && p.state === 'failed';
-      const badgeSpec = blockedArxiv ? { icon: 'error', tone: 'err', text: 'blocked (403)' } : providerStateTone(p.state);
-      const summaryText = blockedArxiv
-        ? 'Blocked by arXiv (HTTP 403)'
-        : p.summary
-          ? String(p.summary)
-          : `${Number(p.queries_ok || 0)} ok · ${Number(p.queries_failed || 0)} failed · ${Number(p.hits || 0)} hits`;
+      const provRefused = p.state === 'failed' && queries.some((q) => String(q?.provider || '').trim().toLowerCase() === provName.toLowerCase() && isRefused403(q));
+      const badgeSpec = provRefused ? { icon: 'error', tone: 'err', text: 'refused (HTTP 403)' } : providerStateTone(p.state);
+      const summaryText = provRefused
+        ? (p.summary && !/no answer/i.test(String(p.summary)) ? String(p.summary) : `Refused by ${provLabel} (HTTP 403), retry later`)
+        : (p.summary ? String(p.summary) : `${Number(p.queries_ok || 0)} ok · ${Number(p.queries_failed || 0)} failed · ${Number(p.hits || 0)} hits`);
       cell.append(
         el('strong', '', provLabel),
         createBadge(badgeSpec),

@@ -229,6 +229,18 @@ pub fn fetch_response_with_options_and_gate(
 
     loop {
         let is_https = is_url_permitted(&current, endpoints)?;
+        let mut arxiv_guard = match gate.acquire_arxiv_connection(&current, endpoints, service_hint) {
+            Ok(g) => g,
+            Err(backoff_msg) => {
+                return Ok(HttpResponse {
+                    status: 403,
+                    content_type: Some("text/plain".to_string()),
+                    retry_after: None,
+                    final_url: current.to_string(),
+                    body: backoff_msg.into_bytes(),
+                });
+            }
+        };
         let _grant = gate.acquire_for_url(&current, endpoints, service_hint);
         let agent = build_agent(is_https, options.timeout_global);
         let mut req = agent
@@ -272,6 +284,14 @@ pub fn fetch_response_with_options_and_gate(
             .filter(|s| !s.is_empty());
 
         if status != 200 {
+            if status == 403 {
+                let p = current.path();
+                if p == "/api/query" || p.starts_with("/api/query/") {
+                    if let Some(ref mut g) = arxiv_guard {
+                        g.record_api_403();
+                    }
+                }
+            }
             let mut err_buf = Vec::new();
             let _ = resp.body_mut().as_reader().take(2048).read_to_end(&mut err_buf);
             return Ok(HttpResponse {

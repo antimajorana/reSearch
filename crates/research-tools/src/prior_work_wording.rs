@@ -289,44 +289,14 @@ pub fn format_gate_failure(failure: &GateFailure) -> String {
     }
 }
 
+#[path = "prior_work_refused.rs"]
+mod refused;
+
+pub use self::refused::{format_coverage_scope_with, format_refused_provider};
+
 /// Format the full search-scope disclosure.
 pub fn format_coverage_scope(coverage: &SearchCoverage) -> String {
-    let services_text = if coverage.providers.is_empty() {
-        "none".to_string()
-    } else {
-        coverage.providers.iter().map(format_provider_coverage).collect::<Vec<_>>().join("; ")
-    };
-    let answered_persp: Vec<String> =
-        coverage.perspectives.iter().filter(|p| p.answered()).map(format_perspective_brief).collect();
-    let persp_text = if answered_persp.is_empty() {
-        "none answered".to_string()
-    } else {
-        answered_persp.join(", ")
-    };
-    let full_text_read =
-        coverage.papers.read_full + coverage.papers.read_passages + coverage.papers.nothing_relevant;
-    let zero_note = if coverage.zero_candidates_from_answered_search {
-        " (answered search returned 0 candidates)"
-    } else {
-        ""
-    };
-    let not_searched = if coverage.not_searched.is_empty() {
-        String::new()
-    } else {
-        format!(" Not searched: {}.", coverage.not_searched.join("; "))
-    };
-    format!(
-        "Scope ({preset} preset) — external services: {services_text}. Perspectives answered: {persp_text}. Screened {screened} of {cands} {cand_word}{zero_note}; full text read for {full_text_read} {paper_word} ({rf} full, {rp} passages, {nr} nothing relevant). {lib}.{not_searched}",
-        preset = coverage.preset.as_str(),
-        screened = coverage.screened,
-        cands = coverage.candidates_total,
-        cand_word = plural(coverage.candidates_total, "candidate", "candidates"),
-        paper_word = plural(full_text_read, "paper", "papers"),
-        rf = coverage.papers.read_full,
-        rp = coverage.papers.read_passages,
-        nr = coverage.papers.nothing_relevant,
-        lib = format_library_coverage(&coverage.library),
-    )
+    format_coverage_scope_with(coverage, &[])
 }
 
 /// Generate the app-authored verdict sentence (`explore.md` V2, V3, V5, V6; `00-overview.md` 2.9).
