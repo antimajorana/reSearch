@@ -287,19 +287,19 @@ test('N9: renderWhereILooked classifies arXiv HTTP 403 distinctly as Blocked by 
   }
 });
 
-test('openExploreCreated suppresses stale session-activated event if navigation moved away', async () => {
+test('openExploreCreated activates session before fileAndRefresh so Solve navigation cannot be hijacked', async () => {
   const dom = makeDom();
   const prevNav = globalThis.__reSearchNav;
   const prevRail = globalThis.__reSearchSessionRail;
   const prevCustomEvent = globalThis.CustomEvent;
-  const dispatched = [];
+  const order = [];
   let navSeq = 1;
   let releaseFile;
   try {
     globalThis.CustomEvent = class CustomEvent {
       constructor(type, init) { this.type = type; this.detail = init?.detail; }
     };
-    dom.doc.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
+    dom.doc.dispatchEvent = (ev) => { order.push(`dispatch:${ev.type}:${ev.detail?.id}`); return true; };
     const hostMap = new Map([
       ['explore-session-stage', dom.makeEl('div')],
       ['solve-session-stage', dom.makeEl('div')],
@@ -312,20 +312,24 @@ test('openExploreCreated suppresses stale session-activated event if navigation 
     };
     globalThis.__reSearchSessionRail = {
       upsertSession: async () => true,
-      fileAndRefresh: () => new Promise((resolve) => { releaseFile = resolve; }),
+      fileAndRefresh: () => {
+        order.push('fileAndRefresh:start');
+        return new Promise((resolve) => { releaseFile = () => { order.push('fileAndRefresh:done'); resolve(); }; });
+      },
     };
     const ctrl = createModeStagesController({
       getElementById: (id) => hostMap.get(id) || null,
       fetchJson: async () => ({ idea: { text: 'test', stage: 'idea' }, view: {} }),
     });
     const p = ctrl.openExploreCreated({ id: 's-exp-1', title: 'Explore 1', idea: { text: 'test' } });
-    // Wait until fileAndRefresh is pending, then simulate user clicking New Solve (bumping nav).
     for (let i = 0; i < 20 && !releaseFile; i += 1) await new Promise((r) => setTimeout(r, 5));
     assert.equal(typeof releaseFile, 'function', 'expected fileAndRefresh to be awaited');
+    // Session activation must already have fired BEFORE fileAndRefresh started (never after!).
+    assert.deepEqual(order, ['dispatch:re-search:session-activated:s-exp-1', 'fileAndRefresh:start']);
     globalThis.__reSearchNav.claim();
     releaseFile();
     await p;
-    assert.equal(dispatched.length, 0, 'stale re-search:session-activated must not fire after navigation moved');
+    assert.equal(order.filter((x) => x.startsWith('dispatch:')).length, 1);
   } finally {
     globalThis.__reSearchNav = prevNav;
     globalThis.__reSearchSessionRail = prevRail;

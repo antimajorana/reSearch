@@ -550,7 +550,6 @@ export function createModeStagesController(deps = {}) {
     if (!id) return null;
     const nav = typeof globalThis !== 'undefined' ? globalThis.__reSearchNav : null;
     const nav0 = nav?.claim?.();
-    const seq0 = ++syncSeq;
     modeBySession.set(id, 'explore');
     const title = String(res?.title || res?.session?.title || 'Explore');
     const titleEl = getEl('active-session-title');
@@ -560,14 +559,15 @@ export function createModeStagesController(deps = {}) {
     const initialChoice = res?.default_provider && res?.default_model
       ? { provider: res.default_provider, model: res.default_model, effort: res.reasoning_effort || '' }
       : null;
+    const seq0 = ++syncSeq;
     const ctrl = await mountExploreStage(id, seq0, res?.idea || null, initialChoice);
-    await fileAndRefreshSession(rail, id);
-    if (seq0 !== syncSeq || (nav0 != null && nav.current() !== nav0)) return ctrl;
-    if (typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+    if (seq0 === syncSeq && (nav0 == null || nav.current() === nav0)
+      && typeof CustomEvent === 'function' && typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
       document.dispatchEvent(new CustomEvent('re-search:session-activated', {
         detail: { id, mode: 'explore', session: res?.session || res },
       }));
     }
+    await fileAndRefreshSession(rail, id);
     return ctrl;
   }
 
