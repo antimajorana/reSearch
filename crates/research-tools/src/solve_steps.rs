@@ -13,6 +13,7 @@ use crate::lines_sent::lines_sent_with_ledger;
 use crate::proof_closure::{compute_derived_deps, proper_ancestor_ids};
 use crate::proof_dag::tool_reference_matches;
 use crate::quote_core::{verify_quote_ref, QuoteRef};
+use crate::solve_checkpoint::StepNodeState;
 use crate::solve_defs::STEP_RECORD;
 use crate::solve_model::{
     compute_claim_sha256, compute_entry_sha256, event_kinds, Claim, ClaimForm, ClaimRelation,
@@ -158,6 +159,16 @@ pub fn run_step_record(
     if let Some(sref) = &input.source_ref {
         payload["source_ref"] = json!(sref);
     }
+    if let Some(reason) = &input.blocked_reason {
+        payload["blocked_reason"] = json!(reason);
+    }
+    if input.entry_type == StepEntryType::Blocked {
+        let reason = input
+            .blocked_reason
+            .clone()
+            .unwrap_or_else(|| input.summary.clone());
+        payload["node_state"] = json!(StepNodeState::Blocked { reason });
+    }
 
     let appended = ledger
         .append_with_hash(session, event_kinds::PROOF_ENTRY, EVENT_SCHEMA_VERSION, &payload)
@@ -170,6 +181,7 @@ pub fn run_step_record(
     let own_tier = tier.map(|t| t.own);
     let effective_tier = tier.map(|t| t.effective);
     let own_tier_reason = tier.and_then(|t| explain_unchecked_own_tier(&updated_state, &entry_id, t));
+    let node_state = updated_state.node_state(&entry_id);
 
     let mut out = json!({
         "entry_id": entry_id,
@@ -184,7 +196,11 @@ pub fn run_step_record(
         "own_tier": own_tier,
         "effective_tier": effective_tier,
         "badge": badge,
+        "node_state": node_state,
     });
+    if let Some(reason) = &input.blocked_reason {
+        out["blocked_reason"] = json!(reason);
+    }
     if !warnings.is_empty() {
         out["warnings"] = json!(warnings);
     }

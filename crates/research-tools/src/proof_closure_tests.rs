@@ -21,6 +21,7 @@ fn solve_entry(id: &str, deps: &[&str], derived: &[&str]) -> SolveEntry {
         source_ref: None,
         transcription: None,
         superseded_by: None,
+        blocked_reason: None,
     }
 }
 

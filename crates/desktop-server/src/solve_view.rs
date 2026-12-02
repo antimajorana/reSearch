@@ -9,7 +9,9 @@ use crate::solve_projection::SolveViewProjection;
 use ledger::Event;
 use research_tools::proof_closure::topological_order;
 use research_tools::run_budget::RunState;
-use research_tools::solve_model::{PauseReason, SolveDoneStatus, SolveEntry, SolveRunStatus, StepOrigin};
+use research_tools::solve_model::{
+    PauseReason, SolveDoneStatus, SolveEntry, SolveRunStatus, StepEntryType, StepOrigin,
+};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{
     compute_all_badges, rests_on_summary, wording, BorderStyle, DisplayGrade, StepBadge, Tier,
@@ -189,6 +191,8 @@ fn build_step_json(
         "rests_on": rests_on,
         "matching_check_ids": matching_check_ids,
         "receipt_refs": receipt_refs,
+        "blocked_reason": entry.blocked_reason,
+        "node_state": state.node_state(&entry.entry_id),
     })
 }
 
@@ -245,6 +249,11 @@ fn build_graph_view(
                     "tone": if tag == wording::TAG_OCR { "warn" } else { "neutral" },
                 }));
             }
+            if entry.entry_type == StepEntryType::Blocked {
+                node_badges.push(json!({
+                    "text": "Blocked", "icon": "warn", "tone": "warn", "border": "dashed",
+                }));
+            }
             let flags = badge.map(|b| b.flags.clone()).unwrap_or_default();
             let summary_clip = helpers::clip_label(&entry.summary, 64);
 
@@ -261,6 +270,7 @@ fn build_graph_view(
                 "flags": flags,
                 "stale": stale,
                 "dim": entry.superseded_by.is_some(),
+                "blocked_reason": entry.blocked_reason,
             })
         })
         .collect();
@@ -449,6 +459,7 @@ pub fn build_solve_view_from_projection(
         "run_state": build_run_state_json(proj, running, pending_count, live_done.as_ref()),
         "steps": steps,
         "graph": graph,
+        "checkpoint": state.checkpoint_summary(),
         "handles": handles,
         "receipts": receipts,
         "checks": state.checks,

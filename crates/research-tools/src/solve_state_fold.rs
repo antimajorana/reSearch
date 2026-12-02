@@ -53,6 +53,12 @@ pub(super) fn parse_proof_entry(seq: u64, p: &Value) -> Option<SolveEntry> {
         p.get("source_ref").and_then(|v| serde_json::from_value(v.clone()).ok());
     let transcription: Option<TranscriptionMeta> =
         p.get("transcription").and_then(|v| serde_json::from_value(v.clone()).ok());
+    let blocked_reason = p
+        .get("blocked_reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     Some(SolveEntry {
         entry_id,
@@ -72,6 +78,7 @@ pub(super) fn parse_proof_entry(seq: u64, p: &Value) -> Option<SolveEntry> {
         source_ref,
         transcription,
         superseded_by: None,
+        blocked_reason,
     })
 }
 
