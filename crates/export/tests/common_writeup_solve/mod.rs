@@ -74,10 +74,20 @@ pub fn append_expr(
 ) -> String {
     let srepr_sha = ledger::sha256_hex(srepr.as_bytes());
     let blob = ledger.put_blob(srepr.as_bytes()).unwrap();
+    let cid = format!("call-{name}-{version}");
+    let rseq = ledger
+        .append_with_hash(
+            sid,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": cid, "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" } }),
+        )
+        .unwrap()
+        .seq;
     let mut payload = json!({
         "name": name, "version": version, "srepr_blob": blob, "srepr_sha256": srepr_sha,
         "latex": latex, "str_preview": srepr, "free_symbols": [],
-        "produced_by": { "call_id": format!("call-{name}-{version}"), "result_seq": 1 },
+        "produced_by": { "call_id": cid, "result_seq": rseq },
         "portable": portable,
     });
     if let Some(o) = owner {
@@ -128,6 +138,16 @@ pub fn append_check(
     evidence: Value,
 ) {
     let ev_sha = ledger::sha256_hex(evidence.to_string().as_bytes());
+    let cid = format!("chk-{check_id}");
+    let rseq = ledger
+        .append_with_hash(
+            sid,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": cid, "tool": "check_run", "ok": true, "process": "check" }),
+        )
+        .unwrap()
+        .seq;
     ledger
         .append_with_hash(
             sid,
@@ -137,7 +157,7 @@ pub fn append_check(
                 "check_id": check_id, "claim_sha256": claim_sha, "claim_index": 0,
                 "math_sha256": math_sha, "name": name, "registry_sha256": "a".repeat(64),
                 "params": {}, "outcome": outcome, "asked_by": "host",
-                "receipt": { "call_id": format!("chk-{check_id}"), "result_seq": 1 },
+                "receipt": { "call_id": cid, "result_seq": rseq },
                 "evidence": evidence, "evidence_sha256": ev_sha,
             }),
         )

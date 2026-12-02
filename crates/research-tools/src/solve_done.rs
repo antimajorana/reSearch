@@ -5,6 +5,7 @@
 mod criteria;
 
 pub use self::criteria::{active_prior_finals_outside_closure, evaluate_done_criteria};
+pub use crate::solve_dropped_deps::{compute_dropped_dependencies, DroppedDependency};
 
 use crate::proof_closure::closure_for_target;
 use crate::run_budget::{count_model_calls_breakdown, RunScope};
@@ -56,6 +57,7 @@ pub fn run_solve_finish(
     )?;
 
     let criteria = evaluate_done_criteria(setup, &state, &parsed.final_entry_id, &closure_ids)?;
+    let dropped_deps = compute_dropped_dependencies(&state, &parsed.final_entry_id, &closure_ids);
     let outside_closure_assumed = unacked_solver_assumptions_outside_closure(&state, &closure_ids);
     let all_met = criteria.iter().all(|c| c.met) && outside_closure_assumed.is_empty();
     // Rule R15: host computes authoritative `status` strictly from ledger criteria & open assumptions.
@@ -87,6 +89,9 @@ pub fn run_solve_finish(
         "summary_markdown": parsed.summary_markdown,
         "open_items": parsed.open_items,
     });
+    if !dropped_deps.is_empty() {
+        payload["dropped_dependencies"] = json!(dropped_deps);
+    }
     if !outside_closure_assumed.is_empty() {
         payload["outside_closure_assumed_by_model"] = json!(outside_closure_assumed);
     }

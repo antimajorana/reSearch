@@ -17,6 +17,10 @@ pub use crate::solve_setup_prefill::{
     default_done_criteria, detect_show_vanishes_cue, guess_task_kind, is_same_model,
     prefill_solve_setup, scan_statement_symbols,
 };
+pub use crate::solve_target::{
+    build_locked_target, extract_handoff_statement_quotes, extract_target_expr,
+    record_solve_setup, record_solve_target, SolveLockedTarget, SolveTargetOrigin,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

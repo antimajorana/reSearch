@@ -28,8 +28,8 @@ use research_tools::solve_model::{
     compute_entry_sha256, event_kinds, RoleModel, SolveSetup, StepEntryType, StepOrigin,
 };
 use research_tools::solve_setup::{
-    prefill_solve_setup, scan_statement_symbols, validate_and_build_setup, PrefillRequest,
-    SetupDefaults, SolveSetupInput,
+    prefill_solve_setup, record_solve_target, scan_statement_symbols, validate_and_build_setup,
+    PrefillRequest, SetupDefaults, SolveSetupInput,
 };
 use research_tools::solve_state::SolveState;
 use research_tools::validate_session_id;
@@ -278,6 +278,8 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     ledger
         .append_with_hash(session_id, event_kinds::SOLVE_SETUP, 1, &setup_payload)
         .map_err(|e| internal(format!("failed to write solve.setup: {e}")))?;
+    let locked_target =
+        record_solve_target(&ledger, session_id, &setup, &existing).map_err(internal)?;
 
     let given_entry_ids = sync_setup_given_steps(&ledger, session_id, &folded, &setup)?;
     let updated_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
@@ -313,6 +315,7 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
             "ok": true,
             "title": title,
             "setup": setup,
+            "locked_target": locked_target,
             "ask_before_running": input.ask_before_running,
             "given_entry_ids": given_entry_ids,
             "view": view,

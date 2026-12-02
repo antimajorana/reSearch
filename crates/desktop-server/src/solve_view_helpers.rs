@@ -201,6 +201,11 @@ pub(crate) fn overlay_live_done(
     obj.insert("effective_tier".into(), json!(live.effective_tier));
     obj.insert("criteria".into(), live.criteria.clone());
     obj.insert("rests_on".into(), live.rests_on.clone());
+    if !live.dropped_dependencies.is_empty() {
+        obj.insert("dropped_dependencies".into(), json!(live.dropped_dependencies));
+    } else {
+        obj.remove("dropped_dependencies");
+    }
     obj.insert("narrative_stale".into(), json!(narrative_stale));
     obj.insert("narrative_tier".into(), json!(d.effective_tier));
     done_json
@@ -228,6 +233,7 @@ mod tests {
             model_calls: ModelCallsBreakdown::default(),
             summary_markdown: "Written when unchecked.".into(),
             open_items: vec!["Run symbolic check".into()],
+            dropped_dependencies: vec![],
         }
     }
 
@@ -244,6 +250,7 @@ mod tests {
             badge_label: tier.label(),
             criteria: json!([]),
             rests_on: json!({ "given": [], "cited": [], "assumed_by_model": [], "weakest": [] }),
+            dropped_dependencies: vec![],
             unchecked_steps: 0,
             failed_steps: 0,
             stale_steps: 0,

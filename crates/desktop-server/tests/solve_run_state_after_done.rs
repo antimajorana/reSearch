@@ -68,7 +68,16 @@ fn seed_session(ledger: &Ledger, sid: &str, apply_late_check: bool, pause_reason
         .unwrap();
 
     let mut handle_shas: BTreeMap<HandleRef, String> = BTreeMap::new();
-    let mut add_expr = |name: &str, sha: &str, seq: u64| -> HandleRef {
+    let sym_seq = ledger
+        .append_with_hash(
+            sid,
+            event_kinds::TOOL_RESULT,
+            1,
+            &json!({ "call_id": "c-e1", "tool": "sympy_eval", "ok": true, "result": { "value": "0", "error": null, "process": "solver" } }),
+        )
+        .unwrap()
+        .seq;
+    let mut add_expr = |name: &str, sha: &str| -> HandleRef {
         let expr = SolveExpr {
             name: name.into(),
             version: 1,
@@ -77,7 +86,7 @@ fn seed_session(ledger: &Ledger, sid: &str, apply_late_check: bool, pause_reason
             latex: name.into(),
             str_preview: name.into(),
             free_symbols: vec![],
-            produced_by: ReceiptRef { call_id: "c-e1".into(), result_seq: seq },
+            produced_by: ReceiptRef { call_id: "c-e1".into(), result_seq: sym_seq },
             owner_entry: None,
             portable: true,
             unevaluated_srepr: None,
@@ -91,8 +100,8 @@ fn seed_session(ledger: &Ledger, sid: &str, apply_late_check: bool, pause_reason
             .unwrap();
         handle
     };
-    let lhs = add_expr("basel_sum", "sha_basel_sum", 1);
-    let rhs = add_expr("pi2_over_6", "sha_pi2_over_6", 2);
+    let lhs = add_expr("basel_sum", "sha_basel_sum");
+    let rhs = add_expr("pi2_over_6", "sha_pi2_over_6");
     let claims = vec![Claim {
         form: ClaimForm::Equation,
         lhs,
@@ -144,6 +153,15 @@ fn seed_session(ledger: &Ledger, sid: &str, apply_late_check: bool, pause_reason
         )
         .unwrap();
     if apply_late_check {
+        let chk_seq = ledger
+            .append_with_hash(
+                sid,
+                event_kinds::TOOL_RESULT,
+                1,
+                &json!({ "call_id": "c-chk-late", "tool": "check_run", "ok": true, "process": "check" }),
+            )
+            .unwrap()
+            .seq;
         ledger
             .append_with_hash(
                 sid,
@@ -160,7 +178,7 @@ fn seed_session(ledger: &Ledger, sid: &str, apply_late_check: bool, pause_reason
                     "params": {},
                     "outcome": "pass",
                     "asked_by": "host",
-                    "receipt": { "call_id": "c-chk-late", "result_seq": 3 },
+                    "receipt": { "call_id": "c-chk-late", "result_seq": chk_seq },
                     "evidence": {},
                     "evidence_sha256": "0".repeat(64)
                 }),

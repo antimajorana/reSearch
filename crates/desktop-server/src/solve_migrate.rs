@@ -22,8 +22,8 @@ use research_tools::solve_model::{
 };
 use research_tools::solve_receipts::build_receipts;
 use research_tools::solve_setup::{
-    prefill_solve_setup, validate_and_build_setup, PrefillRequest, SolveSetupInput,
-    MAX_ASSUMPTIONS, MAX_SOURCES,
+    prefill_solve_setup, record_solve_target, validate_and_build_setup, PrefillRequest,
+    SolveSetupInput, MAX_ASSUMPTIONS, MAX_SOURCES,
 };
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::compute_all_tiers;
@@ -136,6 +136,8 @@ pub fn handle_open_in_solve(state: &DesktopState, session_id: &str, body: &[u8])
         ledger
             .append_with_hash(&receipt.new_session, event_kinds::SOLVE_SETUP, 1, &setup_payload)
             .map_err(|e| internal(format!("failed to write solve.setup: {e}")))?;
+        let _ = record_solve_target(&ledger, &receipt.new_session, &setup, prefix)
+            .map_err(internal)?;
         let child_events = ledger.read_session(&receipt.new_session).map_err(|e| internal(e.to_string()))?;
         (receipt, origin, setup, child_events, prefix.to_vec())
     };

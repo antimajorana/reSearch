@@ -250,11 +250,12 @@ fn solve_notebook_runs_in_standalone_python_and_zip_replays_r19() {
         "entry_sha256": compute_entry_sha256(Some(&csha1), "Compute sqrt(x^2) - x", ""),
         "tool_call_refs": ["c-1"], "origin": "solver"
     })).unwrap();
+    let chk1_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "chk-c1", "tool": "check_run", "ok": true, "process": "check" })).unwrap().seq;
     ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
         "check_id": "chk-1", "claim_sha256": csha1, "claim_index": 0, "entry_id": "e-1",
         "math_sha256": msha, "name": "identity_symbolic", "registry_sha256": reg_sha, "params": {},
         "outcome": chk1_res["outcome"], "asked_by": "host",
-        "receipt": { "call_id": "chk-c1", "result_seq": 99 },
+        "receipt": { "call_id": "chk-c1", "result_seq": chk1_seq },
         "evidence": chk1_ev, "evidence_sha256": chk1_sha
     })).unwrap();
 
@@ -328,11 +329,12 @@ fn solve_notebook_runs_in_standalone_python_and_zip_replays_r19() {
         "entry_sha256": compute_entry_sha256(Some(&csha2), "Final identity from staged lhs", ""),
         "tool_call_refs": ["c-2"], "origin": "solver"
     })).unwrap();
+    let chk2_seq = ledger.append_with_hash(sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "chk-c2", "tool": "check_run", "ok": true, "process": "check" })).unwrap().seq;
     ledger.append_with_hash(sid, event_kinds::SOLVE_CHECK, 1, &json!({
         "check_id": "chk-2", "claim_sha256": csha2, "claim_index": 0, "entry_id": "e-2",
         "math_sha256": msha, "name": "identity_symbolic", "registry_sha256": reg_sha, "params": {},
         "outcome": chk2_res["outcome"], "asked_by": "host",
-        "receipt": { "call_id": "chk-c2", "result_seq": 100 },
+        "receipt": { "call_id": "chk-c2", "result_seq": chk2_seq },
         "evidence": chk2_ev, "evidence_sha256": chk2_sha
     })).unwrap();
     ledger.append_with_hash(sid, event_kinds::SOLVE_DONE, 1, &json!({
@@ -480,11 +482,12 @@ fn r22_property_sweep_across_all_solve_tiers_and_unmet_done() {
         ledger.append_with_hash(&sid, event_kinds::SOLVE_STARTED, 1, &json!({})).unwrap();
         ledger.append_with_hash(&sid, event_kinds::SOLVE_SETUP, 1, &sval).unwrap();
         let hb = ledger.put_blob(b"Integer(1)").unwrap();
+        let sym_seq = ledger.append_with_hash(&sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "c1", "tool": "sympy_eval", "ok": true, "result": { "value": "1", "error": null, "process": "solver" } })).unwrap().seq;
         for n in ["l", "r"] {
             ledger.append_with_hash(&sid, event_kinds::SOLVE_EXPR, 1, &json!({
                 "name": n, "version": 1, "srepr_blob": hb, "srepr_sha256": hb,
                 "latex": "1", "str_preview": "1", "free_symbols": [],
-                "produced_by": { "call_id": "c1", "result_seq": 4 }, "owner_entry": "e-1", "portable": true
+                "produced_by": { "call_id": "c1", "result_seq": sym_seq }, "owner_entry": "e-1", "portable": true
             })).unwrap();
         }
         let claim = Claim {
@@ -498,10 +501,11 @@ fn r22_property_sweep_across_all_solve_tiers_and_unmet_done() {
             "claims": [claim], "claim_sha256": csha, "entry_sha256": compute_entry_sha256(Some(&csha), "Sweep claim", ""),
             "origin": "solver"
         })).unwrap();
+        let chks_seq = ledger.append_with_hash(&sid, event_kinds::TOOL_RESULT, 1, &json!({ "call_id": "chk-s", "tool": "check_run", "ok": true, "process": "check" })).unwrap().seq;
         ledger.append_with_hash(&sid, event_kinds::SOLVE_CHECK, 1, &json!({
             "check_id": "chk-s", "claim_sha256": csha, "claim_index": 0, "entry_id": "e-1",
             "math_sha256": msha, "name": chk_name, "registry_sha256": "reg", "params": ev,
-            "outcome": outcome, "asked_by": "host", "receipt": { "call_id": "c1", "result_seq": 9 },
+            "outcome": outcome, "asked_by": "host", "receipt": { "call_id": "chk-s", "result_seq": chks_seq },
             "evidence": ev, "evidence_sha256": sha256_hex(canonical_json(&ev).as_bytes())
         })).unwrap();
         ledger.append_with_hash(&sid, event_kinds::SOLVE_DONE, 1, &json!({

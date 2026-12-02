@@ -1,9 +1,11 @@
 //! Done-checklist evaluation helpers for `solve_finish` (`solve.md` 5.1, rule R15; package S11).
 
+use crate::solve_dropped_deps::{compute_dropped_dependencies, DroppedDependency};
 use crate::solve_model::{
     AckKind, CheckOutcome, ClaimForm, CriterionOutcome, DoneCriterion, DoneCriterionKind,
     ReviewIndependence, ReviewVerdict, SolveEntry, SolveReview, SolveSetup, StepEntryType,
 };
+use crate::solve_own_tier::has_check_receipt;
 use crate::solve_state::SolveState;
 use crate::solve_status::{
     badge_for_step, claim_sides_identical, is_identity_trivial_check_name, wording, Tier,
@@ -76,6 +78,12 @@ pub fn evaluate_done_criteria(
         .filter(|e| e.superseded_by.is_none())
         .collect();
     let re_rooted_finals = active_prior_finals_outside_closure(state, final_entry_id, closure_ids);
+    let dropped_deps = compute_dropped_dependencies(state, final_entry_id, closure_ids);
+    let unverified_dropped: Vec<&str> = dropped_deps
+        .iter()
+        .filter(|d| d.requires_verification)
+        .map(|d| d.entry_id.as_str())
+        .collect();
     let mut outcomes = Vec::with_capacity(setup.done.len());
     for c in &setup.done {
         outcomes.push(eval_one_criterion(
@@ -85,11 +93,14 @@ pub fn evaluate_done_criteria(
             final_entry_id,
             &active_closure,
             &re_rooted_finals,
+            &dropped_deps,
+            &unverified_dropped,
         )?);
     }
     Ok(outcomes)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_one_criterion(
     c: &DoneCriterion,
     setup: &SolveSetup,
@@ -97,12 +108,15 @@ fn eval_one_criterion(
     final_entry_id: &str,
     active_closure: &[&SolveEntry],
     re_rooted_finals: &[String],
+    dropped_deps: &[DroppedDependency],
+    unverified_dropped: &[&str],
 ) -> Result<CriterionOutcome, String> {
     match c.kind {
         DoneCriterionKind::FinalTierAtLeast => {
             let (req_tier, req_diff) = parse_tier_requirement(c)?;
             let actual = state.tier(final_entry_id).map(|t| t.effective).unwrap_or(Tier::Unchecked);
             let met = re_rooted_finals.is_empty()
+                && unverified_dropped.is_empty()
                 && tier_meets(actual, final_entry_id, req_tier, req_diff, state);
             let mut evidence = json!({
                 "kind": "final_tier_at_least",
@@ -113,6 +127,12 @@ fn eval_one_criterion(
             });
             if !re_rooted_finals.is_empty() {
                 evidence["re_rooted_past_active_final"] = json!(re_rooted_finals);
+            }
+            if !dropped_deps.is_empty() {
+                evidence["dropped_dependencies"] = json!(dropped_deps);
+            }
+            if !unverified_dropped.is_empty() {
+                evidence["unverified_dropped_dependencies"] = json!(unverified_dropped);
             }
             Ok(CriterionOutcome { id: c.id.clone(), met, evidence })
         }
@@ -137,9 +157,17 @@ fn eval_one_criterion(
             if !re_rooted_finals.is_empty() {
                 evidence["re_rooted_past_active_final"] = json!(re_rooted_finals);
             }
+            if !dropped_deps.is_empty() {
+                evidence["dropped_dependencies"] = json!(dropped_deps);
+            }
+            if !unverified_dropped.is_empty() {
+                evidence["unverified_dropped_dependencies"] = json!(unverified_dropped);
+            }
             Ok(CriterionOutcome {
                 id: c.id.clone(),
-                met: re_rooted_finals.is_empty() && failing.is_empty(),
+                met: re_rooted_finals.is_empty()
+                    && unverified_dropped.is_empty()
+                    && failing.is_empty(),
                 evidence,
             })
         }
@@ -302,6 +330,7 @@ fn find_passing_named_check<'a>(
                 || chk.outcome != CheckOutcome::Pass
                 || chk.math_sha256 != math_sha256
                 || chk.claim_sha256 != claim_sha
+                || !has_check_receipt(state, chk)
             {
                 return false;
             }

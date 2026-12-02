@@ -445,6 +445,7 @@ pub fn build_solve_view_from_projection(
 
     let mut out = json!({
         "setup": setup_json,
+        "locked_target": state.locked_target,
         "run_state": build_run_state_json(proj, running, pending_count, live_done.as_ref()),
         "steps": steps,
         "graph": graph,

@@ -1,8 +1,8 @@
 use super::*;
 use crate::solve_model::{
-    compute_claim_sha256, compute_entry_sha256, compute_math_sha256, ClaimForm, ClaimRelation,
-    ReceiptRef, RoleModel, SetupAssumption, SolveBudgets, SolveRoles, SolveTarget, SymbolSpec,
-    TargetForm, TaskKind,
+    compute_claim_sha256, compute_entry_sha256, compute_math_sha256, Claim, ClaimForm,
+    ClaimRelation, PauseReason, ReceiptRef, ReviewVerdict, RoleModel, SetupAssumption,
+    SolveBudgets, SolveDoneStatus, SolveRoles, SolveTarget, SymbolSpec, TargetForm, TaskKind,
 };
 use crate::solve_status::Tier;
 use serde_json::json;
@@ -181,6 +181,11 @@ fn rich_session_events() -> Vec<Event> {
         ),
         mk_event(
             11,
+            event_kinds::TOOL_RESULT,
+            json!({"call_id": "c-chk", "tool": "check_run", "ok": true, "process": "check"}),
+        ),
+        mk_event(
+            12,
             event_kinds::SOLVE_CHECK,
             serde_json::to_value(SolveCheck {
                 check_id: "chk-1".into(),
@@ -200,33 +205,33 @@ fn rich_session_events() -> Vec<Event> {
             .unwrap(),
         ),
         mk_event(
-            12,
+            13,
             event_kinds::SOLVE_ACK,
             json!({"entry_id": "e-2", "kind": "assumption", "entry_sha256": e2_hash}),
         ),
         mk_event(
-            13,
+            14,
             event_kinds::GUARDRAIL_BLOCKED,
             json!({"gate": "G1", "tool": "sympy_eval", "call_id": "c-2", "message": "interpret first"}),
         ),
         mk_event(
-            14,
+            15,
             event_kinds::SOLVE_PAUSED,
             json!({"reason": "leg_cap", "leg": 1, "turn": 48, "model_calls_used": 48, "open_items": []}),
         ),
         mk_event(
-            15,
+            16,
             event_kinds::SOLVE_CHECKPOINT,
-            json!({"leg": 1, "upto_seq": 14, "brief_blob": "bb", "brief_sha256": "bs", "reason": "continue"}),
+            json!({"leg": 1, "upto_seq": 15, "brief_blob": "bb", "brief_sha256": "bs", "reason": "continue"}),
         ),
-        mk_event(16, event_kinds::SESSION_RESUME, json!({"tool_profile": "solve/1"})),
+        mk_event(17, event_kinds::SESSION_RESUME, json!({"tool_profile": "solve/1"})),
         mk_event(
-            17,
+            18,
             event_kinds::LESSONS_SUPPLIED,
             json!({"run_id": "r-1", "lesson_ids": ["L-1"], "blob": "bb"}),
         ),
         mk_event(
-            18,
+            19,
             event_kinds::SOLVE_DONE,
             json!({
                 "final_entry_id": "e-3",
@@ -265,7 +270,7 @@ fn incremental_fold_matches_all_at_once_and_every_prefix() {
     }
 
     assert!(all_at_once.started);
-    assert_eq!(all_at_once.upto_seq, 18);
+    assert_eq!(all_at_once.upto_seq, 19);
     assert_eq!(all_at_once.run_status, SolveRunStatus::Done(SolveDoneStatus::Finished));
     assert_eq!(all_at_once.tier("e-2").unwrap().effective, Tier::Given);
     assert_eq!(all_at_once.tier("e-3").unwrap().effective, Tier::Verified);

@@ -78,6 +78,9 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
         )
         .unwrap();
 
+    let chk_rseq = ledger.append_with_hash(session, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "rc-1", "tool": "check_run", "ok": true, "process": "check"
+    })).unwrap().seq;
     for (cid, csha, msha, eid) in [
         ("chk-good", claim_sha.as_str(), math_sha.as_str(), "e-1"),
         ("chk-stale", claim_sha.as_str(), "old-math", "e-1"),
@@ -96,7 +99,7 @@ fn verifier_loop_rejects_forged_and_cross_step_citations_r3_and_d2_same_model() 
             asked_by: CheckRequester::Host,
             receipt: ReceiptRef {
                 call_id: "rc-1".into(),
-                result_seq: 99,
+                result_seq: chk_rseq,
             },
             evidence: json!({ "comparison": "exact", "exact": true }),
             evidence_sha256: "ev-sha".into(),
