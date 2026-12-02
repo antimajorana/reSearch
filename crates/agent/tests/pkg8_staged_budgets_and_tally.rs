@@ -179,6 +179,10 @@ fn seed_basel_solve_session(ledger: &Ledger, session: &str, budgets: SolveBudget
     let rhs_srepr = "Mul(Rational(1, 6), Pow(pi, Integer(2)))";
     let sha_lhs = ledger.put_blob(lhs_srepr.as_bytes()).unwrap();
     let sha_rhs = ledger.put_blob(rhs_srepr.as_bytes()).unwrap();
+    let expr_tr_seq = ledger.append_with_hash(session, event_kinds::TOOL_RESULT, 1, &json!({
+        "call_id": "c-basel", "ok": true, "tool": "sympy_eval",
+        "result": { "value": "ok", "exprs_out": ["basel_lhs", "basel_rhs"] },
+    })).unwrap().seq;
     for (name, sha, latex, preview) in [
         ("basel_lhs", &sha_lhs, r"\sum_{n=1}^{\infty} 1/n^2", "Sum(1/n**2, (n, 1, oo))"),
         ("basel_rhs", &sha_rhs, r"\pi^2/6", "pi**2/6"),
@@ -186,7 +190,7 @@ fn seed_basel_solve_session(ledger: &Ledger, session: &str, budgets: SolveBudget
         let expr = SolveExpr {
             name: name.into(), version: 1, srepr_blob: sha.clone(), srepr_sha256: sha.clone(),
             latex: latex.into(), str_preview: preview.into(), free_symbols: vec![],
-            produced_by: ReceiptRef { call_id: "c-basel".into(), result_seq: start_seq },
+            produced_by: ReceiptRef { call_id: "c-basel".into(), result_seq: expr_tr_seq },
             owner_entry: Some("e-final".into()), portable: true,
             unevaluated_srepr: None, unevaluated_srepr_sha256: None, source_expr: None,
         };
@@ -204,7 +208,7 @@ fn seed_basel_solve_session(ledger: &Ledger, session: &str, budgets: SolveBudget
     ledger.append_with_hash(session, event_kinds::PROOF_ENTRY, 1, &json!({
         "entry_id": "e-final", "entry_type": StepEntryType::FinalAnswer.as_str(),
         "summary": r"Basel sum equals \pi^2/6", "details": r"Exact closed form: \pi^2/6",
-        "depends_on": [], "claims": [claim], "claim_sha256": claim_sha,
+        "depends_on": [], "tool_call_refs": ["c-basel"], "claims": [claim], "claim_sha256": claim_sha,
         "entry_sha256": entry_sha, "origin": StepOrigin::Solver,
     })).unwrap();
     (start_seq, math_sha, claim_sha)
