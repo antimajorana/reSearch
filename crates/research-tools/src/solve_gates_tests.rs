@@ -1,7 +1,7 @@
 use super::*;
 use crate::solve_checks::{CheckExecError, CheckExecResult};
 use crate::solve_model::{
-    compute_math_sha256, ReviewIndependence, RoleModel, SolveBudgets, SolveRoles, SolveSetup,
+    compute_math_sha256, RoleModel, SolveBudgets, SolveRoles, SolveSetup,
     SolveTarget, SymbolSpec, TargetForm, TaskKind,
 };
 use serde_json::json;
@@ -42,7 +42,7 @@ impl Approver for OkApprover {
     }
 }
 
-fn seed_setup(ledger: &Ledger, sid: &str, budgets: SolveBudgets) -> u64 {
+pub(super) fn seed_setup(ledger: &Ledger, sid: &str, budgets: SolveBudgets) -> u64 {
     let symbols = vec![SymbolSpec { name: "x".into(), assumptions: vec!["real".into()] }];
     let math_sha = compute_math_sha256(&symbols, &BTreeMap::new(), &[], "");
     let setup = SolveSetup {

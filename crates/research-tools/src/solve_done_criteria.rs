@@ -3,12 +3,15 @@
 use crate::solve_dropped_deps::{compute_dropped_dependencies, DroppedDependency};
 use crate::solve_model::{
     AckKind, CheckOutcome, ClaimForm, CriterionOutcome, DoneCriterion, DoneCriterionKind,
-    ReviewIndependence, ReviewVerdict, SolveEntry, SolveReview, SolveSetup, StepEntryType,
+    ReviewVerdict, SolveEntry, SolveReview, SolveSetup, StepEntryType,
 };
 use crate::solve_own_tier::has_check_receipt;
 use crate::solve_state::SolveState;
 use crate::solve_status::{
     badge_for_step, claim_sides_identical, is_identity_trivial_check_name, wording, Tier,
+};
+use crate::solve_tally::{
+    extract_review_count_param, tally_reviews_for_entry, DEFAULT_REVIEW_COUNT,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -113,18 +116,26 @@ fn eval_one_criterion(
 ) -> Result<CriterionOutcome, String> {
     match c.kind {
         DoneCriterionKind::FinalTierAtLeast => {
-            let (req_tier, req_diff) = parse_tier_requirement(c)?;
+            let (req_tier, req_diff, min_reviews) = parse_tier_requirement(c)?;
             let actual = state.tier(final_entry_id).map(|t| t.effective).unwrap_or(Tier::Unchecked);
             let met = re_rooted_finals.is_empty()
                 && unverified_dropped.is_empty()
-                && tier_meets(actual, final_entry_id, req_tier, req_diff, state);
+                && tier_meets(actual, final_entry_id, req_tier, req_diff, min_reviews, state);
             let mut evidence = json!({
                 "kind": "final_tier_at_least",
                 "final_entry_id": final_entry_id,
                 "required": req_tier,
                 "require_different_model": req_diff,
+                "min_reviews": min_reviews,
                 "actual": actual,
             });
+            if let Some(tally) = state
+                .entry(final_entry_id)
+                .map(|e| tally_reviews_for_entry(state, e, min_reviews))
+                .filter(|t| t.total > 0)
+            {
+                evidence["review_tally"] = json!(tally);
+            }
             if !re_rooted_finals.is_empty() {
                 evidence["re_rooted_past_active_final"] = json!(re_rooted_finals);
             }
@@ -137,23 +148,30 @@ fn eval_one_criterion(
             Ok(CriterionOutcome { id: c.id.clone(), met, evidence })
         }
         DoneCriterionKind::ClosureTierAtLeast => {
-            let (req_tier, req_diff) = parse_tier_requirement(c)?;
+            let (req_tier, req_diff, min_reviews) = parse_tier_requirement(c)?;
             let failing: Vec<Value> = active_closure
                 .iter()
                 .filter_map(|entry| {
                     let eff = state.tier(&entry.entry_id).map(|t| t.effective).unwrap_or(Tier::Unchecked);
-                    (!tier_meets(eff, &entry.entry_id, req_tier, req_diff, state)).then(|| {
-                        json!({ "entry_id": entry.entry_id, "effective": eff })
-                    })
+                    (!tier_meets(eff, &entry.entry_id, req_tier, req_diff, min_reviews, state))
+                        .then(|| json!({ "entry_id": entry.entry_id, "effective": eff }))
                 })
                 .collect();
             let mut evidence = json!({
                 "kind": "closure_tier_at_least",
                 "required": req_tier,
                 "require_different_model": req_diff,
+                "min_reviews": min_reviews,
                 "checked_count": active_closure.len(),
                 "below_target": failing,
             });
+            if let Some(tally) = state
+                .entry(final_entry_id)
+                .map(|e| tally_reviews_for_entry(state, e, min_reviews))
+                .filter(|t| t.total > 0)
+            {
+                evidence["review_tally"] = json!(tally);
+            }
             if !re_rooted_finals.is_empty() {
                 evidence["re_rooted_past_active_final"] = json!(re_rooted_finals);
             }
@@ -353,7 +371,7 @@ fn latest_active_review<'a>(state: &'a SolveState, entry: &SolveEntry) -> Option
     })
 }
 
-fn parse_tier_requirement(c: &DoneCriterion) -> Result<(Tier, bool), String> {
+fn parse_tier_requirement(c: &DoneCriterion) -> Result<(Tier, bool, u8), String> {
     let raw = c
         .params
         .get("tier")
@@ -372,7 +390,8 @@ fn parse_tier_requirement(c: &DoneCriterion) -> Result<(Tier, bool), String> {
         .get("require_different_model")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    Ok((tier, req_diff))
+    let min_reviews = extract_review_count_param(&c.params).unwrap_or(DEFAULT_REVIEW_COUNT);
+    Ok((tier, req_diff, min_reviews))
 }
 
 fn tier_rank(t: Tier) -> i32 {
@@ -391,22 +410,24 @@ fn tier_meets(
     entry_id: &str,
     required: Tier,
     require_different_model: bool,
+    required_quorum: u8,
     state: &SolveState,
 ) -> bool {
     if tier_rank(actual) < tier_rank(required) {
         return false;
     }
-    if require_different_model && actual == Tier::ModelAgreed {
+    if matches!(actual, Tier::ModelAgreed | Tier::ModelAgreedSameModel) {
         let Some(entry) = state.entry(entry_id) else {
             return false;
         };
-        if let Some(rev) = state.reviews.iter().rev().find(|r| {
-            r.target_entry_id == entry.entry_id
-                && r.verdict == ReviewVerdict::Accepted
-                && (r.entry_sha256.is_none()
-                    || r.entry_sha256.as_deref() == entry.entry_sha256.as_deref())
-        }) {
-            return !matches!(rev.independence, None | Some(ReviewIndependence::SameModel));
+        let own = state.tier(entry_id).map(|t| t.own).unwrap_or(Tier::Unchecked);
+        let tally = tally_reviews_for_entry(state, entry, required_quorum);
+        let needs_diff = require_different_model || required == Tier::ModelAgreed;
+        if matches!(own, Tier::ModelAgreed | Tier::ModelAgreedSameModel) {
+            return tally.meets_quorum(needs_diff);
+        }
+        if tally.total > 0 && actual == Tier::ModelAgreed && require_different_model {
+            return tally.meets_quorum(true);
         }
     }
     true

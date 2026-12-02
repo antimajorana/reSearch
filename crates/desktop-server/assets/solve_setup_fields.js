@@ -521,4 +521,68 @@ export function renderModelsSection(card, state, updateSameModelFlags, render) {
     );
     card.append(warn);
   }
+  renderStageAndReviewControls(card, state, render);
+}
+
+export const clampReviewCount = (n) => { const v = Math.floor(Number(n)); return Number.isFinite(v) && v >= 1 ? Math.min(5, v) : 1; };
+export const estimateExtraReviewCalls = (reviewCount, callsPerReview = 2) => (clampReviewCount(reviewCount) - 1) * Math.max(1, Math.floor(Number(callsPerReview) || 2));
+export function formatReviewCostEstimate(reviewCount, callsPerReview = 2) {
+  const c = clampReviewCount(reviewCount);
+  return c === 1 ? '1 review (0 extra calls)' : `${c} reviews (+${estimateExtraReviewCalls(c, callsPerReview)} est. calls)`;
+}
+export function resolveStageCaps(state) {
+  const isCalc = String(state?.taskKind || 'calculate') === 'calculate', b = state?.budgets || {};
+  const fullMaxCalls = Math.max(1, Math.floor(Number(b.max_model_calls) || (isCalc ? 24 : 60)));
+  const pilotMaxCalls = Math.min(fullMaxCalls, Math.max(1, Math.floor(Number(b.pilot_max_model_calls) || (isCalc ? 4 : 6))));
+  const d = Number(b.max_debug_depth ?? 2);
+  return { pilotMaxCalls, fullMaxCalls, maxDebugDepth: Number.isFinite(d) ? Math.max(0, Math.min(10, Math.floor(d))) : 2 };
+}
+
+export function renderStageAndReviewControls(card, state, render) {
+  const caps = resolveStageCaps(state), reviewCount = clampReviewCount(state?.budgets?.review_count ?? 1);
+  const sec = el('div', 'solve-stage-caps-panel'); sec.setAttribute('data-testid', 'solve-stage-caps');
+  const setBudget = (k, v) => { state.budgets = { ...(state.budgets || {}), [k]: v }; markFieldOwned(state, 'budgets'); };
+  const capField = (labelText, testId, val, min, max, onEdit) => {
+    const wrap = el('label', 'solve-cap-field'), inp = el('input', 'text-input solve-cap-input');
+    inp.type = 'number'; inp.min = String(min); inp.max = String(max); inp.value = String(val);
+    inp.setAttribute('data-testid', testId); inp.setAttribute('aria-label', labelText);
+    const onEv = (ev) => onEdit(ev.target.value, inp);
+    inp.addEventListener('change', onEv); inp.addEventListener('input', onEv);
+    wrap.append(el('span', 'solve-cap-label', labelText), inp);
+    return { wrap, inp };
+  };
+  const pilotCtl = capField('Pilot pass cap', 'solve-pilot-cap', caps.pilotMaxCalls, 1, caps.fullMaxCalls, (raw, inp) => {
+    const next = Math.min(resolveStageCaps(state).fullMaxCalls, Math.max(1, Math.floor(Number(raw) || 1)));
+    setBudget('pilot_max_model_calls', next); inp.value = String(next);
+  });
+  const fullCtl = capField('Full budget cap', 'solve-full-cap', caps.fullMaxCalls, 1, 500, (raw, inp) => {
+    const next = Math.min(500, Math.max(1, Math.floor(Number(raw) || 1)));
+    setBudget('max_model_calls', next); inp.value = String(next);
+    if ((state.budgets.pilot_max_model_calls ?? caps.pilotMaxCalls) > next) { state.budgets.pilot_max_model_calls = next; pilotCtl.inp.value = String(next); }
+  });
+  const debugCtl = capField('Debug retry depth', 'solve-debug-depth', caps.maxDebugDepth, 0, 10, (raw, inp) => {
+    const p = Number(raw); const next = Number.isFinite(p) ? Math.max(0, Math.min(10, Math.floor(p))) : 0;
+    setBudget('max_debug_depth', next); inp.value = String(next);
+  });
+  const revWrap = el('label', 'solve-cap-field'), revSel = el('select', 'compact-select solve-review-select');
+  revSel.setAttribute('data-testid', 'solve-review-count'); revSel.setAttribute('aria-label', 'Independent reviews');
+  for (let n = 1; n <= 5; n += 1) { const opt = el('option', '', String(n)); opt.value = String(n); if (n === reviewCount) opt.selected = true; revSel.append(opt); }
+  revSel.value = String(reviewCount);
+  const costEl = el('span', 'solve-review-cost', formatReviewCostEstimate(reviewCount));
+  costEl.setAttribute('data-testid', 'solve-review-cost');
+  revSel.addEventListener('change', (ev) => {
+    const next = clampReviewCount(ev.target.value);
+    setBudget('review_count', next);
+    for (const item of Array.isArray(state.done) ? state.done : []) {
+      if (item && (item.kind === 'final_tier_at_least' || item.kind === 'closure_tier_at_least')) {
+        item.params = { ...(item.params || {}) };
+        if (next > 1) item.params.min_reviews = next; else delete item.params.min_reviews;
+      }
+    }
+    costEl.textContent = formatReviewCostEstimate(next);
+    if (typeof render === 'function') render();
+  });
+  revWrap.append(el('span', 'solve-cap-label', 'Independent reviews'), revSel, costEl);
+  sec.append(pilotCtl.wrap, fullCtl.wrap, debugCtl.wrap, revWrap);
+  card.append(sec);
 }

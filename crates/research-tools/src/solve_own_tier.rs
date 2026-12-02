@@ -7,10 +7,10 @@ use crate::solve_badge::{
 };
 use crate::solve_model::{
     compute_claim_sha256, AckKind, CheckOutcome, Claim, ClaimForm, EvidenceQuoteRecord, HandleRef,
-    ReceiptProcess, ReviewIndependence, ReviewVerdict, SolveCheck, SolveEntry, SolveReview,
-    StepEntryType, StepOrigin,
+    ReceiptProcess, SolveCheck, SolveEntry, SolveReview, StepEntryType, StepOrigin,
 };
 use crate::solve_state::SolveState;
+use crate::solve_tally::{configured_review_count, tally_reviews_for_entry};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -76,18 +76,6 @@ pub fn review_cites_trivial_check(state: &SolveState, review: &SolveReview) -> b
 fn has_matching_ack(state: &SolveState, entry: &SolveEntry, kind: AckKind) -> bool {
     let Some(ref esh) = entry.entry_sha256 else { return false };
     state.acks.iter().any(|a| a.entry_id == entry.entry_id && a.kind == kind && a.entry_sha256 == *esh)
-}
-
-fn latest_matching_review<'a>(state: &'a SolveState, entry: &SolveEntry) -> Option<&'a SolveReview> {
-    state.reviews.iter().filter(|r| {
-        r.target_entry_id == entry.entry_id
-            && matches!(r.verdict, ReviewVerdict::Accepted | ReviewVerdict::Rejected)
-            && match (&entry.entry_sha256, &r.entry_sha256) {
-                (Some(e), Some(rv)) => e == rv,
-                (None, None) => true,
-                _ => false,
-            }
-    }).max_by_key(|r| r.seq)
 }
 
 fn matched_cited_quote<'a>(state: &'a SolveState, entry: &SolveEntry) -> Option<&'a EvidenceQuoteRecord> {
@@ -320,7 +308,7 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
     }
 
     let own_checks_stale = has_stale_claim_check && matching_claim_checks.is_empty();
-    let latest_review = latest_matching_review(state, entry);
+    let review_tally = tally_reviews_for_entry(state, entry, configured_review_count(state));
     let has_transcription_ack = has_matching_ack(state, entry, AckKind::Transcription);
     let has_hand_checked = has_matching_ack(state, entry, AckKind::HandChecked);
     let has_assumption_ack = has_matching_ack(state, entry, AckKind::Assumption);
@@ -354,7 +342,7 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
     };
 
     // Rule 1: Failed overrides everything and is never cleared by a later passing check.
-    let review_rejected = latest_review.is_some_and(|r| r.verdict == ReviewVerdict::Rejected);
+    let review_rejected = review_tally.refuted > 0;
     if any_claim_check_failed || review_rejected {
         return mk(Tier::Failed, sublabels, series_flags, None, false);
     }
@@ -402,10 +390,8 @@ pub(crate) fn evaluate_own(state: &SolveState, entry: &SolveEntry) -> OwnEval {
     if has_hand_checked {
         return mk(Tier::CheckedByYou, sublabels, series_flags, check_note, false);
     }
-    if let Some(review) = latest_review.filter(|r| {
-        r.verdict == ReviewVerdict::Accepted && !review_cites_trivial_check(state, r)
-    }) {
-        return mk(review_accepted_tier(state, review), sublabels, series_flags, check_note, false);
+    if let Some(review_tier) = review_tally.tier_from_tally() {
+        return mk(review_tier, sublabels, series_flags, check_note, false);
     }
 
     // Rule 6: Unchecked (with "ran" sublabel for computation step with receipt and no claims).
@@ -536,22 +522,6 @@ fn best_of(current: Option<Tier>, candidate: Tier) -> Option<Tier> {
     match current {
         Some(cur) if cur.lattice_rank() >= candidate.lattice_rank() => Some(cur),
         _ => Some(candidate),
-    }
-}
-
-fn review_accepted_tier(state: &SolveState, review: &SolveReview) -> Tier {
-    match review.independence {
-        Some(ReviewIndependence::DifferentProvider | ReviewIndependence::DifferentModel) => Tier::ModelAgreed,
-        Some(ReviewIndependence::SameModel) => Tier::ModelAgreedSameModel,
-        None => {
-            // Legacy Research review (`solve.md` 8.4 & D19): same model unless different recorded.
-            let solver_model = state.setup.as_ref().map(|s| s.roles.solver.model.as_str());
-            if review.verifier_model.as_deref().is_some_and(|vm| solver_model.is_some_and(|sm| vm != sm)) {
-                Tier::ModelAgreed
-            } else {
-                Tier::ModelAgreedSameModel
-            }
-        }
     }
 }
 

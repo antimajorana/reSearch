@@ -160,6 +160,77 @@ export function resolveSafeOwnCheckLine(stepBadge) {
   return null;
 }
 
+const R22_FORBIDDEN_TALLY_RE = /\b(verified|proved|new|novel)\b/i;
+
+function sanitizeReviewTallyText(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || R22_FORBIDDEN_TALLY_RE.test(text)) return '';
+  return text;
+}
+
+export function formatReviewTallyLine(tally) {
+  if (typeof tally === 'string') return sanitizeReviewTallyText(tally);
+  if (!tally || typeof tally !== 'object') return '';
+  const agreed = Math.max(0, Math.floor(Number(tally.agreed ?? 0) || 0));
+  const refuted = Math.max(0, Math.floor(Number(tally.refuted ?? 0) || 0));
+  const inconclusive = Math.max(0, Math.floor(Number(tally.inconclusive ?? 0) || 0));
+  const explicitTotal = Math.max(0, Math.floor(Number(tally.total ?? 0) || 0));
+  const total = explicitTotal > 0 ? explicitTotal : (agreed + refuted + inconclusive);
+  if (total === 0) return '';
+
+  if (refuted > 0) {
+    const line = agreed === 0
+      ? (total === 1 ? `${refuted} of 1 review refuted` : `${refuted} of ${total} reviews refuted`)
+      : `${agreed} of ${total} reviews agree (${refuted} refuted)`;
+    return sanitizeReviewTallyText(line);
+  }
+
+  const distinctModels = Math.max(
+    0,
+    Math.floor(Number(
+      tally.distinct_models
+        ?? tally.distinctModels
+        ?? (Array.isArray(tally.models) ? tally.models.length : tally.models)
+        ?? 0,
+    ) || 0),
+  );
+  const sameModel = Boolean(tally.same_model ?? tally.sameModel)
+    || tally.has_different_model === false
+    || tally.independent === false;
+  const hasDifferentModel = !sameModel && Boolean(
+    tally.has_different_model
+      ?? tally.hasDifferentModel
+      ?? tally.independent
+      ?? (distinctModels >= 2),
+  );
+
+  if (agreed > 0 && hasDifferentModel) {
+    const m = Math.max(1, distinctModels);
+    const mWord = m === 1 ? 'model' : 'models';
+    const line = total === 1
+      ? `1 of 1 independent review agrees (${m} ${mWord})`
+      : `${agreed} of ${total} independent reviews agree (${m} ${mWord})`;
+    return sanitizeReviewTallyText(line);
+  }
+  if (agreed > 0) {
+    const line = total === 1
+      ? '1 of 1 review agrees (same model)'
+      : `${agreed} of ${total} reviews agree (same model)`;
+    return sanitizeReviewTallyText(line);
+  }
+  const line = total === 1
+    ? `0 of 1 review agrees (${inconclusive} inconclusive)`
+    : `0 of ${total} reviews agree (${inconclusive} inconclusive)`;
+  return sanitizeReviewTallyText(line);
+}
+
+export function resolveSafeReviewTallyLine(stepBadge) {
+  if (stepBadge?.review_tally_line != null && String(stepBadge.review_tally_line).trim() !== '') {
+    return sanitizeReviewTallyText(stepBadge.review_tally_line);
+  }
+  return formatReviewTallyLine(stepBadge?.review_tally);
+}
+
 export function mapBadgeToUiSpec(stepBadge = {}, opts = {}) {
   const effective = normalizeSolveTier(stepBadge?.effective);
   const stale = Boolean(stepBadge?.stale) || effective === 'stale';
@@ -172,6 +243,8 @@ export function mapBadgeToUiSpec(stepBadge = {}, opts = {}) {
   const titleParts = [text];
   const ownLine = resolveSafeOwnCheckLine(stepBadge);
   if (ownLine) titleParts.push(ownLine);
+  const tallyLine = resolveSafeReviewTallyLine(stepBadge);
+  if (tallyLine) titleParts.push(tallyLine);
   if (stepBadge?.rests_on_line) titleParts.push(String(stepBadge.rests_on_line));
   return {
     text,
@@ -254,6 +327,13 @@ export function createSolveBadgeGroup(stepBadge = {}, opts = {}) {
     const chip = makeEl(doc, 'span', 'solve-sublabel-chip', text);
     chip.setAttribute('data-badge-role', 'sublabel');
     topRow.appendChild(chip);
+  }
+
+  const tallyLine = resolveSafeReviewTallyLine(stepBadge);
+  if (tallyLine) {
+    const tallyChip = makeEl(doc, 'span', 'solve-review-tally-chip', tallyLine);
+    tallyChip.setAttribute('data-badge-role', 'review-tally');
+    topRow.appendChild(tallyChip);
   }
 
   const checkNote = String(stepBadge?.check_note ?? '').trim();

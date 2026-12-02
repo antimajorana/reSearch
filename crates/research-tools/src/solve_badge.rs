@@ -4,6 +4,7 @@
 use crate::proof_closure::proper_ancestor_ids;
 use crate::solve_model::{RestsOnSummary, WeakestDep};
 use crate::solve_state::SolveState;
+use crate::solve_tally::{configured_review_count, tally_reviews_for_entry, ReviewTally};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,6 +128,54 @@ pub mod wording {
 
     pub fn format_broken_label(failed_ids: &[String]) -> String {
         format!("{BROKEN_RESTS_ON_FAILED_PREFIX}{}", failed_ids.join(", "))
+    }
+
+    /// Format a concise R22-clean multi-review tally line (Lesson 6).
+    pub fn format_review_tally(tally: &super::ReviewTally) -> Option<String> {
+        if tally.total == 0 {
+            return None;
+        }
+        if tally.refuted > 0 {
+            return Some(if tally.agreed == 0 {
+                if tally.total == 1 {
+                    format!("{} of 1 review refuted", tally.refuted)
+                } else {
+                    format!("{} of {} reviews refuted", tally.refuted, tally.total)
+                }
+            } else {
+                format!(
+                    "{} of {} reviews agree ({} refuted)",
+                    tally.agreed, tally.total, tally.refuted
+                )
+            });
+        }
+        if tally.agreed > 0 && tally.has_different_model {
+            let m = tally.distinct_models.max(1);
+            let m_word = if m == 1 { "model" } else { "models" };
+            return Some(if tally.total == 1 {
+                format!("1 of 1 independent review agrees ({m} {m_word})")
+            } else {
+                format!(
+                    "{} of {} independent reviews agree ({m} {m_word})",
+                    tally.agreed, tally.total
+                )
+            });
+        }
+        if tally.agreed > 0 {
+            return Some(if tally.total == 1 {
+                "1 of 1 review agrees (same model)".to_string()
+            } else {
+                format!("{} of {} reviews agree (same model)", tally.agreed, tally.total)
+            });
+        }
+        if tally.total == 1 {
+            Some(format!("0 of 1 review agrees ({} inconclusive)", tally.inconclusive))
+        } else {
+            Some(format!(
+                "0 of {} reviews agree ({} inconclusive)",
+                tally.total, tally.inconclusive
+            ))
+        }
     }
 }
 
@@ -303,6 +352,10 @@ pub struct StepBadge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_note: Option<String>,
     pub stale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_tally: Option<ReviewTally>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_tally_line: Option<String>,
 }
 
 /// The single badge function from [`SolveState`] to what is shown for `entry_id`.
@@ -359,6 +412,15 @@ pub fn badge_for_step(state: &SolveState, entry_id: &str) -> Option<StepBadge> {
     } else {
         tier.effective.provenance_tag().map(str::to_string)
     };
+    let (review_tally, review_tally_line) = state
+        .entry(entry_id)
+        .map(|entry| tally_reviews_for_entry(state, entry, configured_review_count(state)))
+        .filter(|t| t.total > 0)
+        .map(|t| {
+            let line = wording::format_review_tally(&t);
+            (Some(t), line)
+        })
+        .unwrap_or((None, None));
 
     Some(StepBadge {
         entry_id: entry_id.to_string(),
@@ -377,6 +439,8 @@ pub fn badge_for_step(state: &SolveState, entry_id: &str) -> Option<StepBadge> {
         flags: tier.flags.clone(),
         check_note: tier.check_note.clone(),
         stale: tier.stale,
+        review_tally,
+        review_tally_line,
     })
 }
 
