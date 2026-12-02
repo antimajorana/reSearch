@@ -165,8 +165,10 @@ fn prompt_gating_keeps_research_instructions_strictly_out_of_solve_and_investiga
     assert!(
         solve_a.prompt.contains("save_expr")
             && solve_a.prompt.contains("Integral(")
-            && solve_a.prompt.contains("`final_answer`"),
-        "M4: Solve CLI prompt must guide Calculate workflow:\n{}",
+            && solve_a.prompt.contains("`final_answer`")
+            && solve_a.prompt.contains("\"entry_type\"")
+            && solve_a.prompt.contains("\"final_entry_id\""),
+        "M4: Solve CLI prompt must guide Calculate workflow and required tool keys:\n{}",
         solve_a.prompt
     );
     for forbidden in ["search_formal_library", "check_symbolic_identity", "lean_check", "tool_call_ref"] {

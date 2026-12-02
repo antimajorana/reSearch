@@ -11,7 +11,7 @@
 use serde_json::{json, Map, Value};
 
 const COMPACT_STEP_RECORD_DESC: &str =
-    "Record a Solve step with dependencies, tool_call_refs, and claims over handles (no raw LaTeX). Host auto-checks run only on claims; steps without claims stay Unchecked.";
+    "Record Solve step over handles (no raw LaTeX). Host auto-checks run only on claims; without claims, steps stay Unchecked.";
 
 /// Normalize a [`tools::ToolDef`] (`description`, `input_schema`) for MCP `tools/list`.
 ///
@@ -71,7 +71,7 @@ fn compact_step_record_schema(schema: &Value) -> Map<String, Value> {
         "source_ref".into(),
         json!({
             "type": "string",
-            "description": "JSON {source_id,path,start_line,end_line,file_sha256,quote_sha256,evidence_seq}"
+            "description": "JSON QuoteRef"
         }),
     );
     props.insert(
@@ -88,7 +88,7 @@ fn compact_step_record_schema(schema: &Value) -> Map<String, Value> {
                     "relation": { "type": "string", "enum": ["eq", "le", "ge", "approx"] },
                     "domain": { "type": "string" },
                     "how": { "type": "string" },
-                    "order": { "type": "string", "description": "variable,point,n" }
+                    "order": { "type": "string", "description": "var,pt,n" }
                 }
             }
         }),
@@ -285,8 +285,8 @@ mod tests {
         });
         let wire_bytes = envelope.to_string().len();
         assert!(
-            wire_bytes < 1350,
-            "compact step_record MCP wire envelope must stay under 1350 B, got {wire_bytes} B"
+            wire_bytes < 1200,
+            "compact step_record MCP wire envelope must stay under 1200 B, got {wire_bytes} B"
         );
         assert!(
             wire_desc.contains("Host auto-checks run only on claims")
