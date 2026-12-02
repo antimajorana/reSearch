@@ -24,6 +24,7 @@ let currentConventions = '';
 let conventionsRequest = 0;
 let connectedCount = 0;
 let connectionsKnown = false;
+let connectionsRequest = 0;
 let sympyWorker = null;
 let livePipelineActive = false;
 let callbacks = {};
@@ -423,15 +424,18 @@ function syncConventionsIndicators() {
 // --- 4. Connection Status & Keyboard Shortcuts ---
 
 export async function refreshConnectionBadge(refresh = false) {
+  const req = ++connectionsRequest;
   try {
     const data = await api.getConnections(refresh);
+    if (req !== connectionsRequest) return connectedCount;
     const list = Array.isArray(data && data.connections) ? data.connections : [];
     connectedCount = list.filter((c) => c && c.connected).length;
     sympyWorker = data?.capabilities?.sympy_worker || null;
   } catch {
+    if (req !== connectionsRequest) return connectedCount;
     // Keep prior count
   } finally {
-    connectionsKnown = true;
+    if (req === connectionsRequest) connectionsKnown = true;
   }
   const btn = document.getElementById('settings-btn');
   if (btn) {

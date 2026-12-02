@@ -548,11 +548,9 @@ test('N16 Empty hero hides Connect callout while connectionsKnown is false and r
   const prevWin = globalThis.window;
   let fetchMode = 'reject';
   globalThis.wbN16Api = {
-    getConnections: async () => {
-      if (fetchMode === 'reject') throw new Error('offline');
-      if (fetchMode === 'connected') return { connections: [{ id: 'openai', connected: true }] };
-      return { connections: [] };
-    },
+    getConnections: async () => (typeof fetchMode === 'function' ? fetchMode()
+      : fetchMode === 'reject' ? Promise.reject(new Error('offline'))
+      : fetchMode === 'connected' ? { connections: [{ id: 'openai', connected: true }] } : { connections: [] }),
     getProviderSettings: async () => ({}),
   };
   t.after(() => {
@@ -588,9 +586,14 @@ test('N16 Empty hero hides Connect callout while connectionsKnown is false and r
   assert.equal(wb.getWorkbenchSnapshot().connectionsKnown, true);
   assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: wb.getWorkbenchSnapshot })), true);
 
-  // Connected provider hides Connect callout
+  // Connected provider hides Connect callout, and stale slower fetch must not overwrite newer state
+  let resSlow;
+  fetchMode = () => new Promise((r) => { resSlow = r; });
+  const pSlow = wb.refreshConnectionBadge(false);
   fetchMode = 'connected';
   await wb.refreshConnectionBadge(true);
+  resSlow({ connections: [] });
+  await pSlow;
   assert.equal(wb.getWorkbenchSnapshot().connectedCount, 1);
   assert.equal(hasCallout(turns.buildEmptyHero({ getSetupInfo: wb.getWorkbenchSnapshot })), false);
 });

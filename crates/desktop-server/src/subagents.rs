@@ -172,7 +172,7 @@ pub fn builtin_agents_json() -> Vec<Value> {
             "role_key": "subagent_builder",
             "name": "Subagent Builder",
             "role": "In-App Subagent Creator Agent",
-            "when": "Invoked inside Settings -> Subagents -> Create with AI Agent.",
+            "when": "Invoked inside Settings -> Agents -> Create a specialist.",
             "category": "builder",
             "summary": "Designs specialist subagent profiles (prompt, tool discipline, default rigor, reasoning effort) from a short research goal."
         }),
