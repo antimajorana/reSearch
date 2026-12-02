@@ -5,13 +5,13 @@ use serde_json::json;
 fn ev(seq: u64, kind: &str, payload: Value) -> Event {
     Event {
         seq,
-        session_id: "s-m3".to_string(),
+        session: "s-m3".to_string(),
         ts_ms: (seq as i64) * 1000,
         kind: kind.to_string(),
         schema_version: 1,
         payload,
         prev_hash: String::new(),
-        hash: format!("h-{seq}"),
+        event_hash: format!("h-{seq}"),
     }
 }
 
