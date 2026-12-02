@@ -126,8 +126,12 @@ fn m12_session_abort_detail_surfaces_in_solve_view_and_session_endpoint() {
     let (port, tok) = (srv.addr.port(), srv.info.token.clone());
     let sid = "s-m12-abort-pin";
 
+    let hdrs = [("X-ReSearch-Token", tok.as_str())];
+    let create_body = serde_json::to_vec(&json!({ "id": sid, "mode": "solve" })).unwrap();
+    let (create_st, _, create_raw) = raw_http(port, "POST", "/api/sessions", &hdrs, &create_body);
+    assert_eq!(create_st, 200, "create solve session failed: {}", String::from_utf8_lossy(&create_raw));
+
     let ledger = Ledger::open(&data).unwrap();
-    ledger.append_with_hash(sid, "solve.started", 1, &json!({})).unwrap();
     ledger
         .append_with_hash(
             sid,
@@ -178,12 +182,15 @@ fn m12_session_abort_detail_surfaces_in_solve_view_and_session_endpoint() {
         )
         .unwrap();
 
-    let raw = raw_http(
+    let (st, _, raw) = raw_http(
         port,
-        &format!("GET /api/sessions/{sid}/solve/view HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\nConnection: close\r\n\r\n"),
+        "GET",
+        &format!("/api/sessions/{sid}/solve/view"),
+        &hdrs,
+        b"",
     );
-    let body = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    let view: Value = serde_json::from_str(body).expect("solve view JSON");
+    assert_eq!(st, 200, "GET solve/view failed ({st}): {}", String::from_utf8_lossy(&raw));
+    let view: Value = serde_json::from_slice(&raw).expect("solve view JSON");
     assert_eq!(view["run_state"]["state"], "interrupted", "{view}");
     assert_eq!(
         view["run_state"]["detail"],
