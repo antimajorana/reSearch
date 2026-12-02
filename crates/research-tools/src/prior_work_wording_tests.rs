@@ -377,34 +377,35 @@ fn idea_prose_rejects_absolute_phrases_and_unicode_bypasses_and_allows_first_cal
 
 #[test]
 fn format_coverage_scope_with_reports_http_403_refusal_instead_of_no_answer() {
-    let cov = SearchCoverage {
-        preset: SearchPreset::Quick,
-        providers: vec![
-            ProviderCoverage {
-                provider: LitProvider::Arxiv,
-                state: ProviderCoverageState::Failed,
-                queries_ok: 0,
-                queries_failed: 3,
-                queries_rate_limited: 0,
-                queries_skipped_budget: 0,
-                queries_unsupported: 0,
-                seed_lookup_queries_ok: 0,
-                hits: 0,
-            },
-            ProviderCoverage {
-                provider: LitProvider::Inspire,
-                state: ProviderCoverageState::Ok,
-                queries_ok: 3,
-                queries_failed: 0,
-                queries_rate_limited: 0,
-                queries_skipped_budget: 0,
-                queries_unsupported: 0,
-                seed_lookup_queries_ok: 0,
-                hits: 12,
-            },
-        ],
-        ..SearchCoverage::default()
+    let mut input = CoverageInput {
+        preset: ExplorePreset::Quick,
+        ..Default::default()
     };
+    for i in 1..=3 {
+        input.queries.push(QueryCoverageRecord {
+            qid: format!("q-a-{i}"),
+            provider: LitProvider::Arxiv,
+            perspective_id: None,
+            perspective_kind: None,
+            status: QueryOutcomeStatus::Failed,
+            hits: 0,
+            cached: false,
+            is_seed_lookup: false,
+            found_papers: vec![],
+        });
+        input.queries.push(QueryCoverageRecord {
+            qid: format!("q-i-{i}"),
+            provider: LitProvider::Inspire,
+            perspective_id: None,
+            perspective_kind: None,
+            status: QueryOutcomeStatus::Ok,
+            hits: 4,
+            cached: false,
+            is_seed_lookup: false,
+            found_papers: vec![],
+        });
+    }
+    let cov = compute_coverage(&input);
     let with_refused = format_coverage_scope_with(&cov, &[LitProvider::Arxiv]);
     assert!(
         with_refused.contains("arXiv: refused (HTTP 403 on 3 queries)") && with_refused.contains("retry later"),

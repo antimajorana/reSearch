@@ -5,6 +5,7 @@
 
 use ledger::Event;
 use research_tools::idea_brief::{EVENT_IDEA_ANSWER, UI_SHARPENED_IDEA_LABEL};
+use research_tools::lit_providers::LitProvider;
 use research_tools::prior_work_wording::{
     format_coverage_scope_with, format_library_coverage, format_provider_coverage,
     format_refused_provider,
