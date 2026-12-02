@@ -249,9 +249,7 @@ function wireShellControls() {
 }
 
 function setActiveTitle(t) { if (el.sessionTitle?.dataset) el.sessionTitle.dataset.rawTitle = String(t ?? '').trim(); renderMathTextInto(el.sessionTitle, t); }
-
 let railRunPoll = null;
-
 async function refreshSessionList() {
   const request = ++sessionListRequest;
   try {
@@ -270,10 +268,7 @@ async function refreshSessionList() {
   }
   renderSessionList();
   clearTimeout(railRunPoll);
-  railRunPoll = null;
-  if (railHasRunning(state.sessions)) {
-    railRunPoll = setTimeout(refreshSessionList, 5000);
-  }
+  railRunPoll = railHasRunning(state.sessions) ? setTimeout(refreshSessionList, 5000) : null;
   refreshProjectSessions();
 }
 
