@@ -244,10 +244,12 @@ pub fn build_investigation_handoff_request(
             let expanded = eq_math.as_deref().map(|m| tex::expand_paper_macros(m, &rec.skeleton.macros));
             let free = expanded.as_deref().map(tex::equation_free_symbols).unwrap_or_default();
             let symbols = tex::merge_symbols(free, table_symbols, MAX_ASK_ITEMS);
-            let desc = expanded
+            // The task sentence also seeds the Solve statement (`solve_statement`): Solve's preview and
+            // solver have no paper macros, and the quoted `statement.text` carries no task verb.
+            let task_text = expanded
                 .map(|m| format!("Derive the following equation from the paper ({node_label}):\n$$\n{m}\n$$"))
-                .filter(|d| d.chars().count() <= MAX_STATEMENT_CHARS)
-                .unwrap_or_else(|| non_empty_description(&node_label, &stmt_text));
+                .filter(|d| d.chars().count() <= MAX_STATEMENT_CHARS);
+            let desc = task_text.clone().unwrap_or_else(|| non_empty_description(&node_label, &stmt_text));
             let title = clamp_chars(&format!("Derive in Solve — {node_label}"), MAX_TITLE_CHARS);
             let ask = HandoffAsk::Solve(SolveHandoffAsk {
                 task_kind,
@@ -257,6 +259,7 @@ pub fn build_investigation_handoff_request(
                 check_first: Vec::new(),
                 risks: Vec::new(),
                 stop_if: Vec::new(),
+                solve_statement: task_text,
             });
             (Mode::Solve, title, ask)
         }

@@ -139,13 +139,15 @@ fn end(id: &str) -> ModelResponse {
     reply(id, StopReason::EndTurn, vec![ContentBlock::Text { text: "Stopping.".into() }])
 }
 
-/// Turn 1 records an assumption and a claim-less (Unchecked) final; turn 2 calls `solve_finish`,
-/// which reports `finished_open_items` against `final_tier_at_least verified`.
+/// Turn 1 records an assumption and a claim-less (Unchecked) `result` as the final entry; turn 2
+/// calls `solve_finish`, which reports `finished_open_items` against `final_tier_at_least
+/// verified`. F25 refuses a claim-less `final_answer` under `calculate`, and `solve_finish`
+/// accepts a `result` as the final entry there.
 fn open_items_turns() -> Vec<ModelResponse> {
     vec![
         reply("t1", StopReason::ToolUse, vec![
             tool("a1", "step_record", json!({ "entry_type": "assumption", "summary": "given", "details": "d", "depends_on": [] })),
-            tool("a2", "step_record", json!({ "entry_type": "final_answer", "summary": "x = 2", "details": "no claims", "depends_on": ["e-1"] })),
+            tool("a2", "step_record", json!({ "entry_type": "result", "summary": "x = 2", "details": "no claims", "depends_on": ["e-1"] })),
         ]),
         finish("t2"),
     ]
@@ -164,6 +166,10 @@ fn note(i: usize) -> ModelResponse {
 }
 
 fn seed(ledger: &Ledger, sid: &str, per_leg: u32) {
+    seed_with_run_cap(ledger, sid, per_leg, 24);
+}
+
+fn seed_with_run_cap(ledger: &Ledger, sid: &str, per_leg: u32, run_cap: u32) {
     ledger.append_with_hash(sid, event_kinds::SOLVE_STARTED, 1, &json!({ "origin": "new" })).unwrap();
     let msha = compute_math_sha256(&[], &Default::default(), &[], "");
     ledger.append_with_hash(sid, event_kinds::SOLVE_SETUP, 1, &json!({
@@ -172,7 +178,7 @@ fn seed(ledger: &Ledger, sid: &str, per_leg: u32) {
         "done": [{ "id": "final_result_tier", "kind": "final_tier_at_least", "params": { "tier": "verified" } }],
         "conventions": "", "symbols": [], "dimensions": {}, "assumptions": [], "sources": [],
         "roles": { "solver": { "provider": "anthropic", "model": "claude-sonnet-4-5" }, "verifier": { "provider": "openai", "model": "gpt-4.1" } },
-        "budgets": { "max_model_calls": 24, "max_wall_minutes": 30, "max_model_calls_per_leg": per_leg, "max_review_loops": 2, "max_gate_bounces": 3 },
+        "budgets": { "max_model_calls": run_cap, "max_wall_minutes": 30, "max_model_calls_per_leg": per_leg, "max_review_loops": 2, "max_gate_bounces": 3 },
         "review": "final_only", "tool_profile": "solve/1", "math_sha256": msha
     })).unwrap();
 }
@@ -278,4 +284,62 @@ fn cap_inside_repair_round_completes_as_done_with_open_items_and_continue_does_n
     let events2 = ledger.read_session("s-f3-cap").unwrap();
     assert_eq!(count(&events2, event_kinds::SOLVE_DONE), 2);
     assert_eq!(count(&events2, event_kinds::SOLVE_REPAIR_ROUND), 1, "one repair round per run");
+}
+
+/// Mirrors the loop's prompt-size estimate (system, message blocks, tool names and descriptions).
+fn estimated_chars(req: &ModelRequest) -> usize {
+    let mut chars = req.system.as_deref().map_or(0, |s| s.chars().count());
+    for m in &req.messages {
+        for b in &m.content {
+            chars += match b {
+                ContentBlock::Text { text } => text.chars().count(),
+                ContentBlock::ToolUse { name, input, .. } => name.chars().count() + input.to_string().chars().count(),
+                ContentBlock::ToolResult { content, .. } => content.chars().count(),
+                _ => 0,
+            };
+        }
+    }
+    chars + req.tools.iter().map(|t| t.name.chars().count() + t.description.chars().count()).sum::<usize>()
+}
+
+/// Review finding (F3/D6): a context auto checkpoint inside the repair round tags its
+/// `session.resume` with `repair_round`, so when the run cap later ends the round the run still
+/// reads "Done with open items" and not Running.
+#[test]
+fn auto_checkpoint_inside_repair_round_keeps_done_with_open_items() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let script = || {
+        let mut turns = open_items_turns();
+        turns.extend((3..=7).map(note));
+        turns
+    };
+    // Probe: the same script without auto checkpoints measures the prompt size of each turn.
+    seed_with_run_cap(&ledger, "s-f3-probe", 20, 7);
+    let (env_p, router_p, gate_p) = router(tmp.path(), "s-f3-probe");
+    let probe = QueueTransport::new(script());
+    let mut cfg_p = cfg(env_p, gate_p);
+    cfg_p.context_window_chars = 0;
+    run_solve_loop(&probe, &router_p, &ledger, &cfg_p, &mut NoopSink).unwrap();
+    let sizes: Vec<usize> = probe.seen.lock().unwrap().iter().map(estimated_chars).collect();
+    assert!(sizes.len() >= 4 && sizes[2] < sizes[3], "{sizes:?}");
+
+    // Real run: the checkpoint fires at turn 4 (the repair round starts at turn 3); run cap 7
+    // leaves 5 calls at the repair start, enough to start it, and then ends it.
+    seed_with_run_cap(&ledger, "s-f3-ckpt", 20, 7);
+    let (env, router_r, gate) = router(tmp.path(), "s-f3-ckpt");
+    let tr = QueueTransport::new(script());
+    let mut cfg_r = cfg(env, gate);
+    cfg_r.context_window_chars = (sizes[3] * 100).div_ceil(60);
+    let out = run_solve_loop(&tr, &router_r, &ledger, &cfg_r, &mut NoopSink).unwrap();
+    assert_eq!(out, SessionOutcome::Completed { turns: 7, stop_reason: "repair_budget_exhausted".into() });
+    let events = ledger.read_session("s-f3-ckpt").unwrap();
+    let resumes: Vec<&Event> = events.iter().filter(|e| e.kind == "session.resume").collect();
+    assert!(!resumes.is_empty(), "expected an auto checkpoint inside the repair round");
+    assert!(resumes.iter().all(|e| e.payload["repair_round"] == json!(true)), "untagged in-round resume");
+    assert_eq!(count(&events, event_kinds::SOLVE_PAUSED), 0);
+    assert_eq!(
+        SolveState::from_events(&events).run_status,
+        SolveRunStatus::Done(SolveDoneStatus::FinishedOpenItems)
+    );
 }

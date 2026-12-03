@@ -327,6 +327,7 @@ pub fn resume_solve_loop(
         &run_id,
         &brief,
         &brief_sha256,
+        false,
     )?;
     let gate = match &cfg.solve_gate {
         Some(g) => {
@@ -419,8 +420,9 @@ fn run_solve_legs(
             let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
             let (brief, sha) = write_checkpoint(audit, &events, ctx.leg, "context", cfg.brief_budget_chars)?;
             ctx.leg = ctx.leg.saturating_add(1);
-            let resume_ev =
-                emit_brief_resume(audit, transport, router, cfg, setup, ctx.leg, &ctx.run_id, &brief, &sha)?;
+            let resume_ev = emit_brief_resume(
+                audit, transport, router, cfg, setup, ctx.leg, &ctx.run_id, &brief, &sha, ctx.repair_active,
+            )?;
             gate.set_leg_start_seq(resume_ev.seq);
             ctx.leg_start_seq = resume_ev.seq;
             ctx.messages = vec![Message {
@@ -428,6 +430,9 @@ fn run_solve_legs(
                 content: vec![ContentBlock::Text { text: brief }],
             }];
             if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
+                if repair_cap_reached(&ctx, &trigger) {
+                    return end_completed(audit, REPAIR_BUDGET_EXHAUSTED, total_turns, ctx.start_turn, started);
+                }
                 return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
             }
         }

@@ -3,6 +3,7 @@
 //! one listed as re-rooted past, never the newer e-4.
 
 use super::{build_ledger_result_sheet, project_live_done};
+use crate::solve_view::helpers::{done_open_items, overlay_live_done};
 use ledger::Event;
 use research_tools::solve_model::{event_kinds, SolveDoneStatus};
 use research_tools::solve_state::SolveState;
@@ -66,4 +67,26 @@ fn live_sheet_evaluates_newest_final_and_lists_only_the_earlier_one() {
     let sheet = build_ledger_result_sheet(&state);
     assert_eq!(sheet["final_entry_id"], "e-4");
     assert_eq!(sheet["status"], "finished_open_items");
+}
+
+#[test]
+fn narrative_and_open_items_written_for_the_older_final_are_marked_stale() {
+    let state = repaired_state();
+    let live = project_live_done(&state).expect("live projection");
+    // Tier (unchecked) and status (finished_open_items) match the stored solve.done, but the
+    // summary and open items were written for e-3 while the sheet now headlines e-4.
+    let done = overlay_live_done(state.done.as_ref(), Some(&live));
+    assert_eq!(done["narrative_stale"], true, "{done}");
+    assert_eq!(done["narrative_final_entry_id"], "e-3");
+    assert_eq!(done["final_entry_id"], "e-3");
+
+    // The run bar's open items describe the final the sheet evaluates (e-4), not e-3.
+    let items = done_open_items(&state, Some(&live));
+    let unmet = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "unmet_criterion")
+        .unwrap_or_else(|| panic!("live unmet criterion missing: {items}"));
+    assert_eq!(unmet["evidence"]["final_entry_id"], "e-4");
 }

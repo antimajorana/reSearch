@@ -467,7 +467,32 @@ test('N13: Result sheet marks stale model narrative when narrative_stale is true
   }
 });
 
-test('Pkg 6: renders locked target pill and dropped-dependencies diff cleanly without innerHTML', () => {
+test('F7: stale narrative names the older final it was written for when a newer final headlines the sheet', () => {
+  const dom = makeFakeDom();
+  try {
+    const view = loadFixture();
+    view.result_sheet = { done: true, status: 'finished_open_items', status_line: 'Done with open items', criteria: [] };
+    view.done.narrative_stale = true;
+    view.done.narrative_tier = 'unchecked';
+    view.done.narrative_final_entry_id = 'e-3';
+    view.done.summary_markdown = 'The coefficient is -pi^2/360.';
+    view.done.open_items = ['Check the e-3 coefficient'];
+
+    const sheet = renderSolveResultSheet(globalThis.document, view, new Map(), { katex: null });
+    assert.equal(
+      sheet.querySelector('.solve-result-summary-wrap')?.querySelector('.solve-subhead')?.textContent,
+      'Summary (written by model for final e-3 when the result was Unchecked; the result has changed since)',
+    );
+    assert.equal(
+      sheet.querySelector('[data-testid="solve-result-open-items"]')?.querySelector('.solve-subhead')?.textContent,
+      'Open items at that time (written by model for final e-3)',
+    );
+  } finally {
+    dom.restore();
+  }
+});
+
+test('Pkg 6:renders locked target pill and dropped-dependencies diff cleanly without innerHTML', () => {
   const dom = makeFakeDom();
   try {
     const selected = [];

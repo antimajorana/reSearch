@@ -11,10 +11,11 @@ use desktop_server::investigation_handoff::{build_derive_in_solve_request, parse
 use desktop_server::investigation_skeleton::pin_source_and_build_skeleton;
 use desktop_server::sse::SseHub;
 use desktop_server::state::{DesktopState, SessionMeta};
-use export::handoff::HandoffAsk;
+use export::handoff::{prefill_solve_setup, HandoffAsk};
 use research_tools::ingest_bytes;
 use research_tools::paper_key::PaperKey;
 use research_tools::skeleton::SkNodeKind;
+use research_tools::solve_model::validate_expr_name;
 use research_tools::{IngestRequest, WorkspaceSandbox};
 use serde_json::json;
 use std::path::Path;
@@ -109,6 +110,18 @@ fn derive_in_solve_sends_clean_equation_task_sentence_and_free_symbols() {
         assert!(names.contains(&want), "symbol `{want}` missing: {names:?}");
     }
     assert!(!names.contains(&"f") && !names.contains(&"\\f"), "macro name leaked as a symbol: {names:?}");
+    for name in &names {
+        assert!(validate_expr_name(name).is_ok(), "Solve setup would reject symbol `{name}`: {names:?}");
+    }
+
+    // The Solve setup statement (not only the target line) carries the task verb, the expanded
+    // macros, and no `\label` / alignment `&`; `statement.text` stays the quoted equation.
+    let prefill = prefill_solve_setup(&req.packet, 0).expect("solve prefill");
+    let solve_stmt = &prefill.statement;
+    assert!(solve_stmt.starts_with("Derive the following equation"), "solve statement: {solve_stmt}");
+    assert!(solve_stmt.contains("\\frac{L}{\\pi a}") && !solve_stmt.contains("\\f{"), "solve statement: {solve_stmt}");
+    assert!(!solve_stmt.contains("\\label") && !solve_stmt.contains('&'), "solve statement: {solve_stmt}");
+    assert!(stmt.contains("\\f{L}{\\pi a}"), "statement.text must stay the quoted source: {stmt}");
 
     let (status, created) = handle_create_handoff(&state, sid, &serde_json::to_vec(&req).unwrap()).unwrap();
     assert_eq!(status, 201);

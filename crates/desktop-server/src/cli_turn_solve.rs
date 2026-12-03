@@ -525,6 +525,8 @@ pub fn maybe_run_cli_solve_repair_turn(
         "status": "finished_open_items",
         "final_entry_id": live.final_entry_id,
         "criteria": live.criteria,
+        // F3(c): `repairable_open_items` names the dependency that caps the final's tier.
+        "rests_on": live.rests_on,
     });
     let Some((below_target, unmet_ids)) = repairable_open_items(&live_finish) else {
         return Ok(false);

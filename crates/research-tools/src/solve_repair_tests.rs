@@ -7,7 +7,9 @@ use serde_json::json;
 use tempfile::TempDir;
 
 /// Seeds a calculate setup (budgets 24/16, review final_only), `model_calls` model requests, a
-/// sympy receipt, an assumption `e-1` and a claim-less final_answer `e-2`.
+/// sympy receipt, an assumption `e-1` and a claim-less (Unchecked) `result` `e-2` as the final
+/// entry. F25 refuses a claim-less `final_answer` under `calculate`; `solve_finish` accepts a
+/// `result` there.
 fn seed_m6_session(env: &ResearchEnv, ledger: &Ledger, sid: &str, model_calls: usize) {
     ledger
         .append_with_hash(
@@ -46,7 +48,7 @@ fn seed_m6_session(env: &ResearchEnv, ledger: &Ledger, sid: &str, model_calls: u
     for _ in 0..model_calls {
         ledger.append(sid, "model.request", 1, &json!({})).unwrap();
     }
-    // Seed a sympy receipt and an assumption + claim-less final_answer.
+    // Seed a sympy receipt and an assumption + claim-less final entry.
     ledger
         .append(sid, event_kinds::TOOL_REQUEST, 1, &json!({ "call_id": "c-1", "tool": "sympy_eval", "caller": "claude-code-cli:s-m6-repair" }))
         .unwrap();
@@ -69,7 +71,7 @@ fn seed_m6_session(env: &ResearchEnv, ledger: &Ledger, sid: &str, model_calls: u
         sid,
         "claude-code-cli:s-m6-repair",
         &json!({
-            "entry_type": "final_answer",
+            "entry_type": "result",
             "summary": "I = 1/3",
             "details": "Computed without claims.",
             "depends_on": ["e-1"],

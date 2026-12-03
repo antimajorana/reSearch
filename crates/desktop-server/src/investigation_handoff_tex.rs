@@ -4,7 +4,7 @@
 //! Zero model calls. Expansion uses only the paper's `skeleton.macros` (`\def`, `\newcommand`).
 
 use research_tools::skeleton::MacroDef;
-use research_tools::solve_model::SymbolSpec;
+use research_tools::solve_model::{validate_expr_name, SymbolSpec};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Display-math environments whose wrapper is removed from an equation statement.
@@ -100,13 +100,22 @@ fn skip_braced_arg(s: &str) -> &str {
 
 /// Clean a display-equation body for Solve: drop the outer environment, `\label`, `\tag`,
 /// `\nonumber`/`\notag`, alignment `&` and comments, turn `\\` into a newline, and trim the
-/// trailing sentence punctuation the paper puts after the equation.
+/// trailing sentence punctuation the paper puts after the equation. Only the outer alignment is
+/// removed: `&` and `\\` inside a nested environment (`pmatrix`, `cases`, `array`, ...) or a brace
+/// group (`\substack{..}`) are matrix/case structure and are copied verbatim.
 pub(super) fn clean_display_math(raw: &str) -> String {
     let body = strip_outer_math_env(raw);
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
+    let (mut env_depth, mut brace_depth) = (0usize, 0usize);
     while let Some(ch) = rest.chars().next() {
+        let nested = env_depth > 0 || brace_depth > 0;
         if let Some(after) = rest.strip_prefix("\\\\") {
+            if nested {
+                out.push_str("\\\\");
+                rest = after;
+                continue;
+            }
             out.push('\n');
             rest = match after.strip_prefix('[').and_then(|r| r.find(']').filter(|&c| c < 16).map(|c| &r[c + 1..])) {
                 Some(r) => r,
@@ -122,6 +131,11 @@ pub(super) fn clean_display_math(raw: &str) -> String {
             } else if matches!(name, "nonumber" | "notag") {
                 rest = &rest[1 + name_len..];
             } else {
+                match name {
+                    "begin" => env_depth += 1,
+                    "end" => env_depth = env_depth.saturating_sub(1),
+                    _ => {}
+                }
                 let len = if name_len > 0 {
                     1 + name_len
                 } else if rest.len() > 1 {
@@ -135,7 +149,15 @@ pub(super) fn clean_display_math(raw: &str) -> String {
             continue;
         }
         match ch {
-            '&' => out.push(' '),
+            '&' if !nested => out.push(' '),
+            '{' => {
+                brace_depth += 1;
+                out.push(ch);
+            }
+            '}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                out.push(ch);
+            }
             '%' => {
                 rest = rest.find('\n').map_or("", |i| &rest[i..]);
                 continue;
@@ -259,29 +281,120 @@ fn read_subscript(tex: &str, pos: usize) -> (String, usize) {
     }
 }
 
-/// Index just before the `}` that closes the group containing `pos` (or the end of `tex`).
-fn skip_to_group_end(tex: &str, pos: usize) -> usize {
+/// Index just before the `}` that closes the group containing `pos`; `None` at top level.
+fn skip_to_group_end(tex: &str, pos: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (k, c) in tex[pos..].char_indices() {
         match c {
             '{' => depth += 1,
-            '}' if depth == 0 => return pos + k,
+            '}' if depth == 0 => return Some(pos + k),
             '}' => depth -= 1,
             _ => {}
         }
     }
-    tex.len()
+    None
 }
 
-fn push_unique(out: &mut Vec<String>, name: String) {
-    if !out.contains(&name) {
-        out.push(name);
+/// End of the one token an unbraced top-level font switch (`\cal L`, `\rm d`) applies to: the
+/// next letter run, braced group or control word.
+fn skip_font_switch_token(tex: &str, pos: usize) -> usize {
+    let start = pos + (tex[pos..].len() - tex[pos..].trim_start().len());
+    let rest = &tex[start..];
+    match rest.as_bytes().first() {
+        Some(b'{') => start + braced_group_end(rest).unwrap_or(rest.len()),
+        Some(b'\\') => start + 1 + rest[1..].bytes().take_while(u8::is_ascii_alphabetic).count().max(1),
+        Some(c) if c.is_ascii_alphabetic() => start + rest.bytes().take_while(u8::is_ascii_alphabetic).count(),
+        _ => start,
     }
 }
 
-/// Free symbols of a (cleaned, macro-expanded) equation, in order of first appearance: single
-/// letters with an optional subscript (`S_A`), and Greek letters (`\sigma`). Skips control words,
-/// function names, `\pi`, the differential `d` of `dx`, and the arguments of `\label`, `\text`,
+/// Is the one-letter run `d` at `i..i + 1` a differential or Leibniz operator rather than a
+/// symbol: `d^4x`, `d x`, `d\theta`, `\,d\tau`, or the numerator of `\frac{d}{dt}` / `\frac{d^2}{dx^2}`?
+fn is_differential_d(tex: &str, i: usize) -> bool {
+    let mut after = &tex[i + 1..];
+    if let Some(sup) = after.strip_prefix('^') {
+        let sup = sup.trim_start();
+        after = if sup.starts_with('{') {
+            braced_group_end(sup).map_or("", |e| &sup[e..])
+        } else {
+            sup.trim_start_matches(|c: char| c.is_ascii_digit())
+        };
+    }
+    let mut next = after.trim_start();
+    while let Some(r) = ["\\,", "\\;", "\\!", "\\ ", "~"].iter().find_map(|p| next.strip_prefix(p)) {
+        next = r.trim_start();
+    }
+    let starts_variable = next.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || next.strip_prefix('\\').is_some_and(|r| {
+            let word = r.bytes().take_while(u8::is_ascii_alphabetic).count();
+            GREEK.contains(&&r[..word])
+        });
+    if starts_variable {
+        return true;
+    }
+    // `\frac{d}{d..}`: a numerator that is just `d` (or `d^n`) over a denominator starting with `d`.
+    let before = tex[..i].trim_end();
+    let Some(open) = before.strip_suffix('{').filter(|b| b.trim_end().ends_with("\\frac")) else {
+        return false;
+    };
+    let num = &tex[open.len()..];
+    braced_group_end(num).is_some_and(|e| num[e..].trim_start().starts_with("{d"))
+}
+
+/// Solve's identifier form of a TeX symbol name, mirroring Solve setup's prefill
+/// (`normalize_symbol_token`): drop the backslash (`\gamma_A` -> `gamma_A`), map `\varepsilon` ->
+/// `eps` etc., flatten a subscript to its letters and digits (`L_{a,b}` -> `L_ab`,
+/// `T_{\rm eff}` -> `T_eff`), and drop the name when Solve setup's validator would still reject it.
+pub(super) fn solve_symbol_name(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let (base, sub) = raw.split_once('_').unwrap_or((raw, ""));
+    let base = match base.trim().trim_start_matches('\\') {
+        "varepsilon" => "eps",
+        "varphi" => "phi",
+        "vartheta" => "theta",
+        "varrho" => "rho",
+        other => other,
+    };
+    let mut flat = String::new();
+    let mut rest = sub;
+    while let Some(c) = rest.chars().next() {
+        if c == '\\' {
+            let word = rest[1..].bytes().take_while(u8::is_ascii_alphabetic).count();
+            let name = &rest[1..1 + word];
+            if !FONT_SWITCHES.contains(&name) && !SKIP_ARG_CMDS.contains(&name) {
+                flat.push_str(name);
+            }
+            let len = if word > 0 || rest.len() == 1 { 1 + word } else { 1 + next_char_len(rest, 1) };
+            rest = &rest[len..];
+            continue;
+        }
+        if c.is_ascii_alphanumeric() || c == '_' {
+            flat.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    let flat = flat.trim_matches('_');
+    if flat.is_empty() && !sub.trim().is_empty() {
+        return None; // `z_*`: a decoration Solve cannot name; never conflate it with `z`.
+    }
+    let name = if flat.is_empty() { base.to_string() } else { format!("{base}_{flat}") };
+    validate_expr_name(&name).ok()?;
+    Some(name)
+}
+
+/// Record a symbol under Solve's identifier form (see [`solve_symbol_name`]), once.
+fn push_symbol(out: &mut Vec<String>, raw: &str) {
+    if let Some(name) = solve_symbol_name(raw) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+}
+
+/// Free symbols of a (cleaned, macro-expanded) equation, in order of first appearance and in
+/// Solve's identifier form: single letters with an optional subscript (`S_A`, `L_ab`) and Greek
+/// letters (`sigma`, `gamma_A`). Skips control words, function names, `\pi`, the differential
+/// `d` (`dx`, `d^4x`, `d\theta`, `\frac{d}{dt}`), and the arguments of `\label`, `\text`,
 /// `\mathrm`, `\mbox` and font switches.
 pub(super) fn equation_free_symbols(tex: &str) -> Vec<String> {
     let b = tex.as_bytes();
@@ -298,10 +411,11 @@ pub(super) fn equation_free_symbols(tex: &str) -> Vec<String> {
             i = if SKIP_ARG_CMDS.contains(&name) {
                 tex.len() - skip_braced_arg(&tex[end..]).len()
             } else if FONT_SWITCHES.contains(&name) {
-                skip_to_group_end(tex, end)
+                // `{\rm Re}`: rest of the group is text; a top-level `\cal L` covers one token only.
+                skip_to_group_end(tex, end).unwrap_or_else(|| skip_font_switch_token(tex, end))
             } else if GREEK.contains(&name) {
                 let (sub, next) = read_subscript(tex, end);
-                push_unique(&mut out, format!("\\{name}{sub}"));
+                push_symbol(&mut out, &format!("\\{name}{sub}"));
                 next
             } else {
                 end
@@ -314,11 +428,15 @@ pub(super) fn equation_free_symbols(tex: &str) -> Vec<String> {
             let after_caret = i > 0 && b[i - 1] == b'^';
             if after_caret {
                 // `^x` superscripts only the first letter.
-                push_unique(&mut out, run[..1].to_string());
+                push_symbol(&mut out, &run[..1]);
                 i += 1;
                 continue;
             }
             let mut next_i = run_end;
+            if run == "d" && is_differential_d(tex, i) {
+                i = run_end;
+                continue;
+            }
             if !(run.len() > 1 && FUNCTION_WORDS.contains(&run)) {
                 for (k, ch) in run.char_indices() {
                     let last = i + k + 1 == run_end;
@@ -327,10 +445,10 @@ pub(super) fn equation_free_symbols(tex: &str) -> Vec<String> {
                     }
                     if last {
                         let (sub, next) = read_subscript(tex, run_end);
-                        push_unique(&mut out, format!("{ch}{sub}"));
+                        push_symbol(&mut out, &format!("{ch}{sub}"));
                         next_i = next;
                     } else {
-                        push_unique(&mut out, ch.to_string());
+                        push_symbol(&mut out, &ch.to_string());
                     }
                 }
             }
@@ -342,18 +460,17 @@ pub(super) fn equation_free_symbols(tex: &str) -> Vec<String> {
     out
 }
 
-fn symbol_key(name: &str) -> String {
-    name.chars().filter(|c| !matches!(c, '{' | '}' | ' ')).collect()
-}
-
 /// Equation free symbols first (they are what the statement uses), then the skeleton-table symbols
-/// not already present; capped at `cap`.
+/// not already present; capped at `cap`. Every name is put in Solve's identifier form (the table
+/// holds raw TeX such as `\gamma_{A}`), and names Solve setup would reject are dropped.
 pub(super) fn merge_symbols(free: Vec<String>, table: Vec<SymbolSpec>, cap: usize) -> Vec<SymbolSpec> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     let free_specs = free.into_iter().map(|name| SymbolSpec { name, assumptions: Vec::new() });
-    for spec in free_specs.chain(table) {
-        if seen.insert(symbol_key(&spec.name)) {
+    for mut spec in free_specs.chain(table) {
+        let Some(name) = solve_symbol_name(&spec.name) else { continue };
+        if seen.insert(name.clone()) {
+            spec.name = name;
             out.push(spec);
         }
     }

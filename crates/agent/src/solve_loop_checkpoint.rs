@@ -39,6 +39,7 @@ pub(super) fn emit_brief_resume(
     run_id: &str,
     brief: &str,
     brief_sha256: &str,
+    repair_round: bool,
 ) -> Result<ledger::AppendedEvent, String> {
     let info = transport.info();
     let defs = router.registry().defs();
@@ -48,30 +49,32 @@ pub(super) fn emit_brief_resume(
     } else {
         cfg.prompt.trim()
     };
-    audit.emit(
-        "session.resume",
-        json!({
-            "route": "api",
-            "provenance": "in-core loop, full provenance",
-            "provider": info.provider,
-            "endpoint": info.endpoint,
-            "api_key_env": info.api_key_env,
-            "model_requested": cfg.model_requested,
-            "model": cfg.model.trim(),
-            "prompt": prompt_val,
-            "max_turns": max_turns,
-            "max_tokens": cfg.max_tokens,
-            "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
-            "policy_version": router.policy().version.as_str(),
-            "tool_profile": PROFILE_SOLVE_V1,
-            "resume_mode": RESUME_MODE_BRIEF,
-            "brief_sha256": brief_sha256,
-            "leg": leg,
-            "run_id": run_id,
-            "caller": SOLVE_CALLER,
-            "tool_defs": tool_defs_json(&defs),
-        }),
-    )
+    let mut payload = json!({
+        "route": "api",
+        "provenance": "in-core loop, full provenance",
+        "provider": info.provider,
+        "endpoint": info.endpoint,
+        "api_key_env": info.api_key_env,
+        "model_requested": cfg.model_requested,
+        "model": cfg.model.trim(),
+        "prompt": prompt_val,
+        "max_turns": max_turns,
+        "max_tokens": cfg.max_tokens,
+        "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
+        "policy_version": router.policy().version.as_str(),
+        "tool_profile": PROFILE_SOLVE_V1,
+        "resume_mode": RESUME_MODE_BRIEF,
+        "brief_sha256": brief_sha256,
+        "leg": leg,
+        "run_id": run_id,
+        "caller": SOLVE_CALLER,
+        "tool_defs": tool_defs_json(&defs),
+    });
+    if repair_round {
+        // An auto checkpoint inside the D6 repair round keeps the fold's "Done with open items".
+        payload["repair_round"] = json!(true);
+    }
+    audit.emit("session.resume", payload)
 }
 
 pub(super) fn write_checkpoint(

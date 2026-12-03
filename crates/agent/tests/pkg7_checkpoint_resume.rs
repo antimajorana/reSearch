@@ -382,7 +382,7 @@ fn capped_solve_writes_checkpoint_preserves_steps_and_continue_resumes_from_open
     let tr_leg2 = QueueTransport::new(ProviderKind::Anthropic.wire_id(), vec![
         reply_blocks("leg2-t2", StopReason::ToolUse, vec![
             tool_call("s3", STEP_RECORD, json!({
-                "entry_type": "final_answer", "summary": "Final closed form equals 2",
+                "entry_type": "result", "summary": "Final closed form equals 2",
                 "details": "Concludes from e-2.", "depends_on": ["e-2"]
             })),
             tool_call("s4", "solve_finish", json!({
@@ -425,7 +425,7 @@ fn capped_solve_writes_checkpoint_preserves_steps_and_continue_resumes_from_open
                 "claims": [{ "form": "equation", "lhs": "lhs_expr@1", "relation": "eq", "rhs": "rhs_expr@1" }]
             })),
             tool_call("b2", STEP_RECORD, json!({
-                "entry_type": "final_answer", "summary": "Final value is 2",
+                "entry_type": "result", "summary": "Final value is 2",
                 "details": "Follows from e-1.", "depends_on": ["e-1"]
             })),
             tool_call("b3", "solve_finish", json!({
@@ -523,7 +523,7 @@ fn budget_final_turn_prevents_g5_sibling_drop_enforces_g1_and_covers_proved_fron
                 "claims": [{ "form": "equation", "lhs": "lhs_expr@1", "rhs": "rhs_expr@1", "relation": "eq" }]
             })),
             tool_call("s_e2", STEP_RECORD, json!({
-                "entry_type": "final_answer", "summary": "Final value is 2",
+                "entry_type": "result", "summary": "Final value is 2",
                 "details": "From e-1.", "depends_on": ["e-1"]
             })),
             tool_call("s_fin", "solve_finish", json!({

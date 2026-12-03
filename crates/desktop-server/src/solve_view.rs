@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "solve_view_helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
 
 /// On-screen label when a Solve session has been created/configured but no leg has run yet.
 /// Kept as a single named constant (`00-overview.md` 3.3, `solve.md` 5.5).
@@ -88,7 +88,7 @@ fn build_run_state_json(
                         SolveDoneStatus::FinishedOpenItems => RunState::DoneWithOpenItems,
                     },
                 );
-                let items = if mapped == RunState::Done { json!([]) } else { helpers::done_open_items(state) };
+                let items = if mapped == RunState::Done { json!([]) } else { helpers::done_open_items(state, live_done) };
                 (run_state_key(mapped), mapped.label(), None, items)
             }
             SolveRunStatus::Paused(_)

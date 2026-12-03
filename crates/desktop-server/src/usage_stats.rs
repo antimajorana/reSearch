@@ -125,7 +125,7 @@ pub(crate) fn summarize_session_usage_cached(
     let vrf_sid = verifier_audit_session(session_id);
     let vrf = crate::projection_cache::get_or_empty(&state.projections.usage, ledger, &vrf_sid)?;
     let mut bucket = UsageTotalsBucket::default();
-    for call in proj.resolve_calls(meta).iter().chain(vrf.resolve_calls(None).iter()) {
+    for call in proj.resolve_calls(meta).iter().chain(verifier_review_calls(&vrf).iter()) {
         bucket.record(call);
     }
     Ok(build_session_summary(session_id, meta, &proj, bucket))
@@ -137,6 +137,17 @@ pub(crate) fn summarize_session_usage_cached(
 /// missing from the top bar and Settings > Usage (v0.3.1 audit F5/F6).
 pub(crate) fn verifier_audit_session(session_id: &str) -> String {
     format!("verifier:{}", crate::solve_cli_verifier::verifier_sandbox_id(session_id))
+}
+
+/// The verifier audit session's calls with each review counted as one model call, the unit the
+/// run budget charges (`verifier.request`, D8), so the top bar and the run bar agree (F5).
+/// Tokens keep every provider turn the review actually used.
+fn verifier_review_calls(vrf: &SessionUsageProjection) -> Vec<ResolvedCall> {
+    let mut calls = vrf.resolve_calls(None);
+    for call in &mut calls {
+        call.calls = call.calls.min(1);
+    }
+    calls
 }
 
 pub fn summarize_from_projection(
@@ -238,7 +249,7 @@ fn collect_usage_report(
             .unwrap_or_else(|_| SessionUsageProjection::empty());
         let mut sess_bucket = UsageTotalsBucket::default();
         let mut calls = proj.resolve_calls(meta.as_ref());
-        calls.extend(vrf_proj.resolve_calls(None));
+        calls.extend(verifier_review_calls(&vrf_proj));
 
         for call in &calls {
             let day_num = utc_day_number(call.ts_ms);

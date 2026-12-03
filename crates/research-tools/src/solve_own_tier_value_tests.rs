@@ -170,7 +170,7 @@ fn value_claim(lhs: HandleRef, rhs: HandleRef) -> Claim {
 }
 
 fn exact_pass_evidence() -> Value {
-    json!({"comparison": "exact", "exact": true, "residual_srepr": "Integer(0)", "guard_points": 12})
+    json!({"comparison": "exact", "exact": true, "float_free": true, "residual_srepr": "Integer(0)", "guard_points": 12})
 }
 
 #[test]
@@ -198,6 +198,25 @@ fn value_claim_identity_symbolic_without_exact_evidence_stays_unchecked() {
         let csha = h.add_step("e-1", vec![value_claim(a, b)]);
         h.add_check(&csha, "e-1", "identity_symbolic", CheckOutcome::Pass, ev.clone());
         assert_eq!(h.state.tier("e-1").unwrap().own, Tier::Unchecked, "evidence {ev}");
+    }
+}
+
+/// Review finding (F2): a floating-point side (e.g. a quadrature result 0.5) compared with an
+/// exact constant (1/2) passes identity_symbolic exactly, but must not grade Verified "symbolic".
+#[test]
+fn value_claim_float_vs_rational_identity_symbolic_pass_stays_unchecked() {
+    let float_side = json!({"comparison": "exact", "exact": true, "float_free": false, "residual_srepr": "Integer(0)"});
+    let legacy = json!({"comparison": "exact", "exact": true, "residual_srepr": "Integer(0)"});
+    for ev in [float_side, legacy] {
+        let mut h = Harness::new();
+        let r = h.add_tool_run("c-quad", "sympy_eval", "solver");
+        let quad = h.add_expr("quad", "sha-float-0.5", ("c-quad", r));
+        let half = h.add_expr("half", "sha-rational-1-2", ("c-quad", r));
+        let csha = h.add_step("e-1", vec![value_claim(quad, half)]);
+        h.add_check(&csha, "e-1", "identity_symbolic", CheckOutcome::Pass, ev.clone());
+        let tier = h.state.tier("e-1").unwrap();
+        assert_eq!(tier.own, Tier::Unchecked, "evidence {ev}");
+        assert!(!tier.sublabels.contains(&wording::SUBLABEL_SYMBOLIC.to_string()), "{:?}", tier.sublabels);
     }
 }
 

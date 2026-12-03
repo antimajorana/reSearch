@@ -93,3 +93,24 @@ fn user_continue_or_new_done_ends_the_repair_round() {
         SolveRunStatus::Paused(PauseReason::LegCap)
     );
 }
+
+/// Review finding (F3/D6): an in-core auto checkpoint inside the repair round writes a
+/// `session.resume` tagged `repair_round`; the round then ends on its budget with
+/// `session.end {stop_reason: repair_budget_exhausted}` and the run must read Done again.
+#[test]
+fn auto_checkpoint_inside_repair_round_then_budget_end_stays_done() {
+    let mut events = base_events();
+    events.push(ev(5, event_kinds::SOLVE_CHECKPOINT, json!({"leg": 1, "reason": "context"})));
+    events.push(ev(6, event_kinds::SESSION_RESUME, json!({"repair_round": true, "leg": 2})));
+    let mid = SolveState::from_events(&events);
+    assert!(mid.repair_after_done, "an in-round resume keeps the repair round open");
+    events.push(ev(7, "session.end", json!({"outcome": "completed", "stop_reason": "repair_budget_exhausted"})));
+    let state = SolveState::from_events(&events);
+    assert_eq!(state.run_status, SolveRunStatus::Done(SolveDoneStatus::FinishedOpenItems));
+
+    // Any other session end leaves the fold unchanged.
+    let mut other = base_events();
+    other.push(ev(5, event_kinds::SESSION_RESUME, json!({"tool_profile": "solve/1"})));
+    other.push(ev(6, "session.end", json!({"outcome": "completed", "stop_reason": "end_turn"})));
+    assert_eq!(SolveState::from_events(&other).run_status, SolveRunStatus::Running);
+}

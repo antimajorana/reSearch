@@ -1,6 +1,7 @@
 //! v0.3.1 audit F5/F6: a Solve session's CLI verifier turns run in the audit session
-//! `verifier:<sid>-vrf`. Their provider calls and tokens (cache reads included) must reach the
-//! session's usage line (top bar), `GET /api/sessions/{id}` and the global Settings > Usage totals.
+//! `verifier:<sid>-vrf`. Their tokens (cache reads included) must reach the session's usage line
+//! (top bar), `GET /api/sessions/{id}` and the global Settings > Usage totals. Each review counts
+//! as one model call there, as in the run bar (`verifier.request`), so the two counters agree.
 
 mod common;
 
@@ -57,7 +58,8 @@ fn cli_verifier_audit_session_is_folded_into_parent_usage() {
     assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
     let filt: Value = serde_json::from_slice(&raw).unwrap();
     let sess = &filt["session"];
-    assert_eq!(sess["calls"], 7, "{filt}");
+    // 2 solver calls + 1 review (the run bar's unit), although the review used 5 provider turns.
+    assert_eq!(sess["calls"], 3, "{filt}");
     assert_eq!(sess["input_tokens"], 298, "{filt}");
     assert_eq!(sess["output_tokens"], 2156, "{filt}");
     assert_eq!(sess["cached_tokens"], 1024, "{filt}");
@@ -65,12 +67,12 @@ fn cli_verifier_audit_session_is_folded_into_parent_usage() {
     let (st_s, _, raw_s) = raw_http(port, "GET", &format!("/api/sessions/{SID}"), &hdr, b"");
     assert_eq!(st_s, 200);
     let sess_json: Value = serde_json::from_slice(&raw_s).unwrap();
-    assert_eq!(sess_json["usage"]["calls"], 7, "{sess_json}");
+    assert_eq!(sess_json["usage"]["calls"], 3, "{sess_json}");
 
     let (st_all, _, raw_all) = raw_http(port, "GET", "/api/usage", &hdr, b"");
     assert_eq!(st_all, 200);
     let all: Value = serde_json::from_slice(&raw_all).unwrap();
-    assert_eq!(all["totals"]["all_time"]["calls"], 7, "{all}");
+    assert_eq!(all["totals"]["all_time"]["calls"], 3, "{all}");
     assert_eq!(all["totals"]["all_time"]["cached_tokens"], 1024, "{all}");
     let rows = all["by_session"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "the audit session is never its own row: {all}");
@@ -78,7 +80,8 @@ fn cli_verifier_audit_session_is_folded_into_parent_usage() {
     let cli = all["by_provider_model"].as_array().unwrap().iter()
         .find(|r| r["provider"] == "claude-cli" && r["model"] == "sonnet")
         .unwrap_or_else(|| panic!("missing claude-cli verifier row: {all}"));
-    assert_eq!(cli["calls"], 5);
+    assert_eq!(cli["calls"], 1);
+    assert_eq!(cli["output_tokens"], 2136, "the review keeps all its tokens: {all}");
 
     srv.shutdown();
 }

@@ -254,6 +254,7 @@ function wireShellControls() {
 function setActiveTitle(t) { if (el.sessionTitle?.dataset) el.sessionTitle.dataset.rawTitle = String(t ?? '').trim(); renderMathTextInto(el.sessionTitle, t); }
 let railRunPoll = null;
 async function refreshSessionList() {
+  if (globalThis.navigator?.onLine === false) { clearTimeout(railRunPoll); railRunPoll = setTimeout(refreshSessionList, 5000); return; } // offline: retry later, never log a failed fetch
   const request = ++sessionListRequest;
   try {
     const data = await api.listSessions();

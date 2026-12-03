@@ -277,6 +277,7 @@ pub fn build_open_in_solve_request(
             check_first,
             risks,
             stop_if,
+            solve_statement: None,
         }),
     };
 

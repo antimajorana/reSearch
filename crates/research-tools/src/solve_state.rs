@@ -317,6 +317,15 @@ impl SolveState {
                     self.run_status = SolveRunStatus::Running;
                 }
             }
+            "session.end" if self.repair_after_done => {
+                // D6: the repair round ran out of budget after an in-round auto checkpoint
+                // (`session.resume` set Running); the run stays "Done with open items".
+                let exhausted = p.get("stop_reason").and_then(Value::as_str)
+                    == Some(crate::solve_repair::REPAIR_BUDGET_EXHAUSTED);
+                if let (true, Some(done)) = (exhausted, &self.done) {
+                    self.run_status = SolveRunStatus::Done(done.status);
+                }
+            }
             event_kinds::SOLVE_DONE => {
                 if let Some(done) = parse_solve_done(ev.seq, p) {
                     self.run_status = SolveRunStatus::Done(done.status);

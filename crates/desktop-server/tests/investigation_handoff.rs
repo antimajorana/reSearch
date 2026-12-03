@@ -209,7 +209,8 @@ fn v16_set_c_derive_in_solve_packet_closure_symbols_notes_and_full_quote_surviva
     let HandoffAsk::Solve(ref thm_ask) = thm_req.packet.ask else { panic!("expected solve ask"); };
     assert_eq!(thm_ask.task_kind, TaskKind::Prove);
     assert_eq!(thm_ask.target.form, TargetForm::Proof);
-    assert!(thm_ask.symbols.iter().any(|s| s.name.contains("\\Lap")), "expected \\Lap symbol");
+    // `\Lap` arrives in Solve's identifier form: Solve setup rejects a leading backslash.
+    assert!(thm_ask.symbols.iter().any(|s| s.name == "Lap"), "expected \\Lap symbol as `Lap`");
     assert!(
         !thm_req.packet.title.contains(&thm_tag),
         "title `{}` must strip internal tag `{thm_tag}`",

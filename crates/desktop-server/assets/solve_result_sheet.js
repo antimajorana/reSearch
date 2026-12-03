@@ -415,6 +415,8 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   const openItems = Array.isArray(done.open_items) ? done.open_items.filter((x) => String(x || '').trim()) : [];
   const narrativeStale = Boolean(done.narrative_stale);
   const narrativeTierLabel = SOLVE_TIER_LABELS[done.narrative_tier] || done.narrative_tier || 'earlier';
+  // F7: a newer final may headline the sheet; name the final this narrative was written for.
+  const narrativeFinal = done.narrative_final_entry_id ? ` for final ${done.narrative_final_entry_id}` : '';
   const narrativeHost = narrativeStale && (summaryText || openItems.length > 0)
     ? el(doc, 'div', 'solve-narrative-stale')
     : sheet;
@@ -427,7 +429,7 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       narrativeStale ? 'solve-result-summary-wrap solve-narrative-stale' : 'solve-result-summary-wrap',
     );
     const sumSubhead = narrativeStale
-      ? `Summary (written by model when the result was ${narrativeTierLabel}; the result has changed since)`
+      ? `Summary (written by model${narrativeFinal} when the result was ${narrativeTierLabel}; the result has changed since)`
       : 'Summary (written by model)';
     sumWrap.append(el(doc, 'strong', 'solve-subhead', sumSubhead));
     const sumEl = el(doc, 'div', 'solve-result-summary rich-prose');
@@ -448,7 +450,7 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       doc,
       'strong',
       'solve-subhead',
-      narrativeStale ? 'Open items at that time (written by model)' : 'Open items (written by model)',
+      narrativeStale ? `Open items at that time (written by model${narrativeFinal})` : 'Open items (written by model)',
     ));
     const ul = el(doc, 'ul', 'solve-result-open-items-list');
     for (const item of openItems) {
