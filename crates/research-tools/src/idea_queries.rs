@@ -274,6 +274,12 @@ fn collect_query_terms(extracted: &ExtractedIdea) -> QueryTerms {
     for p in &extracted.proper_names { push(&mut propers, p); }
     for m in &extracted.math_tokens {
         let conv = math_token_to_search_text(m);
+        // F28: `I(A:B)` and `f(x)` are not searchable text; one such ANDed clause zeroes a query.
+        if conv.contains(':') || is_generic_function_call(&conv) { continue; }
+        if let Some(stems) = slash_compound_stems(&conv) {
+            for stem in stems { push(&mut math, stem); }
+            continue;
+        }
         let is_bare_power = conv.contains('^')
             && conv.chars().filter(char::is_ascii_alphabetic).count() <= 1
             && !conv.contains(['_', '=', '(']);
@@ -288,6 +294,24 @@ fn collect_query_terms(extracted: &ExtractedIdea) -> QueryTerms {
         if k.contains(' ') { push(&mut bigrams, k); } else { push(&mut unigrams, k); }
     }
     QueryTerms { phrases, propers, math, bigrams, unigrams }
+}
+
+fn is_generic_function_call(conv: &str) -> bool {
+    conv.contains('(') && !conv.contains(' ')
+        && conv.chars().filter(char::is_ascii_alphabetic).count() <= 2
+        && !conv.chars().any(|c| c.is_ascii_uppercase())
+}
+
+/// `AdS3/CFT2` or `AdS_3/CFT_2` -> `AdS`, `CFT`: abstracts typeset the indices in TeX, so only
+/// the alphabetic stems match as text.
+fn slash_compound_stems(conv: &str) -> Option<Vec<&str>> {
+    if conv.contains(' ') { return None; }
+    let parts: Vec<&str> = conv.split('/').collect();
+    let stems: Vec<&str> = parts.iter()
+        .map(|&p| &p[..p.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(p.len())])
+        .collect();
+    let has_suffix = parts.iter().zip(&stems).any(|(p, s)| p.len() > s.len());
+    (parts.len() >= 2 && has_suffix && stems.iter().all(|s| s.len() >= 2)).then_some(stems)
 }
 
 fn sanitize_plain_term(raw: &str) -> String {

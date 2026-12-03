@@ -1,6 +1,7 @@
 //! Verified session forking, structural branch diffing, and reproducible
 //! publication export (`.tex` + `.bib`, standalone `.html`, `.ipynb`, and `.zip`).
 
+mod answer_markdown;
 pub mod diff;
 pub mod fork;
 pub mod handoff;
@@ -10,6 +11,9 @@ pub mod html;
 pub mod idea;
 pub mod latex;
 mod latex_render;
+mod latex_unicode;
+mod export_summary;
+mod katex_fonts;
 pub mod notebook;
 mod notebook_prelude;
 mod notebook_render;
@@ -156,9 +160,12 @@ pub fn export_session_to_path(
         .filter(|s| !s.is_empty())
         .unwrap_or("references");
     let tex_bytes = latex::render_latex_document(&data, bib_stem).into_bytes();
-    let bib_path = out_path.with_extension("bib");
-    fs::write(&bib_path, data.bibtex.as_bytes())
-        .map_err(|e| format!("failed to write sidecar `.bib` `{}`: {e}", bib_path.display()))?;
+    // F10: the document cites the sidecar only when it has entries, so never write an empty one.
+    if !data.bibtex.trim().is_empty() {
+        let bib_path = out_path.with_extension("bib");
+        fs::write(&bib_path, data.bibtex.as_bytes())
+            .map_err(|e| format!("failed to write sidecar `.bib` `{}`: {e}", bib_path.display()))?;
+    }
     fs::write(out_path, &tex_bytes)
         .map_err(|e| format!("failed to write export `{}`: {e}", out_path.display()))?;
     Ok(tex_bytes)
@@ -412,7 +419,12 @@ pub fn writeup_session_to_path(
         WriteupFormat::Md => writeup_md::render_writeup_markdown(&doc, opts)?.into_bytes(),
         WriteupFormat::Bib => {
             doc.validate()?;
-            writeup_bib::render_bibtex(&doc.bibliography).into_bytes()
+            let bib = writeup_bib::render_bibtex(&doc.bibliography);
+            // N3: like the F10 export sidecar, never write an empty `.bib`; callers see 0 bytes.
+            if bib.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            bib.into_bytes()
         }
     };
     fs::write(out_path, &bytes)

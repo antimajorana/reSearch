@@ -288,13 +288,17 @@ pub(crate) fn has_active_begin_document(stream: &str) -> bool {
 pub(crate) const MAX_MACROS: usize = 500;
 const MAX_MACRO_BODY_CHARS: usize = 512;
 
-/// Parses `\newcommand`, `\renewcommand`, `\providecommand`, or `\DeclareMathOperator`.
+/// Parses `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareMathOperator`, or a
+/// plain-TeX `\def` (also `\gdef`, `\edef`, `\xdef`).
 pub(crate) fn try_parse_macro_cmd(
     cmd: &str,
     text: &str,
     cmd_end: usize,
     macros: &mut Vec<super::model::MacroDef>,
 ) -> Option<(usize, Option<String>)> {
+    if matches!(cmd, "def" | "gdef" | "edef" | "xdef") {
+        return Some(parse_def_macro(cmd, text, cmd_end, macros));
+    }
     if !matches!(cmd, "newcommand" | "renewcommand" | "providecommand" | "DeclareMathOperator") {
         return None;
     }
@@ -363,18 +367,91 @@ pub(crate) fn try_parse_macro_cmd(
         }
     };
 
-    if name.starts_with('\\') && macros.len() < MAX_MACROS && body.chars().count() <= MAX_MACRO_BODY_CHARS {
-        let rendered_body = if cmd == "DeclareMathOperator" {
-            if is_star_op { format!("\\operatorname*{{{body}}}") } else { format!("\\operatorname{{{body}}}") }
-        } else {
-            body
-        };
-        if let Some(existing) = macros.iter_mut().find(|m| m.name == name) {
-            existing.arity = arity;
-            existing.body = rendered_body;
-        } else {
-            macros.push(super::model::MacroDef { name, arity, body: rendered_body });
-        }
-    }
+    let rendered_body = if cmd == "DeclareMathOperator" {
+        if is_star_op { format!("\\operatorname*{{{body}}}") } else { format!("\\operatorname{{{body}}}") }
+    } else {
+        body
+    };
+    upsert_macro(macros, name, arity, rendered_body);
     Some((pos, None))
 }
+
+/// Records (or redefines) one macro, within the `MAX_MACROS` and body-length guards.
+fn upsert_macro(macros: &mut Vec<super::model::MacroDef>, name: String, arity: u8, body: String) {
+    if !name.starts_with('\\') || body.chars().count() > MAX_MACRO_BODY_CHARS {
+        return;
+    }
+    if let Some(existing) = macros.iter_mut().find(|m| m.name == name) {
+        existing.arity = arity;
+        existing.body = body;
+    } else if macros.len() < MAX_MACROS {
+        macros.push(super::model::MacroDef { name, arity, body });
+    }
+}
+
+/// Longest parameter text scanned between `\def\name` and its `{body}`.
+const MAX_DEF_PARAM_BYTES: usize = 64;
+
+/// Parses `\def\name<parameter text>{body}`. TeX ignores the space after a control word, so
+/// `\def\f {\frac}` defines `\f`. Only undelimited parameters `#1#2...#n` map to a renderer
+/// macro; a delimited definition (`\def\x#1.{...}`) is consumed but not recorded.
+fn parse_def_macro(
+    cmd: &str,
+    text: &str,
+    cmd_end: usize,
+    macros: &mut Vec<super::model::MacroDef>,
+) -> (usize, Option<String>) {
+    let bytes = text.as_bytes();
+    let start = skip_ws_and_comments(text, cmd_end);
+    if bytes.get(start) != Some(&b'\\') {
+        return (cmd_end, None);
+    }
+    let mut pos = start + 1;
+    while pos < bytes.len() && bytes[pos].is_ascii_alphabetic() {
+        pos += 1;
+    }
+    if pos == start + 1 {
+        return (cmd_end, None);
+    }
+    let name = text[start..pos].to_string();
+    pos = skip_ws_and_comments(text, pos);
+    let params_start = pos;
+    let mut arity = 0u8;
+    let mut delimited = false;
+    while bytes.get(pos).is_some_and(|b| *b != b'{') {
+        if pos - params_start > MAX_DEF_PARAM_BYTES {
+            return (cmd_end, None);
+        }
+        let digit = bytes.get(pos + 1).copied().filter(u8::is_ascii_digit);
+        match digit {
+            Some(d) if bytes[pos] == b'#' && d - b'0' == arity + 1 => {
+                arity += 1;
+                pos += 2;
+            }
+            _ => {
+                if !bytes[pos].is_ascii_whitespace() {
+                    delimited = true;
+                }
+                pos = next_char_boundary(text, pos);
+            }
+        }
+    }
+    if bytes.get(pos) != Some(&b'{') {
+        return (cmd_end, None);
+    }
+    match read_balanced_group(text, pos, b'{', b'}', true) {
+        GroupOutcome::Closed { content, next_pos } => {
+            if !delimited {
+                upsert_macro(macros, name, arity, content.trim().to_string());
+            }
+            (next_pos, None)
+        }
+        GroupOutcome::Unclosed { next_pos, .. } => {
+            (next_pos, Some(format!("unclosed `{{` body in \\{cmd}{name}")))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tex_lex_def_tests.rs"]
+mod def_tests;

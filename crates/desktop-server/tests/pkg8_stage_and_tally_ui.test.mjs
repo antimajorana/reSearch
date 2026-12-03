@@ -183,6 +183,8 @@ test('solve_setup_fields.js: visible stage hard caps (calculate vs prove) and bu
     assert.equal(state.budgets.max_model_calls, 5);
     assert.equal(state.budgets.pilot_max_model_calls, 5);
     assert.equal(pilotIn.value, '5');
+    // The server refuses per-leg > full ("max_model_calls_per_leg must be in 1..=max_model_calls").
+    assert.ok(state.budgets.max_model_calls_per_leg <= 5, `per-leg cap ${state.budgets.max_model_calls_per_leg} exceeds full cap 5`);
 
     debugIn.value = '3';
     debugIn.dispatch('change');

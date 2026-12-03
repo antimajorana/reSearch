@@ -4,9 +4,19 @@
 //! `solve_finish` & post-turn repair continuation paths (`solve_done`, `desktop-server`) so
 //! every route gets the same automatic repair round on repairable `finished_open_items`.
 
-use crate::solve_model::event_kinds;
+use crate::run_budget::{count_model_calls, RunScope};
+use crate::solve_model::{event_kinds, ReviewPolicy};
+use crate::solve_state::SolveState;
 use ledger::Event;
 use serde_json::{json, Value};
+
+/// Model calls a repair round needs before it may start (D6: "inside the remaining budget"):
+/// a compute turn, a `step_record` turn, a supersede turn and the closing `solve_finish` turn.
+pub const REPAIR_MIN_SOLVER_CALLS: u64 = 4;
+
+/// `session.end` stop reason when the leg or run cap ends a repair round: the run stays
+/// "Done with open items" instead of pausing.
+pub const REPAIR_BUDGET_EXHAUSTED: &str = "repair_budget_exhausted";
 
 fn is_user_only_flag(flag: &str) -> bool {
     let f = flag.trim();
@@ -23,6 +33,48 @@ fn is_user_only_tier_gap(effective: &str, required: &str, req_diff: bool) -> boo
 /// Whether the session ledger already contains a `solve.repair_round` event.
 pub fn has_repair_round(events: &[Event]) -> bool {
     events.iter().any(|e| e.kind == event_kinds::SOLVE_REPAIR_ROUND)
+}
+
+/// Model calls left before the run cap or the leg cap pauses the run (the smaller of the two).
+pub fn repair_headroom(
+    state: &SolveState,
+    events: &[Event],
+    leg_start_seq: u64,
+    run_start_seq: u64,
+) -> u64 {
+    let budgets = state.setup.as_ref().map(|s| s.budgets).unwrap_or_default();
+    let run_used = count_model_calls(events, RunScope::AfterSeq(run_start_seq));
+    let leg_used = count_model_calls(events, RunScope::AfterSeq(leg_start_seq));
+    let run_left = u64::from(budgets.max_model_calls).saturating_sub(run_used);
+    let leg_left = u64::from(budgets.max_model_calls_per_leg).saturating_sub(leg_used);
+    run_left.min(leg_left)
+}
+
+/// Calls a repair round needs: [`REPAIR_MIN_SOLVER_CALLS`] plus one verifier call when the
+/// setup asks for a finish review.
+pub fn repair_min_calls(state: &SolveState) -> u64 {
+    let review = state.setup.as_ref().map_or(ReviewPolicy::Off, |s| s.review);
+    REPAIR_MIN_SOLVER_CALLS + u64::from(review != ReviewPolicy::Off)
+}
+
+/// `Some(headroom)` when the remaining budget can finish a repair round; `None` means skip the
+/// round and keep "Done with open items" (no silent extra spending, D6).
+pub fn repair_budget_headroom(
+    state: &SolveState,
+    events: &[Event],
+    leg_start_seq: u64,
+    run_start_seq: u64,
+) -> Option<u64> {
+    let headroom = repair_headroom(state, events, leg_start_seq, run_start_seq);
+    (headroom >= repair_min_calls(state)).then_some(headroom)
+}
+
+/// Budget reminder appended to the repair prompt so the solver knows when to call `solve_finish`.
+pub fn repair_budget_line(headroom: u64) -> String {
+    format!(
+        "Budget: {headroom} model calls remain before the cap. Call `solve_finish` before they run \
+         out; otherwise the run stops as \"Done with open items\"."
+    )
 }
 
 /// Inspect `solve_finish` criteria; returns `None` when every unmet item can only be cleared by
@@ -105,6 +157,19 @@ pub fn repairable_open_items(finish_val: &Value) -> Option<(Vec<String>, Vec<Str
         }
     }
 
+    if any_solver_repairable {
+        // The final's tier is capped by its weakest dependency (`rests_on.weakest`): name it so
+        // the solver repairs that step instead of re-recording a final that still rests on it.
+        let weakest = finish_val.pointer("/rests_on/weakest").and_then(Value::as_array);
+        for row in weakest.into_iter().flatten() {
+            let eid = row.get("entry_id").and_then(Value::as_str).unwrap_or("");
+            let tier = row.get("tier").and_then(Value::as_str).unwrap_or("");
+            let user_only = tier.to_ascii_lowercase().contains("assumed");
+            if !eid.is_empty() && !user_only && !below_target.iter().any(|s| s == eid) {
+                below_target.push(eid.to_string());
+            }
+        }
+    }
     any_solver_repairable.then_some((below_target, unmet_ids))
 }
 
@@ -139,6 +204,12 @@ pub fn format_repair_round_prompt(
         unmet steps (save independent LHS/RHS handles via `save_expr` in `sympy_eval`, \
         record a step with real non-trivial `claims` so host auto-checks run, supersede flawed \
         or unchecked steps via `ledger_supersede`) and call `solve_finish` again. \
+        When a listed step is a dependency that caps the final's tier, supersede that dependency \
+        with a checked `correction`; re-recording the final alone cannot raise its tier. \
+        The `final_answer` itself must carry `claims` (for example the corrected value as an \
+        equation claim): a claim-less `final_answer` stays Unchecked even when every dependency \
+        is Verified. To replace it, record a new `final_answer` (or `correction`) with `claims` \
+        and supersede the old final; a `result` step cannot replace a final. \
         DO NOT drop dependencies, omit active steps or model assumptions from the \
         dependency closure, or re-root a new `final_answer` around an active earlier \
         final answer without explicitly superseding it via `ledger_supersede`.\n\

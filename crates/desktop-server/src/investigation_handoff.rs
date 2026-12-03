@@ -9,6 +9,8 @@
 mod extract;
 #[path = "investigation_handoff_status.rs"]
 mod status;
+#[path = "investigation_handoff_tex.rs"]
+mod tex;
 
 pub use extract::parse_skeleton_from_event;
 pub use status::{
@@ -29,12 +31,12 @@ use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult
 use crate::state::DesktopState;
 use export::handoff::{
     ExploreHandoffAsk, ExploreQuestionKind, HandoffAsk, HandoffContextItem, HandoffPacket,
-    HandoffRequest, HandoffStatement, SolveHandoffAsk, MAX_CONTEXT_ITEMS,
+    HandoffRequest, HandoffStatement, SolveHandoffAsk, MAX_ASK_ITEMS, MAX_CONTEXT_ITEMS,
     MAX_CONTEXT_TEXT_CHARS, MAX_PAPERS, MAX_STATEMENT_CHARS, MAX_TITLE_CHARS,
 };
 use research_tools::map_fold::fold_map;
 use research_tools::paper_key::{Mode, NodeRef};
-use research_tools::skeleton::format_candidate_label;
+use research_tools::skeleton::{format_candidate_label, SkNodeKind};
 use research_tools::solve_model::SolveTarget;
 use research_tools::validate_session_id;
 use serde::{Deserialize, Serialize};
@@ -173,7 +175,15 @@ pub fn build_investigation_handoff_request(
     let mut quote_texts = BTreeMap::new();
 
     let raw_stmt = extract_spans_text(&files, &node.spans).map_err(internal)?;
-    let clean_stmt = strip_outer_tex_env_wrappers(&raw_stmt);
+    // Equations: drop `\label`, alignment `&` and the eqnarray wrapper; the span often starts inside the
+    // environment, so the generic wrapper strip below cannot clean it (audit F21). Macros stay verbatim here.
+    let eq_math = (node.kind == SkNodeKind::Equation)
+        .then(|| tex::clean_display_math(&raw_stmt))
+        .filter(|m| !m.is_empty());
+    let clean_stmt = match &eq_math {
+        Some(math) => format!("$$\n{math}\n$$"),
+        None => strip_outer_tex_env_wrappers(&raw_stmt),
+    };
     let stmt_text = clamp_chars(clean_stmt.trim(), MAX_STATEMENT_CHARS);
     let stmt_quotes = build_verified_quotes_for_spans(
         &sandbox, session_id, &events, &rec.skeleton.source_id, &node.spans, &files, &mut quote_texts,
@@ -228,8 +238,18 @@ pub fn build_investigation_handoff_request(
     let (target_mode, title, ask) = match action {
         HandoffActionKind::DeriveInSolve => {
             let (task_kind, form) = solve_kind_and_form(node.kind);
-            let symbols = collect_relevant_symbols(&rec.skeleton, node, &closure_tags, &stmt_text, &context);
-            let desc = non_empty_description(&node_label, &stmt_text);
+            let table_symbols = collect_relevant_symbols(&rec.skeleton, node, &closure_tags, &stmt_text, &context);
+            // Solve gets the paper's macros expanded and a task sentence; statement.text stays the
+            // source-quoted equation (audit F21). Symbols are the equation's own free symbols first.
+            let expanded = eq_math.as_deref().map(|m| tex::expand_paper_macros(m, &rec.skeleton.macros));
+            let free = expanded.as_deref().map(tex::equation_free_symbols).unwrap_or_default();
+            let symbols = tex::merge_symbols(free, table_symbols, MAX_ASK_ITEMS);
+            // The task sentence also seeds the Solve statement (`solve_statement`): Solve's preview and
+            // solver have no paper macros, and the quoted `statement.text` carries no task verb.
+            let task_text = expanded
+                .map(|m| format!("Derive the following equation from the paper ({node_label}):\n$$\n{m}\n$$"))
+                .filter(|d| d.chars().count() <= MAX_STATEMENT_CHARS);
+            let desc = task_text.clone().unwrap_or_else(|| non_empty_description(&node_label, &stmt_text));
             let title = clamp_chars(&format!("Derive in Solve — {node_label}"), MAX_TITLE_CHARS);
             let ask = HandoffAsk::Solve(SolveHandoffAsk {
                 task_kind,
@@ -239,6 +259,7 @@ pub fn build_investigation_handoff_request(
                 check_first: Vec::new(),
                 risks: Vec::new(),
                 stop_if: Vec::new(),
+                solve_statement: task_text,
             });
             (Mode::Solve, title, ask)
         }

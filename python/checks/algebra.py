@@ -75,6 +75,11 @@ def _unwrap_unevaluated(expr: Any) -> Any:
     return res
 
 
+def _has_float(expr: Any) -> bool:
+    """Whether a saved side contains a floating-point number anywhere."""
+    return isinstance(expr, (sp.Basic, sp.MatrixBase)) and bool(expr.has(sp.Float))
+
+
 def identity_symbolic(handles: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     """Exact symbolic identity check with symbol-assumption check and Guard (b) numeric check."""
     lhs_raw, rhs_raw = _require_lhs_rhs(handles)
@@ -154,6 +159,9 @@ def identity_symbolic(handles: dict[str, Any], params: dict[str, Any]) -> dict[s
             "evidence": {
                 "comparison": "exact",
                 "exact": True,
+                # F2: simplify(Float(0.5) - Rational(1, 2)) is exactly 0, so a floating-point
+                # side would pass; the host grades a `value` claim Verified only when float-free.
+                "float_free": not (_has_float(lhs_raw) or _has_float(rhs_raw)),
                 "guard_points": guard_probe["valid"],
                 "assumptions": assump_info,
                 "residual_srepr": sp.srepr(diff),

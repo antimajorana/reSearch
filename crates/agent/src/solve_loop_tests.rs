@@ -375,7 +375,7 @@ fn auto_checkpoint_60_percent_d6_repair_and_worker_restart_restage() {
     let tr4 = MockTransport::new(vec![
         tool_resp("d0", "review_steps", json!({})),
         tool_resp("d1", "step_record", json!({ "entry_type": "assumption", "summary": "given", "details": "d", "depends_on": [] })),
-        tool_resp("d1b", "step_record", json!({ "entry_type": "final_answer", "summary": "s", "details": "d", "depends_on": ["e-1"] })),
+        tool_resp("d1b", "step_record", json!({ "entry_type": "result", "summary": "s", "details": "d", "depends_on": ["e-1"] })),
         tool_resp("d2", "solve_finish", json!({ "final_entry_id": "e-2", "summary_markdown": "Answer", "outcome": "finished" })),
         tool_resp("d3", "solve_finish", json!({ "final_entry_id": "e-2", "summary_markdown": "Answer", "outcome": "finished" })),
         end_resp("Settled with open items."),

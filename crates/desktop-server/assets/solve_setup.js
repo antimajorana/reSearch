@@ -28,10 +28,10 @@ import {
   buildLocalGivenPreviewSteps,
   buildSetupSubmission,
   createInitialSolveState,
+  defaultVerifierFor, formatRecheckSummary,
   isSameModelSelection,
-  pickDistinctVerifierModel,
   prefillTaskKindOverride,
-  setupCardSig,
+  setupCardSig, setupCardSigWithoutModels,
   summarizeCollapsedSetup,
   switchTaskKind,
 } from './solve_state.js';
@@ -164,14 +164,14 @@ export function createSolveSetupView(host, options = {}) {
 
   let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
-  let lastPickerSig = '';
+  let lastPickerSig = '', rechecking = false, modelsInPlace = null, noModelBanner = null;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
   function updateSameModelFlags() {
-    if (!state.verifierTouched && isSameModelSelection(state.solver, state.verifier, state.connectedModels)) {
-      const distinct = pickDistinctVerifierModel(state.solver, state.connectedModels);
-      if (distinct) state.verifier = distinct;
+    if (!state.verifierTouched) { // F18: re-derive an untouched verifier whenever the solver changes.
+      const picked = defaultVerifierFor(state.solver, state.connectedModels, state.verifierPreferred);
+      if (picked) state.verifier = picked;
     }
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
@@ -186,7 +186,8 @@ export function createSolveSetupView(host, options = {}) {
         conventions: state.conventions,
         task_kind: prefillTaskKindOverride(state),
         solver: state.solver,
-        verifier: state.verifier,
+        // F18: send only a user-picked verifier, so the reply carries the Agents-tab default, not an echo.
+        verifier: state.verifierTouched ? state.verifier : { provider: '', model: '' },
         allow_numeric_target: state.allowNumericTarget,
       });
       if (seq !== prefillSeq) return;
@@ -270,24 +271,31 @@ export function createSolveSetupView(host, options = {}) {
     });
     btns.append(editBtn);
 
-    const recheckBtn = el('button', 'pill-btn sm', 'Re-run checks');
-    recheckBtn.type = 'button';
+    // U1: busy state while the re-run is in flight (it survives view refreshes), then a one-line result.
+    const recheckBtn = el('button', 'pill-btn sm', rechecking ? 'Re-running checks…' : 'Re-run checks');
+    recheckBtn.type = 'button'; recheckBtn.disabled = rechecking;
+    if (rechecking) recheckBtn.setAttribute('aria-busy', 'true');
     recheckBtn.setAttribute('data-action', 'recheck');
     recheckBtn.addEventListener('click', async () => {
-      if (onRecheck) {
-        await onRecheck(state.setup);
-      } else {
+      if (rechecking) return;
+      if (!onRecheck) {
         state.recheckNotice = 'Re-running checks works without a model once checks exist.';
-        render();
+        return render();
       }
+      rechecking = true; state.recheckNotice = '';
+      render();
+      let res = null;
+      try { res = await onRecheck(state.setup); } catch (err) { res = { ok: false, error: String(err?.message || err) }; }
+      rechecking = false; state.recheckNotice = formatRecheckSummary(res);
+      render();
     });
     btns.append(recheckBtn);
     bar.append(btns);
     root.append(bar);
 
-    if (state.recheckNotice) {
-      root.append(el('div', 'solve-info-banner', state.recheckNotice));
-    }
+    const notice = el('div', 'solve-info-banner', state.recheckNotice || '');
+    notice.setAttribute('data-testid', 'solve-recheck-result'); notice.setAttribute('role', 'status');
+    if (state.recheckNotice) root.append(notice);
 
     const givenWrap = el('div', 'solve-given-list');
     givenWrap.setAttribute('data-testid', 'solve-given-steps');
@@ -399,7 +407,19 @@ export function createSolveSetupView(host, options = {}) {
     card.append(stmtField);
 
     renderInheritedPremisesSection(card, state.inheritedPremises);
-    renderModelsSection(card, state, updateSameModelFlags, render);
+    // F14: a picker change rebuilds only the models block, so other setup nodes stay mounted.
+    const modelsHost = el('div', 'solve-models-host');
+    modelsHost.style.display = 'contents';
+    const renderModels = () => {
+      lastPickerSig = JSON.stringify(getPickerSettings());
+      keepFocus(modelsHost, () => {
+        modelsHost.replaceChildren();
+        renderModelsSection(modelsHost, state, updateSameModelFlags, render, renderModels);
+      });
+    };
+    card.append(modelsHost);
+    renderModels();
+    modelsInPlace = renderModels; // U2: a model-list load redraws only this block (see applyView).
 
     // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
     const autoExpand = state.phase === 'revising'
@@ -498,6 +518,21 @@ export function createSolveSetupView(host, options = {}) {
     root.append(card);
   }
 
+  // U2: add or drop the no-model banner in place (`top`: above the card); false if this DOM cannot.
+  function syncNoModelBanner(top = false) {
+    if (state.modelConnected === !noModelBanner) return true; // already in sync
+    if (noModelBanner) {
+      if (typeof noModelBanner.remove !== 'function') return false;
+      noModelBanner.remove(); noModelBanner = null;
+      return true;
+    }
+    if (top && typeof root.prepend !== 'function') return false;
+    noModelBanner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
+    noModelBanner.setAttribute('data-testid', 'solve-no-model-banner');
+    if (top) root.prepend(noModelBanner); else root.append(noModelBanner);
+    return true;
+  }
+
   function render() {
     lastPickerSig = JSON.stringify(getPickerSettings());
     if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
@@ -510,12 +545,9 @@ export function createSolveSetupView(host, options = {}) {
     keepFocus(root, () => {
       activeRunBtn = null;
       activeOptionsDetails = null;
+      modelsInPlace = noModelBanner = null;
       root.replaceChildren();
-      if (!state.modelConnected) {
-        const banner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
-        banner.setAttribute('data-testid', 'solve-no-model-banner');
-        root.append(banner);
-      }
+      syncNoModelBanner();
       if (state.phase === 'collapsed' && state.setup) {
         lastAutoExpand = false;
         renderCollapsed();
@@ -541,6 +573,7 @@ export function createSolveSetupView(host, options = {}) {
     applyView(view) {
       const prevPhase = state.phase;
       const prevSig = setupCardSig(state);
+      const prevSigSansModels = setupCardSigWithoutModels(state), prevModelsLoaded = state.modelsLoaded;
       const prevInheritedSig = JSON.stringify(state.inheritedPremises ?? null);
       const prevPicker = lastPickerSig;
       const nextInherited = resolveInheritedPremises(view, state.inheritedPremises);
@@ -548,15 +581,14 @@ export function createSolveSetupView(host, options = {}) {
       next.inheritedPremises = nextInherited;
       const nextInheritedSig = JSON.stringify(next.inheritedPremises ?? null);
       const nextPicker = JSON.stringify(getPickerSettings());
-      if (
-        prevPhase !== 'collapsed'
-        && next.phase !== 'collapsed'
-        && setupCardSig(next) === prevSig
-        && nextInheritedSig === prevInheritedSig
-        && nextPicker === prevPicker
-      ) {
-        Object.assign(state, next);
-        return;
+      if (prevPhase !== 'collapsed' && next.phase !== 'collapsed' && nextInheritedSig === prevInheritedSig) {
+        const sameCard = setupCardSig(next) === prevSig && nextPicker === prevPicker && next.modelsLoaded === prevModelsLoaded;
+        if (sameCard) return void Object.assign(state, next);
+        // U2: only model fields changed (e.g. the model lists loaded): keep the statement textarea mounted.
+        if (modelsInPlace && setupCardSigWithoutModels(next) === prevSigSansModels) {
+          Object.assign(state, next);
+          if (syncNoModelBanner(true)) return void modelsInPlace();
+        }
       }
       state = next;
       render();

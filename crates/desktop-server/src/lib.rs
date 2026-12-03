@@ -42,6 +42,7 @@ pub mod chatgpt;
 mod cli_relay;
 mod claim_review;
 pub mod cli_turn;
+pub mod cli_turn_cap;
 pub mod cli_turn_explore;
 pub mod cli_turn_setup;
 pub mod cli_turn_solve;

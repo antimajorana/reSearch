@@ -475,7 +475,7 @@ fn gate_g4_lets_solve_finish_reach_g7_at_cli_leg_cap() {
 }
 
 #[test]
-fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
+fn gate_g4_counts_cli_call_once_and_reserves_closing_reply() {
     let dir = TempDir::new().unwrap();
     let env = Arc::new(ResearchEnv::new(dir.path()));
     let ledger = Ledger::open(dir.path()).unwrap();
@@ -486,7 +486,7 @@ fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
         SolveBudgets {
             max_model_calls: 24,
             max_wall_minutes: 60,
-            max_model_calls_per_leg: 2,
+            max_model_calls_per_leg: 3,
             max_review_loops: 2,
             max_gate_bounces: 3,
         },
@@ -502,7 +502,8 @@ fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
     ledger
         .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-1", "is_error": false }))
         .unwrap();
-    // Call 2 is in flight (stream logged model.tool_use, router logged tool.request): 2nd call of cap=2 must be allowed!
+    // Call 2 is in flight (stream logged model.tool_use, router logged tool.request). Its own
+    // generation counts once (2), plus 1 reserved for the CLI's closing reply: 3 >= cap 3.
     ledger
         .append_with_hash(sid, "model.tool_use", 1, &json!({ "id": "step-2", "name": "mcp_core_sympy_eval" }))
         .unwrap();
@@ -522,9 +523,15 @@ fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
         effect: policy::EffectClass::ExecuteCode,
         approval_scope: tools::ApprovalScope::Once,
     };
-    assert_eq!(gate.before(&req2), GateDecision::Allow, "2nd call of leg cap 2 must not count itself");
+    match gate.before(&req2) {
+        GateDecision::Block(r) => {
+            assert_eq!(r.gate, "G4");
+            assert!(r.message.contains("reserved for the CLI's closing reply"), "{}", r.message);
+        }
+        other => panic!("2nd call of leg cap 3 must leave room for the closing reply, got {other:?}"),
+    }
 
-    // Once Call 2 completes, Call 3 (non-terminal) sees 2 prior calls >= cap 2 -> G4 blocked.
+    // A later non-terminal call stays G4-blocked.
     ledger
         .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-2", "is_error": false }))
         .unwrap();
@@ -537,10 +544,10 @@ fn gate_g4_does_not_count_gated_cli_calls_own_tool_use_against_cap() {
     let req3 = tools::GateRequest { call_id: "req-3", ..req2 };
     match gate.before(&req3) {
         GateDecision::Block(r) => assert_eq!(r.gate, "G4"),
-        other => panic!("3rd non-terminal call past leg cap 2 must be G4-blocked, got {other:?}"),
+        other => panic!("3rd non-terminal call at leg cap 3 must be G4-blocked, got {other:?}"),
     }
 
-    // Even past cap 2, terminal `solve_finish` still passes G4 and reaches G7.
+    // Even at the cap, terminal `solve_finish` still passes G4 and reaches G7.
     ledger
         .append_with_hash(sid, "model.tool_result", 1, &json!({ "tool_use_id": "step-3", "is_error": true }))
         .unwrap();

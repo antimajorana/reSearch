@@ -111,6 +111,14 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   });
   if (startBtn) runBarHost.append(startBtn);
   shell.append(runBarHost);
+  // F20: a failed Start/Continue shows next to the run bar, in both views.
+  if (state?.error) {
+    const errBanner = el('div', 'idea-banner idea-banner--err');
+    errBanner.setAttribute('data-idea-banner', 'error');
+    errBanner.setAttribute('role', 'alert');
+    errBanner.append(createBadge({ text: 'Error', icon: 'error', tone: 'err' }), el('span', '', sanitizeRunReason(state.error)));
+    shell.append(errBanner);
+  }
 
   activeExplorePickers.get(hostEl)?.destroy?.();
   activeExplorePickers.delete(hostEl);
@@ -167,12 +175,6 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     noteBanner.setAttribute('role', 'status');
     noteBanner.append(createBadge({ text: 'Status', icon: 'info', tone: 'info' }), el('span', '', sanitizeRunReason(state.notice)));
     shell.append(noteBanner);
-  }
-  if (state?.error) {
-    const errBanner = el('div', 'idea-banner idea-banner--err');
-    errBanner.setAttribute('role', 'alert');
-    errBanner.append(createBadge({ text: 'Error', icon: 'error', tone: 'err' }), el('span', '', sanitizeRunReason(state.error)));
-    shell.append(errBanner);
   }
 
   const emptyState = selectEmptyState(state);
@@ -404,7 +406,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
       onAttachHelperMount: (helper) => { activeAttachHelper = helper; },
       onAttachPdf: deps.onAttachPdf, onAttachPdfPayload: (attach_pdf) => void invokeOp('read', { attach_pdf }),
       onCitedSince: deps.onCitedSince || ((payload) => void invokeOp('cited-since', payload || {})),
-      onRunRound2: deps.onRunRound2 || (() => void invokeOp('round2', modelPayload())),
+      onRunRound2: deps.onRunRound2 || (() => void invokeOp('round2', {})), // F20: `provider` there is a literature service
       onSearchMoreNode: deps.onSearchMoreNode || ((node_id) => void invokeOp('more', { node_id })),
       fetchFn: deps.fetchFn, urlApi: deps.urlApi, scheduleRevoke: deps.scheduleRevoke, katex: deps.katex,
       onModelChange: (sel) => {

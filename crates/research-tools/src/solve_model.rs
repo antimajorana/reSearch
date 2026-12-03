@@ -33,6 +33,9 @@ pub mod event_kinds {
     pub const SOLVE_CHECKPOINT: &str = "solve.checkpoint";
     pub const SOLVE_REPAIR_ROUND: &str = "solve.repair_round";
     pub const SOLVE_DONE: &str = "solve.done";
+    /// Final model-call count of the latest `solve.done`, written when the session or CLI turn
+    /// ends after it (closing reply, repair round, review): `{done_seq, model_calls}`.
+    pub const SOLVE_DONE_CALLS: &str = "solve.done_calls";
     pub const SOLVE_ARTIFACT: &str = "solve.artifact";
     /// Owner decision 10 (shared stored-quote event kind, package F4).
     pub const EVIDENCE_QUOTE: &str = "evidence.quote";

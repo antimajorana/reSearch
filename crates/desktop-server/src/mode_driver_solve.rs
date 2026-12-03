@@ -439,7 +439,7 @@ pub fn build_solve_cli_prompt(
         let workflow = match setup.task_kind {
             TaskKind::Calculate => "Record cited computation steps first (`symbolic_computation`) with saved handles and `claims`, then a `final_answer` whose `claims` state the target before calling `solve_finish` (put derivation prose in those steps' `details` rather than claim-less intermediate `derivation` steps, which lower `effective_tier` below Verified).",
             TaskKind::Prove => "Decompose the proof into steps, attach saved-handle `claims` wherever symbolic sub-identities occur, and conclude with a `final_answer` step before calling `solve_finish`.",
-            TaskKind::CheckDerivation => "Check each derivation step with independent `save_expr` handles and `claims`, pinpointing any failing transition or confirming the target in `final_answer`.",
+            TaskKind::CheckDerivation => "Record one `verification` step per derivation step with `claims` (lhs = the step's left side kept unevaluated, rhs = its stated right side; for a wrong step use the corrected rhs and give the stated value in `details`), then a `final_answer` whose own `claims` restate the decisive (corrected) identity before calling `solve_finish`; a `final_answer` without `claims` stays Unchecked even when its dependencies are Verified (use a `result` step for a prose verdict).",
         };
         let _ = writeln!(out, "Workflow: {workflow}");
     } else if let Some(conv) = conventions.map(str::trim).filter(|s| !s.is_empty()) {
@@ -554,3 +554,7 @@ pub fn build_solve_cli_prompt(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "mode_driver_solve_prompt_tests.rs"]
+mod prompt_tests;

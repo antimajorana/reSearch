@@ -504,6 +504,32 @@ fn parallel_core_tool_steps_share_generation_id_until_batch_finishes() {
     assert_eq!(s3[0].1["generation_id"], "agy-gen-1");
 }
 
+#[test]
+fn sequential_core_tool_steps_of_one_generation_share_generation_id() {
+    // F5 (v0.3.1 audit): agy runs one generation's tools one after another (each DONE before the
+    // next starts). Steps 15/16/17 are contiguous (one generation); 19 follows a hidden step 18.
+    let a = Antigravity::new();
+    let mut gen_ids = Vec::new();
+    for (i, tool) in [(15, "mcp_core_sympy_eval"), (16, "mcp_core_step_record"), (17, "mcp_core_expr_show"), (19, "mcp_core_sympy_eval")] {
+        let fields = json!({ "tool_name": tool, "tool_info": { "name": tool, "parameters": {} } });
+        let started = a.map_line(&step(i, "ACTIVE", "tool", fields.clone()));
+        assert_eq!(started[0].0, "model.tool_use");
+        gen_ids.push(started[0].1["generation_id"].as_str().unwrap().to_string());
+        let _ = a.map_line(&step(i, "DONE", "tool", fields));
+    }
+    assert_eq!(gen_ids[0], gen_ids[1]);
+    assert_eq!(gen_ids[1], gen_ids[2]);
+    assert_ne!(gen_ids[2], gen_ids[3]);
+    // The run budget dedups consecutive tool uses sharing a generation id: 2 model calls, not 4.
+    let mut calls = 0;
+    for (k, g) in gen_ids.iter().enumerate() {
+        if k == 0 || gen_ids[k - 1] != *g {
+            calls += 1;
+        }
+    }
+    assert_eq!(calls, 2);
+}
+
 #[cfg(unix)]
 #[test]
 fn tool_config_file_permissions_are_0600_on_unix() {

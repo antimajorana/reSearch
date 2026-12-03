@@ -27,6 +27,13 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
+/// Upper bound on waiting for a background open job. Locally a job finishes in well under a
+/// second, but on loaded Windows CI runners the Ingest step (SQLite WAL writes, blob and
+/// source-file writes) has taken over 10 s. `wait_for_open_job` returns as soon as the job
+/// reaches a terminal step, so a generous bound costs nothing when the job is fast. A real
+/// hang still fails here, and the snapshot in the assertion message names the stuck step.
+const OPEN_JOB_WAIT: Duration = Duration::from_secs(60);
+
 struct MockLitServer {
     port: u16,
     hits: Arc<AtomicUsize>,
@@ -196,7 +203,7 @@ fn open_by_arxiv_id_fetches_tex_builds_skeleton_with_zero_model_calls() {
     // Cross-session isolation: another session must not see this job.
     assert!(get_open_job("other-session", &initial.job_id).is_none());
 
-    let done = wait_for_open_job("sess-open-arxiv", &initial.job_id, Duration::from_secs(10))
+    let done = wait_for_open_job("sess-open-arxiv", &initial.job_id, OPEN_JOB_WAIT)
         .expect("job finishes");
     assert_eq!(done.status, "done", "unexpected snapshot: {done:?}");
     assert_eq!(done.step, OpenStep::Done);
@@ -237,7 +244,7 @@ fn open_by_paywalled_doi_returns_needs_file() {
         Some(gate),
     )
     .expect("start doi job");
-    let done = wait_for_open_job("sess-open-doi", &initial.job_id, Duration::from_secs(10))
+    let done = wait_for_open_job("sess-open-doi", &initial.job_id, OPEN_JOB_WAIT)
         .expect("doi job finishes");
     assert_eq!(done.status, "needs_file", "expected needs_file, got: {done:?}");
     assert_eq!(done.step, OpenStep::NeedsFile);
@@ -386,6 +393,6 @@ fn fetch_budget_blocks_ninth_external_fetch_until_raised_by_note() {
         Some(gate),
     )
     .expect("9th fetch allowed after raising limit");
-    let done = wait_for_open_job("sess-budget", &snap.job_id, Duration::from_secs(10)).unwrap();
-    assert_eq!(done.status, "done");
+    let done = wait_for_open_job("sess-budget", &snap.job_id, OPEN_JOB_WAIT).unwrap();
+    assert_eq!(done.status, "done", "unexpected snapshot: {done:?}");
 }

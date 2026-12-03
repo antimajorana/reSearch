@@ -2,6 +2,7 @@
 // for Investigate mode (Package 5B: zero internal n-/m- ids in visible UI; rendered statements by default).
 
 import { renderLatexPreview, renderRichBlock } from './rich_render.js';
+import { createMathState } from './math_katex.js';
 import { MATH_ENVS } from './math_scan.js';
 
 const INTERNAL_NODE_ID_RE = /^(?:[nm]-(?:\d+|[A-Za-z0-9_-]{2,})|outline-\d+)$/;
@@ -219,16 +220,38 @@ export function normalizeTexStatement(raw) {
   });
 }
 
+const MAPVIEW_MATH_STATES = new WeakMap();
+const MACRO_NAME_RE = /^\\[A-Za-z]+$/;
+
+// Per-paper KaTeX state seeded from mapview.macros (`\def`/`\newcommand` in the paper; audit F9/F21).
+// Never merged into the shared default state: papers redefine builtins such as \frac, \d or \t.
+export function mathStateForMapview(mapview) {
+  const list = Array.isArray(mapview?.macros) ? mapview.macros : [];
+  if (list.length === 0 || typeof mapview !== 'object') return undefined;
+  let state = MAPVIEW_MATH_STATES.get(mapview);
+  if (!state) {
+    const extra = {};
+    for (const m of list) {
+      const name = typeof m?.name === 'string' ? m.name.trim() : '';
+      if (MACRO_NAME_RE.test(name) && typeof m?.body === 'string') extra[name] = m.body;
+    }
+    state = createMathState(extra);
+    MAPVIEW_MATH_STATES.set(mapview, state);
+  }
+  return state;
+}
+
 export function renderStatementProse(el, text, opts = {}) {
   const raw = String(text ?? '');
   const katexImpl = opts.katex ?? globalThis.window?.katex;
   const hasKatex = typeof katexImpl?.renderToString === 'function';
+  const state = opts.state;
   if (hasTexStructuralMarkup(raw)) {
-    renderLatexPreview(el, normalizeTexStatement(raw), { katex: katexImpl });
+    renderLatexPreview(el, normalizeTexStatement(raw), { katex: katexImpl, state });
     return true;
   }
   if (hasKatex) {
-    renderRichBlock(el, raw, { katex: katexImpl });
+    renderRichBlock(el, raw, { katex: katexImpl, state });
     return true;
   }
   el.textContent = raw;

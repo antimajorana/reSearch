@@ -130,7 +130,8 @@ impl SessionProjection for SessionUsageProjection {
                     self.latest_solve_setup_statement = Some(stmt.to_string());
                 }
             }
-            "session.start" | "session.resume" => {
+            // `verifier.cli_start` opens a CLI verifier turn in its `verifier:<sid>-vrf` audit session.
+            "session.start" | "session.resume" | "verifier.cli_start" => {
                 self.flush_inflight_cli_calls();
                 if self.first_turn_prompt_clipped.is_none() {
                     if let Some(prompt) = p["prompt"].as_str() {
@@ -173,6 +174,12 @@ impl SessionProjection for SessionUsageProjection {
                 }
                 self.cli_tool_uses = self.cli_tool_uses.saturating_add(1);
                 self.cli_tool_last_ts_ms = Some(ev.ts_ms);
+            }
+            // An in-core API verifier records one `verifier.request` per provider call here, the
+            // run budget's unit; a CLI verifier (`audit_session`) is folded from its own session.
+            "verifier.request" if p.get("audit_session").is_none() => {
+                let (prov, model) = (non_empty(p, &["provider"]).map(normalize_provider), non_empty(p, &["model"]));
+                self.raw_calls.push(parse_raw_call(ev.ts_ms, prov, model.map(str::to_string), 1, &Value::Null, false));
             }
             "model.request" => {
                 self.req_provider = non_empty(p, &["provider"]).map(normalize_provider);
@@ -474,6 +481,7 @@ fn extract_cached_tokens(u: &Value) -> Option<u64> {
         .get("cached_tokens")
         .and_then(Value::as_u64)
         .or_else(|| u.get("cache_read_input_tokens").and_then(Value::as_u64))
+        .or_else(|| u.get("cache_read_tokens").and_then(Value::as_u64))
         .or_else(|| u.get("cachedContentTokenCount").and_then(Value::as_u64))
         .or_else(|| {
             u.get("prompt_tokens_details")
@@ -577,3 +585,7 @@ pub(crate) fn clip_solve_setup_statement(stmt: &str) -> String {
     }
     clipped
 }
+
+#[cfg(test)]
+#[path = "usage_projection_tests.rs"]
+mod usage_projection_tests;

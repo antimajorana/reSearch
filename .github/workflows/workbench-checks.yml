@@ -35,6 +35,35 @@ jobs:
         run: python3 scripts/check_file_length.py --base "origin/$BASE_REF"
       - name: Check browser and Rust shard partitioning
         run: python3 -m unittest crates/desktop-server/tests/test_workbench_browser_shards.py
+      - name: Check real core.exe tests run only in the e2e slice
+        # Tests that call resolve_real_core_exe need `cargo build -p mcp-server --bin core`,
+        # which only the ds-e2e slice runs. Each must be left out of both desktop-server
+        # shards and passed as `--test <stem>` in ds-e2e.
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          wf = pathlib.Path('.github/workflows/workbench-checks.yml').read_text(encoding='utf-8')
+          wf = wf.split('\n  rust-tests:', 1)[1]  # skip this guard's own text
+          tests = pathlib.Path('crates/desktop-server/tests')
+          needs_core = sorted(p.stem for p in tests.glob('*.rs')
+                              if 'resolve_real_core_exe' in p.read_text(encoding='utf-8'))
+          shard_lines = [l for l in wf.splitlines() if 'select_shard(files' in l]
+          e2e = wf.split("'ds-e2e' {", 1)[1].split('default {', 1)[0]
+          bad = []
+          if len(shard_lines) != 2:
+              bad.append(f'expected 2 shard selections, found {len(shard_lines)}')
+          for stem in needs_core:
+              for line in shard_lines:
+                  m = re.search(r"if p\.stem (?:!= '[^']+'|not in \([^)]*\))", line)
+                  excluded = set(re.findall(r"'([^']+)'", m.group(0))) if m else set()
+                  if stem not in excluded:
+                      bad.append(f'{stem} is not excluded from a desktop-server shard')
+              if not re.search(rf'--test {stem}\b', e2e):
+                  bad.append(f'{stem} is not run in the ds-e2e slice')
+          print('needs real core.exe:', ', '.join(needs_core))
+          if bad:
+              sys.exit('\n'.join(bad))
+          PY
       - name: Check interface logic
         run: node --test crates/desktop-server/tests/*.test.mjs
 
@@ -151,7 +180,7 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-1' {
-              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '1/2')))"
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem not in ('solve_cli_e2e_parity', 'solve_call_counts')); print(' '.join(select_shard(files, '1/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
               cargo test --locked -p desktop-server --lib --bins @testArgs --no-fail-fast
@@ -160,7 +189,7 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             'ds-2' {
-              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem != 'solve_cli_e2e_parity'); print(' '.join(select_shard(files, '2/2')))"
+              $stems = python -c "import pathlib, sys; sys.path.insert(0, 'crates/desktop-server/tests'); from workbench_browser import select_shard; files = sorted(p.stem for p in pathlib.Path('crates/desktop-server/tests').glob('*.rs') if p.stem not in ('solve_cli_e2e_parity', 'solve_call_counts')); print(' '.join(select_shard(files, '2/2')))"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $testArgs = ($stems.Trim() -split '\s+') | ForEach-Object { '--test'; $_ }
               cargo test --locked -p desktop-server @testArgs --no-fail-fast
@@ -169,7 +198,7 @@ jobs:
             'ds-e2e' {
               cargo build --locked -p mcp-server --bin core
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              cargo test --locked -p desktop-server --test solve_cli_e2e_parity --no-fail-fast
+              cargo test --locked -p desktop-server --test solve_cli_e2e_parity --test solve_call_counts --no-fail-fast
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
             default { throw "Unknown SLICE_MODE '$env:SLICE_MODE'" }

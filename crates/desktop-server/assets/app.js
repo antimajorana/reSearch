@@ -224,6 +224,9 @@ function wireShellControls() {
       getSessionTitle: (id) => state.sessions.find((s) => s.id === id)?.title || '',
       getActiveSessionId: () => state.activeSessionId,
       getActiveSessionMode: () => state.activeSessionMode,
+      setRunning: (id, running) => { // F22: Solve legs report run state; re-arm the rail poll for the Run badge.
+        if (reconcileRunning(state.sessions, id, running)) { renderSessionList(); clearTimeout(railRunPoll); railRunPoll = railHasRunning(state.sessions) ? setTimeout(refreshSessionList, 5000) : null; }
+      },
     });
   }
   el.newBtn?.addEventListener('click', async () => {
@@ -251,6 +254,7 @@ function wireShellControls() {
 function setActiveTitle(t) { if (el.sessionTitle?.dataset) el.sessionTitle.dataset.rawTitle = String(t ?? '').trim(); renderMathTextInto(el.sessionTitle, t); }
 let railRunPoll = null;
 async function refreshSessionList() {
+  if (globalThis.navigator?.onLine === false) { clearTimeout(railRunPoll); railRunPoll = setTimeout(refreshSessionList, 5000); return; } // offline: retry later, never log a failed fetch
   const request = ++sessionListRequest;
   try {
     const data = await api.listSessions();

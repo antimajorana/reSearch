@@ -25,6 +25,8 @@ use tools::{Gate, GateChain, GateDecision, GateRefusal, GateRequest, WorkerEpoch
 
 #[path = "solve_gates_cli.rs"]
 mod cli_inflight;
+#[path = "solve_gates_cli_reserve.rs"]
+mod cli_reserve;
 
 const DEFAULT_MAX_GATE_BOUNCES: u32 = 3;
 const EVENT_SCHEMA_VERSION: u32 = 1;
@@ -324,8 +326,12 @@ impl Gate for SolveGate {
         let state = SolveState::from_events(&events);
         if !matches!(req.caller, "user" | SOLVE_CHECK_CALLER) {
             let leg_start = self.leg_start_seq.load(Ordering::SeqCst);
-            let gate_events = cli_inflight::events_excluding_inflight_cli_self(&events, req, leg_start);
-            if let Some(trigger) = self.inspect_triggers(&state, &gate_events) {
+            let (gate_events, reserved) = cli_reserve::events_for_gate(&events, req, leg_start);
+            if let Some(mut trigger) = self.inspect_triggers(&state, &gate_events) {
+                let counted = trigger.open_items.first().and_then(|i| i["used"].as_u64()).is_some();
+                if reserved && counted {
+                    trigger.message.push_str(" (this count includes 1 call reserved for the CLI's closing reply)");
+                }
                 // Terminal submission at the cap: let it through to G7 (mirrors in-core `leg_cap_override`).
                 let finishing_at_cap = req.tool_id == SOLVE_FINISH
                     && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget);
@@ -582,3 +588,7 @@ mod tests;
 #[cfg(test)]
 #[path = "solve_gates_staged_tests.rs"]
 mod staged_tests;
+
+#[cfg(test)]
+#[path = "solve_gates_cli_reserve_tests.rs"]
+mod cli_reserve_tests;

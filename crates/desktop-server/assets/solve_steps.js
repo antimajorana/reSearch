@@ -92,6 +92,7 @@ function buildStepQuoteChip(step, onOpen) {
 export function mapRunStateToBarProps(runState, view = {}) {
   const rs = runState && typeof runState === 'object' ? runState : {};
   const rawState = String(rs.state || 'paused');
+  const hasSetup = Boolean(view?.setup && typeof view.setup === 'object');
   const setupCriteria = Array.isArray(view?.setup?.done) ? view.setup.done : [];
   const doneCriteria = Array.isArray(view?.done?.criteria) ? view.done.criteria : [];
   const openItems = Array.isArray(rs.open_items)
@@ -117,7 +118,9 @@ export function mapRunStateToBarProps(runState, view = {}) {
       })
     : [];
   return {
-    state: rawState === 'ready' ? 'paused' : rawState, reason: rawState === 'ready' ? 'ready' : (rs.reason || ''),
+    // F12: 'ready' offers Continue only once a setup exists; a never-run session is 'Not started'.
+    state: rawState === 'ready' ? (hasSetup ? 'paused' : 'idle') : rawState,
+    reason: rawState === 'ready' ? (hasSetup ? 'ready' : '') : (rs.reason || ''),
     detail: sanitizeRunReason(rs.detail), elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
     extras: rs.reason === 'leg_cap' && rs.leg_calls_max != null ? [`leg ${rs.leg_calls_used ?? rs.leg_calls_max}/${rs.leg_calls_max}`] : [],
     modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,

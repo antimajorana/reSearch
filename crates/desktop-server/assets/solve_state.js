@@ -7,7 +7,7 @@ import {
   PROVE_PROSE_NOTICE, SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_BUDGETS_BY_KIND, SOLVE_PROVIDERS_HINT,
   SYMBOL_ASSUMPTION_PRESETS, TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD,
   TIER_VERIFIED_WORD, defaultBudgetsForKind, defaultCriteriaForKind, defaultReviewForKind,
-  defaultTargetForKind, formatCriterionLabel, formatTierName, isSameModelSelection, isValidRole,
+  defaultTargetForKind, defaultVerifierFor, formatCriterionLabel, formatTierName, isSameModelSelection, isValidRole,
   pickDistinctVerifierModel, resolveAutoApproveFlag,
 } from './solve_state_roles.js';
 
@@ -16,7 +16,7 @@ export {
   PROVE_PROSE_NOTICE, SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_BUDGETS_BY_KIND, SOLVE_PROVIDERS_HINT,
   SYMBOL_ASSUMPTION_PRESETS, TASK_KINDS, TIER_GIVEN_WORD, TIER_MODEL_AGREED_WORD, TIER_NUMERIC_WORD,
   TIER_VERIFIED_WORD, defaultBudgetsForKind, defaultCriteriaForKind, defaultReviewForKind,
-  defaultTargetForKind, formatCriterionLabel, formatTierName, isSameModelSelection,
+  defaultTargetForKind, defaultVerifierFor, formatCriterionLabel, formatTierName, isSameModelSelection,
   pickDistinctVerifierModel,
 };
 
@@ -118,6 +118,33 @@ export function setupCardSig(state) {
     state.approvalGrants?.pre_turn_approver_supported !== false, state.approvalGrants?.grants || [],
     Boolean(state.autoApproveTools), Boolean(state.askBeforeRunning), state.error || '',
   ]);
+}
+
+// U2: the setup-card fields that the models block (pickers, same-model banner) and the no-model banner own.
+const MODEL_SIG_KEYS = Object.freeze([
+  'modelConnected', 'connectedModels', 'solver', 'verifier', 'solverEffort', 'verifierEffort',
+  'sameModel', 'sameModelWarning', 'acceptSameModel',
+]);
+
+/** setupCardSig without the model fields: equal sigs mean only the models block needs a redraw. */
+export function setupCardSigWithoutModels(state) {
+  if (!state) return '';
+  const rest = { ...state };
+  for (const k of MODEL_SIG_KEYS) delete rest[k];
+  return setupCardSig(rest);
+}
+
+/** U1: one-line summary of a `POST /solve/recheck` response for the collapsed setup bar. */
+export function formatRecheckSummary(res) {
+  if (!res || typeof res !== 'object') return 'Re-ran checks.';
+  if (res.ok === false) return `Re-run checks failed: ${String(res.error || 'unknown error')}`;
+  const results = Array.isArray(res.results) ? res.results
+    : (typeof res.changed === 'boolean' || typeof res.matched === 'boolean' ? [res] : []);
+  if (results.length === 0) return 'Re-ran checks.';
+  const n = results.length;
+  const changed = results.filter((r) => r?.changed === true || r?.matched === false).length;
+  const head = `Re-ran ${n} check${n === 1 ? '' : 's'}`;
+  return changed === 0 ? `${head}: all matched recorded results.` : `${head}: ${changed} changed from recorded results.`;
 }
 
 export function createInitialSolveState(initial = {}) {
@@ -320,11 +347,10 @@ export function applyPrefillToState(state, resp) {
   };
   if (!state.solverTouched && isValidRole(resp.roles?.solver)) next.solver = { ...resp.roles.solver };
   if (!state.verifierTouched) {
-    if (isValidRole(resp.roles?.verifier)) next.verifier = { ...resp.roles.verifier };
-    else if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, next.connectedModels)) {
-      const distinct = pickDistinctVerifierModel(next.solver, next.connectedModels);
-      if (distinct) next.verifier = distinct;
-    }
+    // F18: the server's verifier is a preference, re-derived against the solver and models.
+    if (isValidRole(resp.roles?.verifier)) next.verifierPreferred = { ...resp.roles.verifier };
+    const picked = defaultVerifierFor(next.solver, next.connectedModels, next.verifierPreferred);
+    if (picked) next.verifier = picked;
   }
   next.sameModel = isSameModelSelection(next.solver, next.verifier, next.connectedModels);
   next.sameModelWarning = next.sameModel ? (p.same_model_warning || SAME_MODEL_WARNING) : null;
@@ -355,10 +381,8 @@ export function applySolveViewToState(state, view) {
     modelsLoaded: Boolean(state.modelsLoaded || Array.isArray(view.connected_models)),
   };
   if (!setup && !next.verifierTouched && Array.isArray(view.connected_models)) {
-    if (!next.verifier.provider || !next.verifier.model || isSameModelSelection(next.solver, next.verifier, connectedModels)) {
-      const distinct = pickDistinctVerifierModel(next.solver, connectedModels);
-      if (distinct) next.verifier = distinct;
-    }
+    const picked = defaultVerifierFor(next.solver, connectedModels, next.verifierPreferred);
+    if (picked) next.verifier = picked;
   }
   if (!setup) {
     next.sameModel = isSameModelSelection(next.solver, next.verifier, connectedModels);

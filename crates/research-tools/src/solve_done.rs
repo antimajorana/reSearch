@@ -11,9 +11,8 @@ pub use crate::solve_repair::{
 };
 
 use crate::proof_closure::closure_for_target;
-use crate::run_budget::{count_model_calls_breakdown, RunScope};
 use crate::solve_model::{
-    event_kinds, AckKind, ModelCallsBreakdown, SolveDoneStatus, StepEntryType, StepOrigin, TaskKind,
+    event_kinds, AckKind, SolveDoneStatus, StepEntryType, StepOrigin, TaskKind,
 };
 use crate::solve_state::SolveState;
 use crate::solve_status::{badge_for_step, rests_on_summary, Tier};
@@ -61,9 +60,11 @@ pub fn run_solve_finish(
 
     let criteria = evaluate_done_criteria(setup, &state, &parsed.final_entry_id, &closure_ids)?;
     let dropped_deps = compute_dropped_dependencies(&state, &parsed.final_entry_id, &closure_ids);
+    // Informational only: the final does not rest on these, so they never block `finished`.
+    // Unacknowledged assumptions INSIDE the closure already cap the final tier / criteria.
     let outside_closure_assumed = unacked_solver_assumptions_outside_closure(&state, &closure_ids);
-    let all_met = criteria.iter().all(|c| c.met) && outside_closure_assumed.is_empty();
-    // Rule R15: host computes authoritative `status` strictly from ledger criteria & open assumptions.
+    let all_met = criteria.iter().all(|c| c.met);
+    // Rule R15: host computes authoritative `status` strictly from ledger criteria.
     let status = if all_met {
         SolveDoneStatus::Finished
     } else {
@@ -74,12 +75,8 @@ pub fn run_solve_finish(
         .tier(&parsed.final_entry_id)
         .ok_or_else(|| format!("missing tier for `{}`", parsed.final_entry_id))?;
     let rests_on = rests_on_summary(&state, &parsed.final_entry_id);
-    let mc = count_model_calls_breakdown(&events, RunScope::All);
-    let model_calls = ModelCallsBreakdown {
-        solver: u32::try_from(mc.main_loop).unwrap_or(u32::MAX),
-        verifier: u32::try_from(mc.verifier).unwrap_or(u32::MAX),
-        workers: u32::try_from(mc.delegated).unwrap_or(u32::MAX),
-    };
+    // A snapshot at finish; `solve.done_calls` records the final count when the session ends.
+    let model_calls = crate::solve_done_calls::model_calls_now(&events);
 
     let mut payload = json!({
         "final_entry_id": parsed.final_entry_id,
@@ -117,7 +114,21 @@ pub fn run_solve_finish(
         && !matches!(caller, "user" | "solver:solve")
         && !has_repair_round(&events)
     {
-        if let Some((below_target, unmet_ids)) = repairable_open_items(&out) {
+        // D6: start the round only when the remaining leg and run budgets can finish it.
+        let run_start = events
+            .iter()
+            .find(|e| matches!(e.kind.as_str(), "solve.setup" | "solve.started"))
+            .map_or(0, |e| e.seq);
+        let leg_start = events
+            .iter()
+            .rev()
+            .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume" | "solve.checkpoint"))
+            .map_or(run_start, |e| e.seq);
+        let headroom =
+            crate::solve_repair::repair_budget_headroom(&state, &events, leg_start, run_start);
+        if let (Some(headroom), Some((below_target, unmet_ids))) =
+            (headroom, repairable_open_items(&out))
+        {
             let rp = repair_round_payload(&parsed.final_entry_id, &unmet_ids, &below_target);
             ledger
                 .append_with_hash(session, event_kinds::SOLVE_REPAIR_ROUND, EVENT_SCHEMA_VERSION, &rp)
@@ -127,14 +138,18 @@ pub fn run_solve_finish(
                 &below_target,
                 out.get("criteria").unwrap_or(&Value::Null),
             );
-            out["repair_round"] = Value::String(hint);
+            out["repair_round"] = Value::String(format!(
+                "{hint}\n{}",
+                crate::solve_repair::repair_budget_line(headroom)
+            ));
         }
     }
     Ok(out)
 }
 
 /// Solver-origin `assumption` steps outside `closure_ids` that have no matching `AckKind::Assumption`
-/// acknowledgement (including superseded assumptions, so superseding cannot hide an un-acked premise).
+/// acknowledgement, including superseded ones. Reported as an informational note
+/// (`outside_closure_assumed_by_model`); the final does not rest on them, so they are not open items.
 pub fn unacked_solver_assumptions_outside_closure(
     state: &SolveState,
     closure_ids: &[String],
@@ -166,6 +181,22 @@ pub fn unacked_solver_assumptions_outside_closure(
         }
     }
     out
+}
+
+/// Active `assumption` steps outside `closure_ids` whose effective tier is `Unchecked` or
+/// `AssumedByModel`. A live view that counts unchecked active steps subtracts these: the final
+/// does not rest on them, so they are notes, not open items.
+pub fn unused_assumptions_outside_closure(state: &SolveState, closure_ids: &[String]) -> usize {
+    state
+        .active_entries()
+        .into_iter()
+        .filter(|e| e.entry_type == StepEntryType::Assumption && !closure_ids.contains(&e.entry_id))
+        .filter(|e| {
+            state
+                .tier(&e.entry_id)
+                .is_some_and(|t| matches!(t.effective, Tier::Unchecked | Tier::AssumedByModel))
+        })
+        .count()
 }
 
 /// Shared Gate G7 validation: refuse `solve_finish` if closure contains `Failed`/`Stale` steps,

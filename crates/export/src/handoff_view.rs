@@ -282,7 +282,7 @@ pub fn prefill_solve_setup(packet: &HandoffPacket, quotes_dropped: usize) -> Res
     Ok(SolvePrefill {
         title: packet.title.clone(),
         origin: packet.from.clone(),
-        statement: packet.statement.text.clone(),
+        statement: ask.solve_statement.clone().unwrap_or_else(|| packet.statement.text.clone()),
         statement_quotes: packet.statement.quotes.clone(),
         task_kind: ask.task_kind,
         target: ask.target.clone(),

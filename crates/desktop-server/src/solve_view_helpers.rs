@@ -3,13 +3,11 @@
 //! Extracted from `solve_view.rs` to keep every source module <= 600 lines.
 
 use ledger::Ledger;
-use research_tools::proof_closure::closure_for_target;
-use research_tools::solve_done::unacked_solver_assumptions_outside_closure;
-use research_tools::solve_model::SolveDone;
+use research_tools::solve_model::{CriterionOutcome, RestsOnSummary, SolveDone};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{BorderStyle, Tier};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Build `view.handles` JSON enriched with `"source_expr"`.
 pub fn build_handles_json(state: &SolveState) -> Vec<Value> {
@@ -87,14 +85,26 @@ fn build_receipts_with_code_map(
 }
 
 /// Build `run_state.open_items` for a finished Solve session, including unmet criteria
-/// (with evidence for parameter-based labeling), unacknowledged `AssumedByModel` steps in
-/// `done.rests_on`, and any unacknowledged solver-origin assumptions outside the final closure.
-pub fn done_open_items(state: &SolveState) -> Value {
+/// (with evidence for parameter-based labeling) and unacknowledged `AssumedByModel` steps in
+/// `done.rests_on` (the final's closure; assumptions outside it are not open items).
+/// With a live projection, items come from the final it evaluates (a repair round may have
+/// recorded a newer final than `done.final_entry_id`, audit F7).
+pub fn done_open_items(
+    state: &SolveState,
+    live: Option<&crate::solve_live_sheet::LiveDoneProjection>,
+) -> Value {
     let Some(done) = &state.done else {
         return json!([]);
     };
+    let live_parts = live.and_then(|l| {
+        let criteria: Vec<CriterionOutcome> = serde_json::from_value(l.criteria.clone()).ok()?;
+        let rests_on: RestsOnSummary = serde_json::from_value(l.rests_on.clone()).ok()?;
+        Some((criteria, rests_on))
+    });
+    let (criteria, rests_on) =
+        live_parts.unwrap_or_else(|| (done.criteria.clone(), done.rests_on.clone()));
     let mut items = Vec::new();
-    for c in &done.criteria {
+    for c in &criteria {
         if !c.met {
             items.push(json!({
                 "kind": "unmet_criterion",
@@ -103,21 +113,10 @@ pub fn done_open_items(state: &SolveState) -> Value {
             }));
         }
     }
-    let closure_ids =
-        closure_for_target(&state.entries, &done.final_entry_id).unwrap_or_default();
-    let mut seen_assumed: BTreeSet<String> = BTreeSet::new();
-    for eid in &done.rests_on.assumed_by_model {
-        seen_assumed.insert(eid.clone());
+    // Only assumptions the final rests on are open items; ones outside its closure are shown as
+    // a note on the result sheet and never keep the run "Done with open items".
+    for eid in &rests_on.assumed_by_model {
         items.push(json!({ "kind": "unacknowledged_assumption", "entry_id": eid }));
-    }
-    for eid in unacked_solver_assumptions_outside_closure(state, &closure_ids) {
-        if seen_assumed.insert(eid.clone()) {
-            items.push(json!({
-                "kind": "unacknowledged_assumption",
-                "entry_id": eid,
-                "outside_final_closure": true,
-            }));
-        }
     }
     Value::Array(items)
 }
@@ -205,8 +204,15 @@ pub(crate) fn overlay_live_done(
     let live_tier_str = serde_json::to_value(live.effective_tier)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string));
-    let narrative_stale = live_tier_str.as_deref() != Some(d.effective_tier.as_str())
+    // F7: the live sheet may headline a newer final than the one `solve_finish` wrote this
+    // summary and these open items for; that narrative is stale even if tier and status match.
+    let final_changed = live.final_entry_id != d.final_entry_id;
+    let narrative_stale = final_changed
+        || live_tier_str.as_deref() != Some(d.effective_tier.as_str())
         || live.effective_status != d.status;
+    if final_changed {
+        obj.insert("narrative_final_entry_id".into(), json!(d.final_entry_id));
+    }
     obj.insert("status".into(), json!(live.effective_status));
     obj.insert("own_tier".into(), json!(live.own_tier));
     obj.insert("effective_tier".into(), json!(live.effective_tier));

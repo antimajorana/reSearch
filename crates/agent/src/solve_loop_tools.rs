@@ -3,7 +3,7 @@
 use super::{LegContext, SolveLoopConfig, SOLVE_ROUTER_CALLER};
 use crate::dispatch::{clip_text, NOT_RUN_CAP_TEXT};
 use crate::interaction::{is_human_tool, run_ask_user_tool};
-use crate::runner::Audit;
+use crate::runner::{Audit, SessionOutcome};
 use crate::transport::{CancelToken, ContentBlock, Message, Role};
 use research_tools::solve_defs::{SOLVE_FINISH, STEP_RECORD};
 use research_tools::solve_exprs::{
@@ -12,18 +12,60 @@ use research_tools::solve_exprs::{
 use research_tools::solve_gates::{check_g1_pending_runs, PauseTrigger, SolveGate};
 use research_tools::solve_model::{event_kinds, PauseReason, ReceiptRef};
 pub(crate) use research_tools::solve_repair::repairable_open_items;
-use research_tools::solve_repair::{format_repair_round_prompt, repair_round_payload};
+use research_tools::solve_repair::{
+    format_repair_round_prompt, repair_budget_headroom, repair_budget_line, repair_round_payload,
+    REPAIR_BUDGET_EXHAUSTED,
+};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_steps::run_step_record;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Instant;
 use tools::canon::canonical_json;
 use tools::{CallOutcome, Router};
 
 pub(super) enum TurnToolOutcome {
     Continue,
-    CompletedSolveFinish,
+    /// The session ends as completed; carries the `session.end` stop reason.
+    Completed(&'static str),
     Pause(PauseTrigger),
+}
+
+/// D6: a leg or run cap reached while the automatic repair round runs ends the session as
+/// completed, so the earlier `solve.done` ("Done with open items") stays the run state.
+pub(super) fn repair_cap_reached(ctx: &LegContext, trigger: &PauseTrigger) -> bool {
+    ctx.repair_active && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget)
+}
+
+/// When the session ends with the run Done, record the final model-call count of its
+/// `solve.done` (the closing reply and any repair-round calls follow the snapshot at finish), so
+/// `solve.done`, the run bar and the top bar agree.
+pub(super) fn finalize_done_calls(audit: &mut Audit<'_>) -> Result<(), String> {
+    if research_tools::solve_done_calls::finalize_done_model_calls(audit.ledger, audit.session)?.is_some() {
+        audit.flush_interleaved()?;
+    }
+    Ok(())
+}
+
+/// Emit `session.end { outcome: "completed" }` and return the matching outcome.
+pub(super) fn end_completed(
+    audit: &mut Audit<'_>,
+    stop_reason: &str,
+    total_turns: u32,
+    last_turn: u32,
+    started: Instant,
+) -> Result<SessionOutcome, String> {
+    audit.emit(
+        "session.end",
+        json!({
+            "outcome": "completed",
+            "stop_reason": stop_reason,
+            "num_turns": total_turns,
+            "last_turn": last_turn,
+            "duration_ms": started.elapsed().as_millis() as u64,
+        }),
+    )?;
+    Ok(SessionOutcome::Completed { turns: total_turns, stop_reason: stop_reason.into() })
 }
 
 enum DispatchStep {
@@ -76,7 +118,10 @@ pub(super) fn run_tool_use_turn(
                 if finished_cleanly
                     && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget)
                 {
-                    return Ok(TurnToolOutcome::CompletedSolveFinish);
+                    return Ok(TurnToolOutcome::Completed("solve_finish"));
+                }
+                if repair_cap_reached(ctx, &trigger) {
+                    return Ok(TurnToolOutcome::Completed(REPAIR_BUDGET_EXHAUSTED));
                 }
                 return Ok(TurnToolOutcome::Pause(trigger));
             }
@@ -234,11 +279,19 @@ fn dispatch_router_tool(
                 if let Some(hooks) = cfg.hooks {
                     hooks.after_solve_finish(audit.ledger, audit.session, &val)?;
                 }
-                if val.get("status").and_then(Value::as_str) == Some("finished_open_items")
+                ctx.repair_active = false;
+                let headroom = if val.get("status").and_then(Value::as_str)
+                    == Some("finished_open_items")
                     && !ctx.repair_used
                 {
+                    repair_headroom_now(audit, ctx)?
+                } else {
+                    None
+                };
+                if let Some(headroom) = headroom {
                     if let Some((below_target, unmet_ids)) = repairable_open_items(&val) {
                         ctx.repair_used = true;
+                        ctx.repair_active = true;
                         let final_eid = val
                             .get("final_entry_id")
                             .and_then(Value::as_str)
@@ -254,11 +307,13 @@ fn dispatch_router_tool(
                             )
                             .map_err(|e| format!("failed to append solve.repair_round: {e}"))?;
                         audit.flush_interleaved()?;
-                        ctx.pending_repair_prompt = Some(format_repair_round_prompt(
+                        let prompt = format_repair_round_prompt(
                             &unmet_ids,
                             &below_target,
                             val.get("criteria").unwrap_or(&Value::Null),
-                        ));
+                        );
+                        ctx.pending_repair_prompt =
+                            Some(format!("{prompt}\n{}", repair_budget_line(headroom)));
                     }
                 }
             }
@@ -319,6 +374,14 @@ fn dispatch_router_tool(
             })
         }
     }
+}
+
+/// `Some(headroom)` when the leg and run budgets can still finish a repair round (D6).
+fn repair_headroom_now(audit: &Audit<'_>, ctx: &LegContext) -> Result<Option<u64>, String> {
+    let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
+    let state = SolveState::from_events(&events);
+    let run_start = events.iter().find(|e| e.kind == "session.start").map_or(0, |e| e.seq);
+    Ok(repair_budget_headroom(&state, &events, ctx.leg_start_seq, run_start))
 }
 
 fn harvest_sympy(

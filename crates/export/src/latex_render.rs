@@ -1,5 +1,6 @@
 //! LaTeX document rendering and Unicode escaping helpers extracted from `latex.rs`.
 
+use crate::answer_markdown::markdown_to_latex;
 use crate::latex::{recorded_reviews, SessionExportData};
 
 pub(crate) fn escape_latex_unicode(input: &str, math_mode: bool) -> String {
@@ -37,7 +38,7 @@ pub(crate) fn escape_latex_unicode(input: &str, math_mode: bool) -> String {
     out
 }
 
-fn unicode_math_macro(ch: char) -> Option<&'static str> {
+pub(crate) fn unicode_math_macro(ch: char) -> Option<&'static str> {
     Some(match ch {
         'α' => r"\alpha",
         'β' => r"\beta",
@@ -148,7 +149,7 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         escape_latex_unicode(&data.model, false),
         escape_latex_unicode(&data.policy_version, false),
         escape_latex_unicode(&data.head_hash, false),
-        escape_latex_unicode(&data.prompt, false),
+        markdown_to_latex(&data.prompt),
     ));
 
     for (question, answer, unverified) in &data.answers {
@@ -157,7 +158,12 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
             out.push_str(&format!("\\paragraph{{Question}} {}\n\n", escape_latex_unicode(question, false)));
         }
         if *unverified { out.push_str("\\emph{The verifier reported unresolved issues.}\n\n"); }
-        out.push_str(&escape_latex_unicode(answer, false));
+        out.push_str(&markdown_to_latex(answer));
+        out.push_str("\n\n");
+    }
+    if !data.summary.trim().is_empty() {
+        out.push_str("\\section{Session Write-up}\n");
+        out.push_str(&markdown_to_latex(&data.summary));
         out.push_str("\n\n");
     }
     for (heading, lines) in recorded_reviews(&data.events) {
@@ -233,5 +239,10 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         ));
     }
     out.push_str("\\end{document}\n");
+    // N2: declare every character pdflatex cannot typeset natively (text and verbatim alike).
+    let declarations = crate::latex_unicode::unicode_declarations(&out);
+    if !declarations.is_empty() {
+        out = out.replacen("\\newtheorem{assumption}", &format!("{declarations}\n\\newtheorem{{assumption}}"), 1);
+    }
     out
 }

@@ -432,7 +432,12 @@ fn solve_notebook_runs_in_standalone_python_and_zip_replays_r19() {
     assert!(ok_run.status.success(), "stderr={}", String::from_utf8_lossy(&ok_run.stderr));
     let out_s = String::from_utf8_lossy(&ok_run.stdout);
     assert!(out_s.contains("MATCH: solve_check chk-1 (identity_symbolic"), "{out_s}");
-    assert!(out_s.contains("passed 3 worker step(s) and 2 solve check(s)"), "{out_s}");
+    assert!(
+        out_s.contains("step(s) matched recorded results")
+            && out_s.contains("solve check(s) matched;")
+            && !out_s.contains("passed "),
+        "{out_s}"
+    );
 
     // R19 drift detection on `solve.check` evidence_sha256 mismatch
     let manifest_path = out_dir.join("replay_manifest.json");

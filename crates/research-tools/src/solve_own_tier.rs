@@ -449,6 +449,16 @@ fn evaluate_claims_computed_tier(
                     best_claim_tier = best_of(best_claim_tier, Tier::Verified);
                     push_unique(&mut computed_sublabels, wording::SUBLABEL_SYMBOLIC.to_string());
                 }
+                // F2: the host auto-check for a value claim is identity_symbolic; an exact pass
+                // (residual simplified to 0) proves the value as strongly as for an equation,
+                // but only for float-free sides: simplify(Float(0.5) - 1/2) is exactly 0 too.
+                (ClaimForm::Value, "identity_symbolic")
+                    if parse_comparison_kind(check, false) == Some(ComparisonKind::Exact)
+                        && check.evidence.get("float_free").and_then(Value::as_bool) == Some(true) =>
+                {
+                    best_claim_tier = best_of(best_claim_tier, Tier::Verified);
+                    push_unique(&mut computed_sublabels, wording::SUBLABEL_SYMBOLIC.to_string());
+                }
                 (ClaimForm::Equation, "identity_numeric") => {
                     if let Some((pts, digs)) = equation_numeric_evidence(check) {
                         best_claim_tier = best_of(best_claim_tier, Tier::CheckedNumerically);
@@ -528,3 +538,7 @@ fn best_of(current: Option<Tier>, candidate: Tier) -> Option<Tier> {
 #[cfg(test)]
 #[path = "solve_own_tier_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "solve_own_tier_value_tests.rs"]
+mod value_tests;

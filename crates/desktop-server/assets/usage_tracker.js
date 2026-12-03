@@ -20,7 +20,17 @@ function safeNonNeg(value) {
 function isAllUnreported(bucket, calls, unreported) {
   if (bucket?.tokens_reported === false) return true;
   if (bucket?.tokens_reported === true) return false;
-  return unreported >= calls && safeNonNeg(bucket?.input_tokens) === 0 && safeNonNeg(bucket?.output_tokens) === 0;
+  return unreported >= calls && safeNonNeg(bucket?.input_tokens) === 0 && safeNonNeg(bucket?.output_tokens) === 0
+    && safeNonNeg(bucket?.cached_tokens) === 0;
+}
+
+// "IN in · C cache / OUT out". Cache tokens are listed beside input, not added to it: Anthropic
+// and Antigravity report them on top of input_tokens, OpenAI-style providers inside it.
+export function formatTokenText(bucket) {
+  const cached = safeNonNeg(bucket?.cached_tokens);
+  const inPart = `${formatCompactTokens(bucket?.input_tokens)} in`;
+  const withCache = cached > 0 ? `${inPart} · ${formatCompactTokens(cached)} cache` : inPart;
+  return `${withCache} / ${formatCompactTokens(bucket?.output_tokens)} out`;
 }
 
 export function formatCompactTokens(value) {
@@ -40,7 +50,7 @@ export function formatTokenSummary(bucket) {
   if (calls === 0) return 'No calls';
   const unreported = safeNonNeg(bucket?.unreported_calls);
   if (isAllUnreported(bucket, calls, unreported)) return TOKENS_NOT_REPORTED;
-  const base = `${formatCompactTokens(bucket?.input_tokens)} in / ${formatCompactTokens(bucket?.output_tokens)} out`;
+  const base = formatTokenText(bucket);
   return unreported > 0 ? `${base} (+${unreported} unreported)` : base;
 }
 
@@ -51,7 +61,7 @@ export function formatSessionUsageLine(summary) {
   if (isAllUnreported(summary, calls, unreported)) {
     return `${formatCallCount(calls)} · ${TOKENS_NOT_REPORTED}`;
   }
-  const base = `${formatCallCount(calls)} · ${formatCompactTokens(summary?.input_tokens)} in / ${formatCompactTokens(summary?.output_tokens)} out`;
+  const base = `${formatCallCount(calls)} · ${formatTokenText(summary)}`;
   return unreported > 0 ? `${base} (${unreported} unreported)` : base;
 }
 
@@ -67,7 +77,7 @@ function buildSummaryCard(label, bucket) {
     ? 'No calls'
     : (allUnrep
       ? TOKENS_NOT_REPORTED
-      : `${formatCompactTokens(bucket?.input_tokens)} in / ${formatCompactTokens(bucket?.output_tokens)} out`);
+      : formatTokenText(bucket));
   card.append(el('div', 'usage-card-tokens', tokensText));
   if (unreported > 0 && !allUnrep) {
     const unit = unreported === 1 ? 'call' : 'calls';
@@ -245,7 +255,9 @@ export function createUsageTrackerController(deps = {}) {
       return null;
     }
     const meta = Array.isArray(sessions) ? sessions.find((s) => s?.id === sid) : null;
-    const sig = meta ? `${sid}:${meta.event_count ?? ''}:${meta.updated_ms ?? ''}:${Boolean(meta.running)}` : '';
+    // Not `running`: the rail flips it locally when a leg starts (F22 setRunning), which carries no
+    // usage; refetching then races the turn (H5 offline check). Usage changes move event_count.
+    const sig = meta ? `${sid}:${meta.event_count ?? ''}:${meta.updated_ms ?? ''}` : '';
     if (sig && sig === lastSessionSig) return null;
     if (sid !== lastSessionId) {
       renderSessionUsageLine(line, null);

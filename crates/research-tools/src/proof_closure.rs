@@ -183,8 +183,9 @@ pub fn topological_order<N: DepNode>(nodes: &[N]) -> Result<Vec<String>, Vec<Str
 }
 
 /// Compute host-derived dependencies for a candidate step (`solve.md` 4.4, rule R9):
-/// the `owner_entry` of every handle named in `claims`, plus any existing entry that owns
-/// a receipt cited in `tool_call_refs` (matched by `call_id` or `seq`).
+/// the `owner_entry` of every handle named in `claims`, plus the owner of every receipt
+/// cited in `tool_call_refs`: handles it produced (matched by `call_id` or `seq`) and the
+/// first active entry that already cited it.
 /// Excludes `exclude_entry_id` (if provided) and deduplicates in deterministic order.
 pub fn compute_derived_deps(
     claims: &[Claim],
@@ -226,16 +227,21 @@ pub fn compute_derived_deps(
                 }
             }
         }
-        // Check earlier entries that already recorded the same receipt reference.
-        for entry in entries {
-            let entry_cites = entry
-                .tool_call_ref
-                .iter()
-                .chain(entry.tool_call_refs.iter())
-                .any(|existing| existing.trim() == reference.trim());
-            if entry_cites {
-                push(&entry.entry_id);
-            }
+        // The receipt's owner step: the FIRST active (not superseded) entry that already
+        // cited the same receipt reference, consistent with how handle owners are resolved.
+        // Superseded citers and later sibling co-citers are not owners (F1): depending on
+        // them would make the new step Stale through steps it never relied on.
+        let owner = entries.iter().find(|entry| {
+            entry.superseded_by.is_none()
+                && exclude_entry_id != Some(entry.entry_id.as_str())
+                && entry
+                    .tool_call_ref
+                    .iter()
+                    .chain(entry.tool_call_refs.iter())
+                    .any(|existing| existing.trim() == reference.trim())
+        });
+        if let Some(entry) = owner {
+            push(&entry.entry_id);
         }
     }
 
@@ -245,3 +251,7 @@ pub fn compute_derived_deps(
 #[cfg(test)]
 #[path = "proof_closure_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "proof_closure_receipt_owner_tests.rs"]
+mod receipt_owner_tests;

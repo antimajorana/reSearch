@@ -272,9 +272,9 @@ export function createInvestigateWholeMap(host, mapviewOrOptions, maybeOptions) 
       const pill = makeEl('button', 'inv-wm-section-pill', {
         type: 'button', 'data-wm-section': sec.key, 'data-collapsed': String(isCollapsed),
         'aria-pressed': String(isCollapsed), ...(sec.allDimmed ? { 'data-dim': 'true' } : {}),
-      }, `${sec.label} (${sec.count})`);
-      pill.addEventListener('click', () => (isCollapsed ? expandSection(sec.key) : collapseSection(sec.key)));
-      sectionsBar.appendChild(pill);
+      });
+      setInlineLabel(pill, `${sec.label} (${sec.count})`);
+      sectionsBar.appendChild(pill).addEventListener('click', () => (isCollapsed ? expandSection(sec.key) : collapseSection(sec.key)));
     }
     const collapseAllBtn = makeEl('button', 'inv-wm-chip', { type: 'button', 'data-wm-sections-action': 'collapse-all' }, WHOLEMAP_LABELS.collapseAll);
     const expandAllBtn = makeEl('button', 'inv-wm-chip', { type: 'button', 'data-wm-sections-action': 'expand-all' }, WHOLEMAP_LABELS.expandAll);

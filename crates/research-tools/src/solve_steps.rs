@@ -17,7 +17,7 @@ use crate::solve_checkpoint::StepNodeState;
 use crate::solve_defs::STEP_RECORD;
 use crate::solve_model::{
     compute_claim_sha256, compute_entry_sha256, event_kinds, Claim, ClaimForm, ClaimRelation,
-    HandleRef, SolveExpr, StepEntryType, StepOrigin,
+    HandleRef, SolveExpr, StepEntryType, StepOrigin, TaskKind,
 };
 use crate::solve_receipts::{
     build_receipts, has_successful_sympy_receipt, resolve_cited_receipts,
@@ -88,7 +88,7 @@ pub fn run_step_record(
     }
 
     let rendered = validate_and_render_claims(&state, &input.claims)?;
-    refuse_subset_claim_duplicate(&state, input.entry_type, &input.claims)?;
+    refuse_subset_claim_duplicate(&state, input.entry_type, &input.claims, &input.depends_on)?;
     let warnings = identical_side_warnings(&state, &input.claims);
 
     if input.entry_type == StepEntryType::ReferenceLookup {
@@ -113,6 +113,7 @@ pub fn run_step_record(
 
     if input.entry_type == StepEntryType::FinalAnswer {
         refuse_if_closure_has_failed(&state, &input.depends_on, &derived_depends_on)?;
+        refuse_claimless_final(&state, &input.claims, input.source_ref.is_some())?;
     }
 
     let claim_sha256 = if input.claims.is_empty() {
@@ -232,10 +233,15 @@ fn single_claim_key(state: &SolveState, claim: &Claim) -> String {
     format!("{:?}|{:?}|{lhs_sha}|{rhs_sha}|{order}|{domain}", claim.form, claim.relation)
 }
 
+/// Refuse a step whose claim set is a subset of an active step's claims. A `correction` is
+/// exempt (it replaces that step), and so is a `final_answer` that lists the covering step in
+/// `depends_on`: the final may restate a checked step's decisive claim (F1/F25), and it still
+/// depends on that step, so its effective tier can never exceed the step's tier.
 fn refuse_subset_claim_duplicate(
     state: &SolveState,
     entry_type: StepEntryType,
     claims: &[Claim],
+    depends_on: &[String],
 ) -> Result<(), String> {
     if claims.is_empty() || entry_type == StepEntryType::Correction {
         return Ok(());
@@ -245,12 +251,15 @@ fn refuse_subset_claim_duplicate(
         if existing.claims.is_empty() {
             continue;
         }
+        if entry_type == StepEntryType::FinalAnswer && depends_on.contains(&existing.entry_id) {
+            continue;
+        }
         let existing_set: BTreeSet<String> =
             existing.claims.iter().map(|c| single_claim_key(state, c)).collect();
         if new_set.is_subset(&existing_set) {
+            let id = &existing.entry_id;
             return Err(format!(
-                "claims are already covered by active step `{}` (subset/duplicate claim set); cite `{}` in `depends_on` or record a `correction` step and supersede `{}` via `ledger_supersede`",
-                existing.entry_id, existing.entry_id, existing.entry_id
+                "claims are already covered by active step `{id}` (subset/duplicate claim set); drop these claims and cite `{id}` in `depends_on`, record a `final_answer` that lists `{id}` in `depends_on` (a final answer may restate it), or record a `correction` step and supersede `{id}` via `ledger_supersede`"
             ));
         }
     }
@@ -291,6 +300,11 @@ pub(crate) fn explain_unchecked_own_tier(
                     | StepEntryType::Verification
                     | StepEntryType::Correction
             );
+        if expects_claims && entry.entry_type == StepEntryType::FinalAnswer {
+            if let Some(kind) = state.setup.as_ref().and_then(|s| final_claims_task_kind(s.task_kind)) {
+                return Some(final_answer_needs_claims_reason(kind));
+            }
+        }
         if expects_claims {
             return Some(
                 "step stayed Unchecked: no `claims` were attached, so no host auto-check ran; save both sides with `save_expr` in `sympy_eval` and re-record (or supersede via `ledger_supersede`) this step with `claims` naming those handles"
@@ -309,6 +323,39 @@ pub(crate) fn explain_unchecked_own_tier(
         );
     }
     Some("step stayed Unchecked: not all claims passed a tier-granting check".to_string())
+}
+
+/// Task kinds whose `final_answer` must carry checkable `claims` (F25), as their snake_case
+/// name. A `prove` conclusion usually has no claim `save_expr` can check, so it is exempt.
+fn final_claims_task_kind(task_kind: TaskKind) -> Option<&'static str> {
+    match task_kind {
+        TaskKind::Calculate => Some("calculate"),
+        TaskKind::CheckDerivation => Some("check_derivation"),
+        TaskKind::Prove => None,
+    }
+}
+
+/// Gate (F25): refuse a claim-less, unsourced `final_answer` under `calculate` or
+/// `check_derivation`. Such a final stays Unchecked even when every dependency is Verified,
+/// so accepting it only defers the problem to `solve_finish`.
+fn refuse_claimless_final(state: &SolveState, claims: &[Claim], has_source: bool) -> Result<(), String> {
+    if !claims.is_empty() || has_source {
+        return Ok(());
+    }
+    let Some(kind) = state.setup.as_ref().and_then(|s| final_claims_task_kind(s.task_kind)) else {
+        return Ok(());
+    };
+    Err(format!(
+        "`final_answer` requires `claims` for task kind `{kind}`: save both sides with `save_expr` in `sympy_eval` and attach `claims` naming those handles (a final answer may restate a checked step's claim if it lists that step in `depends_on`), or use entry_type `result` for a prose verdict"
+    ))
+}
+
+/// Advisory for a claim-less `final_answer` recorded before the F25 gate existed (legacy
+/// ledgers): the final itself must carry checkable `claims`; checked dependencies do not lift it.
+fn final_answer_needs_claims_reason(kind: &str) -> String {
+    format!(
+        "step stayed Unchecked: this `final_answer` has no `claims`, so no host auto-check ran, and a claim-less `final_answer` stays Unchecked even when every step it depends on is Verified. For task kind `{kind}` the `final_answer` itself must carry checkable `claims` stating the target: save both sides with `save_expr` in `sympy_eval`, record a new `final_answer` whose own `claims` name those handles (it may restate a checked step's claim if it lists that step in `depends_on`), then supersede this one via `ledger_supersede`"
+    )
 }
 
 fn validate_and_render_claims(state: &SolveState, claims: &[Claim]) -> Result<Vec<String>, String> {
@@ -490,3 +537,7 @@ fn refuse_if_closure_has_failed(
 #[cfg(test)]
 #[path = "solve_steps_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "solve_steps_supersede_tests.rs"]
+mod supersede_tests;

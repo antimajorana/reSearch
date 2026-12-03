@@ -420,6 +420,12 @@ test('QA-04, QA-07/63, QA-52: app.js hooks, index.html 6 tabs + OCR + Library di
     assert.equal(mountedOpts.getSessionTitle('s-1'), 'Gauge Study');
     libClose.dispatch('click');
     assert.equal(libDlg.open, false); assert.equal(doc.activeElement, summary);
+    // Browsers fire 'close' in a later task, and Playwright can read activeElement before it runs:
+    // Escape ('cancel') must return focus to the More summary synchronously, and only once.
+    libDlg.close = function close() { this.open = false; setTimeout(() => this.dispatch('close'), 0); };
+    openLibBtn.focus(); openLibBtn.dispatch('click'); assert.equal(doc.activeElement, libClose);
+    libDlg.dispatch('cancel');
+    assert.equal(libDlg.open, false); assert.equal(doc.activeElement, summary, 'Escape restores focus before the close event');
 
     openLibBtn.focus(); openLibBtn.dispatch('click'); mountedOpts.onOpenSession('s-1');
     assert.deepEqual(selected, ['s-1']); assert.equal(doc.activeElement, titleEl);

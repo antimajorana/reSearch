@@ -95,6 +95,7 @@ fn minimal_solve_ask(desc: &str) -> HandoffAsk {
         check_first: Vec::new(),
         risks: Vec::new(),
         stop_if: Vec::new(),
+        solve_statement: None,
     })
 }
 
@@ -145,6 +146,7 @@ fn sample_solve_packet(origin: &str, stmt_q: QuoteRef, ctx_q: QuoteRef, bad_q: Q
             check_first: vec!["Verify convergence for alpha = 1".into()],
             risks: vec!["Sign error in residue orientation".into()],
             stop_if: vec!["Integral diverges for alpha > 0".into()],
+            solve_statement: None,
         }),
     }
 }

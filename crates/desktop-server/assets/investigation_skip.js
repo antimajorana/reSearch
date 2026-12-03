@@ -1,8 +1,9 @@
 // Deterministic reading-plan strip and nearest-definition symbol lookup (Investigate V5, investigate.md 3 & 6.14).
-// Uses textContent and DOM builders exclusively; never uses forbidden wording.
+// Uses textContent and DOM builders (plus the escaping KaTeX inline renderer for section titles); never uses forbidden wording.
 
 import { BORDER_DASHED, BORDER_SOLID, createBadge } from './ui_badge.js';
 import { humanNodeLabel, isInternalNodeId, sanitizeVisibleLabel } from './investigation_labels.js';
+import { renderRichInline } from './rich_render.js';
 
 // Design wording constants (00-overview.md 3.2 row 20, investigate.md 3 Stage F, 6.14 & 12).
 export const SKIP_EMPTY_NOTE = 'No main results selected yet — nothing is dimmed by cross-references.';
@@ -282,7 +283,10 @@ export function renderReadingPlanStrip(host, skipPlan, opts = {}) {
     const btn = makeButton('inv-skip-section', undefined, { 'data-section-tag': String(secTag), 'data-need': need },
       () => { opts.onSelectSection?.(sec?.section_tag ?? secTag); });
     btn.title = NEED_TITLES[need];
-    btn.appendChild(el('span', 'inv-skip-section-label', formatSectionPillLabel(sec)));
+    const labelEl = btn.appendChild(el('span', 'inv-skip-section-label'));
+    // Section titles carry inline TeX ($\mathrm{AdS}_3$); render it when KaTeX is loaded (audit F9).
+    if (typeof globalThis.window?.katex?.renderToString === 'function') renderRichInline(labelEl, formatSectionPillLabel(sec));
+    else labelEl.textContent = formatSectionPillLabel(sec);
     if (Number.isFinite(Number(sec?.read_minutes)) && Number(sec.read_minutes) > 0) {
       btn.appendChild(el('span', 'inv-skip-section-sep', ' · ', { 'aria-hidden': 'true' }));
       btn.appendChild(el('span', 'inv-skip-section-time', formatPlanMinutes(sec.read_minutes)));

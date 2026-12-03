@@ -36,6 +36,16 @@ class AlgebraChecksTests(unittest.TestCase):
         self.assertEqual(ok_res["outcome"], "pass")
         self.assertEqual(ok_res["evidence"]["comparison"], "exact")
         self.assertTrue(ok_res["evidence"]["exact"])
+        self.assertTrue(ok_res["evidence"]["float_free"])
+
+        # F2: a Float side passes exactly (0.5 - 1/2 simplifies to 0) but is not float-free.
+        float_res = checks.run_registered_check(
+            "identity_symbolic",
+            {"lhs": sp.srepr(sp.Float("0.5")), "rhs": sp.srepr(sp.Rational(1, 2))},
+            {},
+        )
+        self.assertEqual(float_res["outcome"], "pass")
+        self.assertFalse(float_res["evidence"]["float_free"])
 
         # Symbol assumption mismatch -> inconclusive: symbol assumptions differ.
         x_pos = sp.Symbol("x", positive=True)

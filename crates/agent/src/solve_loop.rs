@@ -28,13 +28,16 @@ use loop_checkpoint::{
     latest_turn, pause_on_transport, pause_solve, preview_or_load_brief, validate_solve_cfg,
     write_checkpoint,
 };
-use loop_tools::{run_tool_use_turn, TurnToolOutcome};
+use loop_tools::{
+    end_completed, finalize_done_calls, repair_cap_reached, run_tool_use_turn, TurnToolOutcome,
+};
 use research_tools::lessons_prompt::{
     extract_solve_match_context, prepare_mode_lessons, LESSONS_SUPPLIED_EVENT,
 };
 use research_tools::solve_exprs::CheckCanonicalizer;
 use research_tools::solve_gates::{PauseTrigger, SolveGate};
 use research_tools::solve_model::{HandleRef, PauseReason, SolveExpr, SolveSetup};
+use research_tools::solve_repair::{has_repair_round, REPAIR_BUDGET_EXHAUSTED};
 use research_tools::solve_state::SolveState;
 use research_tools::tool_profile::PROFILE_SOLVE_V1;
 use research_tools::ResearchEnv;
@@ -134,6 +137,8 @@ pub(super) struct LegContext {
     pub(super) total_turns_before: u32,
     pub(super) messages: Vec<Message>,
     pub(super) repair_used: bool,
+    /// The automatic repair round is running in this leg (D6: a cap stops it as completed).
+    pub(super) repair_active: bool,
     pub(super) pending_repair_prompt: Option<String>,
     pub(super) supplied_lessons_section: Option<String>,
 }
@@ -248,10 +253,13 @@ pub fn run_solve_loop(
         total_turns_before: 0,
         messages: initial_messages,
         repair_used: false,
+        repair_active: false,
         pending_repair_prompt: None,
         supplied_lessons_section,
     };
-    run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)
+    let outcome = run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)?;
+    finalize_done_calls(&mut audit)?;
+    Ok(outcome)
 }
 
 /// Resume a Solve run strictly from a resume brief (`resume_mode: "brief"`, no response replay).
@@ -323,6 +331,7 @@ pub fn resume_solve_loop(
         &run_id,
         &brief,
         &brief_sha256,
+        false,
     )?;
     let gate = match &cfg.solve_gate {
         Some(g) => {
@@ -343,11 +352,15 @@ pub fn resume_solve_loop(
         start_turn: next_turn,
         total_turns_before: 0,
         messages: resume_messages,
-        repair_used: false,
+        // One automatic repair round per run, also across Continue (D6).
+        repair_used: has_repair_round(&existing),
+        repair_active: false,
         pending_repair_prompt: None,
         supplied_lessons_section: None,
     };
-    run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)
+    let outcome = run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)?;
+    finalize_done_calls(&mut audit)?;
+    Ok(outcome)
 }
 
 fn run_solve_legs(
@@ -396,6 +409,9 @@ fn run_solve_legs(
             return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trig, cfg.brief_budget_chars);
         }
         if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
+            if repair_cap_reached(&ctx, &trigger) {
+                return end_completed(audit, REPAIR_BUDGET_EXHAUSTED, total_turns, ctx.start_turn, started);
+            }
             return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
         }
 
@@ -410,8 +426,9 @@ fn run_solve_legs(
             let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
             let (brief, sha) = write_checkpoint(audit, &events, ctx.leg, "context", cfg.brief_budget_chars)?;
             ctx.leg = ctx.leg.saturating_add(1);
-            let resume_ev =
-                emit_brief_resume(audit, transport, router, cfg, setup, ctx.leg, &ctx.run_id, &brief, &sha)?;
+            let resume_ev = emit_brief_resume(
+                audit, transport, router, cfg, setup, ctx.leg, &ctx.run_id, &brief, &sha, ctx.repair_active,
+            )?;
             gate.set_leg_start_seq(resume_ev.seq);
             ctx.leg_start_seq = resume_ev.seq;
             ctx.messages = vec![Message {
@@ -419,6 +436,9 @@ fn run_solve_legs(
                 content: vec![ContentBlock::Text { text: brief }],
             }];
             if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
+                if repair_cap_reached(&ctx, &trigger) {
+                    return end_completed(audit, REPAIR_BUDGET_EXHAUSTED, total_turns, ctx.start_turn, started);
+                }
                 return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
             }
         }
@@ -540,21 +560,8 @@ fn run_solve_legs(
                 ctx.messages.push(Message { role: Role::Assistant, content: resp.content.clone() });
                 match run_tool_use_turn(audit, router, gate, cfg, &mut ctx, turn, req_ev.seq, &resp.content)? {
                     TurnToolOutcome::Continue => {}
-                    TurnToolOutcome::CompletedSolveFinish => {
-                        audit.emit(
-                            "session.end",
-                            json!({
-                                "outcome": "completed",
-                                "stop_reason": "solve_finish",
-                                "num_turns": total_turns,
-                                "last_turn": turn,
-                                "duration_ms": started.elapsed().as_millis() as u64,
-                            }),
-                        )?;
-                        return Ok(SessionOutcome::Completed {
-                            turns: total_turns,
-                            stop_reason: "solve_finish".into(),
-                        });
+                    TurnToolOutcome::Completed(stop_reason) => {
+                        return end_completed(audit, stop_reason, total_turns, turn, started);
                     }
                     TurnToolOutcome::Pause(trigger) => {
                         return pause_solve(audit, ctx.leg, turn, total_turns, trigger, cfg.brief_budget_chars);

@@ -56,8 +56,11 @@ via `sympy_eval` (preserving the unevaluated form via `UnevaluatedExpr`, `Integr
 or string expressions in `save_expr` — never saving the same expected constant on both sides, which \
 returns `trivial` and earns no tier), record each audited step with explicit `claims`, and run \
 domain/limit/dimension/counterexample checks (`check_run`).\n\
-- Record any gap or sign/factor/regime error with `correction` or superseded steps, and make the \
-`final_answer` deliver clear per-step verdicts matching the target.",
+- Record any gap or sign/factor/regime error with `correction` or superseded steps (for a wrong \
+step, claim the corrected right-hand side and give the stated value in `details`).\n\
+- Conclude with a `final_answer` whose own `claims` restate the decisive (corrected) identity, \
+with the per-step verdicts in its `details`. A `final_answer` without `claims` stays Unchecked \
+even when every dependency is Verified; put a prose-only verdict in a `result` step instead.",
     }
 }
 
@@ -234,5 +237,14 @@ mod tests {
         assert_ne!(calc, prove);
         assert_ne!(prove, check);
         assert!(crate::RESEARCH_SYSTEM_PROMPT.contains("You are re:Search, the Orchestrator"));
+    }
+
+    /// F25: the in-core Check a derivation text must require claims on the `final_answer` itself.
+    #[test]
+    fn check_derivation_prompt_requires_claims_on_final_answer() {
+        let check = build_solve_system_prompt(&sample_setup(TaskKind::CheckDerivation), &[]);
+        assert!(check.contains("`final_answer` whose own `claims`"));
+        assert!(check.contains("stays Unchecked"));
+        assert!(!check.contains("deliver clear per-step verdicts"));
     }
 }

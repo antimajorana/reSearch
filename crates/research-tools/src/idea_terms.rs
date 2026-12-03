@@ -491,8 +491,16 @@ fn is_bare_math_token(tok: &str) -> bool {
     })
 }
 
+/// F28: `I(A:B)`, `f(x)` and `AdS3/CFT2` are notation, not names; the query planner decides
+/// whether any searchable text survives.
+fn is_notation_token(tok: &str) -> bool {
+    tok.contains(['(', ')', '[', ']', '{', '}', ':', '=', '^', '_'])
+        || (tok.contains('/') && tok.as_bytes().windows(2).any(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_digit()))
+}
+
 fn classify_prose_token(tok: &str, at_sentence_start: bool) -> Option<(String, TermKind)> {
     if !tok.chars().any(char::is_alphabetic) { return None; }
+    if is_notation_token(tok) { return Some((tok.to_string(), TermKind::MathToken)); }
     if tok.contains('/') && tok.chars().any(char::is_uppercase) {
         return Some((tok.to_string(), TermKind::ProperName));
     }

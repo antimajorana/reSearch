@@ -37,20 +37,57 @@ def verify_solve_check_handles(solve_checks):
                 )
 
 
-def compare_result(step, actual):
+def comparison_kind(step):
+    """What a replay of `step` can be compared against, or None when nothing was recorded."""
     recorded = step.get("recorded_result") or {}
-    if recorded.get("seed_events") is not None:
-        if any(recorded.get(key) != actual.get(key) for key in ("seed_events", "seeds_truncated")):
-            print(f"[run_all_checks] WARN: recorded seed applications differ for {step['path']}")
     if recorded.get("comparison") is not None:
-        return "computed value", actual.get("comparison") == recorded["comparison"]
+        return "computed value"
     if (
         recorded.get("value") is None
         and recorded.get("stdout")
         and recorded.get("truncated") is False
     ):
-        return "stdout", actual.get("stdout") == recorded["stdout"] and not actual["truncated"]
+        return "stdout"
+    return None
+
+
+def compare_result(step, actual):
+    recorded = step.get("recorded_result") or {}
+    if recorded.get("seed_events") is not None:
+        if any(recorded.get(key) != actual.get(key) for key in ("seed_events", "seeds_truncated")):
+            print(f"[run_all_checks] WARN: recorded seed applications differ for {step['path']}")
+    kind = comparison_kind(step)
+    if kind == "computed value":
+        return kind, actual.get("comparison") == recorded["comparison"]
+    if kind == "stdout":
+        return kind, actual.get("stdout") == recorded["stdout"] and not actual["truncated"]
     return None, True
+
+
+def solve_check_skip_reason(chk):
+    """Why a recorded solve check cannot be replayed, or None when it can."""
+    if chk.get("outcome") == "not_run":
+        return "was not_run"
+    rec_ev = chk.get("recorded_evidence") or {}
+    if not (chk.get("handles") or {}) or (not chk.get("registry_sha256") and "timeout_s" in rec_ev):
+        return "has no replayable handles"
+    return None
+
+
+def replay_summary(workers, solve_checks):
+    """F11: only steps compared against a recorded result count as matched."""
+    steps = [step for group in workers for step in group]
+    matched = sum(1 for step in steps if comparison_kind(step) is not None)
+    lines = [f"[run_all_checks] {matched} step(s) matched recorded results; "
+             f"{len(steps) - matched} ran without a comparable recorded result (uncompared)"]
+    replayed = 0
+    if solve_checks:
+        skipped = sum(1 for chk in solve_checks if solve_check_skip_reason(chk))
+        replayed = len(solve_checks) - skipped
+        lines.append(f"[run_all_checks] {replayed} solve check(s) matched; {skipped} skipped")
+    if matched == 0 and replayed == 0:
+        lines.append("[run_all_checks] no recorded results were compared")
+    return lines
 
 
 def replay_worker(steps):
@@ -110,14 +147,11 @@ def replay_solve_checks(solve_checks):
         cid = chk.get("check_id", "<unknown>")
         name = chk["name"]
         rec_outcome = chk.get("outcome")
-        if rec_outcome == "not_run":
-            print(f"[run_all_checks] SKIP: solve_check {cid} ({name}) was not_run")
+        skip = solve_check_skip_reason(chk)
+        if skip:
+            print(f"[run_all_checks] SKIP: solve_check {cid} ({name}) {skip}")
             continue
         handles = chk.get("handles") or {}
-        rec_ev = chk.get("recorded_evidence") or {}
-        if not handles or (not chk.get("registry_sha256") and "timeout_s" in rec_ev):
-            print(f"[run_all_checks] SKIP: solve_check {cid} ({name}) has no replayable handles")
-            continue
         rec_reg = chk.get("registry_sha256")
         if rec_reg and rec_reg != live_reg and not warned_reg:
             print("[run_all_checks] WARN: replay runtime differs for checks_registry_sha256")
@@ -205,9 +239,8 @@ def main():
         )
         if result.returncode != 0:
             return 1
-        print(f"[run_all_checks] passed {sum(map(len, workers))} worker step(s) and {len(solve_checks)} solve check(s)")
-        return 0
-    print(f"[run_all_checks] passed {sum(map(len, workers))} check(s)")
+    for line in replay_summary(workers, solve_checks):
+        print(line)
     return 0
 
 

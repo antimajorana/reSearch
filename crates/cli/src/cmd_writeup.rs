@@ -9,7 +9,7 @@ use crate::session_lock::validate_session_id;
 use export::writeup::WriteupOptions;
 use export::{writeup_session_to_path, WriteupFormat};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn writeup_command(
     positional: Vec<String>,
@@ -39,6 +39,10 @@ pub(crate) fn writeup_command(
         bib_stem: String::new(),
     };
     let bytes = writeup_session_to_path(&abs_data, &session, format, &opts, &out)?;
+    if format == WriteupFormat::Bib && bytes.is_empty() {
+        eprintln!("{}", no_bib_note(&session, &out));
+        return Ok(0);
+    }
     eprintln!(
         "[re-search] wrote session {session} write-up ({}, {} bytes) -> {}",
         format.extension(),
@@ -46,6 +50,16 @@ pub(crate) fn writeup_command(
         out.display()
     );
     Ok(0)
+}
+
+/// Stderr note for a `--format bib` write-up that cites nothing. A file already at `out` is
+/// never deleted, and the note says so, so a stale `.bib` there is not mistaken for new output.
+fn no_bib_note(session: &str, out: &Path) -> String {
+    let existing = if out.exists() { "; existing file left unchanged" } else { "" };
+    format!(
+        "[re-search] session {session} write-up cites no sources; no .bib written ({}{existing})",
+        out.display()
+    )
 }
 
 #[cfg(test)]
@@ -198,7 +212,17 @@ mod tests {
             ]),
             Ok(0)
         );
-        assert!(bib_out.is_file());
+        // N3: a Solve session without citations has nothing to put in a `.bib`; exit 0, no file.
+        assert!(!bib_out.exists(), "no-citation bib write-up must not write an empty file");
+        assert!(!super::no_bib_note("s-cli-ok", &bib_out).contains("existing file"));
+        // A stale `.bib` already at the path is kept, and the note says so.
+        fs::write(&bib_out, "@misc{old}\n").unwrap();
+        assert_eq!(
+            run_cli(&["writeup", "s-cli-ok", "--format", "bib", "--out", &bib_s, "--data-dir", &data_s]),
+            Ok(0)
+        );
+        assert_eq!(fs::read_to_string(&bib_out).unwrap(), "@misc{old}\n");
+        assert!(super::no_bib_note("s-cli-ok", &bib_out).ends_with("; existing file left unchanged)"));
 
         // Gate G7 refusal and bare Explore session without idea.stated both error cleanly.
         let g7_err = run_cli(&["writeup", "s-cli-fail", "--format", "tex", "--out", &tex_s, "--data-dir", &data_s]).unwrap_err();

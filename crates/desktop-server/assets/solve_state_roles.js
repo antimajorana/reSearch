@@ -96,6 +96,23 @@ export function pickDistinctVerifierModel(solver, connectedModels) {
   return diffMod ? { provider: String(diffMod.provider), model: String(diffMod.model) } : null;
 }
 
+/**
+ * F18: the default (untouched) verifier as one order-independent function of the solver, the
+ * connected models and the server's suggested verifier (Agents-tab setting). The suggestion is
+ * honoured when it is from another provider family; otherwise the first connected model of
+ * another family wins. Returns null when nothing better is known (callers keep what they have).
+ */
+export function defaultVerifierFor(solver, connectedModels, preferred = null) {
+  const list = Array.isArray(connectedModels) ? connectedModels : [];
+  const pref = isValidRole(preferred) && String(preferred?.model || '').trim()
+    ? { provider: String(preferred.provider), model: String(preferred.model) } : null;
+  const prefConnected = Boolean(pref) && (list.length === 0
+    || list.some((m) => String(m?.provider) === pref.provider && String(m?.model) === pref.model));
+  const solverKnown = Boolean(String(solver?.provider || '').trim());
+  if (prefConnected && solverKnown && canonicalProviderFamily(pref.provider) !== canonicalProviderFamily(solver.provider)) return pref;
+  return pickDistinctVerifierModel(solver, list) || (prefConnected ? pref : null);
+}
+
 export function resolveAutoApproveFlag(src, fallback) {
   if (typeof src?.auto_approve_tools === 'boolean') return src.auto_approve_tools;
   if (typeof src?.approval_grants?.auto_approve_tools === 'boolean') return src.approval_grants.auto_approve_tools;

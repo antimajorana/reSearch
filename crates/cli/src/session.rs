@@ -8,6 +8,7 @@
 //! prompt on the terminal.
 
 use crate::approval;
+use crate::stdout::out_line;
 use cli_route::claude::ClaudeCode;
 use cli_route::core_tools::core_tool_set;
 use cli_route::{run_turn, CoreLaunch, EventSink, StopHandle, TurnEnd, TurnSpec, VendorCli};
@@ -178,23 +179,14 @@ pub fn show(data_dir: &std::path::Path, session: &str) -> Result<(), String> {
         if text.chars().count() > 220 {
             text = text.chars().take(220).collect::<String>() + " ...";
         }
-        println!("{:>3}  +{:>7.2}s  {:<20} {}", e.seq, (e.ts_ms - t0) as f64 / 1000.0, e.kind, text);
-    }
-    Ok(())
-}
-
-pub fn list(data_dir: &std::path::Path) -> Result<(), String> {
-    let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
-        return Ok(());
-    };
-    for (session, count) in ledger.sessions().map_err(|e| e.to_string())? {
-        println!("{session}  {count} events");
+        out_line(&format!("{:>3}  +{:>7.2}s  {:<20} {}", e.seq, (e.ts_ms - t0) as f64 / 1000.0, e.kind, text))?;
     }
     Ok(())
 }
 
 /// Verify one session or the entire ledger, returning CLI exit codes:
-/// 0 = valid, 1 = tamper/corrupt/bad-hash/unknown-session, 2 = missing DB or I/O, 4 = legacy unchained schema.
+/// 0 = valid, 1 = tamper/corrupt/bad-hash, 2 = missing DB, unknown session or I/O
+/// (as for `show`, `diff` and `fork`), 4 = legacy unchained schema.
 pub fn verify(data_dir: &std::path::Path, session: Option<&str>) -> Result<i32, String> {
     let ledger = match Ledger::open_readonly(data_dir) {
         Ok(Some(l)) => l,
@@ -216,31 +208,32 @@ pub fn verify(data_dir: &std::path::Path, session: Option<&str>) -> Result<i32, 
     };
     let res = match session {
         Some(s) => ledger.verify_session(s).map(|r| {
-            println!(
+            format!(
                 "verified session {}: {} events, {} blob refs, head {}",
                 r.session, r.event_count, r.blob_refs_verified, r.head_hash
-            );
+            )
         }),
         None => ledger.verify_all().map(|r| {
-            println!(
+            format!(
                 "verified ledger: {} sessions, {} events, {} blobs ({} unreferenced)",
                 r.sessions.len(),
                 r.total_events,
                 r.blobs_verified,
                 r.unreferenced_blobs
-            );
+            )
         }),
     };
     match res {
-        Ok(()) => Ok(0),
+        Ok(line) => out_line(&line).map(|_| 0),
         Err(e @ ledger::Error::LegacyUnchainedSchema) => {
             eprintln!("re-search verify: {e}");
             Ok(4)
         }
+        // An unknown id is a usage error, exit 2 like `show`, `diff` and `fork` (N10).
+        Err(e @ ledger::Error::UnknownSession(_)) => Err(e.to_string()),
         Err(
             e @ (ledger::Error::Tamper(_)
             | ledger::Error::BadHash(_)
-            | ledger::Error::UnknownSession(_)
             | ledger::Error::Sqlite(_)
             | ledger::Error::Json(_)),
         ) => {

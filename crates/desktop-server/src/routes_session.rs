@@ -12,7 +12,7 @@ use research_tools::validate_session_id;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tools::canon::random_hex;
@@ -483,29 +483,8 @@ pub fn handle_fork(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
     .map_err(bad)?;
 
     let parent_meta = state.load_meta(session_id);
-    let child_meta = SessionMeta {
-        id: receipt.new_session.clone(),
-        title: format!("Fork of {}", session_title(parent_meta.as_ref(), &events, session_id)),
-        allow_model_title: Some(false),
-        workspace_root: parent_meta.as_ref().and_then(|m| m.workspace_root.clone()),
-        workspace_detached: parent_meta.as_ref().is_some_and(|m| m.workspace_detached),
-        pinned_conventions: parent_meta.as_ref().and_then(|m| m.pinned_conventions.clone()),
-        verification_mode: parent_meta.as_ref().is_some_and(|m| m.verification_mode),
-        calculation_mode: parent_meta.as_ref().is_some_and(|m| m.calculation_mode),
-        model_preset: parent_meta.as_ref().and_then(|m| m.model_preset.clone()),
-        default_provider: parent_meta.as_ref().and_then(|m| m.default_provider.clone()),
-        default_model: parent_meta.as_ref().and_then(|m| m.default_model.clone()),
-        reasoning_effort: parent_meta.as_ref().and_then(|m| m.reasoning_effort.clone()),
-        route: parent_meta.as_ref().and_then(|m| m.route.clone()),
-        created_ms: now_ms(),
-        fork_info: Some(ForkInfo {
-            parent_session: session_id.to_string(),
-            forked_at_seq: at_seq,
-            modified_assumption,
-        }),
-        archived: false,
-        deleted: false,
-    };
+    let child_meta =
+        fork_child_meta(parent_meta.as_ref(), &events, session_id, &receipt.new_session, at_seq, modified_assumption);
     state.save_meta(&child_meta).map_err(internal)?;
     let mut response = serde_json::to_value(&receipt).map_err(|e| internal(e.to_string()))?;
     if let Some(project) = parent_project {
@@ -515,6 +494,69 @@ pub fn handle_fork(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
         }
     }
     Ok((200, response))
+}
+
+/// Meta for a forked child (UI route and CLI `fork`): titled "Fork of <parent title>" (F27).
+pub(crate) fn fork_child_meta(
+    parent_meta: Option<&SessionMeta>,
+    events: &[ledger::Event],
+    parent_id: &str,
+    child_id: &str,
+    at_seq: u64,
+    modified_assumption: Option<String>,
+) -> SessionMeta {
+    SessionMeta {
+        id: child_id.to_string(),
+        title: format!("Fork of {}", session_title(parent_meta, events, parent_id)),
+        allow_model_title: Some(false),
+        workspace_root: parent_meta.and_then(|m| m.workspace_root.clone()),
+        workspace_detached: parent_meta.is_some_and(|m| m.workspace_detached),
+        pinned_conventions: parent_meta.and_then(|m| m.pinned_conventions.clone()),
+        verification_mode: parent_meta.is_some_and(|m| m.verification_mode),
+        calculation_mode: parent_meta.is_some_and(|m| m.calculation_mode),
+        model_preset: parent_meta.and_then(|m| m.model_preset.clone()),
+        default_provider: parent_meta.and_then(|m| m.default_provider.clone()),
+        default_model: parent_meta.and_then(|m| m.default_model.clone()),
+        reasoning_effort: parent_meta.and_then(|m| m.reasoning_effort.clone()),
+        route: parent_meta.and_then(|m| m.route.clone()),
+        created_ms: now_ms(),
+        fork_info: Some(ForkInfo {
+            parent_session: parent_id.to_string(),
+            forked_at_seq: at_seq,
+            modified_assumption,
+        }),
+        archived: false,
+        deleted: false,
+    }
+}
+
+/// F27: write the child meta for a fork made by the CLI, as the UI fork route does.
+pub fn write_cli_fork_meta(
+    data_dir: &Path,
+    parent_id: &str,
+    child_id: &str,
+    at_seq: u64,
+    modified_assumption: Option<String>,
+) -> Result<(), String> {
+    validate_session_id(parent_id).map_err(|e| e.to_string())?;
+    validate_session_id(child_id).map_err(|e| e.to_string())?;
+    let sessions = data_dir.join("sessions");
+    let parent_meta: Option<SessionMeta> = std::fs::read(sessions.join(parent_id).join("meta.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let ledger = ledger::Ledger::open_readonly(data_dir).map_err(|e| e.to_string())?;
+    let events = match ledger {
+        Some(ledger) => ledger.read_session(parent_id).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let meta = fork_child_meta(parent_meta.as_ref(), &events, parent_id, child_id, at_seq, modified_assumption);
+    let dir = sessions.join(child_id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create session dir: {e}"))?;
+    let mut bytes = serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    let tmp = dir.join(format!(".meta.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("failed to write meta: {e}"))?;
+    std::fs::rename(&tmp, dir.join("meta.json")).map_err(|e| format!("failed to install meta: {e}"))
 }
 
 pub fn handle_diff(state: &DesktopState, base_id: &str, other_id: &str) -> ApiResult {
@@ -538,3 +580,7 @@ fn clip_title(s: &str, max_chars: usize) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "routes_session_fork_tests.rs"]
+mod fork_tests;

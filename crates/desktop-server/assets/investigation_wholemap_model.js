@@ -263,10 +263,21 @@ export function enforceSkipPlanHonesty(nodes = [], capabilities = null, mapview 
   }));
 }
 
+// Sections stay visible when a uses/proves edge ends on them (TeX prose `\ref` edges run equation -> section),
+// so the graph and the focused card agree with the results list's "Used by" count (audit F8).
 export function extractVisibleNodes(mapview) {
   const nodes = Array.isArray(mapview?.nodes) ? mapview.nodes : [];
-  const nonStructural = nodes.filter((n) => !STRUCTURAL_KIND_SET.has(String(n?.kind || '').trim().toLowerCase()));
-  return nonStructural.length > 0 ? nonStructural : nodes.slice();
+  const linked = new Set();
+  for (const raw of Array.isArray(mapview?.edges) ? mapview.edges : []) {
+    const kind = String(raw?.kind || 'uses').trim().toLowerCase();
+    if (kind === 'uses' || kind === 'proves') { linked.add(edgeSrc(raw)); linked.add(edgeDst(raw)); }
+  }
+  const keep = nodes.filter((n) => {
+    const kind = String(n?.kind || '').trim().toLowerCase();
+    return !STRUCTURAL_KIND_SET.has(kind) || (kind === 'section' && linked.has(n?.id));
+  });
+  const content = keep.filter((n) => String(n?.kind || '').trim().toLowerCase() !== 'section');
+  return content.length > 0 ? keep : nodes.slice();
 }
 
 export function extractVisibleEdges(mapview, visibleIdSet) {
@@ -490,5 +501,6 @@ export function pickDefaultFocusNode(mapview, capabilities = null) {
     const main = visible.find((n) => caps.mainResultIds.has(n.id));
     if (main) return main;
   }
-  return visible.find((n) => RESULT_KIND_SET.has(String(n?.kind || '').trim().toLowerCase())) || visible[0] || null;
+  return visible.find((n) => RESULT_KIND_SET.has(String(n?.kind || '').trim().toLowerCase()))
+    || visible.find((n) => String(n?.kind || '').trim().toLowerCase() !== 'section') || visible[0] || null;
 }

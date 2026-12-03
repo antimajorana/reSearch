@@ -408,6 +408,7 @@ pub fn build_citations_to_solve_request(
             check_first: Vec::new(),
             risks: Vec::new(),
             stop_if: Vec::new(),
+            solve_statement: None,
         }),
     };
     packet.validate().map_err(bad)?;

@@ -11,6 +11,7 @@ let moreMenuEl = null;
 let mountedPane = null;
 let lastFocus = null;
 let skipFocusRestore = false;
+let restorePending = false;
 let mountPaneFn = mountLibraryPane;
 let getRailFn = () => globalThis.__reSearchSessionRail;
 
@@ -26,8 +27,12 @@ function resolveOpener() {
   return active || openBtnEl;
 }
 
+// Runs once per open. closeLibraryDialog calls it in the same task as close(): the async 'close'
+// event can land after the next task (Playwright's activeElement check), and native <dialog> focus
+// return cannot help because the opener sits inside the now-collapsed More menu.
 function restoreFocus() {
-  if (!dialogEl || dialogEl.open) return;
+  if (!dialogEl || dialogEl.open || !restorePending) return;
+  restorePending = false;
   if (skipFocusRestore) {
     skipFocusRestore = false;
     lastFocus = null;
@@ -47,6 +52,7 @@ export function closeLibraryDialog({ restore = true } = {}) {
   skipFocusRestore = !restore;
   if (typeof dialogEl.close === 'function') {
     if (dialogEl.open) dialogEl.close();
+    restoreFocus();
     return;
   }
   dialogEl.open = false;
@@ -64,6 +70,7 @@ export function openLibraryDialog() {
   }
   if (!dialogEl.open) {
     lastFocus = opener;
+    restorePending = true;
     if (typeof dialogEl.showModal === 'function') {
       dialogEl.showModal();
     } else {
@@ -94,6 +101,7 @@ export function initLibraryDialog(deps = {}) {
   getRailFn = typeof deps.getRail === 'function' ? deps.getRail : () => globalThis.__reSearchSessionRail;
   mountedPane = null;
   lastFocus = null;
+  restorePending = false;
   if (!docRef || typeof docRef.getElementById !== 'function') return null;
 
   dialogEl = docRef.getElementById('library-dialog');
@@ -115,6 +123,8 @@ export function initLibraryDialog(deps = {}) {
     dialogEl.addEventListener('click', (ev) => {
       if (ev.target === dialogEl) closeLibraryDialog();
     });
+    // Escape: close through closeLibraryDialog so focus returns synchronously (see restoreFocus).
+    dialogEl.addEventListener('cancel', (ev) => { ev.preventDefault?.(); closeLibraryDialog(); });
     dialogEl.addEventListener('close', () => restoreFocus());
   }
   return { open: openLibraryDialog, close: closeLibraryDialog };

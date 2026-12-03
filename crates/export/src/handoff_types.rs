@@ -119,6 +119,10 @@ pub struct SolveHandoffAsk {
     pub risks: Vec<String>,
     #[serde(default)]
     pub stop_if: Vec<String>,
+    /// Solve-facing statement (task verb, paper macros expanded). `statement.text` stays the
+    /// verbatim quoted source; when set, this seeds the Solve setup statement instead (audit F21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solve_statement: Option<String>,
 }
 
 /// Which question Explore is being asked (`00-overview.md` 4.2).
@@ -263,6 +267,9 @@ impl HandoffPacket {
         match &self.ask {
             HandoffAsk::Solve(s) => {
                 check_non_empty_bound(&s.target.description, MAX_STATEMENT_CHARS, "ask.target.description")?;
+                if let Some(stmt) = &s.solve_statement {
+                    check_non_empty_bound(stmt, MAX_STATEMENT_CHARS, "ask.solve_statement")?;
+                }
                 if s.symbols.len() > MAX_ASK_ITEMS
                     || s.suggested_done.len() > MAX_ASK_ITEMS
                     || s.check_first.len() > MAX_ASK_ITEMS

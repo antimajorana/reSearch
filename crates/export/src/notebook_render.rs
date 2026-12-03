@@ -5,6 +5,7 @@ use crate::notebook::{
 };
 use crate::notebook_prelude::{py_str_literal, render_check_code_cell};
 use ledger::Event;
+use research_tools::run_budget::{count_model_calls_breakdown, RunScope};
 use research_tools::solve_done::{evaluate_done_criteria, lint_solve_summary_r22};
 use research_tools::solve_model::{
     event_kinds, ClaimForm, ClaimRelation, CriterionOutcome, DoneCriterion, DoneCriterionKind,
@@ -385,7 +386,7 @@ pub(crate) fn render_final_markdown(
         }
         render_criteria_list(&mut out, &done.criteria, state.setup.as_ref());
         render_rests_on(&mut out, &done.rests_on);
-        render_model_calls(&mut out, done.model_calls);
+        render_model_calls(&mut out, live_model_calls(events));
         if let Some(summary_md) = events
             .iter()
             .rev()
@@ -496,6 +497,17 @@ fn render_rests_on(out: &mut String, rests_on: &RestsOnSummary) {
         "- **Weakest closure dependencies:** {}",
         if weakest.is_empty() { "none".to_string() } else { weakest.join(", ") }
     );
+}
+
+/// Live model-call count from the whole ledger (F5-A). The `solve.done` payload is a snapshot
+/// taken at `solve_finish`; on CLI routes the closing generation and `cli.result` come later.
+fn live_model_calls(events: &[Event]) -> ModelCallsBreakdown {
+    let mc = count_model_calls_breakdown(events, RunScope::All);
+    ModelCallsBreakdown {
+        solver: u32::try_from(mc.main_loop).unwrap_or(u32::MAX),
+        verifier: u32::try_from(mc.verifier).unwrap_or(u32::MAX),
+        workers: u32::try_from(mc.delegated).unwrap_or(u32::MAX),
+    }
 }
 
 fn render_model_calls(out: &mut String, calls: ModelCallsBreakdown) {

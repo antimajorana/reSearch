@@ -328,7 +328,9 @@ test('solve_setup.js covers empty, prefilled Calculate/Prove/Check-derivation, s
       model_connected: false,
     });
 
-    assert.ok(host.querySelector('[data-testid="solve-same-model-warning"]').textContent.includes(SAME_MODEL_WARNING));
+    // F18: an untouched default verifier prefers another provider over a same-model server suggestion.
+    assert.deepEqual(view.getState().verifier, { provider: 'anthropic', model: 'claude-sonnet' });
+    assert.equal(host.querySelector('[data-testid="solve-same-model-warning"]'), null);
     assert.equal(host.querySelectorAll('.solve-sym-name').length, 2);
 
     // Toggle D4 numeric target -> updates checklist wording to "Numerically checked" (never "Computed").

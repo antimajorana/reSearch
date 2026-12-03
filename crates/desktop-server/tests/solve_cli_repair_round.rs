@@ -129,16 +129,33 @@ fn cli_post_turn_repair_runs_once_with_repair_prompt_and_never_recurses() {
         &json!({ "entry_type": "assumption", "summary": "x real", "details": "x in [0,1]" }),
     )
     .unwrap();
+    // An unchecked intermediate step `e-2` that caps the final's tier (`rests_on.weakest`).
     run_step_record(
         &research,
         &ledger,
         sid,
         "claude-code-cli:s-m6-cli-repair",
         &json!({
-            "entry_type": "final_answer",
-            "summary": "I = 1/3",
+            "entry_type": "result",
+            "summary": "Antiderivative x^3/3",
             "details": "no claims",
             "depends_on": ["e-1"],
+            "tool_call_refs": ["c-1"]
+        }),
+    )
+    .unwrap();
+    run_step_record(
+        &research,
+        &ledger,
+        sid,
+        "claude-code-cli:s-m6-cli-repair",
+        // Claim-less (Unchecked) final entry: F25 refuses a claim-less `final_answer` under
+        // `calculate`, and `solve_finish` accepts a `result` there.
+        &json!({
+            "entry_type": "result",
+            "summary": "I = 1/3",
+            "details": "no claims",
+            "depends_on": ["e-2"],
             "tool_call_refs": ["c-1"]
         }),
     )
@@ -148,7 +165,7 @@ fn cli_post_turn_repair_runs_once_with_repair_prompt_and_never_recurses() {
         &ledger,
         sid,
         "claude-code-cli:s-m6-cli-repair",
-        &json!({ "final_entry_id": "e-2", "summary_markdown": "The integral equals 1/3." }),
+        &json!({ "final_entry_id": "e-3", "summary_markdown": "The integral equals 1/3." }),
     )
     .unwrap();
     ledger.append_with_hash(sid, "cli.result", 1, &json!({ "num_turns": 2, "is_error": false })).unwrap();
@@ -167,6 +184,8 @@ fn cli_post_turn_repair_runs_once_with_repair_prompt_and_never_recurses() {
 
     let stdin = std::fs::read_to_string(fake_claude.dir.join("stdin.txt")).unwrap();
     assert!(stdin.contains("<solve_repair_round>") && stdin.contains("final_result_tier"), "{stdin}");
+    // F3(c) on the CLI route: the continuation prompt also names the dependency capping the final.
+    assert!(stdin.contains("steps below target: e-3, e-2"), "{stdin}");
 
     let evs = ledger.read_session(sid).unwrap();
     assert_eq!(
