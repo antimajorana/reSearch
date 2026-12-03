@@ -560,6 +560,9 @@ export function renderStageAndReviewControls(card, state, render) {
     const next = Math.min(500, Math.max(1, Math.floor(Number(raw) || 1)));
     setBudget('max_model_calls', next); inp.value = String(next);
     if ((state.budgets.pilot_max_model_calls ?? caps.pilotMaxCalls) > next) { state.budgets.pilot_max_model_calls = next; pilotCtl.inp.value = String(next); }
+    // The server requires max_model_calls_per_leg <= max_model_calls (role default 16 / 48).
+    const legDefault = String(state?.taskKind || 'calculate') === 'calculate' ? 16 : 48;
+    if (Number(state.budgets.max_model_calls_per_leg ?? legDefault) > next) state.budgets.max_model_calls_per_leg = next;
   });
   const debugCtl = capField('Debug retry depth', 'solve-debug-depth', caps.maxDebugDepth, 0, 10, (raw, inp) => {
     const p = Number(raw); const next = Number.isFinite(p) ? Math.max(0, Math.min(10, Math.floor(p))) : 0;
