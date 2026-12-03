@@ -12,6 +12,7 @@ pub mod idea;
 pub mod latex;
 mod latex_render;
 mod latex_unicode;
+mod proof_labels;
 mod export_summary;
 mod katex_fonts;
 pub mod notebook;
@@ -364,7 +365,7 @@ pub fn writeup_session_bytes(
 /// Build and write a verified session write-up to `out_path`.
 ///
 /// For [`WriteupFormat::Tex`], also writes the paired sidecar `<stem>.bib` beside `out_path`
-/// and points `\bibliography{<stem>}` at it.
+/// and points `\bibliography{<stem>}` at it, both only when the write-up cites sources.
 pub fn writeup_session_to_path(
     data_dir: &Path,
     session: &str,
@@ -408,12 +409,13 @@ pub fn writeup_session_to_path(
             if bib_path == out_path {
                 return Err("TeX write-up output path collides with its sidecar `.bib`".to_string());
             }
-            fs::write(&bib_path, bib_text.as_bytes()).map_err(|e| {
-                format!(
-                    "failed to write sidecar `.bib` `{}`: {e}",
-                    bib_path.display()
-                )
-            })?;
+            // E1: the TeX cites the sidecar only when the bibliography has entries
+            // (`writeup_tex`), so a write-up that cites nothing gets no empty `.bib`.
+            if !bib_text.trim().is_empty() {
+                fs::write(&bib_path, bib_text.as_bytes()).map_err(|e| {
+                    format!("failed to write sidecar `.bib` `{}`: {e}", bib_path.display())
+                })?;
+            }
             tex_bytes
         }
         WriteupFormat::Md => writeup_md::render_writeup_markdown(&doc, opts)?.into_bytes(),

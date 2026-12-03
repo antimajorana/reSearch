@@ -164,6 +164,9 @@ impl ModeDriver for SolveModeDriver {
         if SolveState::from_events(pre_events).setup.is_none() {
             return Err(bad("Solve session requires setup before running a turn"));
         }
+        if let Some((used, max)) = research_tools::solve_gates::exhausted_run_budget(pre_events) {
+            return Err((409, research_tools::solve_gates::run_budget_exhausted_message(used, max)));
+        }
         Ok(())
     }
 

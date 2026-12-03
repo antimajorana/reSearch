@@ -243,6 +243,14 @@ pub fn build_investigation_handoff_request(
             // source-quoted equation (audit F21). Symbols are the equation's own free symbols first.
             let expanded = eq_math.as_deref().map(|m| tex::expand_paper_macros(m, &rec.skeleton.macros));
             let free = expanded.as_deref().map(tex::equation_free_symbols).unwrap_or_default();
+            // Macros the equation path expanded away (e.g. `\def\f{\frac}`) are no longer in the
+            // statement, so they are not symbols. An unexpanded theorem keeps `\Lap{G}` as `Lap`.
+            let table_symbols: Vec<_> = if expanded.is_some() {
+                let is_macro = |n: &str| rec.skeleton.macros.iter().any(|m| m.name == n.trim());
+                table_symbols.into_iter().filter(|s| !is_macro(&s.name)).collect()
+            } else {
+                table_symbols
+            };
             let symbols = tex::merge_symbols(free, table_symbols, MAX_ASK_ITEMS);
             // The task sentence also seeds the Solve statement (`solve_statement`): Solve's preview and
             // solver have no paper macros, and the quoted `statement.text` carries no task verb.

@@ -172,14 +172,20 @@ export function createModeStagesController(deps = {}) {
       if (connectedModels.length > 0) currentView.connected_models = connectedModels;
       let pendingCardApi = null;
       const lessonDeps = { ...deps, onNavigateOrigin: (origin) => navigateLessonOrigin(origin, deps, doc) };
-      const showStageBanner = (msg, tone = 'err') => {
+      const showStageBanner = (msg, tone = 'err', action = null) => {
         bannerSlot.replaceChildren();
         if (!msg) return;
         const box = doc.createElement('div');
         box.className = tone === 'warn' ? 'solve-warning-banner' : 'solve-error-banner';
         box.setAttribute('data-testid', 'solve-stage-banner');
         box.setAttribute('role', 'alert');
-        box.textContent = String(msg);
+        if (!action) box.textContent = String(msg);
+        else {
+          const text = doc.createElement('span'), btn = doc.createElement('button');
+          text.textContent = `${msg} `; btn.type = 'button'; btn.className = 'pill-btn sm'; btn.textContent = action.label;
+          btn.setAttribute('data-action', action.id); btn.addEventListener('click', action.run);
+          box.append(text, btn);
+        }
         bannerSlot.appendChild(box);
       };
       const syncPendingApprovals = (v) => {
@@ -252,8 +258,10 @@ export function createModeStagesController(deps = {}) {
         if (res && typeof res === 'object') return res.view ? res : { ...res, view: currentView };
         return { ok: true, view: currentView };
       };
+      // A Continue refused at the run budget offers Edit setup, where the full budget cap is raised.
+      const raiseBudget = { id: 'raise-budget', label: 'Edit setup', run: () => setupSlot.querySelector('[data-action="edit-setup"]')?.click() };
       const safePost = (path, body = {}) => postAndRefresh(path, body).catch((err) => {
-        showStageBanner(err?.message || 'Solve action failed.');
+        showStageBanner(err?.message || 'Solve action failed.', 'err', err?.status === 409 && /^Run budget reached/.test(err?.message || '') ? raiseBudget : null);
         return { ok: false, error: err?.message || 'Solve action failed.' };
       });
 

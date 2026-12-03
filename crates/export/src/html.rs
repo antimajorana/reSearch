@@ -73,7 +73,8 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
         body.push_str("</section>\n");
     }
     body.push_str("<section class=\"steps\"><h2>Proof Graph Steps</h2>\n");
-    for e in &data.entries {
+    let labels = crate::proof_labels::proof_status_labels(&data.events, &data.entries);
+    for (e, label) in data.entries.iter().zip(&labels) {
         let deps = if e.depends_on.is_empty() {
             "none".to_string()
         } else {
@@ -95,7 +96,7 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
             status_class(&e.status),
             html_escape(&e.entry_id),
             html_escape(&e.entry_type),
-            html_escape(&e.status),
+            html_escape(label),
             deps,
             html_escape(&e.summary),
             html_escape(&e.details),
@@ -132,6 +133,8 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
          .badge,.status{{background:#eaeef2;padding:0 .45rem;border-radius:999px;font-weight:600;}}\n\
          .math-block{{margin:.6rem 0;padding:.5rem .75rem;background:#f8fafc;border-radius:4px;font-family:serif;}}\n\
          .math.display{{display:block;margin:.6rem 0;overflow-x:auto;}}\n\
+         table{{border-collapse:collapse;margin:.8rem 0;font-size:.9rem;}}th,td{{border:1px solid #d0d7de;padding:.3rem .5rem;text-align:left;vertical-align:top;}}\n\
+         blockquote{{margin:.8rem 0;padding:.1rem 1rem;border-left:4px solid #d0d7de;color:#424a53;}}\n\
          {katex_css}\n</style>\n</head>\n<body>\n{body}\
          <script>{KATEX_JS}</script>\n<script>{KATEX_RENDER}</script>\n</body>\n</html>\n",
         html_escape(&data.session)

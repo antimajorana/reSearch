@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_writeup_writes_tex_sidecar_bib_md_and_respects_no_inline_marks() {
+    fn cli_writeup_writes_tex_md_without_empty_bib_and_respects_no_inline_marks() {
         let dir = std::env::temp_dir().join(format!(
             "research-cli-writeup-{}-{}",
             std::process::id(),
@@ -186,7 +186,10 @@ mod tests {
         assert!(tex.contains("(x + 1)^2 = x^2 + 2x + 1"));
         assert!(tex.contains("[Verified]"));
         assert!(tex.contains(writeup_wording::CHECK_TABLE_HEADING));
-        assert!(out_dir.join("paper.bib").is_file(), "Tex write-up must emit sidecar .bib");
+        // E1: this Solve session cites no sources, so the TeX neither cites nor writes a `.bib`
+        // (an empty sidecar was written before).
+        assert!(!tex.contains(r"\bibliography{"), "{tex}");
+        assert!(!out_dir.join("paper.bib").exists(), "no-citation TeX write-up must not write an empty .bib");
 
         // `--no-inline-marks` works both before other flags and at the end.
         let md_out = out_dir.join("paper.md");

@@ -21,6 +21,7 @@ mod approval;
 mod cmd;
 mod cmd_ext;
 mod events;
+mod integrity;
 mod runtime;
 mod session;
 mod session_list;

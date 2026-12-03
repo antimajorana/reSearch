@@ -130,7 +130,8 @@ fn latex_export_uses_one_display_wrapper_per_formula() {
         .unwrap();
     let (_, bytes) = export_session_bytes(temp.path(), "s-tex", ExportFormat::Tex).unwrap();
     let report = String::from_utf8(bytes).unwrap();
-    assert!(report.contains("\\begin{lemma}[{e-1 [pending] (seq 2)}]"));
+    // E2: an unreviewed chat entry reads "Not reviewed", as in the desktop Proof DAG.
+    assert!(report.contains("\\begin{lemma}[{e-1 [Not reviewed] (seq 2)}]"), "{report}");
     assert!(report.contains("\\begin{align*}x &= 1 \\\\ y &= 2\\end{align*}\n\\end{lemma}"));
     assert!(report.contains("\\[a=1\\]\n\\end{lemma}"));
     assert!(!report.contains("\\[\n\\begin{align*}"));
@@ -280,9 +281,9 @@ fn handoff_checks_source_hashes_and_compares_seeded_values() {
     assert_eq!(source["revisions"][0]["original_sha256"], original);
     assert_eq!(manifest["source_files"][0]["status"], "hash_mismatch");
     assert!(!output.join("sources/paper/changed.bib").exists());
-    assert!(std::fs::read(output.join("references.bib"))
-        .unwrap()
-        .is_empty());
+    // E6: the session cites nothing, so the bundle carries no empty `references.bib`.
+    assert!(!output.join("references.bib").exists());
+    assert!(!manifest["document_files"].to_string().contains("references.bib"));
     let step = &manifest["workers"][0]["steps"][0];
     assert_eq!(step["request_seq"], request_seq);
     assert_eq!(step["result_seq"], result_seq);
@@ -292,7 +293,7 @@ fn handoff_checks_source_hashes_and_compares_seeded_values() {
         json!({"protocol": 1, "python": "0.0"})
     );
     assert_eq!(step["recorded_result"], recorded_result);
-    for filename in ["ledger.json", "report.tex", "report.html", "references.bib"] {
+    for filename in ["ledger.json", "report.tex", "report.html"] {
         let digest = ledger::sha256_hex(&std::fs::read(output.join(filename)).unwrap());
         assert!(manifest["document_files"]
             .as_array()

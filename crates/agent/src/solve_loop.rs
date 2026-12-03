@@ -284,6 +284,10 @@ pub fn resume_solve_loop(
     if !existing.iter().any(|e| e.kind == "session.start") {
         return run_solve_loop(transport, router, ledger, cfg, sink);
     }
+    // Never open a leg (or make a request) once the run budget is used up; the run stays paused.
+    if research_tools::solve_gates::exhausted_run_budget(&existing).is_some() {
+        return Ok(SessionOutcome::Paused { turns: 0, reason: PauseReason::Budget.as_str().to_string() });
+    }
 
     let mut audit = Audit {
         ledger,

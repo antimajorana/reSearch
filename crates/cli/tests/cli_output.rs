@@ -141,16 +141,18 @@ fn sessions_lists_date_mode_and_title() {
     let out = cli(&dir.0, &["sessions"]);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     let text = String::from_utf8(out.stdout).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().skip(1).collect();
+    assert!(text.starts_with("SESSION"), "header row missing:
+{text}");
     assert_eq!(lines.len(), 3, "{text}");
     assert!(!text.contains(deleted), "deleted session listed:
 {text}");
     // Most recently updated first.
     assert!(lines[0].starts_with(solve), "{text}");
     for (line, want) in [
-        (lines[0], ["2 events", "2026-12-03 14:59 UTC", "solve", "Show that 1+1=2"]),
-        (lines[1], ["1 events", "2026-12-03 14:57 UTC", "research", "Basel problem"]),
-        (lines[2], ["1 events", "2026-12-02 14:57 UTC", "research", "-"]),
+        (lines[0], ["     2  ", "2026-12-03 14:59 UTC", "solve", "Show that 1+1=2"]),
+        (lines[1], ["     1  ", "2026-12-03 14:57 UTC", "research", "Basel problem"]),
+        (lines[2], ["     1  ", "2026-12-02 14:57 UTC", "research", "-"]),
     ] {
         for w in want {
             assert!(line.contains(w), "`{w}` missing from `{line}`");

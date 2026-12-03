@@ -219,6 +219,8 @@ fn fork_and_branch_diff_preserve_prefix_copy_sources_exclude_sidetalk_and_reject
     let new_evs = ledger.read_session(&receipt.new_session).unwrap();
     assert!(new_evs.iter().any(|e| e.kind == "session.fork" && e.payload["modified_assumption"] == "Assume modified coupling α' = 2α."));
     assert!(new_evs.iter().any(|e| e.kind == "proof.entry" && e.payload["entry_type"] == "assumption" && e.payload["details"] == "Assume modified coupling α' = 2α."));
+    // C3: the counterfactual is the user's premise, not a model assumption.
+    assert!(new_evs.iter().any(|e| e.kind == "proof.entry" && e.payload["entry_type"] == "assumption" && e.payload["origin"] == "user"));
     assert!(tmp.path.join("sessions").join(&receipt.new_session).join("sources/paper-1/notes.tex").is_file());
     assert!(ledger.read_session(&format!("sidetalk:{}", receipt.new_session)).unwrap().is_empty());
 

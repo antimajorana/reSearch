@@ -4,6 +4,7 @@
 use crate::cmd::{
     env_str_any, parse_eval_timeout_s, reject_unknown_flags, resolve_worker_paths, USAGE,
 };
+use crate::integrity;
 use crate::session_lock::validate_session_id;
 use crate::stdout::out_line;
 use desktop_server::{run_blocking, DesktopConfig};
@@ -224,14 +225,17 @@ pub(crate) fn fork_command(
     reject_unknown_flags(&flags)?;
 
     let abs_data = std::path::absolute(&data_dir).map_err(|e| e.to_string())?;
-    let receipt = fork_session(
+    let receipt = match fork_session(
         &abs_data,
         &ForkOptions {
             parent_session: parent_session.clone(),
             at_seq,
             modified_assumption: modified_assumption.clone(),
         },
-    )?;
+    ) {
+        Ok(r) => r,
+        Err(e) => return integrity::explain_failure("fork", &abs_data, &[&parent_session], e),
+    };
     // F27: title the child "Fork of <parent title>" like the UI fork route.
     if let Err(e) = desktop_server::routes_session::write_cli_fork_meta(
         &abs_data,
@@ -261,10 +265,15 @@ pub(crate) fn diff_command(
     validate_session_id(target)?;
 
     let abs_data = std::path::absolute(&data_dir).map_err(|e| e.to_string())?;
-    let ledger = Ledger::open_readonly(&abs_data)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("ledger database not found at `{}`", abs_data.join("ledger.db").display()))?;
-    let report = compute_branch_diff(&ledger, base, target)?;
+    let ledger = match Ledger::open_readonly(&abs_data) {
+        Ok(Some(l)) => l,
+        Ok(None) => return Err(integrity::missing_db(&abs_data)),
+        Err(e) => return integrity::classify("diff", None, e),
+    };
+    let report = match compute_branch_diff(&ledger, base, target) {
+        Ok(r) => r,
+        Err(e) => return integrity::explain_failure("diff", &abs_data, &[base, target], e),
+    };
     out_line(&serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
     Ok(0)
 }
@@ -289,7 +298,10 @@ pub(crate) fn export_command(
     reject_unknown_flags(&flags)?;
 
     let abs_data = std::path::absolute(&data_dir).map_err(|e| e.to_string())?;
-    let bytes = export_session_to_path(&abs_data, &session, format, &out)?;
+    let bytes = match export_session_to_path(&abs_data, &session, format, &out) {
+        Ok(b) => b,
+        Err(e) => return integrity::explain_failure("export", &abs_data, &[&session], e),
+    };
     eprintln!(
         "[re-search] exported session {session} ({fmt_raw}, {} bytes) -> {}",
         bytes.len(),

@@ -160,7 +160,10 @@ def check_workbench(browser, binary, width, height):
             with page.expect_download() as exported:
                 page.get_by_role("button", name="Reproducible ZIP").click()
             with ZipFile(exported.value.path()) as bundle:
-                assert {"report.tex", "references.bib", "report.html"}.issubset(bundle.namelist())
+                names = bundle.namelist()
+                assert {"report.tex", "report.html"}.issubset(names)
+                # This session cites no sources, so no empty references.bib ships (E6).
+                assert "references.bib" not in names
             if width <= 1120:
                 page.get_by_role("button", name="Close Canvas").click()
                 expect(canvas_toggle).to_be_focused()

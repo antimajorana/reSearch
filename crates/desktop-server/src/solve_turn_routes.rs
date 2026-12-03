@@ -17,7 +17,9 @@ use ledger::{Event, Ledger};
 use research_tools::paper_key::Mode;
 use research_tools::run_budget::{count_model_calls, RunScope};
 use research_tools::solve_exprs::CheckCanonicalizer;
-use research_tools::solve_gates::{emit_solve_paused, PauseTrigger};
+use research_tools::solve_gates::{
+    emit_solve_paused, exhausted_run_budget, run_budget_exhausted_message, PauseTrigger,
+};
 use research_tools::solve_model::{event_kinds, PauseReason, SolveRunStatus};
 use research_tools::solve_state::SolveState;
 use research_tools::validate_session_id;
@@ -261,6 +263,10 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     let solve_state = SolveState::from_events(&events);
     if solve_state.setup.is_none() {
         return Err(bad("Solve session requires setup before continuing"));
+    }
+    // No route (in-core or CLI) may open a leg at an exhausted run budget; a leg-cap pause may.
+    if let Some((used, max)) = exhausted_run_budget(&events) {
+        return Err((409, run_budget_exhausted_message(used, max)));
     }
 
     let note = req_obj.get("note").and_then(Value::as_str).map(str::trim).unwrap_or("");

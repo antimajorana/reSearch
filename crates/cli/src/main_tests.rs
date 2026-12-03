@@ -262,3 +262,25 @@ fn route_api_rejects_missing_key_and_non_windows_python() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// C5/C10: every flag a subcommand reads is named in the usage text, so the parser
+/// knows it (an unnamed one would be rejected as unknown before it reached the command).
+#[test]
+fn every_consumed_flag_is_in_the_usage_text() {
+    for flag in [
+        "agy", "api-base", "arxiv-base", "assumption", "at-seq", "calculation-mode", "claude",
+        "conventions", "core-exe", "crossref-base", "data-dir", "enable-research-tools", "format",
+        "inspire-base", "max-tokens", "max-turns", "model", "no-inline-marks", "no-open",
+        "openalex-base", "out", "port", "print-url-json", "prompt", "provider", "python", "route",
+        "s2-base", "verification-mode", "worker-script", "workspace",
+    ] {
+        assert!(crate::cmd::is_known_flag(flag), "--{flag} missing from USAGE");
+    }
+    assert!(!crate::cmd::is_known_flag("bogus"));
+    assert!(!crate::cmd::is_known_flag("prompt TEXT"));
+    assert!(crate::cmd::USAGE.contains("tex|html|zip|notebook"));
+    let resume = crate::cmd::USAGE.split("re-search resume").nth(1).unwrap().split("re-search ui").next().unwrap();
+    for flag in ["--verification-mode", "--calculation-mode", "--conventions"] {
+        assert!(resume.contains(flag), "resume usage lacks {flag}");
+    }
+}

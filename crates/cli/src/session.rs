@@ -8,6 +8,7 @@
 //! prompt on the terminal.
 
 use crate::approval;
+use crate::integrity;
 use crate::stdout::out_line;
 use cli_route::claude::ClaudeCode;
 use cli_route::core_tools::core_tool_set;
@@ -161,17 +162,21 @@ fn progress(session: &str, data_dir: &std::path::Path, kind: &str, data: &Value)
     }
 }
 
-/// Print one session's ledger events, one per line.
+/// Print one session's ledger events, one per line. A session that fails verification is
+/// still shown, after a warning on stderr (C2).
 pub fn show(data_dir: &std::path::Path, session: &str) -> Result<(), String> {
     let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
-        return Err(format!(
-            "no ledger database found at `{}`",
-            data_dir.join("ledger.db").display()
-        ));
+        return Err(integrity::missing_db(data_dir));
     };
     let events = ledger.read_session(session).map_err(|e| e.to_string())?;
     if events.is_empty() {
-        return Err(format!("no events for session `{session}`"));
+        return Err(integrity::unknown_session(session));
+    }
+    if let Err(e) = ledger.verify_session(session) {
+        eprintln!(
+            "re-search show: warning: session `{session}` failed verification: {e}
+\n             (the events below may have been altered; see `re-search verify {session}`)"
+        );
     }
     let t0 = events[0].ts_ms;
     for e in events {
@@ -190,22 +195,17 @@ pub fn show(data_dir: &std::path::Path, session: &str) -> Result<(), String> {
 pub fn verify(data_dir: &std::path::Path, session: Option<&str>) -> Result<i32, String> {
     let ledger = match Ledger::open_readonly(data_dir) {
         Ok(Some(l)) => l,
-        Ok(None) => {
-            return Err(format!(
-                "no ledger database found at `{}`",
-                data_dir.join("ledger.db").display()
-            ));
-        }
-        Err(e @ (ledger::Error::Tamper(_) | ledger::Error::Sqlite(_) | ledger::Error::BadHash(_))) => {
-            eprintln!("re-search verify: {e}");
-            return Ok(1);
-        }
-        Err(e @ ledger::Error::LegacyUnchainedSchema) => {
-            eprintln!("re-search verify: {e}");
-            return Ok(4);
-        }
-        Err(e) => return Err(e.to_string()),
+        Ok(None) => return Err(integrity::missing_db(data_dir)),
+        Err(e) => return integrity::classify("verify", None, e),
     };
+    // C8: checking a whole ledger can take a minute; say so on stderr (stdout is unchanged).
+    let started = std::time::Instant::now();
+    if session.is_none() {
+        if let Ok(all) = ledger.sessions() {
+            let events: u64 = all.iter().map(|(_, n)| n).sum();
+            eprintln!("[re-search] verifying {} sessions ({events} events) and their blobs...", all.len());
+        }
+    }
     let res = match session {
         Some(s) => ledger.verify_session(s).map(|r| {
             format!(
@@ -223,24 +223,13 @@ pub fn verify(data_dir: &std::path::Path, session: Option<&str>) -> Result<i32, 
             )
         }),
     };
+    if session.is_none() {
+        eprintln!("[re-search] verify finished in {:.1} s", started.elapsed().as_secs_f64());
+    }
     match res {
         Ok(line) => out_line(&line).map(|_| 0),
-        Err(e @ ledger::Error::LegacyUnchainedSchema) => {
-            eprintln!("re-search verify: {e}");
-            Ok(4)
-        }
-        // An unknown id is a usage error, exit 2 like `show`, `diff` and `fork` (N10).
-        Err(e @ ledger::Error::UnknownSession(_)) => Err(e.to_string()),
-        Err(
-            e @ (ledger::Error::Tamper(_)
-            | ledger::Error::BadHash(_)
-            | ledger::Error::Sqlite(_)
-            | ledger::Error::Json(_)),
-        ) => {
-            eprintln!("re-search verify: {e}");
-            Ok(1)
-        }
-        Err(e) => Err(e.to_string()),
+        // Exit 1 for a failed check, 4 for a legacy ledger, 2 for an unknown id (N10, C7).
+        Err(e) => integrity::classify("verify", session, e),
     }
 }
 

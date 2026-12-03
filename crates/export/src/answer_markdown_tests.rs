@@ -55,3 +55,59 @@ fn html_answer_renders_markdown_and_marks_math() {
     assert_eq!(html_display_math("$$x$$"), r#"<span class="math display">x</span>"#);
     assert_eq!(html_display_math(r"\[y\]"), r#"<span class="math display">y</span>"#);
 }
+
+/// Write-up Markdown shapes from the sweep's Investigate export `s-ef1ed6616bb0d2d7` (E4).
+const SWEEP_WRITEUP_MD: &str = r#"Gist: The authors propose an area law. *(model)*
+
+> "In this setup we propose the following `area law'"
+>
+> -- [@ryu2006_099bd9, lines 258-259]
+
+## How each statement was checked
+
+| Step / Claim | How checked | Rests on |
+|---|---|---|
+| outline | Found by code | paper-hep-th-0603001v2 (skeleton by code (tex-1, full)) |
+| n-s6ylnjqyu2-gist | Model statement (model) | a \| b with $x_1$ |
+
+## References
+
+- [@ryu2006_099bd9] Shinsei Ryu, Tadashi Takayanagi (2006). Holographic Derivation. *Phys.Rev.Lett.96:181602,2006*. `arxiv:hep-th/0603001`
+"#;
+
+#[test]
+fn latex_converts_writeup_tables_quotes_emphasis_and_citations() {
+    let tex = markdown_to_latex(SWEEP_WRITEUP_MD);
+    assert!(tex.contains(r"The authors propose an area law. \emph{(model)}"), "{tex}");
+    assert!(tex.contains("\\begin{quote}\n\"In this setup we propose the following `area law'\"\n\n-- \\cite[lines 258-259]{ryu2006_099bd9}\n\\end{quote}"), "{tex}");
+    assert!(tex.contains(r"\begin{longtable}{p{0.29\linewidth}p{0.29\linewidth}p{0.29\linewidth}}"), "{tex}");
+    assert!(tex.contains(r"\textbf{Step / Claim} & \textbf{How checked} & \textbf{Rests on} \\"), "{tex}");
+    assert!(tex.contains(r"n-s6ylnjqyu2-gist & Model statement (model) & a | b with $x_1$ \\"), "{tex}");
+    assert!(tex.contains(r"\item \cite{ryu2006_099bd9} Shinsei Ryu"), "{tex}");
+    assert!(tex.contains(r"\emph{Phys.Rev.Lett.96:181602,2006}"), "{tex}");
+    for raw in ["| Step", "|---|", "> \"", "> --", "*(model)*", "[@ryu", "*Phys"] {
+        assert!(!tex.contains(raw), "raw Markdown `{raw}` leaked into:\n{tex}");
+    }
+}
+
+#[test]
+fn html_converts_writeup_tables_quotes_emphasis_and_citations() {
+    let html = markdown_to_html(SWEEP_WRITEUP_MD);
+    assert!(html.contains("<p>Gist: The authors propose an area law. <em>(model)</em></p>"), "{html}");
+    assert!(html.contains("<blockquote><p>&quot;In this setup") || html.contains("<blockquote><p>\"In this setup"), "{html}");
+    assert!(html.contains("<p>-- [<cite>ryu2006_099bd9</cite>, lines 258-259]</p>\n</blockquote>"), "{html}");
+    assert!(html.contains("<table><thead><tr><th>Step / Claim</th><th>How checked</th><th>Rests on</th></tr></thead><tbody>"), "{html}");
+    assert!(html.contains(r#"<td>a | b with <span class="math">x_1</span></td>"#), "{html}");
+    assert!(html.contains("<li>[<cite>ryu2006_099bd9</cite>] Shinsei Ryu"), "{html}");
+    for raw in ["| Step", "|---|", "&gt; ", "*(model)*", "[@ryu"] {
+        assert!(!html.contains(raw), "raw Markdown `{raw}` leaked into:\n{html}");
+    }
+}
+
+#[test]
+fn emphasis_needs_a_closing_star_and_lone_stars_stay_literal() {
+    assert_eq!(markdown_to_html("a * b and 2*3"), "<p>a * b and 2*3</p>\n");
+    assert_eq!(markdown_to_latex("**bold** and *it*"), r"\textbf{bold} and \emph{it}");
+    // A `[` opening a list item must not become `\item`'s optional label.
+    assert_eq!(markdown_to_latex("- [0 results] x"), "\\begin{itemize}\n\\item {}[0 results] x\n\\end{itemize}");
+}
