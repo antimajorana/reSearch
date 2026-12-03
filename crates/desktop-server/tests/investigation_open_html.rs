@@ -25,6 +25,12 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
+/// Upper bound on one background open job, as in `investigation_open.rs`: loaded Windows CI
+/// runners have taken over 10 s in the Ingest step. `wait_for_open_job` returns as soon as the
+/// job is terminal, so the bound costs nothing on a fast run; a real hang still fails, and the
+/// assertion message shows the snapshot with the stuck step.
+const OPEN_JOB_WAIT: Duration = Duration::from_secs(60);
+
 type RouteResponder = Box<dyn Fn(&str) -> (u16, &'static str, Vec<u8>) + Send + Sync>;
 
 struct RoutedMock {
@@ -245,8 +251,8 @@ fn missing_tex_falls_back_to_html_via_arxiv_gate_and_builds_html1_skeleton() {
     )
     .expect("start open job");
 
-    let done = wait_for_open_job("sess-html-fb", &initial.job_id, Duration::from_secs(10)).unwrap();
-    assert_eq!(done.step, OpenStep::Done, "failed: {:?}", done.error);
+    let done = wait_for_open_job("sess-html-fb", &initial.job_id, OPEN_JOB_WAIT).unwrap();
+    assert_eq!(done.step, OpenStep::Done, "unexpected snapshot: {done:?}");
     assert_eq!(done.status, "done");
     assert_eq!(done.source_origin.as_deref(), Some("arxiv_html"));
     assert!(done.history.contains(&OpenStep::EprintTex));
@@ -351,8 +357,8 @@ fn html_404_and_non_latexml_html_fall_through_to_pdf_fallback() {
 
         let init = start_open_job_with_gate(&state, &sid, &json!({ "arxiv_id": arxiv_id }), Some(gate))
             .unwrap();
-        let done = wait_for_open_job(&sid, &init.job_id, Duration::from_secs(10)).unwrap();
-        assert_eq!(done.step, OpenStep::Done, "{case_name} failed: {:?}", done.error);
+        let done = wait_for_open_job(&sid, &init.job_id, OPEN_JOB_WAIT).unwrap();
+        assert_eq!(done.step, OpenStep::Done, "{case_name}: unexpected snapshot: {done:?}");
         assert_eq!(done.source_origin.as_deref(), Some("arxiv_pdf"));
         assert!(done.history.contains(&OpenStep::HtmlFallback));
         assert!(done.history.contains(&OpenStep::PdfFallback));
@@ -390,8 +396,8 @@ fn non_arxiv_doi_and_fulltext_cache_preserve_existing_paths() {
         Some(Arc::clone(&gate)),
     )
     .unwrap();
-    let done_doi = wait_for_open_job("sess-doi", &doi_job.job_id, Duration::from_secs(10)).unwrap();
-    assert_eq!(done_doi.step, OpenStep::NeedsFile);
+    let done_doi = wait_for_open_job("sess-doi", &doi_job.job_id, OPEN_JOB_WAIT).unwrap();
+    assert_eq!(done_doi.step, OpenStep::NeedsFile, "unexpected snapshot: {done_doi:?}");
     assert!(!mock.requested_paths().iter().any(|p| p.starts_with("/html/")));
 
     // Seed FulltextCache with TeX and confirm cache hit makes zero new network requests.
@@ -415,7 +421,7 @@ fn non_arxiv_doi_and_fulltext_cache_preserve_existing_paths() {
     )
     .unwrap();
     let done_cached: Value = serde_json::to_value(
-        wait_for_open_job("sess-cache", &cached_job.job_id, Duration::from_secs(10)).unwrap(),
+        wait_for_open_job("sess-cache", &cached_job.job_id, OPEN_JOB_WAIT).unwrap(),
     )
     .unwrap();
     assert_eq!(done_cached["step"], "done");

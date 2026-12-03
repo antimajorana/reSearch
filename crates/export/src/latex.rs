@@ -1,6 +1,9 @@
 //! Deterministic publication LaTeX (`.tex`) and BibTeX (`.bib`) export (F15).
 
 use ledger::{Event, Ledger};
+use research_tools::paper_key::Mode;
+use research_tools::solve_state::SolveState;
+use research_tools::solve_status::badge_for_step;
 use research_tools::{sandbox::sanitize_rel_components, SandboxRoot, WorkspaceSandbox};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -49,6 +52,8 @@ pub(crate) struct SessionExportData {
     pub sympy_calls: Vec<SympyCall>,
     pub workspace_files: Vec<Value>,
     pub bibtex: String,
+    /// Mode write-up Markdown for Explore and Investigate sessions (empty otherwise).
+    pub summary: String,
     pub events: Vec<Event>,
 }
 
@@ -146,30 +151,39 @@ pub(crate) fn load_session_export_data(data_dir: &Path, session: &str) -> Result
         v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string)
     };
     let first = |kind: &str, ptr: &str| events.iter().filter(|e| e.kind == kind).find_map(|e| str_at(&e.payload, ptr));
-    let prompt = setup
-        .and_then(|p| str_at(p, "/statement"))
+    // N4/N5: Explore and Investigate exports take their statement and body from the mode's
+    // events and deterministic write-up, like `re-search writeup`.
+    let summary = crate::export_summary::mode_summary(data_dir, &ledger, session, &events);
+    let prompt = summary.as_ref().and_then(|s| s.statement.clone())
+        .or_else(|| setup.and_then(|p| str_at(p, "/statement")))
         .or_else(|| start.and_then(|p| str_at(p, "/prompt")))
         .unwrap_or_else(|| "(no prompt recorded)".to_string());
     let model = first("session.start", "/model")
         .or_else(|| first("session.start", "/model_requested"))
         .or_else(|| first("cli.init", "/model"))
         .or_else(|| setup.and_then(|p| str_at(p, "/roles/solver/model")))
+        .or_else(|| first("idea.exchange", "/model"))
         .unwrap_or_else(|| "unknown".to_string());
-    let policy_version = start
-        .and_then(|p| p.get("policy_version"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
+    let policy_version = first("session.start", "/policy_version")
+        .or_else(|| first("policy.decision", "/policy_version"))
+        .unwrap_or_else(|| "unknown".to_string());
 
     let entries = collect_proof_items(&events);
     let mut answers = completed_answers(&events);
-    if setup.is_some() {
-        // Solve legs start with fixed kick or resume prompts, which are not user questions.
+    if setup.is_some() || summary.as_ref().is_some_and(|s| s.mode == Mode::Investigate) {
+        // Solve legs and Investigate tasks start with fixed internal prompts, not user
+        // questions. Explore chat turns record the user's real question, so they keep it.
         answers.iter_mut().for_each(|a| a.0.clear());
     }
     let sympy_calls = collect_sympy_calls(&ledger, &events);
     let workspace_files = collect_workspace_files(&ledger, &events);
-    let bibtex = collect_bibtex(data_dir, &ledger, session, &events)?;
+    let mut bibtex = collect_bibtex(data_dir, &ledger, session, &events)?;
+    let summary = summary.map(|s| {
+        if bibtex.trim().is_empty() {
+            bibtex = s.bibtex;
+        }
+        s.markdown
+    });
 
     Ok(SessionExportData {
         session: session.to_string(),
@@ -182,6 +196,7 @@ pub(crate) fn load_session_export_data(data_dir: &Path, session: &str) -> Result
         sympy_calls,
         workspace_files,
         bibtex,
+        summary: summary.unwrap_or_default(),
         events,
     })
 }
@@ -294,6 +309,16 @@ pub(crate) fn collect_proof_items(events: &[Event]) -> Vec<ProofItem> {
                 }
             }
             _ => {}
+        }
+    }
+    // N1: a Solve step's status is its badge from the folded Solve state (the source the
+    // write-up uses), since host checks (`solve.check`) never emit `proof.verification`.
+    if research_tools::tool_profile::session_mode_from_events(events) == Mode::Solve {
+        let state = SolveState::from_events(events);
+        for item in map.values_mut().filter(|item| item.status != "superseded") {
+            if let Some(badge) = badge_for_step(&state, &item.entry_id) {
+                item.status = badge.label;
+            }
         }
     }
     order.into_iter().filter_map(|id| map.remove(&id)).collect()
@@ -442,9 +467,9 @@ fn collect_bibtex(data_dir: &Path, ledger: &Ledger, session: &str, events: &[Eve
     let mut chunks = Vec::new();
     let mut seen = BTreeSet::new();
     let mut push_bib = |raw: &str| {
-        let t = raw.trim();
-        if !t.is_empty() && seen.insert(t.to_string()) {
-            chunks.push(t.to_string());
+        let Some(t) = bib_entries_only(raw) else { return };
+        if seen.insert(t.clone()) {
+            chunks.push(t);
         }
     };
 
@@ -493,6 +518,26 @@ fn collect_bibtex(data_dir: &Path, ledger: &Ledger, session: &str, events: &[Eve
         out.push('\n');
         Ok(out)
     }
+}
+
+/// N7: keep a BibTeX chunk only when it holds an `@entry`, and turn stray top-level lines (such
+/// as a bare source URL recorded beside the entry) into `%` comments.
+fn bib_entries_only(raw: &str) -> Option<String> {
+    let mut depth = 0i64;
+    let mut has_entry = false;
+    let mut lines = Vec::new();
+    for line in raw.trim().lines() {
+        let t = line.trim_start();
+        if depth == 0 && !t.is_empty() && !t.starts_with('%') && !t.starts_with('@') {
+            lines.push(format!("% {line}"));
+            continue;
+        }
+        has_entry |= depth == 0 && t.starts_with('@');
+        depth += line.matches('{').count() as i64 - line.matches('}').count() as i64;
+        depth = depth.max(0);
+        lines.push(line.to_string());
+    }
+    has_entry.then(|| lines.join("\n"))
 }
 
 pub(crate) fn read_source_file(sandbox: &WorkspaceSandbox, session: &str, path: &str) -> Option<Vec<u8>> {

@@ -51,7 +51,8 @@ fn verify_cli_exit_codes() {
     ledger.append("s1", "model.text", 1, &json!({ "text": "ok", "raw_blob": h })).unwrap();
     assert_eq!(cli_exit(&["verify", "--data-dir", &valid_s]), 0);
     assert_eq!(cli_exit(&["verify", "s1", "--data-dir", &valid_s]), 0);
-    assert_eq!(cli_exit(&["verify", "unknown", "--data-dir", &valid_s]), 1);
+    // N10: an unknown id is a usage error (exit 2), as for show/diff/fork.
+    assert_eq!(cli_exit(&["verify", "unknown", "--data-dir", &valid_s]), 2);
     assert_eq!(cli_exit(&["verify", "--bogus", "1", "--data-dir", &valid_s]), 2);
     assert_eq!(cli_exit(&["verify", "s1", "s2", "--data-dir", &valid_s]), 2);
 

@@ -68,7 +68,7 @@ re-search run --route api --provider anthropic --workspace ./paper --data-dir ./
 re-search sessions --data-dir ./data
 ```
 
-Set `source_session` to an ID from `sessions`, replace `6` with the ledger sequence at which to fork, and set `fork_session` to the ID returned by `fork` before running `diff`. `show` prints the session ledger as newline-delimited JSON.
+Set `source_session` to an ID from `sessions`, replace `6` with the ledger sequence at which to fork, and set `fork_session` to the ID returned by `fork` before running `diff`. `sessions` lists each session's date, mode and title. `show` prints the session ledger as newline-delimited JSON.
 
 ```sh
 re-search show "$source_session" --data-dir ./data
@@ -80,7 +80,7 @@ re-search export "$source_session" --format zip --out ./proof.zip --data-dir ./d
 re-search verify "$source_session" --data-dir ./data
 ```
 
-`export` supports `tex`, `html` and `zip`. `verify` without a session ID checks every session in the data directory. Exit codes are `0` for success, `1` for integrity errors or an unknown session during verification, `2` for usage, configuration or other startup errors, `3` for an aborted turn, `4` for a legacy unchained ledger, and `5` for model refusal on the in-core route.
+`export` supports `tex`, `html` and `zip`. `verify` without a session ID checks every session in the data directory. Exit codes are `0` for success, `1` for integrity errors during verification, `2` for usage errors (including an unknown session ID passed to `show`, `verify`, `diff` or `fork`), configuration or other startup errors, `3` for an aborted turn, `4` for a legacy unchained ledger, and `5` for model refusal on the in-core route.
 
 ## Exports and verification
 

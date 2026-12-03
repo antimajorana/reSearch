@@ -461,8 +461,10 @@ fn named_check_rejects_identical_sides_and_no_open_flags_reports_accepted_same_m
     assert_eq!(flags["evidence"]["accepted_flags"], json!(["same model"]));
 }
 
+/// Live s-836d7cc00c090723: the repaired final no longer rests on an earlier model assumption.
+/// With every criterion met that assumption is a note, not an open item, and starts no repair.
 #[test]
-fn unacked_solver_assumption_outside_closure_forces_open_items_even_if_superseded() {
+fn unacked_assumption_dropped_from_final_closure_does_not_block_finished() {
     let tmp = TempDir::new().unwrap();
     let ledger = Ledger::open(tmp.path()).unwrap();
     let env = ResearchEnv::new(tmp.path().to_path_buf());
@@ -497,11 +499,18 @@ fn unacked_solver_assumption_outside_closure_forces_open_items_even_if_supersede
     let (c3, _) = record_expr_and_step(&ledger, sid, "e-3", vec![], "p1", "q1", None);
     append_check(&ledger, sid, "e-3", &c3, &math_sha, "identity_symbolic", (CheckOutcome::Pass, json!({ "exact": true })));
 
-    let out = run_solve_finish(&env, &ledger, sid, "solver:solve", &json!({ "final_entry_id": "e-3", "summary_markdown": "Verified on e-3." })).unwrap();
-    assert_eq!(out["status"], "finished_open_items", "dropped un-acked assumption must prevent bare Done");
+    // An MCP/CLI caller is eligible for a repair round; none may start for this note alone.
+    let out = run_solve_finish(&env, &ledger, sid, "claude-code-cli:s-x", &json!({ "final_entry_id": "e-3", "summary_markdown": "Verified on e-3." })).unwrap();
+    assert!(out["criteria"].as_array().unwrap().iter().all(|c| c["met"] == true), "{out}");
+    assert_eq!(out["status"], "finished", "assumption outside the final closure must not block Done");
+    // Still reported, as an informational note on the done payload.
     assert_eq!(out["outside_closure_assumed_by_model"], json!(["e-1"]));
+    assert!(out.get("repair_round").is_none(), "{out}");
+    assert!(repairable_open_items(&out).is_none());
+    let events = ledger.read_session(sid).unwrap();
+    assert!(!has_repair_round(&events));
 
-    // After user acknowledges e-1, bare finished becomes reachable.
+    // After user acknowledges e-1, the note disappears too.
     ledger
         .append_with_hash(sid, event_kinds::SOLVE_ACK, 1, &json!({
             "entry_id": "e-1", "kind": "assumption", "entry_sha256": e1_sha, "actor": "user"
@@ -510,4 +519,34 @@ fn unacked_solver_assumption_outside_closure_forces_open_items_even_if_supersede
     let out2 = run_solve_finish(&env, &ledger, sid, "solver:solve", &json!({ "final_entry_id": "e-3", "summary_markdown": "Verified on e-3." })).unwrap();
     assert_eq!(out2["status"], "finished");
     assert!(out2.get("outside_closure_assumed_by_model").is_none());
+}
+
+/// Inverse: an unacknowledged model assumption INSIDE the final closure keeps the run open
+/// until the user acknowledges it.
+#[test]
+fn unacked_assumption_inside_final_closure_keeps_finished_open_items() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let env = ResearchEnv::new(tmp.path().to_path_buf());
+    let sid = "s-done-inside-assumed";
+    let done = vec![DoneCriterion {
+        id: "c_final".into(),
+        kind: DoneCriterionKind::FinalTierAtLeast,
+        params: json!({ "tier": "verified" }),
+    }];
+    let (_setup, math_sha) = setup_session(&ledger, sid, done);
+    let e1_sha = compute_entry_sha256(None, "Model ansatz", "d");
+    ledger
+        .append_with_hash(sid, event_kinds::PROOF_ENTRY, 1, &json!({
+            "entry_id": "e-1", "entry_type": StepEntryType::Assumption, "summary": "Model ansatz", "details": "d",
+            "depends_on": [], "entry_sha256": e1_sha, "origin": StepOrigin::Solver,
+        }))
+        .unwrap();
+    let (c2, _) = record_expr_and_step(&ledger, sid, "e-2", vec!["e-1".into()], "p2", "q2", None);
+    append_check(&ledger, sid, "e-2", &c2, &math_sha, "identity_symbolic", (CheckOutcome::Pass, json!({ "exact": true })));
+
+    let out = run_solve_finish(&env, &ledger, sid, "claude-code-cli:s-x", &json!({ "final_entry_id": "e-2", "summary_markdown": "Done on e-2." })).unwrap();
+    assert_eq!(out["status"], "finished_open_items", "{out}");
+    assert_eq!(out["rests_on"]["assumed_by_model"], json!(["e-1"]), "{out}");
+    assert!(out.get("outside_closure_assumed_by_model").is_none());
 }

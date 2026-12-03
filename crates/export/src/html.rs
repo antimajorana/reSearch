@@ -1,12 +1,11 @@
 //! Standalone HTML export with embedded CSS (F15). Recorded answers are rendered from
 //! Markdown and every math span sits in a `span.math` element that the inlined, vendored
 //! KaTeX typesets on load, so the file needs no network (F10). Without JavaScript the raw
-//! TeX stays readable. KaTeX fonts are not embedded; browsers fall back to local fonts.
+//! TeX stays readable. The KaTeX fonts the page needs are embedded as `woff2` data URIs (N6).
 
 use crate::answer_markdown::{html_display_math, markdown_to_html};
 use crate::latex::{recorded_reviews, SessionExportData};
 
-const KATEX_CSS: &str = include_str!("../../desktop-server/vendor/katex/katex.min.css");
 const KATEX_JS: &str = include_str!("../../desktop-server/vendor/katex/katex.min.js");
 const KATEX_RENDER: &str = "document.querySelectorAll('.math').forEach(function(n){try{katex.render(n.textContent,n,{displayMode:n.classList.contains('display'),throwOnError:false});}catch(e){}});";
 
@@ -23,6 +22,19 @@ pub(crate) fn html_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// CSS class suffix for a step status (`Numerically checked` -> `numerically-checked`). A
+/// Solve `Broken: rests on failed e-2` label has the failed tier, so it shares `failed`.
+fn status_class(status: &str) -> String {
+    if status.starts_with("Broken") {
+        return "failed".to_string();
+    }
+    let slug: String = status
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    slug.trim_matches('-').to_string()
 }
 
 pub(crate) fn render_html_document(data: &SessionExportData) -> String {
@@ -49,6 +61,12 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
         if *unverified { body.push_str("<p>The verifier reported unresolved issues.</p>"); }
         body.push_str(&format!("{}</section>\n", markdown_to_html(answer)));
     }
+    if !data.summary.trim().is_empty() {
+        body.push_str(&format!(
+            "<section class=\"summary\"><h2>Session Write-up</h2>{}</section>\n",
+            markdown_to_html(&data.summary)
+        ));
+    }
     for (heading, lines) in recorded_reviews(&data.events) {
         body.push_str(&format!("<section><h2>{}</h2>", html_escape(&heading)));
         for line in lines { body.push_str(&format!("<p>{}</p>", html_escape(&line))); }
@@ -74,7 +92,7 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
              <span class=\"badge\">{}</span> <span class=\"status\">{}</span> \
              <span class=\"deps\">deps: {}</span></div>\n\
              <h3>{}</h3>\n<p>{}</p>\n{}\n</article>\n",
-            html_escape(&e.status),
+            status_class(&e.status),
             html_escape(&e.entry_id),
             html_escape(&e.entry_type),
             html_escape(&e.status),
@@ -99,6 +117,7 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
         body.push_str("</section>\n");
     }
 
+    let katex_css = crate::katex_fonts::self_contained_katex_css(&body);
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <title>re:Search Report - {}</title>\n\
@@ -108,13 +127,25 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
          pre{{padding:.85rem;overflow-x:auto;border:1px solid #d0d7de;}}\n\
          .meta{{border-bottom:2px solid #d0d7de;padding-bottom:.75rem;margin-bottom:1.5rem;}}\n\
          .step{{border:1px solid #d0d7de;border-left:4px solid #0969da;border-radius:6px;padding:.9rem 1rem;margin:.85rem 0;}}\n\
-         .status-accepted{{border-left-color:#1a7f37;}}.status-rejected{{border-left-color:#cf222e;}}.status-superseded{{opacity:.7;}}\n\
+         .status-accepted,.status-verified{{border-left-color:#1a7f37;}}.status-failed{{border-left-color:#cf222e;}}.status-rejected{{border-left-color:#cf222e;}}.status-superseded{{opacity:.7;}}\n\
          .step-hdr{{font-size:.85rem;color:#57606a;display:flex;gap:.5rem;flex-wrap:wrap;}}\n\
          .badge,.status{{background:#eaeef2;padding:0 .45rem;border-radius:999px;font-weight:600;}}\n\
          .math-block{{margin:.6rem 0;padding:.5rem .75rem;background:#f8fafc;border-radius:4px;font-family:serif;}}\n\
          .math.display{{display:block;margin:.6rem 0;overflow-x:auto;}}\n\
-         {KATEX_CSS}\n</style>\n</head>\n<body>\n{body}\
+         {katex_css}\n</style>\n</head>\n<body>\n{body}\
          <script>{KATEX_JS}</script>\n<script>{KATEX_RENDER}</script>\n</body>\n</html>\n",
         html_escape(&data.session)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_class;
+
+    #[test]
+    fn broken_label_shares_the_failed_style() {
+        assert_eq!(status_class("Broken: rests on failed e-2, e-3"), "failed");
+        assert_eq!(status_class("Numerically checked"), "numerically-checked");
+        assert_eq!(status_class("Verified"), "verified");
+    }
 }

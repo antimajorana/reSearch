@@ -38,7 +38,7 @@ pub(crate) fn escape_latex_unicode(input: &str, math_mode: bool) -> String {
     out
 }
 
-fn unicode_math_macro(ch: char) -> Option<&'static str> {
+pub(crate) fn unicode_math_macro(ch: char) -> Option<&'static str> {
     Some(match ch {
         'α' => r"\alpha",
         'β' => r"\beta",
@@ -161,6 +161,11 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         out.push_str(&markdown_to_latex(answer));
         out.push_str("\n\n");
     }
+    if !data.summary.trim().is_empty() {
+        out.push_str("\\section{Session Write-up}\n");
+        out.push_str(&markdown_to_latex(&data.summary));
+        out.push_str("\n\n");
+    }
     for (heading, lines) in recorded_reviews(&data.events) {
         out.push_str(&format!("\\subsection*{{{}}}\n", escape_latex_unicode(&heading, false)));
         for line in lines { out.push_str(&format!("{}\n\n", escape_latex_unicode(&line, false))); }
@@ -234,5 +239,10 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         ));
     }
     out.push_str("\\end{document}\n");
+    // N2: declare every character pdflatex cannot typeset natively (text and verbatim alike).
+    let declarations = crate::latex_unicode::unicode_declarations(&out);
+    if !declarations.is_empty() {
+        out = out.replacen("\\newtheorem{assumption}", &format!("{declarations}\n\\newtheorem{{assumption}}"), 1);
+    }
     out
 }

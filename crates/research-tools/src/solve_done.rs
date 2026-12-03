@@ -60,9 +60,11 @@ pub fn run_solve_finish(
 
     let criteria = evaluate_done_criteria(setup, &state, &parsed.final_entry_id, &closure_ids)?;
     let dropped_deps = compute_dropped_dependencies(&state, &parsed.final_entry_id, &closure_ids);
+    // Informational only: the final does not rest on these, so they never block `finished`.
+    // Unacknowledged assumptions INSIDE the closure already cap the final tier / criteria.
     let outside_closure_assumed = unacked_solver_assumptions_outside_closure(&state, &closure_ids);
-    let all_met = criteria.iter().all(|c| c.met) && outside_closure_assumed.is_empty();
-    // Rule R15: host computes authoritative `status` strictly from ledger criteria & open assumptions.
+    let all_met = criteria.iter().all(|c| c.met);
+    // Rule R15: host computes authoritative `status` strictly from ledger criteria.
     let status = if all_met {
         SolveDoneStatus::Finished
     } else {
@@ -146,7 +148,8 @@ pub fn run_solve_finish(
 }
 
 /// Solver-origin `assumption` steps outside `closure_ids` that have no matching `AckKind::Assumption`
-/// acknowledgement (including superseded assumptions, so superseding cannot hide an un-acked premise).
+/// acknowledgement, including superseded ones. Reported as an informational note
+/// (`outside_closure_assumed_by_model`); the final does not rest on them, so they are not open items.
 pub fn unacked_solver_assumptions_outside_closure(
     state: &SolveState,
     closure_ids: &[String],
@@ -178,6 +181,22 @@ pub fn unacked_solver_assumptions_outside_closure(
         }
     }
     out
+}
+
+/// Active `assumption` steps outside `closure_ids` whose effective tier is `Unchecked` or
+/// `AssumedByModel`. A live view that counts unchecked active steps subtracts these: the final
+/// does not rest on them, so they are notes, not open items.
+pub fn unused_assumptions_outside_closure(state: &SolveState, closure_ids: &[String]) -> usize {
+    state
+        .active_entries()
+        .into_iter()
+        .filter(|e| e.entry_type == StepEntryType::Assumption && !closure_ids.contains(&e.entry_id))
+        .filter(|e| {
+            state
+                .tier(&e.entry_id)
+                .is_some_and(|t| matches!(t.effective, Tier::Unchecked | Tier::AssumedByModel))
+        })
+        .count()
 }
 
 /// Shared Gate G7 validation: refuse `solve_finish` if closure contains `Failed`/`Stale` steps,

@@ -155,18 +155,20 @@ pub fn fork_session(data_dir: &Path, opts: &ForkOptions) -> Result<ForkReceipt, 
     } else {
         None
     };
+    // Copied events keep the parent's timestamps (N9); the fork's own events are stamped now.
+    // The child chain is rehashed from these values, so it verifies like any other session.
     let mut batch: Vec<_> = prefix
         .iter()
-        .map(|ev| (ev.kind.as_str(), ev.schema_version, &ev.payload))
+        .map(|ev| (ev.kind.as_str(), ev.schema_version, &ev.payload, Some(ev.ts_ms)))
         .collect();
-    batch.push(("session.fork", EVENT_SCHEMA_VERSION, &fork_payload));
+    batch.push(("session.fork", EVENT_SCHEMA_VERSION, &fork_payload, None));
     if let Some(assumption) = &assumption {
-        batch.push(("proof.entry", EVENT_SCHEMA_VERSION, assumption));
+        batch.push(("proof.entry", EVENT_SCHEMA_VERSION, assumption, None));
     }
 
     let mut staged = copy_session_sources(data_dir, &opts.parent_session, &new_session, prefix)?;
     ledger
-        .append_new_session(&new_session, &batch)
+        .append_new_session_timed(&new_session, &batch)
         .map_err(|e| format!("failed to record fork `{new_session}`: {e}"))?;
     if let Some(staged) = &mut staged {
         staged.committed = true;

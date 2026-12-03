@@ -412,6 +412,14 @@ fn resume_command(
     api_session::resume_with_research(&opts, &research_opts)
 }
 
+/// N10: a subcommand taking at most `max` positional arguments rejects the rest (exit 2).
+fn reject_extra_positional(positional: &[String], max: usize) -> Result<(), String> {
+    match positional.get(max) {
+        Some(extra) => Err(format!("unexpected positional argument `{extra}`\n{USAGE}")),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn run_args<I>(mut args: I) -> Result<i32, String>
 where
     I: Iterator<Item = String>,
@@ -471,19 +479,19 @@ where
         "show" => {
             reject_unknown_flags(&flags)?;
             let session = positional.first().ok_or(format!("show needs a session id\n{USAGE}"))?;
+            reject_extra_positional(&positional, 1)?;
             session::show(&data_dir, session).map(|_| 0)
         }
         "sessions" => {
             reject_unknown_flags(&flags)?;
-            session::list(&data_dir).map(|_| 0)
+            reject_extra_positional(&positional, 0)?;
+            crate::session_list::list(&data_dir).map(|_| 0)
         }
         "verify" => {
             reject_unknown_flags(&flags)?;
-            if positional.len() > 1 {
-                return Err(format!("verify accepts at most one session id\n{USAGE}"));
-            }
+            reject_extra_positional(&positional, 1)?;
             session::verify(&data_dir, positional.first().map(String::as_str))
         }
-        _ => Err(USAGE.to_string()),
+        other => Err(format!("unknown command `{other}`\n{USAGE}")),
     }
 }

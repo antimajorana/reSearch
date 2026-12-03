@@ -11,6 +11,9 @@ pub mod html;
 pub mod idea;
 pub mod latex;
 mod latex_render;
+mod latex_unicode;
+mod export_summary;
+mod katex_fonts;
 pub mod notebook;
 mod notebook_prelude;
 mod notebook_render;
@@ -416,7 +419,12 @@ pub fn writeup_session_to_path(
         WriteupFormat::Md => writeup_md::render_writeup_markdown(&doc, opts)?.into_bytes(),
         WriteupFormat::Bib => {
             doc.validate()?;
-            writeup_bib::render_bibtex(&doc.bibliography).into_bytes()
+            let bib = writeup_bib::render_bibtex(&doc.bibliography);
+            // N3: like the F10 export sidecar, never write an empty `.bib`; callers see 0 bytes.
+            if bib.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            bib.into_bytes()
         }
     };
     fs::write(out_path, &bytes)

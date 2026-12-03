@@ -120,6 +120,33 @@ export function setupCardSig(state) {
   ]);
 }
 
+// U2: the setup-card fields that the models block (pickers, same-model banner) and the no-model banner own.
+const MODEL_SIG_KEYS = Object.freeze([
+  'modelConnected', 'connectedModels', 'solver', 'verifier', 'solverEffort', 'verifierEffort',
+  'sameModel', 'sameModelWarning', 'acceptSameModel',
+]);
+
+/** setupCardSig without the model fields: equal sigs mean only the models block needs a redraw. */
+export function setupCardSigWithoutModels(state) {
+  if (!state) return '';
+  const rest = { ...state };
+  for (const k of MODEL_SIG_KEYS) delete rest[k];
+  return setupCardSig(rest);
+}
+
+/** U1: one-line summary of a `POST /solve/recheck` response for the collapsed setup bar. */
+export function formatRecheckSummary(res) {
+  if (!res || typeof res !== 'object') return 'Re-ran checks.';
+  if (res.ok === false) return `Re-run checks failed: ${String(res.error || 'unknown error')}`;
+  const results = Array.isArray(res.results) ? res.results
+    : (typeof res.changed === 'boolean' || typeof res.matched === 'boolean' ? [res] : []);
+  if (results.length === 0) return 'Re-ran checks.';
+  const n = results.length;
+  const changed = results.filter((r) => r?.changed === true || r?.matched === false).length;
+  const head = `Re-ran ${n} check${n === 1 ? '' : 's'}`;
+  return changed === 0 ? `${head}: all matched recorded results.` : `${head}: ${changed} changed from recorded results.`;
+}
+
 export function createInitialSolveState(initial = {}) {
   const hasSetup = Boolean(initial.setup);
   const taskKind = initial.taskKind || 'calculate';

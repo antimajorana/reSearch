@@ -23,7 +23,9 @@ mod cmd_ext;
 mod events;
 mod runtime;
 mod session;
+mod session_list;
 mod session_lock;
+mod stdout;
 
 #[cfg(test)]
 mod main_tests;
@@ -34,6 +36,8 @@ where
 {
     match cmd::run_args(args) {
         Ok(code) => code,
+        // The reader closed stdout (`re-search sessions | head -1`): nothing left to say.
+        Err(e) if e == stdout::STDOUT_CLOSED => 0,
         Err(e) => {
             eprintln!("re-search: {e}");
             2

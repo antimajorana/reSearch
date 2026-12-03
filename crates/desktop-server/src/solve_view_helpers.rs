@@ -3,13 +3,11 @@
 //! Extracted from `solve_view.rs` to keep every source module <= 600 lines.
 
 use ledger::Ledger;
-use research_tools::proof_closure::closure_for_target;
-use research_tools::solve_done::unacked_solver_assumptions_outside_closure;
 use research_tools::solve_model::{CriterionOutcome, RestsOnSummary, SolveDone};
 use research_tools::solve_state::SolveState;
 use research_tools::solve_status::{BorderStyle, Tier};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Build `view.handles` JSON enriched with `"source_expr"`.
 pub fn build_handles_json(state: &SolveState) -> Vec<Value> {
@@ -87,8 +85,8 @@ fn build_receipts_with_code_map(
 }
 
 /// Build `run_state.open_items` for a finished Solve session, including unmet criteria
-/// (with evidence for parameter-based labeling), unacknowledged `AssumedByModel` steps in
-/// `done.rests_on`, and any unacknowledged solver-origin assumptions outside the final closure.
+/// (with evidence for parameter-based labeling) and unacknowledged `AssumedByModel` steps in
+/// `done.rests_on` (the final's closure; assumptions outside it are not open items).
 /// With a live projection, items come from the final it evaluates (a repair round may have
 /// recorded a newer final than `done.final_entry_id`, audit F7).
 pub fn done_open_items(
@@ -101,11 +99,10 @@ pub fn done_open_items(
     let live_parts = live.and_then(|l| {
         let criteria: Vec<CriterionOutcome> = serde_json::from_value(l.criteria.clone()).ok()?;
         let rests_on: RestsOnSummary = serde_json::from_value(l.rests_on.clone()).ok()?;
-        Some((l.final_entry_id.clone(), criteria, rests_on))
+        Some((criteria, rests_on))
     });
-    let (final_id, criteria, rests_on) = live_parts.unwrap_or_else(|| {
-        (done.final_entry_id.clone(), done.criteria.clone(), done.rests_on.clone())
-    });
+    let (criteria, rests_on) =
+        live_parts.unwrap_or_else(|| (done.criteria.clone(), done.rests_on.clone()));
     let mut items = Vec::new();
     for c in &criteria {
         if !c.met {
@@ -116,21 +113,10 @@ pub fn done_open_items(
             }));
         }
     }
-    let closure_ids =
-        closure_for_target(&state.entries, &final_id).unwrap_or_default();
-    let mut seen_assumed: BTreeSet<String> = BTreeSet::new();
+    // Only assumptions the final rests on are open items; ones outside its closure are shown as
+    // a note on the result sheet and never keep the run "Done with open items".
     for eid in &rests_on.assumed_by_model {
-        seen_assumed.insert(eid.clone());
         items.push(json!({ "kind": "unacknowledged_assumption", "entry_id": eid }));
-    }
-    for eid in unacked_solver_assumptions_outside_closure(state, &closure_ids) {
-        if seen_assumed.insert(eid.clone()) {
-            items.push(json!({
-                "kind": "unacknowledged_assumption",
-                "entry_id": eid,
-                "outside_final_closure": true,
-            }));
-        }
     }
     Value::Array(items)
 }

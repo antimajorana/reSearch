@@ -6,7 +6,7 @@
 use research_tools::proof_closure::closure_for_target;
 use research_tools::solve_done::{
     active_prior_finals_outside_closure, compute_dropped_dependencies, evaluate_done_criteria,
-    unacked_solver_assumptions_outside_closure, DroppedDependency,
+    unused_assumptions_outside_closure, DroppedDependency,
 };
 use research_tools::solve_model::{PauseReason, SolveDoneStatus};
 use research_tools::solve_state::SolveState;
@@ -131,13 +131,13 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
             if let Ok(live_criteria) =
                 evaluate_done_criteria(setup, state, final_id, &closure)
             {
-                let outside_assumed = unacked_solver_assumptions_outside_closure(state, &closure);
+                // Assumptions the final does not rest on are notes, never open items.
+                let unused = unused_assumptions_outside_closure(state, &closure);
                 let prior_finals =
                     active_prior_finals_outside_closure(state, final_id, &closure);
                 let all_met = live_criteria.iter().all(|c| c.met)
-                    && outside_assumed.is_empty()
                     && prior_finals.is_empty()
-                    && unchecked_steps == 0;
+                    && unchecked_steps <= unused;
                 let status = if all_met {
                     SolveDoneStatus::Finished
                 } else {
@@ -281,6 +281,9 @@ pub(crate) fn build_ledger_result_sheet_with_live(
 #[cfg(test)]
 #[path = "solve_live_sheet_f7_tests.rs"]
 mod f7_tests;
+#[cfg(test)]
+#[path = "solve_live_sheet_assumption_tests.rs"]
+mod assumption_tests;
 #[cfg(test)]
 mod tests {
     use super::{build_ledger_result_sheet, paused_but_live_finished, project_live_done};

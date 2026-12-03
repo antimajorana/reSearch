@@ -1,6 +1,7 @@
 """Unit tests verifying Playwright browser journey shard partitioning."""
 
 import ast
+import re
 from pathlib import Path
 import sys
 import tomllib
@@ -11,6 +12,10 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from workbench_browser import JOURNEY_NAMES, parse_shard_spec, select_shard
+
+# Rust integration tests run only in the ds-e2e job (they need the real `core` binary), never
+# in the two desktop-server shards. Must match the workflow; see the workflow test below.
+E2E_ONLY = {"solve_cli_e2e_parity", "solve_call_counts"}
 
 
 class WorkbenchBrowserShardTests(unittest.TestCase):
@@ -74,16 +79,27 @@ class WorkbenchBrowserShardTests(unittest.TestCase):
         self.assertNotIn("test", manifest, "Custom [[test]] targets must be added to shard discovery")
         all_stems = sorted(p.stem for p in TESTS_DIR.glob("*.rs"))
         self.assertGreaterEqual(len(all_stems), 100)
-        self.assertIn("solve_cli_e2e_parity", all_stems)
-        sharded_pool = [s for s in all_stems if s != "solve_cli_e2e_parity"]
+        self.assertLessEqual(E2E_ONLY, set(all_stems))
+        sharded_pool = [s for s in all_stems if s not in E2E_ONLY]
         shard1 = select_shard(sharded_pool, "1/2")
         shard2 = select_shard(sharded_pool, "2/2")
-        self.assertEqual(len(shard1) + len(shard2) + 1, len(all_stems))
+        self.assertEqual(len(shard1) + len(shard2) + len(E2E_ONLY), len(all_stems))
         self.assertLessEqual(abs(len(shard1) - len(shard2)), 1)
         self.assertTrue(set(shard1).isdisjoint(shard2))
-        self.assertNotIn("solve_cli_e2e_parity", set(shard1) | set(shard2))
-        self.assertEqual({"solve_cli_e2e_parity"} | set(shard1) | set(shard2), set(all_stems))
+        self.assertTrue(E2E_ONLY.isdisjoint(set(shard1) | set(shard2)))
+        self.assertEqual(E2E_ONLY | set(shard1) | set(shard2), set(all_stems))
 
+    def test_workflow_uses_the_same_e2e_only_set(self):
+        workflow = (TESTS_DIR.parents[2] / ".github" / "workflows" / "workbench-checks.yml").read_text(encoding="utf-8")
+        exclusions = re.findall(r"p\.stem not in \(([^)]*)\)", workflow)
+        self.assertEqual(len(exclusions), 2, "expected the two desktop-server shard lines")
+        for found in exclusions:
+            self.assertEqual(set(ast.literal_eval(f"({found},)")), E2E_ONLY, found)
+        e2e_line = next(line for line in workflow.splitlines() if "--test solve_cli_e2e_parity" in line)
+        self.assertEqual(set(re.findall(r"--test (\w+)", e2e_line)), E2E_ONLY)
+        # Every test that needs the real core binary must be in the E2E-only set.
+        needs_core = {p.stem for p in TESTS_DIR.glob("*.rs") if "resolve_real_core_exe" in p.read_text(encoding="utf-8")}
+        self.assertLessEqual(needs_core, E2E_ONLY)
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ mod library_db_sync_ft;
 mod library_rows;
 pub mod library_schema;
 pub mod projection;
+pub mod session_summary;
 mod readonly;
 pub mod verify;
 #[doc(hidden)]
@@ -415,6 +416,14 @@ impl Ledger {
 
     /// Create a fresh session with a nonempty sequence of events in one transaction.
     pub fn append_new_session(&self, session: &str, events: &[(&str, u32, &Value)]) -> Result<()> {
+        let timed: Vec<_> = events.iter().map(|&(k, v, p)| (k, v, p, None)).collect();
+        self.append_new_session_timed(session, &timed)
+    }
+
+    /// Like [`Ledger::append_new_session`], but an event with `Some(ts_ms)` keeps that
+    /// timestamp (a fork copying its parent's events); `None` stamps the current time.
+    /// `ts_ms` is part of each event hash, and the new chain is computed from it.
+    pub fn append_new_session_timed(&self, session: &str, events: &[(&str, u32, &Value, Option<i64>)]) -> Result<()> {
         self.ensure_writable("create session")?;
         if self.legacy_unchained {
             return Err(Error::LegacyUnchainedSchema);
@@ -437,9 +446,10 @@ impl Ledger {
         }
 
         let mut prev_hash = GENESIS_HASH.to_string();
-        for (idx, &(kind, schema_version, payload)) in events.iter().enumerate() {
+        for (idx, &(kind, schema_version, payload, ts_ms)) in events.iter().enumerate() {
             let seq = idx as i64 + 1;
-            prev_hash = Self::insert_event(&tx, session, seq, &prev_hash, kind, schema_version, payload, now_ms())?.event_hash;
+            let ts_ms = ts_ms.unwrap_or_else(now_ms);
+            prev_hash = Self::insert_event(&tx, session, seq, &prev_hash, kind, schema_version, payload, ts_ms)?.event_hash;
         }
         tx.commit()?;
         Ok(())

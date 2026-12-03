@@ -5,6 +5,7 @@ use crate::cmd::{
     env_str_any, parse_eval_timeout_s, reject_unknown_flags, resolve_worker_paths, USAGE,
 };
 use crate::session_lock::validate_session_id;
+use crate::stdout::out_line;
 use desktop_server::{run_blocking, DesktopConfig};
 use export::{compute_branch_diff, export_session_to_path, fork_session, ExportFormat, ForkOptions};
 use ledger::Ledger;
@@ -241,10 +242,7 @@ pub(crate) fn fork_command(
     ) {
         eprintln!("warning: fork recorded, but its session title could not be saved: {e}");
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?
-    );
+    out_line(&serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?)?;
     Ok(0)
 }
 
@@ -267,10 +265,7 @@ pub(crate) fn diff_command(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("ledger database not found at `{}`", abs_data.join("ledger.db").display()))?;
     let report = compute_branch_diff(&ledger, base, target)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-    );
+    out_line(&serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)?;
     Ok(0)
 }
 
