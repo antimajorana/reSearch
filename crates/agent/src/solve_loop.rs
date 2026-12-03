@@ -28,7 +28,9 @@ use loop_checkpoint::{
     latest_turn, pause_on_transport, pause_solve, preview_or_load_brief, validate_solve_cfg,
     write_checkpoint,
 };
-use loop_tools::{end_completed, repair_cap_reached, run_tool_use_turn, TurnToolOutcome};
+use loop_tools::{
+    end_completed, finalize_done_calls, repair_cap_reached, run_tool_use_turn, TurnToolOutcome,
+};
 use research_tools::lessons_prompt::{
     extract_solve_match_context, prepare_mode_lessons, LESSONS_SUPPLIED_EVENT,
 };
@@ -255,7 +257,9 @@ pub fn run_solve_loop(
         pending_repair_prompt: None,
         supplied_lessons_section,
     };
-    run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)
+    let outcome = run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)?;
+    finalize_done_calls(&mut audit)?;
+    Ok(outcome)
 }
 
 /// Resume a Solve run strictly from a resume brief (`resume_mode: "brief"`, no response replay).
@@ -354,7 +358,9 @@ pub fn resume_solve_loop(
         pending_repair_prompt: None,
         supplied_lessons_section: None,
     };
-    run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)
+    let outcome = run_solve_legs(transport, router, &mut audit, &setup, &gate, cfg, ctx)?;
+    finalize_done_calls(&mut audit)?;
+    Ok(outcome)
 }
 
 fn run_solve_legs(

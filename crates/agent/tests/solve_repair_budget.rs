@@ -224,6 +224,12 @@ fn cfg<'a>(env: Arc<ResearchEnv>, gate: Arc<SolveGate>) -> SolveLoopConfig<'a> {
     }
 }
 
+/// `solve.done` (through the fold) agrees with the run bar's live count at session end.
+fn assert_done_calls_final(events: &[Event]) {
+    let done = SolveState::from_events(events).done.expect("solve.done");
+    assert_eq!(done.model_calls, research_tools::solve_done_calls::model_calls_now(events));
+}
+
 fn count(events: &[Event], kind: &str) -> usize {
     events.iter().filter(|e| e.kind == kind).count()
 }
@@ -243,6 +249,7 @@ fn repair_round_is_skipped_when_budget_cannot_finish_it() {
     let events = ledger.read_session("s-f3-skip").unwrap();
     assert_eq!(count(&events, event_kinds::SOLVE_DONE), 1);
     assert_eq!(count(&events, event_kinds::SOLVE_REPAIR_ROUND), 0, "no repair round without headroom");
+    assert_done_calls_final(&events);
     assert_eq!(count(&events, event_kinds::SOLVE_PAUSED), 0);
     assert_eq!(
         SolveState::from_events(&events).run_status,
@@ -265,6 +272,7 @@ fn cap_inside_repair_round_completes_as_done_with_open_items_and_continue_does_n
     let events = ledger.read_session("s-f3-cap").unwrap();
     assert_eq!(count(&events, event_kinds::SOLVE_REPAIR_ROUND), 1);
     assert_eq!(count(&events, event_kinds::SOLVE_PAUSED), 0, "a cap inside the repair must not pause");
+    assert_done_calls_final(&events);
     assert_eq!(
         SolveState::from_events(&events).run_status,
         SolveRunStatus::Done(SolveDoneStatus::FinishedOpenItems)

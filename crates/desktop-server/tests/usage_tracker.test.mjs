@@ -240,6 +240,9 @@ test('controller loads Usage tab, deduplicates unchanged rail refreshes, clears 
     const countBefore = calls.length;
     await ctrl.syncSession('s-cli', [{ id: 's-cli', event_count: 3, updated_ms: 20, running: false }]);
     assert.equal(calls.length, countBefore, 'unchanged active session must not re-fetch');
+    // A local Run-badge flip (rail setRunning on session.start) carries no usage: no fetch mid-turn.
+    await ctrl.syncSession('s-cli', [{ id: 's-cli', event_count: 3, updated_ms: 20, running: true }]);
+    assert.equal(calls.length, countBefore, 'a running-only change must not re-fetch');
 
     // Updated event_count triggers fresh fetch.
     await ctrl.syncSession('s-cli', [{ id: 's-cli', event_count: 4, updated_ms: 30, running: false }]);

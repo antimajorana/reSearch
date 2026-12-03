@@ -118,8 +118,11 @@ async function loadAppSseWithSpies({ onRefreshInvestigation }) {
   return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
 }
 
-test('SSE session.start / session.resume refresh the session rail', async () => {
+test('SSE session.start / session.resume mark the rail row running without fetching the list', async () => {
   const { connectSessionSse } = await loadAppSseWithSpies({ onRefreshInvestigation: () => {} });
+  const railCalls = [];
+  const prevRail = globalThis.__reSearchSessionRail;
+  globalThis.__reSearchSessionRail = { setRunning: (sid, running) => railCalls.push([sid, running]) };
   let currentEs = null;
   let refreshes = 0;
   connectSessionSse({
@@ -140,8 +143,11 @@ test('SSE session.start / session.resume refresh the session rail', async () => 
   }, 's-leg');
   const h = globalThis.__sseSpy.listeners;
   h.session_event({ kind: 'session.resume', data: { prompt: 'Continue Solve derivation.' } });
-  assert.equal(refreshes, 1, 'a resumed leg must refresh the rail');
+  assert.deepEqual(railCalls, [['s-leg', true]], 'a resumed leg must mark the rail row running');
   h.session_event({ kind: 'session.start', data: { prompt: 'Repair round' } });
-  assert.equal(refreshes, 2, 'a new leg must refresh the rail');
+  assert.deepEqual(railCalls, [['s-leg', true], ['s-leg', true]], 'a new leg must mark the rail row running');
+  // A mid-turn GET /api/sessions can race an offline transition and log a failed load (H5 browser check).
+  assert.equal(refreshes, 0, 'session.start / session.resume must not fetch the session list');
+  globalThis.__reSearchSessionRail = prevRail;
   delete globalThis.__sseSpy;
 });

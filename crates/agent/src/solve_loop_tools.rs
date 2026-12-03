@@ -37,6 +37,16 @@ pub(super) fn repair_cap_reached(ctx: &LegContext, trigger: &PauseTrigger) -> bo
     ctx.repair_active && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget)
 }
 
+/// When the session ends with the run Done, record the final model-call count of its
+/// `solve.done` (the closing reply and any repair-round calls follow the snapshot at finish), so
+/// `solve.done`, the run bar and the top bar agree.
+pub(super) fn finalize_done_calls(audit: &mut Audit<'_>) -> Result<(), String> {
+    if research_tools::solve_done_calls::finalize_done_model_calls(audit.ledger, audit.session)?.is_some() {
+        audit.flush_interleaved()?;
+    }
+    Ok(())
+}
+
 /// Emit `session.end { outcome: "completed" }` and return the matching outcome.
 pub(super) fn end_completed(
     audit: &mut Audit<'_>,

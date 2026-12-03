@@ -175,6 +175,12 @@ impl SessionProjection for SessionUsageProjection {
                 self.cli_tool_uses = self.cli_tool_uses.saturating_add(1);
                 self.cli_tool_last_ts_ms = Some(ev.ts_ms);
             }
+            // An in-core API verifier records one `verifier.request` per provider call here, the
+            // run budget's unit; a CLI verifier (`audit_session`) is folded from its own session.
+            "verifier.request" if p.get("audit_session").is_none() => {
+                let (prov, model) = (non_empty(p, &["provider"]).map(normalize_provider), non_empty(p, &["model"]));
+                self.raw_calls.push(parse_raw_call(ev.ts_ms, prov, model.map(str::to_string), 1, &Value::Null, false));
+            }
             "model.request" => {
                 self.req_provider = non_empty(p, &["provider"]).map(normalize_provider);
                 self.req_model = non_empty(p, &["model"]).map(str::to_string);

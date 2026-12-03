@@ -1,4 +1,5 @@
-//! Stop a subscription-CLI Solve turn at its model-call cap (v0.3.1 audit F5-C2).
+//! Stop a subscription-CLI Solve turn at its model-call cap (v0.3.1 audit F5-C2), and record the
+//! final model-call count of its `solve.done` when the turn ends.
 //!
 //! The Solve gate in `core.exe` can only refuse a tool call; it cannot stop the vendor CLI from
 //! starting another generation, so a refused or terminal call at the cap was still followed by
@@ -96,6 +97,21 @@ impl EventSink for CapWatchSink<'_> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// After a CLI Solve turn and its post-turn work (review, repair continuation, pause): record
+/// the final model-call count of a `solve.done` the closing generation and the `cli.result`
+/// top-up came after, so `solve.done`, the run bar and the top bar agree. Best effort: a failure
+/// is logged and never fails the turn.
+pub(crate) fn finalize_cli_done_calls(state: &crate::state::DesktopState, session_id: &str) {
+    let written = state.open_ledger_readwrite().and_then(|ledger| {
+        research_tools::solve_done_calls::finalize_done_model_calls(&ledger, session_id)
+    });
+    match written {
+        Ok(Some(_)) => state.sse.emit(session_id, "solve_updated", serde_json::json!({ "session": session_id })),
+        Ok(None) => {}
+        Err(e) => eprintln!("solve.done_calls for {session_id} not recorded: {e}"),
     }
 }
 

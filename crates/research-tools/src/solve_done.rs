@@ -11,9 +11,8 @@ pub use crate::solve_repair::{
 };
 
 use crate::proof_closure::closure_for_target;
-use crate::run_budget::{count_model_calls_breakdown, RunScope};
 use crate::solve_model::{
-    event_kinds, AckKind, ModelCallsBreakdown, SolveDoneStatus, StepEntryType, StepOrigin, TaskKind,
+    event_kinds, AckKind, SolveDoneStatus, StepEntryType, StepOrigin, TaskKind,
 };
 use crate::solve_state::SolveState;
 use crate::solve_status::{badge_for_step, rests_on_summary, Tier};
@@ -74,12 +73,8 @@ pub fn run_solve_finish(
         .tier(&parsed.final_entry_id)
         .ok_or_else(|| format!("missing tier for `{}`", parsed.final_entry_id))?;
     let rests_on = rests_on_summary(&state, &parsed.final_entry_id);
-    let mc = count_model_calls_breakdown(&events, RunScope::All);
-    let model_calls = ModelCallsBreakdown {
-        solver: u32::try_from(mc.main_loop).unwrap_or(u32::MAX),
-        verifier: u32::try_from(mc.verifier).unwrap_or(u32::MAX),
-        workers: u32::try_from(mc.delegated).unwrap_or(u32::MAX),
-    };
+    // A snapshot at finish; `solve.done_calls` records the final count when the session ends.
+    let model_calls = crate::solve_done_calls::model_calls_now(&events);
 
     let mut payload = json!({
         "final_entry_id": parsed.final_entry_id,

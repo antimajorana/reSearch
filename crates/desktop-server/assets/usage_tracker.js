@@ -255,7 +255,9 @@ export function createUsageTrackerController(deps = {}) {
       return null;
     }
     const meta = Array.isArray(sessions) ? sessions.find((s) => s?.id === sid) : null;
-    const sig = meta ? `${sid}:${meta.event_count ?? ''}:${meta.updated_ms ?? ''}:${Boolean(meta.running)}` : '';
+    // Not `running`: the rail flips it locally when a leg starts (F22 setRunning), which carries no
+    // usage; refetching then races the turn (H5 offline check). Usage changes move event_count.
+    const sig = meta ? `${sid}:${meta.event_count ?? ''}:${meta.updated_ms ?? ''}` : '';
     if (sig && sig === lastSessionSig) return null;
     if (sid !== lastSessionId) {
       renderSessionUsageLine(line, null);

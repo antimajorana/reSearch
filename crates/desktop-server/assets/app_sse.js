@@ -408,7 +408,9 @@ export function connectSessionSse(ctx, id) {
       if (d?.kind === 'session.start' || d?.kind === 'session.resume') {
         recoveredRevision = -1;
         latestPrompt = d.data?.prompt || '';
-        ctx.refreshSessionList(); // F22: a new leg (Continue, repair round) shows the rail's Run badge.
+        // F22: a new leg (Continue, repair round) shows the rail's Run badge. The live event proves the run,
+        // so mark the row locally (re-arms the rail poll) instead of fetching /api/sessions mid-turn.
+        globalThis.__reSearchSessionRail?.setRunning?.(id, true);
       }
       if (d?.kind === 'literature.fetched' || d?.kind === 'source.ingested') loadSessionSources(id);
       if (d?.kind?.startsWith('investigation.') || d?.kind === 'source.ingested') {

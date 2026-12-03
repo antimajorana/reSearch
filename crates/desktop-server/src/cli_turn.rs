@@ -313,8 +313,14 @@ pub(crate) fn run_cli_turn(
         let text = sink.final_text().to_string();
         let final_text = if text.is_empty() { report.final_text } else { text };
         let caller = vendor.caller(session_id);
-        driver.after_cli_turn_success(state, &research, session_id, turn_start_seq, &caller, &final_text, stop)?;
-        return Ok(final_text);
+        let post = driver.after_cli_turn_success(state, &research, session_id, turn_start_seq, &caller, &final_text, stop);
+        if watch_cap {
+            crate::cli_turn_cap::finalize_cli_done_calls(state, session_id);
+        }
+        return post.map(|()| final_text);
+    }
+    if watch_cap {
+        crate::cli_turn_cap::finalize_cli_done_calls(state, session_id);
     }
     match report.end {
         TurnEnd::Completed { init_verified: false, .. } => match kind {

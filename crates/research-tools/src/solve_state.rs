@@ -334,6 +334,14 @@ impl SolveState {
                     self.done = Some(done);
                 }
             }
+            event_kinds::SOLVE_DONE_CALLS => {
+                if let Some((done_seq, calls)) = crate::solve_done_calls::parse_done_calls(p) {
+                    let target = self.done.iter_mut().chain(self.done_history.iter_mut());
+                    for done in target.filter(|d| d.seq == done_seq) {
+                        done.model_calls = calls;
+                    }
+                }
+            }
             event_kinds::SOLVE_REPAIR_ROUND => {
                 self.repair_after_done = matches!(self.run_status, SolveRunStatus::Done(_));
             }

@@ -101,6 +101,7 @@ pub mod solve_checks;
 pub mod solve_defs;
 pub mod solve_derivation;
 pub mod solve_done;
+pub mod solve_done_calls;
 pub mod solve_dropped_deps;
 pub mod solve_exprs;
 mod solve_exprs_show;
