@@ -1,5 +1,5 @@
-//! `re-search sessions`: one line per ledger session with its event count, last
-//! update (UTC), mode and title (N11/F16). Titles come from the session's
+//! `re-search sessions`: a header, then one line per ledger session with its event count,
+//! last update (UTC), mode and title (N11/F16). Titles come from the session's
 //! meta.json where it names one, otherwise from the events, as in the UI rail.
 
 use crate::stdout::out_line;
@@ -136,18 +136,20 @@ pub(crate) fn utc_minute(ts_ms: i64) -> String {
 }
 
 pub fn list(data_dir: &Path) -> Result<(), String> {
+    // C6: a data directory without a ledger is an error, as for `show` and `verify`.
     let Some(ledger) = Ledger::open_readonly(data_dir).map_err(|e| e.to_string())? else {
-        return Ok(());
+        return Err(crate::integrity::missing_db(data_dir));
     };
-    for r in rows(data_dir, &ledger)? {
-        out_line(&format!(
-            "{}  {:>5} events  {} UTC  {:<13}  {}",
-            r.id,
-            r.events,
-            utc_minute(r.updated_ms),
-            r.mode,
-            r.title
-        ))?;
+    let rows = rows(data_dir, &ledger)?;
+    // C9: a header row, and an id column as wide as the longest id (`verifier:...` rows).
+    let w = rows.iter().map(|r| r.id.chars().count()).max().unwrap_or(0).max("SESSION".len());
+    let line = |id: &str, events: &str, updated: &str, mode: &str, title: &str| {
+        format!("{id:<w$}  {events:>6}  {updated:<20}  {mode:<13}  {title}")
+    };
+    out_line(line("SESSION", "EVENTS", "UPDATED", "MODE", "TITLE").trim_end())?;
+    for r in rows {
+        let updated = format!("{} UTC", utc_minute(r.updated_ms));
+        out_line(&line(&r.id, &r.events.to_string(), &updated, r.mode, &r.title))?;
     }
     Ok(())
 }

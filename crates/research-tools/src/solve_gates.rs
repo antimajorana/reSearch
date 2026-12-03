@@ -27,6 +27,9 @@ use tools::{Gate, GateChain, GateDecision, GateRefusal, GateRequest, WorkerEpoch
 mod cli_inflight;
 #[path = "solve_gates_cli_reserve.rs"]
 mod cli_reserve;
+#[path = "solve_gates_run_budget.rs"]
+mod run_budget_preflight;
+pub use run_budget_preflight::{exhausted_run_budget, run_budget_exhausted_message};
 
 const DEFAULT_MAX_GATE_BOUNCES: u32 = 3;
 const EVENT_SCHEMA_VERSION: u32 = 1;

@@ -22,6 +22,7 @@ pub const USAGE: &str = "usage:
   re-search resume SESSION --prompt TEXT [--provider anthropic|openai|ollama|gemini] [--model MODEL]
                 [--python EXE] [--data-dir DIR] [--worker-script PY] [--api-base URL]
                 [--max-turns N] [--max-tokens N] [--workspace DIR] [--enable-research-tools true|false]
+                [--verification-mode true|false] [--calculation-mode true|false] [--conventions TEXT]
                 [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
                 [--s2-base URL] [--openalex-base URL]
   re-search ui [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE] [--worker-script PY]
@@ -34,11 +35,13 @@ pub const USAGE: &str = "usage:
                 `ui` flag, or without re-search-app.exe, behaves like `re-search ui`)
   re-search fork SESSION --at-seq N [--assumption TEXT] [--data-dir DIR]
   re-search diff BASE_SESSION TARGET_SESSION [--data-dir DIR]
-  re-search export SESSION --format tex|html|zip --out PATH [--data-dir DIR]
+  re-search export SESSION --format tex|html|zip|notebook --out PATH [--data-dir DIR]
   re-search writeup SESSION --format tex|md|bib --out PATH [--no-inline-marks] [--data-dir DIR]
   re-search show SESSION [--data-dir DIR]
   re-search sessions [--data-dir DIR]
   re-search verify [SESSION] [--data-dir DIR]
+  re-search help | --help | -h      print this text
+  re-search --version               print the version
 
 environment (RE_SEARCH_* preferred, RESEARCH_CORE_* fallback):
   RE_SEARCH_ROUTE, RE_SEARCH_PROVIDER, RE_SEARCH_API_KEY, RE_SEARCH_API_BASE,
@@ -420,11 +423,27 @@ fn reject_extra_positional(positional: &[String], max: usize) -> Result<(), Stri
     }
 }
 
+/// C5: a flag is known when the usage text names it; anything else is rejected while
+/// parsing, before it can swallow the next argument as its value.
+pub(crate) fn is_known_flag(name: &str) -> bool {
+    USAGE
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|tok| tok.strip_prefix("--") == Some(name))
+}
+
 pub(crate) fn run_args<I>(mut args: I) -> Result<i32, String>
 where
     I: Iterator<Item = String>,
 {
     let command = args.next().ok_or(USAGE)?;
+    // C4: help and version are answers, not usage errors.
+    match command.as_str() {
+        "help" | "--help" | "-h" => return crate::stdout::out_line(USAGE).map(|_| 0),
+        "version" | "--version" | "-V" => {
+            return crate::stdout::out_line(&format!("re-search {}", env!("CARGO_PKG_VERSION"))).map(|_| 0)
+        }
+        _ => {}
+    }
     let mut flags = HashMap::new();
     let mut positional = Vec::new();
     while let Some(arg) = args.next() {
@@ -436,6 +455,9 @@ where
                 let val = rest.trim_start_matches("no-inline-marks=");
                 flags.insert("no-inline-marks".to_string(), val.to_string());
             }
+            Some("help") => return crate::stdout::out_line(USAGE).map(|_| 0),
+            Some(name) if !is_known_flag(name) => return Err(format!("unknown flag --{name}
+{USAGE}")),
             Some(name) => {
                 let value = args.next().ok_or(format!("--{name} needs a value\n{USAGE}"))?;
                 flags.insert(name.to_string(), value);
@@ -475,7 +497,16 @@ where
         "fork" => cmd_ext::fork_command(positional, flags, data_dir),
         "diff" => cmd_ext::diff_command(positional, flags, data_dir),
         "export" => cmd_ext::export_command(positional, flags, data_dir),
-        "writeup" => cmd_writeup::writeup_command(positional, flags, data_dir),
+        "writeup" => {
+            // C2/C7: a ledger failure inside the write-up is reported like everywhere else.
+            let session = positional.first().filter(|_| positional.len() == 1).cloned();
+            cmd_writeup::writeup_command(positional, flags, data_dir.clone()).or_else(|e| match session {
+                Some(s) if validate_session_id(&s).is_ok() => {
+                    crate::integrity::explain_failure("writeup", &data_dir, &[&s], e)
+                }
+                _ => Err(e),
+            })
+        }
         "show" => {
             reject_unknown_flags(&flags)?;
             let session = positional.first().ok_or(format!("show needs a session id\n{USAGE}"))?;

@@ -107,7 +107,11 @@ pub(crate) fn build_reproducible_zip(
     let tex = render_latex_document(data, "references");
     let html = render_html_document(data);
     entries.insert("report.tex".into(), tex.into_bytes());
-    entries.insert("references.bib".into(), data.bibtex.as_bytes().to_vec());
+    // E6: like the TeX sidecar (F10), the bundle has no `references.bib` when nothing is cited;
+    // `report.tex` then has no bibliography line either.
+    if !data.bibtex.trim().is_empty() {
+        entries.insert("references.bib".into(), data.bibtex.as_bytes().to_vec());
+    }
     entries.insert("report.html".into(), html.into_bytes());
 
     let ledger_doc = json!({
@@ -166,7 +170,7 @@ pub(crate) fn build_reproducible_zip(
         "_re_search_runtime/replay_steps.json",
     ]
     .into_iter()
-    .map(|path| json!({"path": path, "sha256": sha256_hex(&entries[path])}))
+    .filter_map(|path| entries.get(path).map(|bytes| json!({"path": path, "sha256": sha256_hex(bytes)})))
     .collect();
     let manifest = json!({
         "schema_version": 1,
@@ -365,13 +369,14 @@ fn build_reproduce_md(data: &SessionExportData) -> String {
          The working tree is outside the bundle. Its state during earlier calculations may be unknown. \
          Workspace file digests describe the bytes observed by recorded file reads. The tool output covers only the returned text or matches. \
          The session audit log is in `ledger.json`.\n\
-         3. Compile `report.tex` (with `references.bib`) or open `report.html`.\n\n\
+         3. Compile `report.tex`{} or open `report.html`.\n\n\
          The runner executes Python calculations using the local interpreter's privileges. \
          Provider calls, network retrieval, Lean, and LaTeX compilation are outside replay.\n",
         data.session,
         data.head_hash,
         data.model,
         data.policy_version,
-        data.sympy_calls.len()
+        data.sympy_calls.len(),
+        if data.bibtex.trim().is_empty() { "" } else { " (with `references.bib`)" },
     )
 }

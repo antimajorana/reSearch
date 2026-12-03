@@ -133,7 +133,7 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         "\\documentclass[11pt]{article}\n\
          \\usepackage[utf8]{inputenc}\n\
          \\usepackage[T1]{fontenc}\n\
-         \\usepackage{amsmath,amssymb,amsthm}\n\
+         \\usepackage{amsmath,amssymb,amsthm,longtable}\n\
          \\usepackage{hyperref}\n\n\
          \\newtheorem{assumption}{Assumption}\n\
          \\newtheorem{lemma}{Lemma}\n\
@@ -172,7 +172,8 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
     }
     if !data.entries.is_empty() {
         out.push_str("\\section{Derivation Steps}\n");
-        for e in &data.entries {
+        let labels = crate::proof_labels::proof_status_labels(&data.events, &data.entries);
+        for (e, label) in data.entries.iter().zip(&labels) {
             let env = match e.entry_type.as_str() {
                 "assumption" => Some("assumption"),
                 "derivation" => Some("lemma"),
@@ -182,7 +183,7 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
             let title = format!(
                 "{} [{}]",
                 escape_latex_unicode(&e.entry_id, false),
-                escape_latex_unicode(&e.status, false)
+                escape_latex_unicode(label, false)
             );
             if let Some(env_name) = env {
                 out.push_str(&format!("\\begin{{{env_name}}}[{{{title} (seq {})}}]\n", e.seq));

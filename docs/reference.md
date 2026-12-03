@@ -56,7 +56,7 @@ For headless browser automation, start the workbench without opening a browser a
 re-search ui --data-dir ./data --port 0 --no-open true --print-url-json true
 ```
 
-The server binds to `127.0.0.1`. Protected API requests use `X-ReSearch-Token`. Same-origin event streams and downloads use scoped cookie authentication. Test endpoint overrides include `--api-base`, `--arxiv-base`, `--inspire-base`, `--crossref-base` and `--s2-base`. The API provider override disables live model catalog fetches and leaves the ChatGPT endpoint fixed.
+The server binds to `127.0.0.1`. Protected API requests use `X-ReSearch-Token`. Same-origin event streams and downloads use scoped cookie authentication. Test endpoint overrides include `--api-base`, `--arxiv-base`, `--inspire-base`, `--crossref-base`, `--s2-base` and `--openalex-base`. The API provider override disables live model catalog fetches and leaves the ChatGPT endpoint fixed.
 
 ## CLI
 
@@ -68,7 +68,7 @@ re-search run --route api --provider anthropic --workspace ./paper --data-dir ./
 re-search sessions --data-dir ./data
 ```
 
-Set `source_session` to an ID from `sessions`, replace `6` with the ledger sequence at which to fork, and set `fork_session` to the ID returned by `fork` before running `diff`. `sessions` lists each session's date, mode and title. `show` prints the session ledger as newline-delimited JSON.
+Set `source_session` to an ID from `sessions`, replace `6` with the ledger sequence at which to fork, and set `fork_session` to the ID returned by `fork` before running `diff`. `sessions` prints a header row, then one row per session with its event count, last update (UTC), mode and title. `show` prints a readable table with one row per ledger event: the sequence number, the seconds since the first event, the event kind and the payload as JSON, cut to 220 characters with ` ...`. The table is for reading, not parsing; `export --format zip` includes the full ledger as `ledger.json`. `show` also warns on stderr when the session fails verification.
 
 ```sh
 re-search show "$source_session" --data-dir ./data
@@ -77,10 +77,11 @@ re-search resume "$source_session" --workspace ./paper --data-dir ./data \
 re-search fork "$source_session" --at-seq 6 --assumption 'Assume k > 0' --data-dir ./data
 re-search diff "$source_session" "$fork_session" --data-dir ./data
 re-search export "$source_session" --format zip --out ./proof.zip --data-dir ./data
+re-search writeup "$source_session" --format md --out ./proof.md --data-dir ./data
 re-search verify "$source_session" --data-dir ./data
 ```
 
-`export` supports `tex`, `html` and `zip`. `verify` without a session ID checks every session in the data directory. Exit codes are `0` for success, `1` for integrity errors during verification, `2` for usage errors (including an unknown session ID passed to `show`, `verify`, `diff` or `fork`), configuration or other startup errors, `3` for an aborted turn, `4` for a legacy unchained ledger, and `5` for model refusal on the in-core route.
+`export` supports `tex`, `html`, `zip` and `notebook` (a Jupyter `.ipynb`). `writeup` writes a Solve, Explore or Investigation session as a paper draft in `tex`, `md` or `bib` format; `--no-inline-marks` leaves out the inline evidence badges. `verify` without a session ID checks every session in the data directory and reports its progress and running time on stderr. `re-search help`, `--help` or `-h` prints the usage and `--version` prints the version. Exit codes are `0` for success, `1` when the ledger fails verification in any command (`verify`, `diff`, `fork`, `export`, `writeup` or `resume`), `2` for usage errors (including an unknown flag, a missing ledger database and an unknown session ID passed to `show`, `verify`, `diff`, `fork`, `export` or `writeup`), configuration or other startup errors, `3` for an aborted turn, `4` for a legacy unchained ledger, and `5` for model refusal on the in-core route.
 
 ## Exports and verification
 
@@ -90,7 +91,7 @@ Use **Projects → Back up project** for a restorable archive. The archive inclu
 
 Verified, Deep, and Interactive turns on in-core providers review the delivered answer and its Proof DAG together. The ledger records one full-solution verdict per review round. To request a separate verdict, use **Review this claim** on a passage in the answer or review a selected step in the proof graph. This action calls the configured in-core verifier. Tracing an answer, viewing historical evidence, and inspecting downstream dependencies run locally. Linked Lean and computation results apply to the claims and inputs they checked.
 
-Use **Canvas → LaTeX** to export a report as `.tex`, `.html` or **Reproducible ZIP**. **Explain** exports its own thread as Markdown or HTML. A session ZIP includes `report.tex`, `references.bib`, `report.html`, `ledger.json`, available sources and recorded computation artifacts, with provenance in `replay_manifest.json` and instructions in `REPRODUCE.md`.
+Use **Canvas → LaTeX** to export a report as `.tex`, `.html` or **Reproducible ZIP**. **Explain** exports its own thread as Markdown or HTML. A session ZIP includes `report.tex`, `report.html`, `references.bib` (when the session cites sources), `ledger.json`, available sources and recorded computation artifacts, with provenance in `replay_manifest.json` and instructions in `REPRODUCE.md`.
 
 Run `python3 run_all_checks.py --verify-only` in the extracted bundle to check archived file hashes. With no flag, the script replays recorded successful computations with your Python privileges. Review the code before executing it and use the dependency versions recorded in the bundle. `re-search verify` checks the stored ledger and artifacts. The proof view shows model review and linked Lean results as separate evidence.
 

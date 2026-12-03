@@ -22,7 +22,10 @@ pub fn render_writeup_tex(doc: &Writeup, opts: &WriteupOptions) -> Result<String
 
     out.push_str("\\documentclass[11pt]{article}\n");
     out.push_str("\\usepackage[utf8]{inputenc}\n");
+    out.push_str("\\usepackage[T1]{fontenc}\n");
     out.push_str("\\usepackage{amsmath,amssymb,booktabs,hyperref}\n\n");
+    // E3: `\DeclareUnicodeCharacter` lines go here once the body is known.
+    let preamble_end = out.len();
     let _ = writeln!(out, "\\title{{{}}}", escape_latex(&doc.title));
     out.push_str("\\date{}\n\n");
     out.push_str("\\begin{document}\n");
@@ -190,6 +193,12 @@ pub fn render_writeup_tex(doc: &Writeup, opts: &WriteupOptions) -> Result<String
     }
 
     out.push_str("\\end{document}\n");
+    // E3: same pdflatex Unicode declarations as the session export (N2), so recorded text with
+    // characters such as ≈ − ∫ ℓ ₂ √ π compiles under `inputenc` utf8.
+    let declarations = crate::latex_unicode::unicode_declarations(&out);
+    if !declarations.is_empty() {
+        out.insert_str(preamble_end, &format!("{declarations}\n"));
+    }
     Ok(out)
 }
 

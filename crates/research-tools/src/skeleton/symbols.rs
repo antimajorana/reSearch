@@ -242,10 +242,12 @@ fn find_top_level_relation(s: &str) -> Option<usize> {
 fn scan_macro_defs(line: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(
-        r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\s*(?:\{\s*(\\[A-Za-z@]+)\s*\}|(\\[A-Za-z@]+))"
+        // LaTeX \newcommand-style definitions, plus plain-TeX \def/\gdef/\edef/\xdef and \let,
+        // which many arXiv papers use (e.g. hep-th/0603001 `\def\f{\frac}`).
+        r"\\(?:(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\s*(?:\{\s*(\\[A-Za-z@]+)\s*\}|(\\[A-Za-z@]+))|(?:[gex]?def|let)\s*(\\[A-Za-z@]+))"
     ).unwrap());
     re.captures_iter(line).filter(|c| c.get(0).is_some_and(|m| even_bs(line.as_bytes(), m.start())))
-        .filter_map(|c| c.get(1).or_else(|| c.get(2)).map(|g| g.as_str().to_string())).collect()
+        .filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|g| g.as_str().to_string())).collect()
 }
 
 fn scan_define_phrases(line: &str) -> Vec<String> {
@@ -412,6 +414,18 @@ mod tests {
             assert!(norms.contains(&exp), "missing {exp:?}");
         }
         for bad in [r"\Commented", "Z", "Q", r"\VerbCmd", "V_0", r"\FalseCmd", "F_0", r"\Ghost"] { assert!(!syms.iter().any(|s| s.norm == bad), "unexpected `{bad}`"); }
+    }
+
+    #[test]
+    fn plain_tex_def_and_let_are_macro_definitions() {
+        assert_eq!(scan_macro_defs(r"\def\f{\frac} \gdef\G#1{g(#1)} \edef \E{e} \let\Lp=\left"), vec![r"\f", r"\G", r"\E", r"\Lp"]);
+        // Look-alikes are not definitions.
+        assert!(scan_macro_defs(r"\definecolor{red}{rgb}{1,0,0} \letter \undef\x").is_empty());
+        let flat = make_flat(&[r"\def\f{\frac}", r"\begin{document}", r"\section{One}", r"$S = \f{c}{3}$", r"\end{document}"]);
+        let nodes = vec![make_sec("n-sec1", 0, 3, 4)];
+        let syms = extract_symbols(&nodes, &[None], &[], &flat);
+        let hit = lookup_nearest_symbol(&syms, &nodes, Some(&flat), r"\f", Some("n-sec1"), Some(&Span::new("main.tex", 4, 4)));
+        assert_eq!((hit.basis_label.as_str(), hit.found.as_ref().map(|d| d.span.start_line)), (SYMBOL_FOUND_LABEL, Some(1)));
     }
 
     #[test]

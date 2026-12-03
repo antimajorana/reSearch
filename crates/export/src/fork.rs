@@ -147,6 +147,8 @@ pub fn fork_session(data_dir: &Path, opts: &ForkOptions) -> Result<ForkReceipt, 
         Some(json!({
             "entry_id": entry_id,
             "entry_type": "assumption",
+            // The user supplied this counterfactual, so it is Given, not "Assumed by model" (C3).
+            "origin": "user",
             "summary": format!("Fork counterfactual assumption: {summary}"),
             "details": mod_a,
             "latex": Value::Null,

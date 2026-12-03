@@ -542,3 +542,41 @@ fn run_solve_loop_empty_or_whitespace_prompt_seeds_first_user_turn_from_setup_st
         );
     }
 }
+
+/// Sweep 2: resume at an exhausted RUN budget opens no leg and makes no request; a leg-cap
+/// pause with run budget left still resumes. The resume builds its own gate (`solve_gate: None`)
+/// counting from `session.start`, as the desktop route's gate does.
+#[test]
+fn resume_at_exhausted_run_budget_opens_no_leg_but_leg_cap_resumes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ok: Arc<dyn ToolHandler> = Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(json!({})));
+    let epoch = || Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true));
+    let note = |i: u32| tool_resp(&format!("n{i}"), "ledger_note", json!({ "text": format!("note {i}") }));
+    for (sid, per_leg, total, reason) in [("s-run-cap", 2, 2, "budget"), ("s-leg-cap", 1, 10, "leg_cap")] {
+        let ledger = Ledger::open(tmp.path()).unwrap();
+        seed_setup(&ledger, sid, per_leg, total, 3);
+        let (env, router, gate) = make_solve_router(tmp.path(), sid, epoch(), Arc::clone(&ok), Arc::new(TestApproveAll));
+        let tr = MockTransport::new((1..=3).map(note).collect());
+        let first = run_solve_loop(&tr, &router, &ledger, &base_cfg(env, gate), &mut NoopSink).unwrap();
+        assert!(matches!(&first, SessionOutcome::Paused { reason: r, .. } if r == reason), "{sid}: {first:?}");
+        let before = ledger.read_session(sid).unwrap().len();
+
+        let (env_r, router_r, gate_r) = make_solve_router(tmp.path(), sid, epoch(), Arc::clone(&ok), Arc::new(TestApproveAll));
+        let mut cfg_r = base_cfg(env_r, gate_r);
+        cfg_r.solve_gate = None;
+        let tr_r = MockTransport::new(vec![end_resp("Resumed.")]);
+        let out = resume_solve_loop(&tr_r, &router_r, &ledger, &cfg_r, &mut NoopSink).unwrap();
+        let evs = ledger.read_session(sid).unwrap();
+        let resumed = evs.iter().any(|e| e.kind == "session.resume");
+        if reason == "budget" {
+            assert_eq!(out, SessionOutcome::Paused { turns: 0, reason: "budget".into() });
+            assert!(tr_r.seen_requests.lock().unwrap().is_empty(), "no model request at an exhausted run budget");
+            assert!(!resumed, "no new leg at an exhausted run budget");
+            assert_eq!(evs.len(), before, "nothing is written: the run stays paused at its budget");
+        } else {
+            assert_eq!(out, SessionOutcome::Completed { turns: 1, stop_reason: "end_turn".into() });
+            assert_eq!(tr_r.seen_requests.lock().unwrap().len(), 1);
+            assert!(resumed, "a leg-cap pause still opens a new leg");
+        }
+    }
+}

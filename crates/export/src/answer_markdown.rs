@@ -1,7 +1,8 @@
 //! Minimal Markdown-with-math rendering for recorded answers in the TeX and HTML session
 //! exports (F10). Math spans (`$..$`, `$$..$$`, `\(..\)`, `\[..\]`, `\begin{env}..\end{env}`)
 //! are kept verbatim; only the prose between them is escaped. Headings, `**bold**`,
-//! `` `code` ``, bullet/numbered lists and fenced code blocks are converted.
+//! `*emphasis*`, `` `code` ``, `[@key, locator]` citations, bullet/numbered lists, pipe
+//! tables, `>` blockquotes and fenced code blocks are converted.
 
 use crate::html::html_escape;
 use crate::latex_render::escape_latex_unicode;
@@ -148,6 +149,48 @@ enum Block {
     Para(String),
     List(bool, Vec<String>),
     Code(String),
+    /// Pipe table: header cells and body rows (E4).
+    Table(Vec<String>, Vec<Vec<String>>),
+    /// `>` blockquote, holding its own Markdown (E4).
+    Quote(String),
+}
+
+/// `|---|:--:|` delimiter row of a pipe table.
+fn is_table_separator(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|') && t.contains('-') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+/// Cells of a pipe-table row, split on pipes that are not escaped as `\|`.
+fn table_cells(line: &str) -> Vec<String> {
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = match t.strip_suffix('|') {
+        Some(inner) if !inner.ends_with('\\') => inner,
+        _ => t,
+    };
+    let (mut cells, mut cell, mut escaped) = (Vec::new(), String::new(), false);
+    for ch in t.chars() {
+        if ch == '|' && !escaped {
+            cells.push(cell.trim().to_string());
+            cell.clear();
+        } else {
+            cell.push(ch);
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    cells.push(cell.trim().to_string());
+    cells
+}
+
+/// Pad or merge `cells` to exactly `n` columns (extra cells join the last one).
+fn fit_cells(cells: &[String], n: usize) -> Vec<String> {
+    let mut out: Vec<String> = cells.iter().take(n).cloned().collect();
+    if cells.len() > n && n > 0 {
+        out[n - 1] = cells[n - 1..].join(r" \| ");
+    }
+    out.resize(n, String::new());
+    out
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -206,6 +249,28 @@ fn parse_blocks(md: &str) -> Vec<Block> {
             i += 1;
             continue;
         }
+        if trimmed.starts_with('>') {
+            flush(&mut para, &mut blocks);
+            let mut inner = Vec::new();
+            while let Some(rest) = lines.get(i).and_then(|l| l.trim_start().strip_prefix('>')) {
+                inner.push(rest.strip_prefix(' ').unwrap_or(rest));
+                i += 1;
+            }
+            blocks.push(Block::Quote(inner.join("\n")));
+            continue;
+        }
+        if trimmed.starts_with('|') && lines.get(i + 1).is_some_and(|l| is_table_separator(l)) {
+            flush(&mut para, &mut blocks);
+            let header = table_cells(trimmed);
+            let mut rows = Vec::new();
+            i += 2;
+            while i < lines.len() && lines[i].trim_start().starts_with('|') {
+                rows.push(fit_cells(&table_cells(lines[i]), header.len()));
+                i += 1;
+            }
+            blocks.push(Block::Table(header, rows));
+            continue;
+        }
         let mut logical = trimmed.to_string();
         i += 1;
         while i < lines.len() && scan(&logical).1 {
@@ -233,25 +298,75 @@ fn parse_blocks(md: &str) -> Vec<Block> {
     blocks
 }
 
-/// Render prose with `**bold**`, `` `code` `` and Markdown backslash escapes.
-fn render_text(t: &str, bold: &mut bool, out: &mut String, esc: fn(&str) -> String, tags: [&str; 4]) {
+/// Output markup for one target format (TeX or HTML).
+struct Style {
+    esc: fn(&str) -> String,
+    bold: [&'static str; 2],
+    code: [&'static str; 2],
+    em: [&'static str; 2],
+    /// Renders a `[@key, locator]` citation marker (E4).
+    cite: fn(&str, &str) -> String,
+}
+
+/// `[@key]` or `[@key, locator]` at the start of `s`: `(key, locator, byte length)`.
+fn citation(s: &str) -> Option<(&str, &str, usize)> {
+    let body = s.strip_prefix("[@")?;
+    let end = body.find(']')?;
+    let inner = &body[..end];
+    let (key, loc) = inner.split_once(',').unwrap_or((inner, ""));
+    let key_ok = !key.is_empty()
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.' | '/'));
+    key_ok.then(|| (key, loc.trim(), end + 3))
+}
+
+/// Closing `*` of an `*emphasis*` opened at the start of `s` (no space inside either star).
+fn emphasis_end(s: &str) -> Option<usize> {
+    let body = s.strip_prefix('*')?;
+    if body.starts_with(|c: char| c.is_whitespace() || c == '*') {
+        return None;
+    }
+    let b = body.as_bytes();
+    (1..b.len())
+        .find(|&k| b[k] == b'*' && !b[k - 1].is_ascii_whitespace() && b[k - 1] != b'\\' && b.get(k + 1) != Some(&b'*'))
+        .map(|k| k + 1)
+}
+
+/// Render prose with `**bold**`, `*emphasis*`, `` `code` ``, `[@cite]` markers and Markdown
+/// backslash escapes.
+fn render_text(t: &str, bold: &mut bool, out: &mut String, st: &Style) {
     let mut plain = String::new();
     let mut rest = t;
+    let flush = |plain: &mut String, out: &mut String| {
+        out.push_str(&(st.esc)(plain));
+        plain.clear();
+    };
     while let Some(ch) = rest.chars().next() {
         if let Some(r) = rest.strip_prefix("**") {
-            out.push_str(&esc(&plain));
-            plain.clear();
-            out.push_str(if *bold { tags[1] } else { tags[0] });
+            flush(&mut plain, out);
+            out.push_str(if *bold { st.bold[1] } else { st.bold[0] });
             *bold = !*bold;
             rest = r;
             continue;
         }
+        if let Some(end) = emphasis_end(rest) {
+            flush(&mut plain, out);
+            out.push_str(st.em[0]);
+            render_text(&rest[1..end], bold, out, st);
+            out.push_str(st.em[1]);
+            rest = &rest[end + 1..];
+            continue;
+        }
+        if let Some((key, loc, len)) = citation(rest) {
+            flush(&mut plain, out);
+            out.push_str(&(st.cite)(key, loc));
+            rest = &rest[len..];
+            continue;
+        }
         if let Some(end) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
-            out.push_str(&esc(&plain));
-            plain.clear();
-            out.push_str(tags[2]);
-            out.push_str(&esc(&rest[1..1 + end]));
-            out.push_str(tags[3]);
+            flush(&mut plain, out);
+            out.push_str(st.code[0]);
+            out.push_str(&(st.esc)(&rest[1..1 + end]));
+            out.push_str(st.code[1]);
             rest = &rest[end + 2..];
             continue;
         }
@@ -265,19 +380,35 @@ fn render_text(t: &str, bold: &mut bool, out: &mut String, esc: fn(&str) -> Stri
         plain.push(ch);
         rest = &rest[ch.len_utf8()..];
     }
-    out.push_str(&esc(&plain));
+    flush(&mut plain, out);
 }
 
 fn latex_text(s: &str) -> String {
     escape_latex_unicode(s, false)
 }
 
+fn latex_cite(key: &str, loc: &str) -> String {
+    if loc.is_empty() {
+        format!(r"\cite{{{key}}}")
+    } else {
+        format!(r"\cite[{}]{{{key}}}", latex_text(loc))
+    }
+}
+
+const LATEX_STYLE: Style = Style {
+    esc: latex_text,
+    bold: [r"\textbf{", "}"],
+    code: [r"\texttt{", "}"],
+    em: [r"\emph{", "}"],
+    cite: latex_cite,
+};
+
 fn inline_latex(s: &str) -> String {
     let mut out = String::new();
     let mut bold = false;
     for span in scan(s).0 {
         match span {
-            Span::Text(t) => render_text(t, &mut bold, &mut out, latex_text, [r"\textbf{", "}", r"\texttt{", "}"]),
+            Span::Text(t) => render_text(t, &mut bold, &mut out, &LATEX_STYLE),
             Span::Math { body, display: false } => {
                 out.push('$');
                 out.push_str(&escape_latex_unicode(body.trim(), true));
@@ -301,8 +432,28 @@ fn inline_latex(s: &str) -> String {
     out
 }
 
-/// Render a recorded Markdown answer as LaTeX body text.
-pub(crate) fn markdown_to_latex(md: &str) -> String {
+/// A pipe table as a `longtable` (page-breaking) or, inside a quote, a `tabular`.
+fn latex_table(header: &[String], rows: &[Vec<String>], nested: bool) -> String {
+    let n = header.len().max(1);
+    let spec: String = (0..n).map(|_| format!(r"p{{{:.2}\linewidth}}", 0.88 / n as f64)).collect();
+    let env = if nested { "tabular" } else { "longtable" };
+    // A cell starting with `[` right after `\\` would be read as its optional argument: guard it.
+    let guard = |c: String| if c.starts_with('[') { format!("{{}}{c}") } else { c };
+    let line = |cells: Vec<String>| cells.into_iter().map(guard).collect::<Vec<_>>().join(" & ") + " \\\\\n";
+    let mut out = format!("\\begin{{{env}}}{{{spec}}}\n\\hline\n");
+    out.push_str(&line(fit_cells(header, n).iter().map(|c| format!(r"\textbf{{{}}}", inline_latex(c))).collect()));
+    out.push_str("\\hline\n");
+    if !nested {
+        out.push_str("\\endhead\n");
+    }
+    for row in rows {
+        out.push_str(&line(row.iter().map(|c| inline_latex(c)).collect()));
+    }
+    out.push_str(&format!("\\hline\n\\end{{{env}}}\n\n"));
+    out
+}
+
+fn latex_blocks(md: &str, nested: bool) -> String {
     let mut out = String::new();
     for block in parse_blocks(md) {
         match block {
@@ -322,7 +473,10 @@ pub(crate) fn markdown_to_latex(md: &str) -> String {
                 let env = if ordered { "enumerate" } else { "itemize" };
                 out.push_str(&format!("\\begin{{{env}}}\n"));
                 for item in items {
-                    out.push_str(&format!("\\item {}\n", inline_latex(&item)));
+                    let body = inline_latex(&item);
+                    // A leading `[` would be read as `\item`'s optional label.
+                    let guard = if body.starts_with('[') { "{}" } else { "" };
+                    out.push_str(&format!("\\item {guard}{body}\n"));
                 }
                 out.push_str(&format!("\\end{{{env}}}\n\n"));
             }
@@ -330,9 +484,18 @@ pub(crate) fn markdown_to_latex(md: &str) -> String {
                 "\\begin{{verbatim}}\n{}\n\\end{{verbatim}}\n\n",
                 code.replace("\\end{verbatim}", "\\end{verbatim }")
             )),
+            Block::Table(header, rows) => out.push_str(&latex_table(&header, &rows, nested)),
+            Block::Quote(inner) => {
+                out.push_str(&format!("\\begin{{quote}}\n{}\n\\end{{quote}}\n\n", latex_blocks(&inner, true)));
+            }
         }
     }
     out.trim_end().to_string()
+}
+
+/// Render a recorded Markdown answer as LaTeX body text.
+pub(crate) fn markdown_to_latex(md: &str) -> String {
+    latex_blocks(md, false)
 }
 
 fn html_math(out: &mut String, tex: &str, display: bool) {
@@ -352,12 +515,25 @@ pub(crate) fn html_display_math(latex: &str) -> String {
     out
 }
 
+fn html_cite(key: &str, loc: &str) -> String {
+    let loc = if loc.is_empty() { String::new() } else { format!(", {}", html_escape(loc)) };
+    format!("[<cite>{}</cite>{loc}]", html_escape(key))
+}
+
+const HTML_STYLE: Style = Style {
+    esc: html_escape,
+    bold: ["<strong>", "</strong>"],
+    code: ["<code>", "</code>"],
+    em: ["<em>", "</em>"],
+    cite: html_cite,
+};
+
 fn inline_html(s: &str) -> String {
     let mut out = String::new();
     let mut bold = false;
     for span in scan(s).0 {
         match span {
-            Span::Text(t) => render_text(t, &mut bold, &mut out, html_escape, ["<strong>", "</strong>", "<code>", "</code>"]),
+            Span::Text(t) => render_text(t, &mut bold, &mut out, &HTML_STYLE),
             Span::Math { body, display } => html_math(&mut out, body, display),
             Span::Env(env) => html_math(&mut out, env, true),
         }
@@ -366,6 +542,14 @@ fn inline_html(s: &str) -> String {
         out.push_str("</strong>");
     }
     out
+}
+
+fn html_table(header: &[String], rows: &[Vec<String>]) -> String {
+    let cells = |tag: &str, row: &[String]| -> String {
+        row.iter().map(|c| format!("<{tag}>{}</{tag}>", inline_html(c))).collect()
+    };
+    let body: String = rows.iter().map(|r| format!("<tr>{}</tr>", cells("td", r))).collect();
+    format!("<table><thead><tr>{}</tr></thead><tbody>{body}</tbody></table>\n", cells("th", header))
 }
 
 /// Render a recorded Markdown answer as HTML. Math stays as TeX inside `span.math`
@@ -385,6 +569,8 @@ pub(crate) fn markdown_to_html(md: &str) -> String {
                 out.push_str(&format!("</{tag}>\n"));
             }
             Block::Code(code) => out.push_str(&format!("<pre><code>{}</code></pre>\n", html_escape(&code))),
+            Block::Table(header, rows) => out.push_str(&html_table(&header, &rows)),
+            Block::Quote(inner) => out.push_str(&format!("<blockquote>{}</blockquote>\n", markdown_to_html(&inner))),
         }
     }
     out

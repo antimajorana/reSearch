@@ -87,18 +87,48 @@ fn extra_macro(ch: char) -> Option<&'static str> {
     })
 }
 
+/// Superscript/subscript digits, signs (⁻ ⁺ ⁼ ⁽ ⁾ ₋ ₊ ₌ ₍ ₎) and modifier letters (ˣ ⁿ ᵢ …).
 fn script_digit(ch: char) -> Option<String> {
     let c = ch as u32;
-    let (sup, digit) = match c {
-        0x00B9 => (true, 1),
-        0x00B2 => (true, 2),
-        0x00B3 => (true, 3),
-        0x2070 => (true, 0),
-        0x2074..=0x2079 => (true, c - 0x2070),
-        0x2080..=0x2089 => (false, c - 0x2080),
-        _ => return None,
+    let (sup, body) = match c {
+        0x00B9 => (true, "1".to_string()),
+        0x00B2 => (true, "2".to_string()),
+        0x00B3 => (true, "3".to_string()),
+        0x2070 => (true, "0".to_string()),
+        0x2074..=0x2079 => (true, (c - 0x2070).to_string()),
+        0x2080..=0x2089 => (false, (c - 0x2080).to_string()),
+        0x207A..=0x207E => (true, script_sign(c - 0x207A).to_string()),
+        0x208A..=0x208E => (false, script_sign(c - 0x208A).to_string()),
+        _ => {
+            let (sup, letter) = script_letter(ch)?;
+            (sup, format!(r"\mathrm{{{letter}}}"))
+        }
     };
-    Some(format!("{}{{{digit}}}", if sup { "^" } else { "_" }))
+    Some(format!("{{}}{}{{{body}}}", if sup { "^" } else { "_" }))
+}
+
+/// `+ - = ( )` in the order of U+207A..207E and U+208A..208E.
+fn script_sign(offset: u32) -> &'static str {
+    ["+", "-", "=", "(", ")"][offset as usize]
+}
+
+fn script_letter(ch: char) -> Option<(bool, char)> {
+    const SUP: &[(char, char)] = &[
+        ('ⁱ', 'i'), ('ⁿ', 'n'), ('ʰ', 'h'), ('ʲ', 'j'), ('ʳ', 'r'), ('ʷ', 'w'), ('ʸ', 'y'),
+        ('ˡ', 'l'), ('ˢ', 's'), ('ˣ', 'x'), ('ᵃ', 'a'), ('ᵇ', 'b'), ('ᵈ', 'd'), ('ᵉ', 'e'),
+        ('ᵍ', 'g'), ('ᵏ', 'k'), ('ᵐ', 'm'), ('ᵒ', 'o'), ('ᵖ', 'p'), ('ᵗ', 't'), ('ᵘ', 'u'),
+        ('ᵛ', 'v'), ('ᶜ', 'c'), ('ᶠ', 'f'), ('ᶻ', 'z'), ('ᴬ', 'A'), ('ᴮ', 'B'), ('ᴰ', 'D'),
+        ('ᴱ', 'E'), ('ᴳ', 'G'), ('ᴴ', 'H'), ('ᴵ', 'I'), ('ᴶ', 'J'), ('ᴷ', 'K'), ('ᴸ', 'L'),
+        ('ᴹ', 'M'), ('ᴺ', 'N'), ('ᴼ', 'O'), ('ᴾ', 'P'), ('ᴿ', 'R'), ('ᵀ', 'T'), ('ᵁ', 'U'),
+        ('ᵂ', 'W'),
+    ];
+    const SUB: &[(char, char)] = &[
+        ('ₐ', 'a'), ('ₑ', 'e'), ('ₒ', 'o'), ('ₓ', 'x'), ('ₕ', 'h'), ('ₖ', 'k'), ('ₗ', 'l'),
+        ('ₘ', 'm'), ('ₙ', 'n'), ('ₚ', 'p'), ('ₛ', 's'), ('ₜ', 't'), ('ᵢ', 'i'), ('ᵣ', 'r'),
+        ('ᵤ', 'u'), ('ᵥ', 'v'), ('ⱼ', 'j'),
+    ];
+    let find = |table: &[(char, char)]| table.iter().find(|(s, _)| *s == ch).map(|&(_, l)| l);
+    find(SUP).map(|l| (true, l)).or_else(|| find(SUB).map(|l| (false, l)))
 }
 
 fn declaration_body(ch: char) -> String {
@@ -143,16 +173,41 @@ mod tests {
             r"\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}",
             r"\DeclareUnicodeCharacter{220F}{\ensuremath{\prod}}",
             r"\DeclareUnicodeCharacter{2212}{\ensuremath{-}}",
-            r"\DeclareUnicodeCharacter{00B2}{\ensuremath{^{2}}}",
+            r"\DeclareUnicodeCharacter{00B2}{\ensuremath{{}^{2}}}",
             r"\DeclareUnicodeCharacter{03A3}{\ensuremath{\Sigma}}",
             r"\DeclareUnicodeCharacter{2113}{\ensuremath{\ell}}",
-            r"\DeclareUnicodeCharacter{2082}{\ensuremath{_{2}}}",
+            r"\DeclareUnicodeCharacter{2082}{\ensuremath{{}_{2}}}",
             r"\DeclareUnicodeCharacter{27E8}{\ensuremath{\langle}}",
             r"\DeclareUnicodeCharacter{1D49C}{\texttt{<U+1D49C>}}",
         ] {
             assert!(decl.contains(line), "missing `{line}` in:\n{decl}");
         }
         assert!(!decl.contains("{00E9}"), "é is native to T1: {decl}");
+    }
+
+    #[test]
+    fn script_signs_and_modifier_letters_get_math_declarations() {
+        // E5: the sweep's s-d7db02ad5ff7db3c (10⁻³) and s-066f4f2ef8c45b74 (ˣ) got placeholders.
+        let decl = unicode_declarations("10⁻³ x⁺ a⁼ ⁽ ⁾ h₋ h₊ ₌ ₍ ₎ eˣ xⁿ aᵢ yₓ");
+        assert!(!decl.contains("<U+"), "a script sign or letter got the placeholder:\n{decl}");
+        for line in [
+            r"\DeclareUnicodeCharacter{207B}{\ensuremath{{}^{-}}}",
+            r"\DeclareUnicodeCharacter{207A}{\ensuremath{{}^{+}}}",
+            r"\DeclareUnicodeCharacter{207C}{\ensuremath{{}^{=}}}",
+            r"\DeclareUnicodeCharacter{207D}{\ensuremath{{}^{(}}}",
+            r"\DeclareUnicodeCharacter{207E}{\ensuremath{{}^{)}}}",
+            r"\DeclareUnicodeCharacter{208B}{\ensuremath{{}_{-}}}",
+            r"\DeclareUnicodeCharacter{208A}{\ensuremath{{}_{+}}}",
+            r"\DeclareUnicodeCharacter{208C}{\ensuremath{{}_{=}}}",
+            r"\DeclareUnicodeCharacter{208D}{\ensuremath{{}_{(}}}",
+            r"\DeclareUnicodeCharacter{208E}{\ensuremath{{}_{)}}}",
+            r"\DeclareUnicodeCharacter{02E3}{\ensuremath{{}^{\mathrm{x}}}}",
+            r"\DeclareUnicodeCharacter{207F}{\ensuremath{{}^{\mathrm{n}}}}",
+            r"\DeclareUnicodeCharacter{1D62}{\ensuremath{{}_{\mathrm{i}}}}",
+            r"\DeclareUnicodeCharacter{2093}{\ensuremath{{}_{\mathrm{x}}}}",
+        ] {
+            assert!(decl.contains(line), "missing `{line}` in:\n{decl}");
+        }
     }
 
     #[test]
