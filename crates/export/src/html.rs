@@ -1,8 +1,16 @@
-//! Standalone HTML export with embedded CSS and KaTeX-ready math delimiters (F15).
+//! Standalone HTML export with embedded CSS (F15). Recorded answers are rendered from
+//! Markdown and every math span sits in a `span.math` element that the inlined, vendored
+//! KaTeX typesets on load, so the file needs no network (F10). Without JavaScript the raw
+//! TeX stays readable. KaTeX fonts are not embedded; browsers fall back to local fonts.
 
+use crate::answer_markdown::{html_display_math, markdown_to_html};
 use crate::latex::{recorded_reviews, SessionExportData};
 
-fn html_escape(s: &str) -> String {
+const KATEX_CSS: &str = include_str!("../../desktop-server/vendor/katex/katex.min.css");
+const KATEX_JS: &str = include_str!("../../desktop-server/vendor/katex/katex.min.js");
+const KATEX_RENDER: &str = "document.querySelectorAll('.math').forEach(function(n){try{katex.render(n.textContent,n,{displayMode:n.classList.contains('display'),throwOnError:false});}catch(e){}});";
+
+pub(crate) fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -25,12 +33,12 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
          <p><strong>Model:</strong> {} &middot; <strong>Policy:</strong> {} &middot; \
          <strong>Chain Head:</strong> <code>{}</code></p>\n\
          </header>\n\
-         <section class=\"prompt\"><h2>Problem Statement</h2><p>{}</p></section>\n",
+         <section class=\"prompt\"><h2>Problem Statement</h2>{}</section>\n",
         html_escape(&data.session),
         html_escape(&data.model),
         html_escape(&data.policy_version),
         html_escape(&data.head_hash),
-        html_escape(&data.prompt),
+        markdown_to_html(&data.prompt),
     ));
 
     for (question, answer, unverified) in &data.answers {
@@ -39,7 +47,7 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
             body.push_str(&format!("<p><strong>{}</strong></p>", html_escape(question)));
         }
         if *unverified { body.push_str("<p>The verifier reported unresolved issues.</p>"); }
-        body.push_str(&format!("<p style=\"white-space:pre-wrap\">{}</p></section>\n", html_escape(answer)));
+        body.push_str(&format!("{}</section>\n", markdown_to_html(answer)));
     }
     for (heading, lines) in recorded_reviews(&data.events) {
         body.push_str(&format!("<section><h2>{}</h2>", html_escape(&heading)));
@@ -58,7 +66,7 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|l| format!("<div class=\"math-block\">\\[{}\\]</div>", html_escape(l)))
+            .map(|l| format!("<div class=\"math-block\">{}</div>", html_display_math(l)))
             .unwrap_or_default();
         body.push_str(&format!(
             "<article class=\"step status-{}\">\n\
@@ -104,7 +112,9 @@ pub(crate) fn render_html_document(data: &SessionExportData) -> String {
          .step-hdr{{font-size:.85rem;color:#57606a;display:flex;gap:.5rem;flex-wrap:wrap;}}\n\
          .badge,.status{{background:#eaeef2;padding:0 .45rem;border-radius:999px;font-weight:600;}}\n\
          .math-block{{margin:.6rem 0;padding:.5rem .75rem;background:#f8fafc;border-radius:4px;font-family:serif;}}\n\
-         </style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+         .math.display{{display:block;margin:.6rem 0;overflow-x:auto;}}\n\
+         {KATEX_CSS}\n</style>\n</head>\n<body>\n{body}\
+         <script>{KATEX_JS}</script>\n<script>{KATEX_RENDER}</script>\n</body>\n</html>\n",
         html_escape(&data.session)
     )
 }

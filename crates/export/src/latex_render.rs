@@ -1,5 +1,6 @@
 //! LaTeX document rendering and Unicode escaping helpers extracted from `latex.rs`.
 
+use crate::answer_markdown::markdown_to_latex;
 use crate::latex::{recorded_reviews, SessionExportData};
 
 pub(crate) fn escape_latex_unicode(input: &str, math_mode: bool) -> String {
@@ -148,7 +149,7 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
         escape_latex_unicode(&data.model, false),
         escape_latex_unicode(&data.policy_version, false),
         escape_latex_unicode(&data.head_hash, false),
-        escape_latex_unicode(&data.prompt, false),
+        markdown_to_latex(&data.prompt),
     ));
 
     for (question, answer, unverified) in &data.answers {
@@ -157,7 +158,7 @@ pub(crate) fn render_latex_document(data: &SessionExportData, bib_stem: &str) ->
             out.push_str(&format!("\\paragraph{{Question}} {}\n\n", escape_latex_unicode(question, false)));
         }
         if *unverified { out.push_str("\\emph{The verifier reported unresolved issues.}\n\n"); }
-        out.push_str(&escape_latex_unicode(answer, false));
+        out.push_str(&markdown_to_latex(answer));
         out.push_str("\n\n");
     }
     for (heading, lines) in recorded_reviews(&data.events) {

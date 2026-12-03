@@ -161,7 +161,7 @@ function countActiveTiers(steps) {
   return counts;
 }
 
-function collectOutsideFinalSummary(steps, closureIds, finalEntryId, doneHistory) {
+function collectOutsideFinalSummary(steps, closureIds, finalEntryId, doneHistory, finalSeq = NaN) {
   const activeOutside = (Array.isArray(steps) ? steps : []).filter(
     (s) => s && !s.superseded_by && !closureIds.has(String(s.entry_id)),
   );
@@ -174,13 +174,17 @@ function collectOutsideFinalSummary(steps, closureIds, finalEntryId, doneHistory
   );
   const assumedOutside = [];
   const priorFinalsOutside = [];
+  const newerFinalsOutside = [];
   for (const s of activeOutside) {
     const id = String(s.entry_id);
     const ownTier = normalizeSolveTier(s.badge?.own);
     if (ownTier === 'assumed_by_model') assumedOutside.push(id);
-    if (s.entry_type === 'final_answer' || historyFinals.has(id)) priorFinalsOutside.push(id);
+    if (s.entry_type !== 'final_answer' && !historyFinals.has(id)) continue;
+    // F7: a final recorded after the evaluated final is newer, never "earlier".
+    if (Number(s.seq) > finalSeq) newerFinalsOutside.push(id);
+    else priorFinalsOutside.push(id);
   }
-  return { activeOutside, assumedOutside, priorFinalsOutside };
+  return { activeOutside, assumedOutside, priorFinalsOutside, newerFinalsOutside };
 }
 
 export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
@@ -201,7 +205,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   head.append(title);
 
   const steps = Array.isArray(view.steps) ? view.steps : [];
-  const finalEntryId = done.final_entry_id ? String(done.final_entry_id) : '';
+  // F7: the live sheet evaluates the newest active final, which may be newer than `solve.done`.
+  const liveFinalId = resultSheet && resultSheet.done !== false ? String(resultSheet.final_entry_id || '') : '';
+  const finalEntryId = liveFinalId || (done.final_entry_id ? String(done.final_entry_id) : '');
   const finalStep = steps.find((s) => String(s?.entry_id) === finalEntryId) || null;
   if (finalStep?.badge) {
     head.append(createSolveBadgeGroup(finalStep.badge, {
@@ -346,7 +352,7 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
   if (countParts.length > 0) sheet.append(el(doc, 'p', 'solve-result-counts', `Own checks: ${countParts.join(', ')}.`));
 
   if (hasFinalInSteps) {
-    const outside = collectOutsideFinalSummary(steps, closureIds, finalEntryId, view?.done_history);
+    const outside = collectOutsideFinalSummary(steps, closureIds, finalEntryId, view?.done_history, Number(finalStep?.seq));
     if (outside) {
       const outsideIds = outside.activeOutside.map((s) => String(s.entry_id)).join(', ');
       const parts = [`${outside.activeOutside.length} active step${outside.activeOutside.length === 1 ? '' : 's'} not used by the final answer (${outsideIds})`];
@@ -355,6 +361,9 @@ export function renderSolveResultSheet(doc, view, handleMap, opts = {}) {
       }
       if (outside.priorFinalsOutside.length > 0) {
         parts.push(`earlier final answer${outside.priorFinalsOutside.length === 1 ? '' : 's'} outside closure: ${outside.priorFinalsOutside.join(', ')}`);
+      }
+      if (outside.newerFinalsOutside.length > 0) {
+        parts.push(`newer final answer${outside.newerFinalsOutside.length === 1 ? '' : 's'} not yet finished: ${outside.newerFinalsOutside.join(', ')}`);
       }
       const note = el(doc, 'p', 'solve-outside-final-note', parts.join('; '));
       note.setAttribute('data-testid', 'solve-outside-final-note');

@@ -453,8 +453,14 @@ pub fn emit_cli_leg_pause(
         .rev()
         .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume" | "solve.checkpoint"))
         .map_or(run_start, |e| e.seq);
+    // Each CLI turn opens a leg with `session.start` / `session.resume`.
+    let leg = events
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "session.start" | "session.resume"))
+        .count()
+        .max(1);
     if SolveGate::new(Arc::clone(research), run_start, leg_start)
-        .check_and_emit_pause(session_id, 1, 0)?
+        .check_and_emit_pause(session_id, u32::try_from(leg).unwrap_or(u32::MAX), 0)?
         .is_some()
     {
         state.sse.emit(session_id, "solve_updated", json!({ "session": session_id }));
@@ -537,6 +543,16 @@ pub fn maybe_run_cli_solve_repair_turn(
     {
         return Ok(false);
     }
+    // D6: the continuation opens a new leg, so only the run budget limits it; skip the round
+    // when the remaining budget cannot finish it.
+    let Some(headroom) = research_tools::solve_repair::repair_budget_headroom(
+        &folded,
+        &events,
+        events.last().map_or(0, |e| e.seq),
+        run_start,
+    ) else {
+        return Ok(false);
+    };
     if !has_repair_round(&events) {
         let ledger = state.open_ledger_readwrite()?;
         let rp = repair_round_payload(&live.final_entry_id, &unmet_ids, &below_target);
@@ -544,7 +560,11 @@ pub fn maybe_run_cli_solve_repair_turn(
             .append_with_hash(session_id, event_kinds::SOLVE_REPAIR_ROUND, 1, &rp)
             .map_err(|e| format!("failed to append solve.repair_round: {e}"))?;
     }
-    let prompt = format_repair_round_prompt(&unmet_ids, &below_target, &live.criteria);
+    let prompt = format!(
+        "{}\n{}",
+        format_repair_round_prompt(&unmet_ids, &below_target, &live.criteria),
+        research_tools::solve_repair::repair_budget_line(headroom)
+    );
     let req = json!({
         "model": setup.roles.solver.model,
         "solve_repair_continuation": true,

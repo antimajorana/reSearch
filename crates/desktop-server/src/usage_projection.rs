@@ -130,7 +130,8 @@ impl SessionProjection for SessionUsageProjection {
                     self.latest_solve_setup_statement = Some(stmt.to_string());
                 }
             }
-            "session.start" | "session.resume" => {
+            // `verifier.cli_start` opens a CLI verifier turn in its `verifier:<sid>-vrf` audit session.
+            "session.start" | "session.resume" | "verifier.cli_start" => {
                 self.flush_inflight_cli_calls();
                 if self.first_turn_prompt_clipped.is_none() {
                     if let Some(prompt) = p["prompt"].as_str() {
@@ -474,6 +475,7 @@ fn extract_cached_tokens(u: &Value) -> Option<u64> {
         .get("cached_tokens")
         .and_then(Value::as_u64)
         .or_else(|| u.get("cache_read_input_tokens").and_then(Value::as_u64))
+        .or_else(|| u.get("cache_read_tokens").and_then(Value::as_u64))
         .or_else(|| u.get("cachedContentTokenCount").and_then(Value::as_u64))
         .or_else(|| {
             u.get("prompt_tokens_details")
@@ -577,3 +579,7 @@ pub(crate) fn clip_solve_setup_statement(stmt: &str) -> String {
     }
     clipped
 }
+
+#[cfg(test)]
+#[path = "usage_projection_tests.rs"]
+mod usage_projection_tests;

@@ -122,7 +122,21 @@ pub(crate) fn summarize_session_usage_cached(
     meta: Option<&SessionMeta>,
 ) -> Result<SessionUsageSummary, String> {
     let proj = crate::projection_cache::get_or_empty(&state.projections.usage, ledger, session_id)?;
-    Ok(summarize_from_projection(session_id, meta, &proj))
+    let vrf_sid = verifier_audit_session(session_id);
+    let vrf = crate::projection_cache::get_or_empty(&state.projections.usage, ledger, &vrf_sid)?;
+    let mut bucket = UsageTotalsBucket::default();
+    for call in proj.resolve_calls(meta).iter().chain(vrf.resolve_calls(None).iter()) {
+        bucket.record(call);
+    }
+    Ok(build_session_summary(session_id, meta, &proj, bucket))
+}
+
+/// Ledger session holding a Solve session's CLI verifier turns (`verifier:<sid>-vrf`). Those
+/// provider calls belong to the parent session's usage; the audit session never appears on its
+/// own (its id fails `validate_session_id`), so without this fold verifier calls and tokens were
+/// missing from the top bar and Settings > Usage (v0.3.1 audit F5/F6).
+pub(crate) fn verifier_audit_session(session_id: &str) -> String {
+    format!("verifier:{}", crate::solve_cli_verifier::verifier_sandbox_id(session_id))
 }
 
 pub fn summarize_from_projection(
@@ -217,9 +231,16 @@ fn collect_usage_report(
             .usage
             .get_or_update(&ledger, &sid)
             .unwrap_or_else(|_| SessionUsageProjection::empty());
+        let vrf_proj = state
+            .projections
+            .usage
+            .get_or_update(&ledger, &verifier_audit_session(&sid))
+            .unwrap_or_else(|_| SessionUsageProjection::empty());
         let mut sess_bucket = UsageTotalsBucket::default();
+        let mut calls = proj.resolve_calls(meta.as_ref());
+        calls.extend(vrf_proj.resolve_calls(None));
 
-        for call in &proj.resolve_calls(meta.as_ref()) {
+        for call in &calls {
             let day_num = utc_day_number(call.ts_ms);
             totals.all_time.record(call);
             if day_num == today_day {

@@ -139,16 +139,22 @@ pub(crate) fn load_session_export_data(data_dir: &Path, session: &str) -> Result
         .iter()
         .find(|e| e.kind == "session.start")
         .map(|e| &e.payload);
-    let prompt = start
-        .and_then(|p| p.get("prompt"))
-        .and_then(Value::as_str)
-        .unwrap_or("(no prompt recorded)")
-        .to_string();
-    let model = start
-        .and_then(|p| p.get("model"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
+    // F10: a Solve session's problem is its setup statement (its turns start with a fixed
+    // kick prompt), and CLI routes record the model under other keys than `model`.
+    let setup = events.iter().rev().find(|e| e.kind == "solve.setup").map(|e| &e.payload);
+    let str_at = |v: &Value, ptr: &str| {
+        v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string)
+    };
+    let first = |kind: &str, ptr: &str| events.iter().filter(|e| e.kind == kind).find_map(|e| str_at(&e.payload, ptr));
+    let prompt = setup
+        .and_then(|p| str_at(p, "/statement"))
+        .or_else(|| start.and_then(|p| str_at(p, "/prompt")))
+        .unwrap_or_else(|| "(no prompt recorded)".to_string());
+    let model = first("session.start", "/model")
+        .or_else(|| first("session.start", "/model_requested"))
+        .or_else(|| first("cli.init", "/model"))
+        .or_else(|| setup.and_then(|p| str_at(p, "/roles/solver/model")))
+        .unwrap_or_else(|| "unknown".to_string());
     let policy_version = start
         .and_then(|p| p.get("policy_version"))
         .and_then(Value::as_str)
@@ -156,7 +162,11 @@ pub(crate) fn load_session_export_data(data_dir: &Path, session: &str) -> Result
         .to_string();
 
     let entries = collect_proof_items(&events);
-    let answers = completed_answers(&events);
+    let mut answers = completed_answers(&events);
+    if setup.is_some() {
+        // Solve legs start with fixed kick or resume prompts, which are not user questions.
+        answers.iter_mut().for_each(|a| a.0.clear());
+    }
     let sympy_calls = collect_sympy_calls(&ledger, &events);
     let workspace_files = collect_workspace_files(&ledger, &events);
     let bibtex = collect_bibtex(data_dir, &ledger, session, &events)?;

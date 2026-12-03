@@ -3,7 +3,8 @@
 // Governance: `00-overview.md` 2.7, 2.11, 3.2 row 20, 5.1; `explore.md` 4.3, 5.4, Rule S8.
 // Security invariants:
 // - ALWAYS wrap every `PaperKey` with `encodeURIComponent(key)` (`http_srv.rs` decodes `+` to ` `).
-// - ZERO `innerHTML` writes anywhere; all paper, finding, and source fields use `textContent`.
+// - ZERO raw `innerHTML` writes; fields use `textContent`, except titles with inline TeX, which go
+//   through the escaping `renderRichInline` KaTeX renderer (as project_library.js does; audit F9).
 // - Rule S8: ZERO `"verified"`, `"new"`, or `"novel"` in any UI label or constant.
 
 import { getCsrfToken, listProjects, saveProjectSource } from './api.js';
@@ -12,8 +13,16 @@ import {
   clearChildren, createLibrarySourcesPanel, domEl as el,
   makeBtn, makeInput, makeSelect, requestJsonWithToken,
 } from './library_sources.js';
+import { renderRichInline } from './rich_render.js';
 import { createBadge } from './ui_badge.js';
 
+const TITLE_MATH_RE = /\$|\\\(|\\\[/;
+function setPaperTitle(node, title) {
+  const raw = String(title ?? '');
+  if (!TITLE_MATH_RE.test(raw) || typeof globalThis.window?.katex?.renderToString !== 'function') node.textContent = raw;
+  else renderRichInline(node, raw);
+  return node;
+}
 // Named constants for owner-accepted decisions (`00-overview.md` 2.7, 2.10, 3.2 row 20, 8.2 #5).
 export const LIBRARY_API_BASE = '/api/library';
 export const MARK_STATUSES = Object.freeze(['unread', 'skimmed', 'key', 'irrelevant']);
@@ -249,7 +258,7 @@ export function mountLibraryPane(container, options = {}) {
       const key = String(p.key || '');
       const card = el('article', 'paper-card library-paper-row');
       card.setAttribute('data-paper-key', key);
-      card.appendChild(makeBtn('pill-btn sm library-paper-open-btn', p.title || key, () => { openPaperDetail(key).catch(() => {}); }));
+      card.appendChild(setPaperTitle(makeBtn('pill-btn sm library-paper-open-btn', '', () => { openPaperDetail(key).catch(() => {}); }), p.title || key));
       const authors = Array.isArray(p.authors) && p.authors.length ? p.authors.join(', ') : '';
       card.appendChild(el('p', 'project-library-locator', [authors, p.year || '', key].filter(Boolean).join(' · ')));
 
@@ -280,7 +289,7 @@ export function mountLibraryPane(container, options = {}) {
     drawerEl.setAttribute('data-detail-key', key);
 
     const head = el('div', 'project-library-toolbar library-detail-header');
-    head.appendChild(el('h3', 'library-detail-title', paper.title || key));
+    head.appendChild(setPaperTitle(el('h3', 'library-detail-title'), paper.title || key));
     head.appendChild(makeBtn('pill-btn sm library-detail-close', 'Close', () => {
       state.selectedKey = null;
       state.detail = null;

@@ -214,3 +214,26 @@ fn toric_code_idea_has_no_power_token_or_predicate_bigram() {
         assert!(qt.math.iter().any(|t| t == keep), "expected `{keep}` in {:?}", qt.math);
     }
 }
+
+#[test]
+fn notation_tokens_are_not_anded_into_arxiv_or_inspire_queries() {
+    // F28: `I(A:B)` and `AdS3/CFT2` became quoted proper names ANDed into every query (0 hits).
+    let idea = extract(
+        "Holographic entanglement entropy of two disjoint intervals in AdS3/CFT2: the mutual \
+         information I(A:B) jumps from zero to positive at a critical cross-ratio f(x) = 1/2.",
+    );
+    let qt = collect_query_terms(&idea);
+    for bad in ["I(A:B)", "AdS3/CFT2", "f(x)"] {
+        assert!(!qt.propers.iter().chain(&qt.math).chain(&qt.unigrams).any(|t| t == bad), "`{bad}` kept: {:?}", qt.math);
+    }
+    for stem in ["AdS", "CFT"] {
+        assert!(qt.math.iter().any(|t| t == stem), "expected stem `{stem}` in {:?}", qt.math);
+    }
+    let arxiv = build_arxiv_queries(&idea, &[], 4);
+    assert!(!arxiv.is_empty());
+    let inspire = build_inspire_queries(&idea, 4);
+    for (q, _) in arxiv.iter().chain(&inspire) {
+        assert!(!q.contains("A:B") && !q.contains("CFT2") && !q.contains("f(x)"), "notation leaked into `{q}`");
+        assert_balanced_quotes_and_parens(q);
+    }
+}

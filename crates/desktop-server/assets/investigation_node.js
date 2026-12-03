@@ -2,7 +2,7 @@
 // Block A shows source-backed content by code (solid); Block B holds model explanations (dashed).
 import { BORDER_DASHED, BORDER_SOLID, createBadge, createNodeCardShell } from './ui_badge.js';
 import { renderRichInline } from './rich_render.js';
-import { humanNodeLabel, renderStatementProse, sanitizeVisibleLabel } from './investigation_labels.js';
+import { humanNodeLabel, mathStateForMapview, renderStatementProse, sanitizeVisibleLabel } from './investigation_labels.js';
 import { renderInvestigationBadges } from './investigation_badges.js';
 import { findLatestNodeTask, renderInvestigationNodeModel } from './investigation_node_model.js';
 import { extractNodeNotes, renderInvestigationNotes } from './investigation_notes_ui.js';
@@ -35,8 +35,8 @@ const SHOW_EXTRACTED_TEXT_LABEL = 'Show extracted text';
 const SHOW_RENDERED_LABEL = 'Show rendered';
 const HAS_RICH_INLINE_RE = /[`*$\\\[\]_~]|https?:\/\//;
 
-function renderNodeProse(el, text, katexOpt) {
-  return renderStatementProse(el, text, { katex: katexOpt });
+function renderNodeProse(el, text, katexOpt, state) {
+  return renderStatementProse(el, text, { katex: katexOpt, state });
 }
 
 function renderChipLabel(el, text, katexOpt, allowMath = true) {
@@ -252,6 +252,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
   blockAContent.className = 'inv-node-code-body';
 
   const allowMath = node.render_math !== false && opts.renderMath !== false;
+  const mathState = opts.mathState ?? mathStateForMapview(mapview);
   const rawToggleLabel = opts.hasPdf === true ? SHOW_EXTRACTED_TEXT_LABEL : SHOW_RAW_TEX_LABEL;
 
   // 1. Verbatim statement rendered safely via rich_render.js (plain text on OCR per Rule 6.21),
@@ -271,7 +272,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     statementEl.textContent = rawStatement;
     statementWrap.appendChild(statementEl);
   } else {
-    const renderedRich = renderNodeProse(statementEl, rawStatement, opts.katex);
+    const renderedRich = renderNodeProse(statementEl, rawStatement, opts.katex, mathState);
     if (renderedRich) statementEl.classList.add('inv-node-statement--rendered');
     statementWrap.appendChild(statementEl);
     if (rawStatement.trim().length > 0) {
@@ -344,7 +345,7 @@ export function renderInvestigationNodeCard(host, mapview, tag, opts = {}) {
     const proofBody = document.createElement('div');
     proofBody.className = 'inv-node-proof-body';
     if (!allowMath || proofNode?.render_math === false) proofBody.textContent = String(opts.proofText);
-    else if (renderNodeProse(proofBody, opts.proofText, opts.katex)) proofBody.classList.add('inv-node-proof-body--rendered');
+    else if (renderNodeProse(proofBody, opts.proofText, opts.katex, mathState)) proofBody.classList.add('inv-node-proof-body--rendered');
     proofSection.append(proofHeader, proofBody);
     blockAContent.appendChild(proofSection);
   }

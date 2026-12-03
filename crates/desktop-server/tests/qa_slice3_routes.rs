@@ -225,7 +225,10 @@ fn qa57_qa58_handoff_packets_strip_outer_latex_wrappers_but_preserve_math_envs()
         &serde_json::to_vec(&json!({ "action": "derive_solve", "tag": eq_tag })).unwrap());
     assert_eq!(eq_st, 200);
     let eq_stmt = eq_pkt["packet"]["statement"]["text"].as_str().unwrap();
-    assert!(eq_stmt.contains("\\begin{equation}") && eq_stmt.contains("\\end{equation}"), "{eq_stmt}");
+    // QA-58 + audit F21: an equation stays display math, now as a cleaned `$$ ... $$` block
+    // (no `\label`, no alignment `&`) instead of the raw environment.
+    assert!(eq_stmt.starts_with("$$") && eq_stmt.ends_with("$$"), "{eq_stmt}");
+    assert!(eq_stmt.contains("\\lambda_2 = \\alpha / n^2") && !eq_stmt.contains("\\label"), "{eq_stmt}");
     srv.shutdown();
 }
 

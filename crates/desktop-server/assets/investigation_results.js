@@ -3,7 +3,7 @@
 
 import { createBadge } from './ui_badge.js';
 import { renderRichInline } from './rich_render.js';
-import { humanNodeLabel, isInternalNodeId, renderStatementProse } from './investigation_labels.js';
+import { humanNodeLabel, isInternalNodeId, mathStateForMapview, renderStatementProse } from './investigation_labels.js';
 
 // Design wording constants (overview 3.2 row 20, investigate.md 3 & 12, inv-a-v2-v5.md).
 export const RESULTS_HEADING = 'Results in this paper';
@@ -192,7 +192,7 @@ export function renderInvestigationResults(host, mapview, opts = {}) {
     if (nodeByTag.get(tag)?.render_math === false) {
       previewEl.textContent = trimmed;
     } else {
-      renderStatementProse(previewEl, trimmed, { katex: katexImpl });
+      renderStatementProse(previewEl, trimmed, { katex: katexImpl, state: mathStateForMapview(mapview) });
     }
   };
 

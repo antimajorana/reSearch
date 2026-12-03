@@ -497,7 +497,7 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
   card.innerHTML = `
     <div class="verdict-head">
       <div class="verdict-title-wrap">
-        <span class="badge ${isVerified ? 'ok' : isDraft ? 'warn' : ''}">${isVerified ? '✓ Verified by model' : isDraft ? '⚠ Unverified Draft' : 'Proof graph reviewed'}</span>
+        <span class="badge ${isVerified ? 'ok' : isDraft ? 'warn' : ''}">${isVerified ? '✓ Model agreed' : isDraft ? '⚠ Unverified Draft' : 'Proof graph reviewed'}</span>
         <span class="verdict-meta">${escapeHtml(roundLabel)}</span>
       </div>
       ${stepJumpHtml}

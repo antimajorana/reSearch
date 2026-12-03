@@ -18,7 +18,7 @@ use crate::solve_checkpoint::{compute_all_node_states, StepNodeState};
 use crate::solve_model::{
     event_kinds, EvidenceQuoteRecord, HandleRef, QuoteRef, ReceiptProcess, SolveAck, SolveArtifact,
     SolveCheck, SolveCheckpoint, SolveDone, SolveEntry, SolveExpr, SolveLockedTarget, SolvePaused,
-    SolvePlan, SolveReceipt, SolveReview, SolveRunStatus, SolveSetup,
+    SolvePlan, SolveReceipt, SolveReview, SolveRunStatus, SolveSetup, StepEntryType,
 };
 use crate::solve_status::{badge_for_step, compute_all_tiers, StepBadge, StepTier};
 use ledger::Event;
@@ -63,6 +63,10 @@ pub struct SolveState {
     pub done: Option<SolveDone>,
     #[serde(default)]
     pub done_history: Vec<SolveDone>,
+    /// An automatic repair round started after the latest `solve.done` and has not finished:
+    /// a pause inside it must not replace "Done with open items" (D6).
+    #[serde(default)]
+    pub repair_after_done: bool,
     pub artifacts: Vec<SolveArtifact>,
     pub upto_seq: u64,
 }
@@ -106,6 +110,18 @@ impl SolveState {
 
     pub fn active_entries(&self) -> Vec<&SolveEntry> {
         self.entries.iter().filter(|e| e.superseded_by.is_none()).collect()
+    }
+
+    /// The newest active `final_answer` recorded after `final_entry_id`, e.g. by a repair round
+    /// that stopped before `solve_finish`; live views evaluate it instead of the older final.
+    pub fn latest_active_final_after(&self, final_entry_id: &str) -> Option<&str> {
+        let final_seq = self.entry(final_entry_id)?.seq;
+        self.entries
+            .iter()
+            .filter(|e| e.superseded_by.is_none() && e.seq > final_seq)
+            .filter(|e| e.entry_type == StepEntryType::FinalAnswer)
+            .max_by_key(|e| e.seq)
+            .map(|e| e.entry_id.as_str())
     }
 
     /// Recompute `self.tiers` and `self.node_states` from the current folded records.
@@ -277,7 +293,10 @@ impl SolveState {
             }
             event_kinds::SOLVE_PAUSED => {
                 if let Some(paused) = parse_solve_paused(ev.seq, p) {
-                    self.run_status = SolveRunStatus::Paused(paused.reason);
+                    self.run_status = match (&self.done, self.repair_after_done) {
+                        (Some(done), true) => SolveRunStatus::Done(done.status),
+                        _ => SolveRunStatus::Paused(paused.reason),
+                    };
                     self.last_paused = Some(paused);
                     self.gate_bounces = 0;
                 }
@@ -290,6 +309,10 @@ impl SolveState {
             }
             event_kinds::SESSION_RESUME => {
                 self.gate_bounces = 0;
+                // The CLI repair continuation resumes inside the round; a user Continue ends it.
+                if p.get("repair_round").and_then(Value::as_bool) != Some(true) {
+                    self.repair_after_done = false;
+                }
                 if self.started {
                     self.run_status = SolveRunStatus::Running;
                 }
@@ -297,9 +320,13 @@ impl SolveState {
             event_kinds::SOLVE_DONE => {
                 if let Some(done) = parse_solve_done(ev.seq, p) {
                     self.run_status = SolveRunStatus::Done(done.status);
+                    self.repair_after_done = false;
                     self.done_history.push(done.clone());
                     self.done = Some(done);
                 }
+            }
+            event_kinds::SOLVE_REPAIR_ROUND => {
+                self.repair_after_done = matches!(self.run_status, SolveRunStatus::Done(_));
             }
             event_kinds::SOLVE_ARTIFACT => {
                 if let Ok(artifact) = serde_json::from_value::<SolveArtifact>(p.clone()) {
@@ -380,3 +407,7 @@ impl ledger::SessionProjection for SolveState {
 #[cfg(test)]
 #[path = "solve_state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "solve_state_repair_tests.rs"]
+mod repair_tests;

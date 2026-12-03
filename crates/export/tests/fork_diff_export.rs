@@ -507,6 +507,12 @@ fn export_tex_html_and_reproducible_zip_and_replay_checks() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(String::from_utf8_lossy(&out.stdout).contains("passed 7 check(s)"));
+        let s = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            s.contains("step(s) matched recorded results")
+                && s.contains("ran without a comparable recorded result")
+                && !s.contains("passed "),
+            "{s}"
+        );
     }
 }

@@ -307,6 +307,7 @@ equal to the current ones; reviews and acknowledgements with `entry_sha256` equa
    | equation | `identity_numeric` (at least 12 points, 50 digits, points drawn from the declared assumptions and domain) | Checked numerically | "12 points, 50 digits" |
    | series | `series_match` to the order stated in the claim, or `vanishes_to_order`, with every coefficient compared exactly | Verified | "to O(x^n)", always shown: the claim is the truncated one |
    | series | the same checks with coefficients compared numerically | Checked numerically | "to O(x^n), numeric coefficients" |
+   | value | `identity_symbolic` with an exact comparison: the difference reduces to exactly 0 under the declared assumptions (the host auto-check for a value claim). Identical sides stay `trivial` | Verified | "symbolic" |
    | value | `identity_numeric` where lhs and rhs were produced by two receipts with different `code_sha256` (this includes every SciPy result: quadrature, root finding, ODE solutions, linear algebra in floating point) | Checked numerically | "two runs agree, same solver" |
    | value, equation | `independent_recompute` (blind task, package S20), with an explicit comparison kind and a check receipt | Verified for an exact comparison; Numerically checked for a recorded numeric comparison | "independent recompute" |
    | inequality | none. `counterexample_search` passing gives the sublabel "sampled, no counterexample" and the tier stays Unchecked | | |
@@ -325,7 +326,7 @@ step through rule 3, like anyone else's.
 
 `effective(s) = min(own(s), effective(d) for d in depends_on UNION derived_depends_on)`, skipping Given and Cited.
 
-- `derived_depends_on` is computed by the host in `step_record`: the owner step of every handle the claims name, and of every receipt cited. A step cannot look better by leaving out a dependency.
+- `derived_depends_on` is computed by the host in `step_record`: the owner step of every handle the claims name, and of every receipt cited. The owner of a receipt is the first active (not superseded) step that cited it, the same rule as for handles; superseded citers and later co-citers are not owners. A step cannot look better by leaving out a dependency.
 - If any dependency is Failed: effective is shown as "Broken: rests on failed e-N".
 - If any dependency is superseded: the step is **Stale** (effective Unchecked) until re-recorded. Re-recording the same claim is one tool call and keeps its checks.
 - `lowered_by` lists the dependencies that attain the minimum; the UI shows them as "rests on".
@@ -385,6 +386,7 @@ What `step_record` refuses (each is a tool error the model sees at once):
 - a computation type without at least one successful receipt in `tool_call_refs`;
 - `derivation`, `result` or `final_answer` with empty `depends_on`;
 - `final_answer` whose closure contains a Failed step;
+- `final_answer` with no `claims` and no `source_ref` under task kind `calculate` or `check_derivation` (F25): a claim-less final stays Unchecked even when every dependency is Verified, so the model must attach `claims` (it may restate a checked step's claim when it lists that step in `depends_on`) or record a prose verdict as `result`. Task kind `prove` is exempt, since a proof's conclusion usually has no claim `save_expr` can check;
 - a `reference_lookup` whose `source_ref` (a `QuoteRef`) does not name an `evidence.quote` record of this session, or whose quote no longer passes `verify_quote` (F4), or whose lines were never sent to the caller that cites it (`lines_sent` over `context.supplied` events and line-returning tool results, F4). Without a source the model must use `assumption`, which shows as Assumed by model.
 
 Attaching a source ("Cite a paper", overview 4.2): the user picks a `PaperRef` from the shared library (F10),

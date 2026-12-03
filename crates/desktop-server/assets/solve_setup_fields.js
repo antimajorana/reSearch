@@ -465,7 +465,7 @@ export function formatOptionsHint(state) {
   };
 }
 
-export function renderModelsSection(card, state, updateSameModelFlags, render) {
+export function renderModelsSection(card, state, updateSameModelFlags, render, renderModels = render) {
   const modelSec = el('div', 'solve-models-grid');
   const modelField = (label, prefix, allowCli, current, currentEffort, assign) => {
     const wrap = el('div', 'solve-field');
@@ -485,7 +485,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render) {
       onChange: (sel) => {
         assign({ provider: sel.provider || '', model: sel.model || '' }, sel.effort || '');
         updateSameModelFlags();
-        render();
+        renderModels();
       },
     });
     wrap.append(pickerHost);

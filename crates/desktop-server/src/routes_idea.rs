@@ -495,7 +495,10 @@ fn handle_continue(
     }
     match crate::idea::next_stage(&events) {
         Some(crate::idea::IdeaStage::Sharpen) => crate::idea_exchanges::handle_sharpen_op(state, ledger, session_id, body),
-        Some(crate::idea::IdeaStage::Search) => crate::idea_plan_search::handle_search_op(state, ledger, session_id, body),
+        // F20: at Search, `provider` means a literature service; drop the chat-model choice.
+        Some(crate::idea::IdeaStage::Search) => {
+            crate::idea_plan_search::handle_search_op(state, ledger, session_id, &without_chat_model_fields(&val)?)
+        }
         Some(crate::idea::IdeaStage::Triage) => crate::idea_exchanges_triage::handle_triage_op(state, ledger, session_id, body),
         Some(crate::idea::IdeaStage::Read) => crate::routes_idea_read::handle_read_op(state, ledger, session_id, body),
         Some(crate::idea::IdeaStage::Map) => crate::idea_map_exchange::handle_map_op(state, ledger, session_id, body),
@@ -507,6 +510,18 @@ fn handle_continue(
             other.map_or("done", crate::idea::IdeaStage::as_str),
         ))),
     }
+}
+
+/// The client's `continue` body carries the chat-model choice (`provider`, `model`,
+/// `reasoning_effort`); stages that read `provider` as a literature service must not see it.
+fn without_chat_model_fields(val: &Value) -> Result<Vec<u8>, (u16, String)> {
+    let mut v = val.clone();
+    if let Some(obj) = v.as_object_mut() {
+        for key in ["provider", "model", "reasoning_effort"] {
+            obj.remove(key);
+        }
+    }
+    serde_json::to_vec(&v).map_err(|e| internal(e.to_string()))
 }
 
 fn opt_string<'a>(val: Option<&'a Value>, field: &str) -> Result<Option<&'a str>, (u16, String)> {

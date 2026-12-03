@@ -226,11 +226,21 @@ pub(crate) fn fork_command(
     let receipt = fork_session(
         &abs_data,
         &ForkOptions {
-            parent_session,
+            parent_session: parent_session.clone(),
             at_seq,
-            modified_assumption,
+            modified_assumption: modified_assumption.clone(),
         },
     )?;
+    // F27: title the child "Fork of <parent title>" like the UI fork route.
+    if let Err(e) = desktop_server::routes_session::write_cli_fork_meta(
+        &abs_data,
+        &parent_session,
+        &receipt.new_session,
+        at_seq,
+        modified_assumption,
+    ) {
+        eprintln!("warning: fork recorded, but its session title could not be saved: {e}");
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?

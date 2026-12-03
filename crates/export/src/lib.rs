@@ -1,6 +1,7 @@
 //! Verified session forking, structural branch diffing, and reproducible
 //! publication export (`.tex` + `.bib`, standalone `.html`, `.ipynb`, and `.zip`).
 
+mod answer_markdown;
 pub mod diff;
 pub mod fork;
 pub mod handoff;
@@ -156,9 +157,12 @@ pub fn export_session_to_path(
         .filter(|s| !s.is_empty())
         .unwrap_or("references");
     let tex_bytes = latex::render_latex_document(&data, bib_stem).into_bytes();
-    let bib_path = out_path.with_extension("bib");
-    fs::write(&bib_path, data.bibtex.as_bytes())
-        .map_err(|e| format!("failed to write sidecar `.bib` `{}`: {e}", bib_path.display()))?;
+    // F10: the document cites the sidecar only when it has entries, so never write an empty one.
+    if !data.bibtex.trim().is_empty() {
+        let bib_path = out_path.with_extension("bib");
+        fs::write(&bib_path, data.bibtex.as_bytes())
+            .map_err(|e| format!("failed to write sidecar `.bib` `{}`: {e}", bib_path.display()))?;
+    }
     fs::write(out_path, &tex_bytes)
         .map_err(|e| format!("failed to write export `{}`: {e}", out_path.display()))?;
     Ok(tex_bytes)

@@ -28,8 +28,8 @@ import {
   buildLocalGivenPreviewSteps,
   buildSetupSubmission,
   createInitialSolveState,
+  defaultVerifierFor,
   isSameModelSelection,
-  pickDistinctVerifierModel,
   prefillTaskKindOverride,
   setupCardSig,
   summarizeCollapsedSetup,
@@ -169,9 +169,9 @@ export function createSolveSetupView(host, options = {}) {
   root.setAttribute('data-component', 'solve-setup-stage');
 
   function updateSameModelFlags() {
-    if (!state.verifierTouched && isSameModelSelection(state.solver, state.verifier, state.connectedModels)) {
-      const distinct = pickDistinctVerifierModel(state.solver, state.connectedModels);
-      if (distinct) state.verifier = distinct;
+    if (!state.verifierTouched) { // F18: re-derive an untouched verifier whenever the solver changes.
+      const picked = defaultVerifierFor(state.solver, state.connectedModels, state.verifierPreferred);
+      if (picked) state.verifier = picked;
     }
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
@@ -186,7 +186,8 @@ export function createSolveSetupView(host, options = {}) {
         conventions: state.conventions,
         task_kind: prefillTaskKindOverride(state),
         solver: state.solver,
-        verifier: state.verifier,
+        // F18: send only a user-picked verifier, so the reply carries the Agents-tab default, not an echo.
+        verifier: state.verifierTouched ? state.verifier : { provider: '', model: '' },
         allow_numeric_target: state.allowNumericTarget,
       });
       if (seq !== prefillSeq) return;
@@ -399,7 +400,18 @@ export function createSolveSetupView(host, options = {}) {
     card.append(stmtField);
 
     renderInheritedPremisesSection(card, state.inheritedPremises);
-    renderModelsSection(card, state, updateSameModelFlags, render);
+    // F14: a picker change rebuilds only the models block, so other setup nodes stay mounted.
+    const modelsHost = el('div', 'solve-models-host');
+    modelsHost.style.display = 'contents';
+    const renderModels = () => {
+      lastPickerSig = JSON.stringify(getPickerSettings());
+      keepFocus(modelsHost, () => {
+        modelsHost.replaceChildren();
+        renderModelsSection(modelsHost, state, updateSameModelFlags, render, renderModels);
+      });
+    };
+    card.append(modelsHost);
+    renderModels();
 
     // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
     const autoExpand = state.phase === 'revising'

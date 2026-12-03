@@ -238,6 +238,8 @@ export function createModeStagesController(deps = {}) {
           else activeLessonsWidget = mountUsedLessonsDisclosure(lessonsSlot, currentView.lessons_supplied, lessonDeps);
         }
         notifyDagIfChanged(currentView);
+        // F22: Continue/Retry/auto-continue and repair rounds never pass the composer; tell the rail.
+        globalThis.__reSearchSessionRail?.setRunning?.(sessionId, Boolean(currentView?.run_state?.running || currentView?.run_state?.state === 'running'));
         scheduleRunningPoll();
         return currentView;
       };

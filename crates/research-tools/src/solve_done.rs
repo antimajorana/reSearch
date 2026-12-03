@@ -117,7 +117,21 @@ pub fn run_solve_finish(
         && !matches!(caller, "user" | "solver:solve")
         && !has_repair_round(&events)
     {
-        if let Some((below_target, unmet_ids)) = repairable_open_items(&out) {
+        // D6: start the round only when the remaining leg and run budgets can finish it.
+        let run_start = events
+            .iter()
+            .find(|e| matches!(e.kind.as_str(), "solve.setup" | "solve.started"))
+            .map_or(0, |e| e.seq);
+        let leg_start = events
+            .iter()
+            .rev()
+            .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume" | "solve.checkpoint"))
+            .map_or(run_start, |e| e.seq);
+        let headroom =
+            crate::solve_repair::repair_budget_headroom(&state, &events, leg_start, run_start);
+        if let (Some(headroom), Some((below_target, unmet_ids))) =
+            (headroom, repairable_open_items(&out))
+        {
             let rp = repair_round_payload(&parsed.final_entry_id, &unmet_ids, &below_target);
             ledger
                 .append_with_hash(session, event_kinds::SOLVE_REPAIR_ROUND, EVENT_SCHEMA_VERSION, &rp)
@@ -127,7 +141,10 @@ pub fn run_solve_finish(
                 &below_target,
                 out.get("criteria").unwrap_or(&Value::Null),
             );
-            out["repair_round"] = Value::String(hint);
+            out["repair_round"] = Value::String(format!(
+                "{hint}\n{}",
+                crate::solve_repair::repair_budget_line(headroom)
+            ));
         }
     }
     Ok(out)

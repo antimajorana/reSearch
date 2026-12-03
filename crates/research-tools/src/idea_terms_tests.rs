@@ -190,3 +190,15 @@ fn worked_example_from_explore_design_is_deterministic_and_informative() {
     assert!(a.keywords.contains(&"volume-law".to_string()));
     assert!(a.keywords.contains(&"area-law".to_string()));
 }
+
+#[test]
+fn notation_tokens_are_math_not_proper_names() {
+    // F28: prose notation must not be classified as a proper name.
+    let ex = extract("Mutual information I(A:B) in AdS3/CFT2 for f(x), compared with AdS/CFT.");
+    for tok in ["I(A:B)", "AdS3/CFT2", "f(x)"] {
+        assert!(!ex.proper_names.iter().any(|p| p == tok), "`{tok}` is a proper name: {:?}", ex.proper_names);
+        assert!(!ex.keywords.iter().any(|k| k == tok), "`{tok}` is a keyword: {:?}", ex.keywords);
+        assert!(ex.math_tokens.iter().any(|m| m == tok), "`{tok}` missing from math: {:?}", ex.math_tokens);
+    }
+    assert!(ex.proper_names.iter().any(|p| p == "AdS/CFT"));
+}

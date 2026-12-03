@@ -89,6 +89,37 @@ fn cli_leg_cap_writes_solve_paused_and_surfaces_leg_cap_in_solve_view() {
     assert_eq!(view["run_state"]["open_items"][0]["kind"], "leg_cap", "{view}");
 }
 
+/// F5-C2 (b): a resumed CLI leg records its real leg number, not a hard-coded 1.
+#[test]
+fn cli_leg_cap_pause_after_resume_records_leg_two() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let (state, research) = make_state(&data);
+    let ledger = Ledger::open(&data).unwrap();
+    let sid = "s-cli-leg-two";
+
+    seed_cli_setup(&ledger, sid, 2);
+    for (i, opener) in ["session.start", "session.resume"].into_iter().enumerate() {
+        ledger.append_with_hash(sid, opener, 1, &json!({ "route": "antigravity" })).unwrap();
+        for k in 0..2 {
+            let id = format!("step-{i}-{k}");
+            ledger.append_with_hash(sid, "model.tool_use", 1, &json!({ "id": id, "name": "mcp_core_sympy_eval" })).unwrap();
+        }
+        ledger.append_with_hash(sid, event_kinds::GUARDRAIL_BLOCKED, 1, &json!({ "gate": "G4", "tool": "sympy_eval", "message": "leg cap" })).unwrap();
+        ledger.append_with_hash(sid, "cli.result", 1, &json!({ "num_turns": 1, "is_error": false })).unwrap();
+        ledger.append_with_hash(sid, "session.end", 1, &json!({})).unwrap();
+        emit_cli_leg_pause(&state, &research, sid).unwrap();
+    }
+
+    let events = ledger.read_session(sid).unwrap();
+    let legs: Vec<u64> = events
+        .iter()
+        .filter(|e| e.kind == event_kinds::SOLVE_PAUSED)
+        .filter_map(|e| e.payload["leg"].as_u64())
+        .collect();
+    assert_eq!(legs, vec![1, 2], "{legs:?}");
+}
+
 #[test]
 fn cli_completed_solve_done_writes_no_spurious_solve_paused() {
     let tmp = TempDir::new().unwrap();

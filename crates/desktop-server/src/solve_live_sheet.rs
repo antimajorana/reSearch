@@ -111,7 +111,11 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
     let final_active = state
         .entry(&done.final_entry_id)
         .is_some_and(|e| e.superseded_by.is_none());
-    let tier = final_active.then(|| state.tier(&done.final_entry_id)).flatten()?;
+    // F7: evaluate the newest active final (a repair round may record one after `solve.done`).
+    let final_id = state
+        .latest_active_final_after(&done.final_entry_id)
+        .unwrap_or(done.final_entry_id.as_str());
+    let tier = final_active.then(|| state.tier(final_id)).flatten()?;
     if failed_steps > 0 || stale_steps > 0 {
         return None;
     }
@@ -122,14 +126,14 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
         done.status
     };
     let (effective_status, criteria, rests_on, dropped_dependencies) = if let Some(setup) = &state.setup {
-        if let Ok(closure) = closure_for_target(&state.entries, &done.final_entry_id) {
-            let dropped = compute_dropped_dependencies(state, &done.final_entry_id, &closure);
+        if let Ok(closure) = closure_for_target(&state.entries, final_id) {
+            let dropped = compute_dropped_dependencies(state, final_id, &closure);
             if let Ok(live_criteria) =
-                evaluate_done_criteria(setup, state, &done.final_entry_id, &closure)
+                evaluate_done_criteria(setup, state, final_id, &closure)
             {
                 let outside_assumed = unacked_solver_assumptions_outside_closure(state, &closure);
                 let prior_finals =
-                    active_prior_finals_outside_closure(state, &done.final_entry_id, &closure);
+                    active_prior_finals_outside_closure(state, final_id, &closure);
                 let all_met = live_criteria.iter().all(|c| c.met)
                     && outside_assumed.is_empty()
                     && prior_finals.is_empty()
@@ -141,7 +145,7 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
                 };
                 let crit_val =
                     serde_json::to_value(&live_criteria).unwrap_or_else(|_| json!(done.criteria));
-                let rests_val = serde_json::to_value(rests_on_summary(state, &done.final_entry_id))
+                let rests_val = serde_json::to_value(rests_on_summary(state, final_id))
                     .unwrap_or_else(|_| json!(done.rests_on));
                 (status, crit_val, rests_val, dropped)
             } else {
@@ -160,7 +164,7 @@ pub(crate) fn project_live_done(state: &SolveState) -> Option<LiveDoneProjection
     };
 
     Some(LiveDoneProjection {
-        final_entry_id: done.final_entry_id.clone(),
+        final_entry_id: final_id.to_string(),
         effective_status,
         status_line,
         own_tier: tier.own,
@@ -274,6 +278,9 @@ pub(crate) fn build_ledger_result_sheet_with_live(
     out
 }
 
+#[cfg(test)]
+#[path = "solve_live_sheet_f7_tests.rs"]
+mod f7_tests;
 #[cfg(test)]
 mod tests {
     use super::{build_ledger_result_sheet, paused_but_live_finished, project_live_done};

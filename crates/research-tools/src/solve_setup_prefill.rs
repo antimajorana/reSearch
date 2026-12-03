@@ -15,6 +15,9 @@ use crate::solve_status::wording;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "solve_symbol_scan.rs"]
+mod symbol_scan;
+
 const GREEK_SYMBOLS: &[&str] = &[
     "lambda", "phi", "mu", "eps", "epsilon", "varepsilon", "alpha", "beta", "gamma", "delta",
     "omega", "theta", "hbar", "psi", "chi", "kappa", "sigma", "tau", "rho", "nu", "eta", "zeta",
@@ -216,6 +219,7 @@ pub fn scan_statement_symbols(statement: &str, defaults: Option<&SetupDefaults>)
             if GREEK_SYMBOLS.contains(&tok)
                 || (tok.len() == 1
                     && is_math_context_single_letter(statement, start, end)
+                    && !symbol_scan::is_differential_d(statement, start, end)
                     && !matches!(tok, "a" | "A" | "I" | "e" | "i" | "O"))
             {
                 push_sym(tok);
@@ -226,13 +230,20 @@ pub fn scan_statement_symbols(statement: &str, defaults: Option<&SetupDefaults>)
         i += 1;
     }
 
+    let indices = symbol_scan::summation_indices(statement);
     found
         .into_iter()
         .map(|name| {
             let assumptions = override_map
                 .get(name.as_str())
                 .map(|slice| slice.to_vec())
-                .unwrap_or_else(|| default_assumptions_for(&name));
+                .unwrap_or_else(|| {
+                    if indices.contains(&name) {
+                        vec!["integer".into()]
+                    } else {
+                        default_assumptions_for(&name)
+                    }
+                });
             SymbolSpec { name, assumptions }
         })
         .collect()

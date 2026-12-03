@@ -201,7 +201,7 @@ export function renderSessionRailList(containerEl, opts = {}) {
       badges.push('<span class="mini-pill accent" title="Turn currently running">● Run</span>');
     }
     if (stats.verified_status === 'verified') {
-      badges.push('<span class="mini-pill ok" title="Answer verified by model">✓</span>');
+      badges.push('<span class="mini-pill ok" title="Answer accepted by a reviewing model (Model agreed)">✓</span>');
     } else if (stats.verified_status === 'unverified') {
       badges.push('<span class="mini-pill warn" title="Unverified draft">!</span>');
     } else if (stats.verified_status === 'proof_reviewed') {
@@ -221,10 +221,11 @@ export function renderSessionRailList(containerEl, opts = {}) {
     if (s.workspace_root) metaParts.push(basenameOf(s.workspace_root));
     if (metaParts.length === 0) metaParts.push(s.id);
 
+    // F9: KaTeX HTML flattens to e.g. `∫01x2dx` as DOM text; the tooltip keeps the raw title readable.
     const titleText = s.title || s.id;
     btn.innerHTML = `
       <div class="session-title-row">
-        <span class="session-item-title">${richInlineToHtml(titleText, { katex: opts.katex })}</span>
+        <span class="session-item-title" title="${escapeHtml(titleText)}">${richInlineToHtml(titleText, { katex: opts.katex })}</span>
       </div>
       <div class="session-item-meta"><span class="session-badges">${badges.join('')}</span><span class="session-meta-text">${escapeHtml(metaParts.join(' · '))}</span></div>
     `;
