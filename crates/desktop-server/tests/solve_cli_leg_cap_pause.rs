@@ -160,3 +160,100 @@ fn cli_completed_solve_done_writes_no_spurious_solve_paused() {
     let view: Value = session_solve_view(&state, sid, &events, false);
     assert_eq!(view["run_state"]["state"], "done", "{view}");
 }
+
+/// F5-C2: a CLI that keeps calling tools is stopped at the per-leg cap before it can start
+/// another generation. The leg ends at `used <= max` (not 18 of 16), the turn is recorded as a
+/// cap stop (never "stopped by the user"), and the post-turn path still writes `solve.paused`.
+#[cfg(windows)]
+#[test]
+fn cli_turn_that_keeps_calling_tools_is_stopped_at_the_leg_cap() {
+    use cli_route::testkit::FakeCli;
+    use common::raw_http;
+    use desktop_server::start_desktop_server;
+    use std::time::{Duration, Instant};
+
+    for v in cli_route::claude::CLAUDE_ENV_AUTH_VARS {
+        std::env::remove_var(v);
+    }
+    std::env::remove_var(cli_route::env_auth::ALLOW_ENV_AUTH_VAR);
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let fake = FakeCli::new(tmp.path(), "claude-cap");
+    let mut cfg = test_cfg(&data, None, None, None);
+    cfg.claude_exe = Some(fake.exe.clone());
+    cfg.core_exe = Some(fake.exe.clone());
+    cfg.connection_env = Some(std::collections::BTreeMap::new());
+    let srv = start_desktop_server(cfg).unwrap();
+    let (port, tok) = (srv.addr.port(), srv.info.token.clone());
+    let hdrs = [("X-ReSearch-Token", tok.as_str()), ("Content-Type", "application/json")];
+    let sid = "s-cli-cap-stop";
+    let body = |v: Value| serde_json::to_vec(&v).unwrap();
+    let (st, _, raw) = raw_http(port, "POST", "/api/sessions", &hdrs, &body(json!({ "id": sid, "mode": "solve" })));
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
+    let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/setup"), &hdrs, &body(json!({
+        "statement": "Compute $1+1$", "task_kind": "calculate",
+        "target": { "description": "2", "form": "closed_form" }, "done": [], "conventions": "",
+        "symbols": [], "dimensions": {}, "assumptions": [],
+        "roles": { "solver": { "provider": "claude-cli", "model": "sonnet" }, "verifier": { "provider": "", "model": "" } },
+        "budgets": { "max_model_calls": 24, "max_wall_minutes": 30, "max_model_calls_per_leg": 4, "max_review_loops": 2, "max_gate_bounces": 3 },
+        "review": "off", "tool_profile": "solve/1", "ask_before_running": false
+    })));
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
+
+    // The fake CLI never stops on its own: 12 generations, each one tool call and its result.
+    let tools: Vec<String> = cli_route::core_tools::core_tool_set_for_profile(Arc::new(ResearchEnv::new(&data)), "solve/1")
+        .unwrap()
+        .defs
+        .iter()
+        .map(|d| format!("mcp__core__{}", d.id))
+        .collect();
+    let mut lines = vec![json!({
+        "type": "system", "subtype": "init", "tools": tools, "mcp_servers": [{ "name": "core", "status": "connected" }],
+        "model": "sonnet", "claude_code_version": "2.1.318", "apiKeySource": "none", "session_id": "cli-cap-1"
+    })
+    .to_string()];
+    for i in 1..=12 {
+        let tu = format!("tu_{i}");
+        lines.push(json!({ "type": "assistant", "message": { "id": format!("msg_{i}"), "content": [
+            { "type": "tool_use", "id": tu, "name": "mcp__core__ledger_note", "input": { "text": format!("note {i}") } }
+        ] } }).to_string());
+        lines.push(json!({ "type": "user", "message": { "content": [
+            { "type": "tool_result", "tool_use_id": tu, "content": "ok" }
+        ] } }).to_string());
+        lines.push("@sleep 150".to_string());
+    }
+    lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "result": "done", "num_turns": 13 }).to_string());
+    fake.script(&lines);
+
+    let (st, _, raw) = raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/continue"), &hdrs, b"{}");
+    assert_eq!(st, 202, "{}", String::from_utf8_lossy(&raw));
+    let ledger = Ledger::open(&data).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && !ledger.read_session(sid).unwrap().iter().any(|e| e.kind == event_kinds::SOLVE_PAUSED) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let evs = ledger.read_session(sid).unwrap();
+    let uses = evs.iter().filter(|e| e.kind == "model.tool_use").count();
+    assert!(uses <= 4, "the turn ran past the cap: {uses} generations");
+    assert!(!evs.iter().any(|e| e.kind == "cli.result" || e.kind == "session.end"), "the CLI must be stopped, not finish");
+    let abort = evs.iter().find(|e| e.kind == "session.abort").expect("session.abort for the cap stop");
+    let reason = abort.payload["reason"].as_str().unwrap_or("");
+    assert_eq!(abort.payload["cap_stop"], true, "{abort:?}");
+    assert!(abort.payload.get("stopped").is_none(), "{abort:?}");
+    assert!(reason.starts_with(desktop_server::cli_turn_cap::CAP_STOP_PREFIX) && !reason.contains("by the user"), "{reason}");
+    let paused = evs.iter().find(|e| e.kind == event_kinds::SOLVE_PAUSED).expect("solve.paused after the cap stop");
+    assert_eq!(paused.payload["reason"], "leg_cap", "{paused:?}");
+    let item = &paused.payload["open_items"][0];
+    assert_eq!(item["max"], 4, "{paused:?}");
+    assert!(item["used"].as_u64().unwrap() <= 4, "{paused:?}");
+
+    let (st, _, raw) = raw_http(port, "GET", &format!("/api/sessions/{sid}/solve/view"), &hdrs, b"");
+    assert_eq!(st, 200);
+    let view: Value = serde_json::from_slice(&raw).unwrap();
+    let rs = &view["run_state"];
+    assert_eq!(rs["state"], "paused", "{rs}");
+    assert_eq!(rs["reason"], "leg_cap", "{rs}");
+    assert!(rs["leg_calls_used"].as_u64().unwrap() <= rs["leg_calls_max"].as_u64().unwrap(), "run bar over its cap: {rs}");
+    srv.shutdown();
+}

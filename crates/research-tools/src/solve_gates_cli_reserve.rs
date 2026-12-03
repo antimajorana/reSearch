@@ -4,7 +4,9 @@
 //! and after any tool result (allowed or refused) the CLI writes at least one more generation
 //! before `cli.result`. A tool-boundary gate that excludes its own call and reserves nothing let
 //! an Antigravity leg reach 18 of 16. Counting the gated call itself plus one reserved closing
-//! reply keeps `used <= max` whenever the model ends its turn after a refusal.
+//! reply keeps `used <= max` whenever the model ends its turn after a refusal. When the model
+//! keeps calling tools instead, the desktop stops the CLI turn once the cap is reached
+//! (`desktop-server` `cli_turn_cap`, F5-C2).
 
 use super::cli_inflight::events_excluding_inflight_cli_self;
 use crate::run_budget::is_cli_route;

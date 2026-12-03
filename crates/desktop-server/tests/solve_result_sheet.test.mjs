@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-
 import {
   DONE_LABEL,
   DONE_OPEN_ITEMS_LABEL,

@@ -14,6 +14,7 @@
 use crate::cli_relay::UiRelay;
 pub use crate::cli_turn_setup::{session_route, CliRouteKind, DEFAULT_CLI_MODEL};
 pub(crate) use crate::cli_turn_setup::wants_cli_route;
+use crate::cli_turn_cap::CapWatchSink;
 use crate::cli_turn_setup::{
     core_env_for_profile, path_str, pick_model_for_turn, resolve_cli_turn_profile,
     resolve_core_exe, route_of_first_start,
@@ -294,28 +295,28 @@ pub(crate) fn run_cli_turn(
     };
     let rec = Recorder { ledger, session: session_id.to_string() };
     let mut sink = SseEventSink::new(Arc::clone(&state.sse), session_id);
-    let outcome = run_turn(vendor.as_ref(), &rec, &mut sink, &spec, stop);
+    // F5-C2: a Solve turn is stopped at its model-call cap before another generation starts.
+    let watch_cap = mode == research_tools::paper_key::Mode::Solve;
+    let mut cap_sink = CapWatchSink::new(&mut sink, watch_cap, &state.cfg.data_dir, session_id, stop);
+    let outcome = run_turn(vendor.as_ref(), &rec, &mut cap_sink, &spec, stop);
+    drop(cap_sink);
     drop(relay);
+    // Re-arm a cap stop (a user stop is kept) so the post-turn review, repair and pause run.
+    let cap_stop = stop.clear_cap_stop();
     let report = outcome?;
     record_cli_turn_auth(state, kind, &report.end);
     let cli = kind.cli_name();
+    // A turn stopped at the cap ended its leg like a completed turn, never like a user stop.
+    let capped = cap_stop.is_some() && report.end == TurnEnd::Stopped;
+    if capped || report.end == (TurnEnd::Completed { exit_code: Some(0), init_verified: true }) {
+        drop(session_guard);
+        let text = sink.final_text().to_string();
+        let final_text = if text.is_empty() { report.final_text } else { text };
+        let caller = vendor.caller(session_id);
+        driver.after_cli_turn_success(state, &research, session_id, turn_start_seq, &caller, &final_text, stop)?;
+        return Ok(final_text);
+    }
     match report.end {
-        TurnEnd::Completed { exit_code: Some(0), init_verified: true } => {
-            drop(session_guard);
-            let text = sink.final_text().to_string();
-            let final_text = if text.is_empty() { report.final_text } else { text };
-            let caller = vendor.caller(session_id);
-            driver.after_cli_turn_success(
-                state,
-                &research,
-                session_id,
-                turn_start_seq,
-                &caller,
-                &final_text,
-                stop,
-            )?;
-            Ok(final_text)
-        }
         TurnEnd::Completed { init_verified: false, .. } => match kind {
             CliRouteKind::Claude => Err("Claude Code ended without a verified system/init event; turn aborted".to_string()),
             CliRouteKind::Antigravity => Err(format!("{cli} ended without a verified init event; turn aborted")),

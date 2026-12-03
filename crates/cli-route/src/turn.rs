@@ -32,6 +32,9 @@ pub struct StopHandle(Arc<StopInner>);
 struct StopInner {
     stopped: AtomicBool,
     proc: Mutex<Option<Arc<Mutex<JobProc>>>>,
+    /// Set by [`StopHandle::stop_at_cap`]: the host stopped the turn at a budget cap, not the
+    /// user. A user [`StopHandle::stop`] clears it, so a user stop always wins.
+    cap_reason: Mutex<Option<String>>,
 }
 
 impl StopHandle {
@@ -39,12 +42,57 @@ impl StopHandle {
         Self::default()
     }
 
-    /// Request a stop; kills the CLI tree now if it is running.
+    /// Request a stop (the user, or shutdown); kills the CLI tree now if it is running.
     pub fn stop(&self) {
-        self.0.stopped.store(true, Ordering::Release);
+        {
+            let mut cap = self.0.cap_reason.lock().unwrap_or_else(|e| e.into_inner());
+            *cap = None;
+            self.0.stopped.store(true, Ordering::Release);
+        }
+        self.kill_attached();
+    }
+
+    /// Stop the turn because the host reached a model-call cap (`reason` is recorded in
+    /// `session.abort` instead of "stopped by the user"). No-op when already stopped.
+    pub fn stop_at_cap(&self, reason: &str) {
+        {
+            let mut cap = self.0.cap_reason.lock().unwrap_or_else(|e| e.into_inner());
+            if self.is_stopped() {
+                return;
+            }
+            *cap = Some(reason.to_string());
+            self.0.stopped.store(true, Ordering::Release);
+        }
+        self.kill_attached();
+    }
+
+    /// The cap reason of a [`StopHandle::stop_at_cap`] stop that no user stop overrode.
+    pub fn cap_reason(&self) -> Option<String> {
+        self.0.cap_reason.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Re-arm a handle stopped only by [`StopHandle::stop_at_cap`], so post-turn work (review,
+    /// repair, pause) still runs and a later user stop still reaches it; returns the cap reason.
+    /// A user stop is never undone (`None`).
+    pub fn clear_cap_stop(&self) -> Option<String> {
+        let mut cap = self.0.cap_reason.lock().unwrap_or_else(|e| e.into_inner());
+        let reason = cap.take()?;
+        self.0.stopped.store(false, Ordering::Release);
+        Some(reason)
+    }
+
+    fn kill_attached(&self) {
         let proc = self.0.proc.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(p) = proc {
             p.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
+        }
+    }
+
+    /// `session.abort` payload for a stopped turn: the cap reason, or a user stop.
+    fn abort_payload(&self) -> Value {
+        match self.cap_reason() {
+            Some(reason) => json!({ "reason": reason, "cap_stop": true }),
+            None => json!({ "reason": "stopped by the user", "stopped": true }),
         }
     }
 
@@ -188,7 +236,7 @@ pub fn run_turn(
         rec.emit_into(sink, "cli.version_warning", warn, None)?;
     }
     if stop.is_stopped() {
-        rec.emit_into(sink, "session.abort", json!({ "reason": "stopped by the user", "stopped": true }), None)?;
+        rec.emit_into(sink, "session.abort", stop.abort_payload(), None)?;
         return Ok(TurnReport { end: TurnEnd::Stopped, final_text: String::new() });
     }
 
@@ -405,12 +453,12 @@ fn drive_turn_stream<R: BufRead>(
     }
     if stop.is_stopped() {
         proc.kill();
-        rec.emit_into(sink, "session.abort", json!({ "reason": "stopped by the user", "stopped": true }), None)?;
+        rec.emit_into(sink, "session.abort", stop.abort_payload(), None)?;
         return Ok(TurnReport { end: TurnEnd::Stopped, final_text });
     }
     let exit_code = proc.wait()?;
     if stop.is_stopped() && (exit_code != Some(0) || !init_ok || !result_received) {
-        rec.emit_into(sink, "session.abort", json!({ "reason": "stopped by the user", "stopped": true }), None)?;
+        rec.emit_into(sink, "session.abort", stop.abort_payload(), None)?;
         return Ok(TurnReport { end: TurnEnd::Stopped, final_text });
     }
     let incomplete = match (init_ok, exit_code, result_received) {
