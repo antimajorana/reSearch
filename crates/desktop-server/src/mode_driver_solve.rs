@@ -65,6 +65,11 @@ const SOLVE_ASSETS: &[AssetEntry] = &[
         bytes: include_bytes!("../assets/solve_result_sheet.js"),
     },
     AssetEntry {
+        path: "/assets/solve_draft.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_draft.js"),
+    },
+    AssetEntry {
         path: "/assets/solve_why.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/solve_why.js"),
@@ -250,7 +255,7 @@ impl ModeDriver for SolveModeDriver {
     }
 
     fn build_cli_prompt(&self, ctx: &CliPromptRequest<'_>) -> CliPromptBuild {
-        let prompt = build_solve_cli_prompt(
+        let (prompt, prior) = build_solve_cli_prompt_with_prior(
             ctx.existing,
             ctx.ledger,
             ctx.eff_msg,
@@ -260,10 +265,10 @@ impl ModeDriver for SolveModeDriver {
         );
         CliPromptBuild {
             prompt,
-            replayed: false,
-            history_chars: 0,
-            turns_included: 0,
-            turns_dropped: 0,
+            replayed: prior.chars > 0,
+            history_chars: prior.chars,
+            turns_included: prior.replies_included,
+            turns_dropped: prior.replies_dropped,
         }
     }
 
@@ -372,15 +377,19 @@ impl ModeDriver for SolveModeDriver {
 }
 
 /// Pure deterministic Solve CLI prompt synthesized from `SolveState` (setup + active steps +
-/// open items + handles + frozen `lessons.supplied` notes), never replaying Research transcripts.
+/// open items + handles + bounded prior unverified work on resume + frozen `lessons.supplied`),
+/// never replaying Research transcripts.
 pub fn build_solve_cli_prompt(
-    events: &[Event],
-    ledger: Option<&Ledger>,
-    user_message: &str,
-    conventions: Option<&str>,
-    project_context: Option<&str>,
-    needs_title: bool,
+    events: &[Event], ledger: Option<&Ledger>, user_message: &str, conventions: Option<&str>,
+    project_context: Option<&str>, needs_title: bool,
 ) -> String {
+    build_solve_cli_prompt_with_prior(events, ledger, user_message, conventions, project_context, needs_title).0
+}
+
+pub(crate) fn build_solve_cli_prompt_with_prior(
+    events: &[Event], ledger: Option<&Ledger>, user_message: &str, conventions: Option<&str>,
+    project_context: Option<&str>, needs_title: bool,
+) -> (String, research_tools::solve_draft::PriorWorkSummary) {
     let state = SolveState::from_events(events);
     let mut out = String::new();
     out.push_str(
@@ -391,8 +400,10 @@ pub fn build_solve_cli_prompt(
          A step without `claims` stays Unchecked. Keep the side under test unevaluated \
          (`Integral(...)`, `Derivative(...)`, `Sum(...)`, `UnevaluatedExpr(...)`) and build the \
          other side independently; identical sides return `trivial` and earn no tier. \
-         If a tool returns `GATE <id>: ...`, follow the gate instruction (record via `step_record` \
-         or discard via `ledger_note` starting with `discard:`). \
+         Record progress incrementally via `step_record` well before hitting call limits; do NOT \
+         loop on `arxiv_search`/`literature_search` without recording steps (Gate G1 blocks repeated \
+         searches until you record a step). If a tool returns `GATE <id>: ...`, follow the gate \
+         instruction (record via `step_record` or discard via `ledger_note` starting with `discard:`). \
          Tool keys: `sympy_eval` takes `{\"code\"}`; `step_record` requires `{\"entry_type\",\"summary\",\"details\"}` \
          plus optional `\"depends_on\"` and `\"claims\"`; `solve_finish` requires `{\"final_entry_id\",\"summary_markdown\"}`. \
          Call `solve_finish` when done.\n",
@@ -405,40 +416,30 @@ pub fn build_solve_cli_prompt(
     }
 
     if let Some(setup) = &state.setup {
-        let _ = writeln!(
-            out,
-            "\n## Solve setup (rev {}, kind: {:?})",
-            setup.revision, setup.task_kind
-        );
+        let _ = writeln!(out, "\n## Solve setup (rev {}, kind: {:?})", setup.revision, setup.task_kind);
         let _ = writeln!(out, "Statement: {}", setup.statement);
         if !setup.target.description.trim().is_empty() {
-            let _ = writeln!(
-                out,
-                "Target ({:?}): {}",
-                setup.target.form, setup.target.description
-            );
+            let _ = writeln!(out, "Target ({:?}): {}", setup.target.form, setup.target.description);
         }
         if !setup.conventions.trim().is_empty() {
             let _ = writeln!(out, "Conventions: {}", setup.conventions);
         }
         if !setup.symbols.is_empty() {
-            let syms: Vec<String> = setup
-                .symbols
-                .iter()
-                .map(|s| {
-                    if s.assumptions.is_empty() {
-                        s.name.clone()
-                    } else {
-                        format!("{} ({})", s.name, s.assumptions.join(", "))
-                    }
-                })
-                .collect();
+            let syms: Vec<String> = setup.symbols.iter().map(|s| {
+                if s.assumptions.is_empty() { s.name.clone() } else { format!("{} ({})", s.name, s.assumptions.join(", ")) }
+            }).collect();
             let _ = writeln!(out, "Symbols: {}", syms.join("; "));
         }
         if !setup.done.is_empty() {
             let ids: Vec<&str> = setup.done.iter().map(|c| c.id.as_str()).collect();
             let _ = writeln!(out, "Done criteria: {}", ids.join(", "));
         }
+        let used = research_tools::run_budget::count_model_calls(events, research_tools::run_budget::RunScope::All);
+        let _ = writeln!(
+            out,
+            "Budgets: {used}/{} run model calls used, {} per leg (record steps incrementally before limits).",
+            setup.budgets.max_model_calls, setup.budgets.max_model_calls_per_leg
+        );
         let workflow = match setup.task_kind {
             TaskKind::Calculate => "Record cited computation steps first (`symbolic_computation`) with saved handles and `claims`, then a `final_answer` whose `claims` state the target before calling `solve_finish` (put derivation prose in those steps' `details` rather than claim-less intermediate `derivation` steps, which lower `effective_tier` below Verified).",
             TaskKind::Prove => "Decompose the proof into steps, attach saved-handle `claims` wherever symbolic sub-identities occur, and conclude with a `final_answer` step before calling `solve_finish`.",
@@ -551,11 +552,25 @@ pub fn build_solve_cli_prompt(
         }
     }
 
+    let prior = if state.done.is_none() && events.iter().any(|e| e.kind == "session.start") {
+        research_tools::solve_draft::render_prior_work_for_resume(
+            events,
+            research_tools::solve_draft::DEFAULT_CLI_PRIOR_WORK_BUDGET_CHARS,
+            true,
+        )
+    } else {
+        research_tools::solve_draft::PriorWorkSummary::default()
+    };
+    if !prior.markdown.is_empty() {
+        out.push('\n');
+        out.push_str(&prior.markdown);
+    }
+
     let _ = writeln!(out, "\n{SOLVE_HANDLE_SURVIVAL_LINE}");
     if !user_message.trim().is_empty() {
         let _ = write!(out, "\n## Current request\n{user_message}");
     }
-    out
+    (out, prior)
 }
 
 #[cfg(test)]

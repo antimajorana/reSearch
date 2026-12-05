@@ -454,6 +454,13 @@ pub fn build_solve_view_from_projection(
     let live_done = crate::cli_turn_solve::project_live_done(state);
     let done_json = helpers::overlay_live_done(state.done.as_ref(), live_done.as_ref());
     let result_sheet = crate::cli_turn_solve::build_ledger_result_sheet_with_live(state, live_done.as_ref());
+    let unverified_draft = research_tools::solve_draft::build_unverified_draft_view(
+        state,
+        &proj.draft,
+        proj.model_calls.total(),
+        running,
+        result_sheet.get("done").and_then(Value::as_bool) == Some(true),
+    );
 
     let mut out = json!({
         "setup": setup_json,
@@ -469,6 +476,7 @@ pub fn build_solve_view_from_projection(
         "done": done_json,
         "done_history": state.done_history,
         "result_sheet": result_sheet,
+        "unverified_draft": unverified_draft,
         "plan": state.plan,
         "toolbox": toolbox,
         "approval_grants": approval_grants,

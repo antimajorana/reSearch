@@ -373,7 +373,7 @@ export function createModeStagesController(deps = {}) {
           return safePost(`/api/sessions/${encSid}/solve/continue`, payload);
         },
         onRetry: () => safePost(`/api/sessions/${encSid}/solve/continue`, {}),
-        onStop: () => safePost(`/api/sessions/${encSid}/stop`, {}),
+        onStop: () => safePost(`/api/sessions/${encSid}/stop`, {}), onEditSetup: raiseBudget.run,
         onFork: async (step) => {
           const atSeq = Number.isFinite(Number(step?.seq)) ? { at_seq: Number(step.seq) } : {};
           const res = await fetchJson('POST', `/api/sessions/${encSid}/fork`, atSeq);

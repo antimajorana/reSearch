@@ -172,7 +172,7 @@ export function describeRunError(err, state, _modelCalls) {
 const SOLVE_PAUSE_WORDS = Object.freeze({
   leg_cap: 'model-call limit for this leg reached',
   budget: 'run budget reached',
-  gate_bounces: 'too many blocked steps',
+  gate_bounces: 'repeated blocked tool calls',
   verification_stuck: 'verification is not progressing',
   approval_needed: 'waiting for approval',
   worker_restarted: 'calculation worker restarted',

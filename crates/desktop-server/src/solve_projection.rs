@@ -8,6 +8,7 @@ use research_tools::lessons_prompt::{
 };
 use research_tools::paper_key::Mode;
 use research_tools::run_budget_fold::ModelCallCounter;
+use research_tools::solve_draft::SolveDraftProjection;
 use research_tools::solve_model::event_kinds;
 use research_tools::solve_state::SolveState;
 use research_tools::tool_profile::{
@@ -31,6 +32,7 @@ pub enum SympyCodeSource {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolveViewProjection {
     pub solve: SolveState,
+    pub draft: SolveDraftProjection,
     pub mode: Mode,
     pub model_calls: ModelCallCounter,
     has_leg_start: bool,
@@ -48,6 +50,7 @@ impl Default for SolveViewProjection {
     fn default() -> Self {
         Self {
             solve: SolveState::new(),
+            draft: SolveDraftProjection::default(),
             mode: Mode::Research,
             model_calls: ModelCallCounter::default(),
             has_leg_start: false,
@@ -70,6 +73,7 @@ impl SessionProjection for SolveViewProjection {
 
     fn apply(&mut self, ev: &Event) {
         self.solve.apply(ev);
+        self.draft.apply(ev);
         self.model_calls.apply_event(ev);
 
         match ev.kind.as_str() {

@@ -27,8 +27,13 @@ use tools::{Gate, GateChain, GateDecision, GateRefusal, GateRequest, WorkerEpoch
 mod cli_inflight;
 #[path = "solve_gates_cli_reserve.rs"]
 mod cli_reserve;
+#[path = "solve_gates_progress.rs"]
+mod progress;
 #[path = "solve_gates_run_budget.rs"]
 mod run_budget_preflight;
+pub use progress::{
+    check_search_without_steps, MAX_RESUME_SEARCHES_WITHOUT_ANY_STEP, MAX_SEARCHES_WITHOUT_STEP,
+};
 pub use run_budget_preflight::{exhausted_run_budget, run_budget_exhausted_message};
 
 const DEFAULT_MAX_GATE_BOUNCES: u32 = 3;
@@ -273,31 +278,26 @@ impl SolveGate {
     fn inspect_triggers(&self, state: &SolveState, events: &[Event]) -> Option<PauseTrigger> {
         let leg_start = self.leg_start_seq.load(Ordering::SeqCst);
         let run_start = self.run_start_seq.load(Ordering::SeqCst);
-        if let Some(t) = detect_g5_gate_bounces(state).or_else(|| detect_g6_verification_stuck(state, events)) {
-            return Some(t);
-        }
+        let mut g6 = detect_g6_verification_stuck(state, events);
+        let mut staged_budget = None;
         if let Some(staged) = self.active_stage_budget(events, state) {
-            if let Some(t) = detect_debug_depth_exceeded(state, events, staged.max_debug_depth) {
-                return Some(t);
-            }
+            g6 = g6.or_else(|| detect_debug_depth_exceeded(state, events, staged.max_debug_depth));
             let stage = current_solve_stage(events, run_start);
             let cap = staged.active_call_cap(stage);
             let used = count_model_calls(events, RunScope::AfterSeq(run_start));
             if used >= u64::from(cap) {
-                return Some(pause(
+                staged_budget = Some(pause(
                     PauseReason::Budget,
                     format!("solve `{}` stage model call cap reached ({used} / {cap}); pause or escalate required (`budget`)", stage.as_str()),
                     json!({ "kind": "stage_budget_model_calls", "stage": stage.as_str(), "used": used, "max": cap }),
                 ));
             }
         }
-        detect_g4_budget(state, events, leg_start, run_start, self.elapsed())
+        progress::prioritize_pause_triggers(state, events, leg_start, run_start, self.elapsed(), g6, staged_budget)
     }
 
     pub fn check_pause_trigger(&self, session: &str) -> Result<Option<PauseTrigger>, String> {
-        let Some(ledger) = Ledger::open_readonly(&self.env.data_dir).map_err(|e| e.to_string())? else {
-            return Ok(None);
-        };
+        let Some(ledger) = Ledger::open_readonly(&self.env.data_dir).map_err(|e| e.to_string())? else { return Ok(None); };
         let events = ledger.read_session(session).map_err(|e| e.to_string())?;
         Ok(self.inspect_triggers(&SolveState::from_events(&events), &events))
     }
@@ -305,9 +305,7 @@ impl SolveGate {
     pub fn check_and_emit_pause(&self, session: &str, leg: u32, turn: u32) -> Result<Option<SolvePaused>, String> {
         let ledger = Ledger::open(&self.env.data_dir).map_err(|e| e.to_string())?;
         let events = ledger.read_session(session).map_err(|e| e.to_string())?;
-        let Some(trigger) = self.inspect_triggers(&SolveState::from_events(&events), &events) else {
-            return Ok(None);
-        };
+        let Some(trigger) = self.inspect_triggers(&SolveState::from_events(&events), &events) else { return Ok(None); };
         let used = count_model_calls(&events, RunScope::All) as u32;
         Ok(Some(emit_solve_paused(&ledger, session, &trigger, leg, turn, used)?))
     }
@@ -315,9 +313,7 @@ impl SolveGate {
 
 impl Gate for SolveGate {
     fn before(&self, req: &GateRequest<'_>) -> GateDecision {
-        if req.caller == SOLVE_CHECK_CALLER {
-            return GateDecision::Allow;
-        }
+        if req.caller == SOLVE_CHECK_CALLER { return GateDecision::Allow; }
         let events = match Ledger::open_readonly(&self.env.data_dir) {
             Ok(Some(ledger)) => match ledger.read_session(req.session) {
                 Ok(events) => events,
@@ -327,18 +323,21 @@ impl Gate for SolveGate {
             Err(_) => return GateDecision::Block(GateRefusal::new("G0", "failed to open ledger for Solve gate inspection")),
         };
         let state = SolveState::from_events(&events);
+        let leg_start = self.leg_start_seq.load(Ordering::SeqCst);
+        let run_start = self.run_start_seq.load(Ordering::SeqCst);
         if !matches!(req.caller, "user" | SOLVE_CHECK_CALLER) {
-            let leg_start = self.leg_start_seq.load(Ordering::SeqCst);
             let (gate_events, reserved) = cli_reserve::events_for_gate(&events, req, leg_start);
             if let Some(mut trigger) = self.inspect_triggers(&state, &gate_events) {
                 let counted = trigger.open_items.first().and_then(|i| i["used"].as_u64()).is_some();
                 if reserved && counted {
                     trigger.message.push_str(" (this count includes 1 call reserved for the CLI's closing reply)");
                 }
-                // Terminal submission at the cap: let it through to G7 (mirrors in-core `leg_cap_override`).
-                let finishing_at_cap = req.tool_id == SOLVE_FINISH
-                    && matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget);
-                if !finishing_at_cap {
+                let at_cap = matches!(trigger.reason, PauseReason::LegCap | PauseReason::Budget);
+                let g5_active = detect_g5_gate_bounces(&state).is_some();
+                let allow_at_cap = at_cap && !g5_active
+                    && (req.tool_id == SOLVE_FINISH
+                        || (req.tool_id == STEP_RECORD && progress::step_record_allowed_at_cap(&state, &events, leg_start, run_start)));
+                if !allow_at_cap {
                     let gate_id = match trigger.reason {
                         PauseReason::GateBounces => "G5",
                         PauseReason::VerificationStuck => "G6",
@@ -349,9 +348,7 @@ impl Gate for SolveGate {
             }
         }
         if req.tool_id == COMPUTE_BLIND {
-            if let Err(msg) = check_g3_blind_compute(req.args) {
-                return GateDecision::Block(GateRefusal::new("G3", msg));
-            }
+            if let Err(msg) = check_g3_blind_compute(req.args) { return GateDecision::Block(GateRefusal::new("G3", msg)); }
         }
         if req.tool_id == SOLVE_FINISH {
             let final_id = req.args.get("final_entry_id").and_then(Value::as_str).map(str::trim).unwrap_or("");
@@ -360,24 +357,20 @@ impl Gate for SolveGate {
                 return GateDecision::Block(GateRefusal::new("G7", msg));
             }
         }
-        if let Err(msg) = check_g1_pending_runs(&state, req.caller, req.tool_id) {
+        if let Err(msg) = check_g1_pending_runs(&state, req.caller, req.tool_id)
+            .and_then(|()| progress::check_search_without_steps(&state, &events, req.caller, req.tool_id, leg_start, Some(req.call_id)))
+        {
             return GateDecision::Block(GateRefusal::new("G1", msg));
         }
         GateDecision::Allow
     }
 }
 
-/// Evaluate pause triggers G5 -> G6 -> G4 in priority order.
+/// Evaluate pause triggers with G4 budget/leg-cap preserved over cascading G5 bounces.
 pub fn inspect_pause_triggers(
-    state: &SolveState,
-    events: &[Event],
-    leg_start_seq: u64,
-    run_start_seq: u64,
-    elapsed: Duration,
+    state: &SolveState, events: &[Event], leg_start_seq: u64, run_start_seq: u64, elapsed: Duration,
 ) -> Option<PauseTrigger> {
-    detect_g5_gate_bounces(state)
-        .or_else(|| detect_g6_verification_stuck(state, events))
-        .or_else(|| detect_g4_budget(state, events, leg_start_seq, run_start_seq, elapsed))
+    progress::prioritize_pause_triggers(state, events, leg_start_seq, run_start_seq, elapsed, detect_g6_verification_stuck(state, events), None)
 }
 
 /// G5 (`solve.md` 5.4, rule R12): `max_gate_bounces` consecutive gate refusals pause the run.

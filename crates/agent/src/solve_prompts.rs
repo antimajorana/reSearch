@@ -81,9 +81,12 @@ constant/result on both sides — identical-side claims return `trivial` and ear
 handles with `expr_show`.\n",
     );
     out.push_str(
-        "2. Gate G1 (Interpret Runs): Never leave more than 3 successful `sympy_eval` runs \
-un-cited. Either cite each run in `step_record.tool_call_refs` or discard exploratory runs via \
-`ledger_note` with text starting `\"discard: \"`.\n",
+        "2. Gate G1 (Record Incrementally): Never leave more than 3 successful `sympy_eval` runs \
+un-cited, and do not loop on `arxiv_search`/`literature_search` without recording steps (Gate G1 \
+blocks repeated literature searches once 6 run without a solver `step_record`). Record established \
+findings, hypotheses, or partial derivations incrementally via `step_record` (`assumption`, \
+`reference_lookup`, `derivation`, `symbolic_computation`, or `blocked`) well before hitting call \
+limits, or discard exploratory `sympy_eval` runs via `ledger_note` starting `\"discard: \"`.\n",
     );
     out.push_str(
         "3. Structured Proof Graph (`step_record`): Cite `depends_on` explicitly (host also tracks \

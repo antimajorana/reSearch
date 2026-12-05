@@ -246,3 +246,45 @@
   border-color: transparent;
 }
 
+/* Unverified draft & actionable stop-cause panel (solve_draft.js) */
+.solve-unverified-draft {
+  background: var(--bg-elevated, #ffffff);
+  border: 1px dashed var(--status-warn-border, #f6d57a);
+  border-left: 3px dashed var(--status-warn, #9a5b00);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.solve-draft-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.solve-draft-title { margin: 0; font-size: 14.5px; font-weight: 600; }
+.solve-draft-notice { margin: 0; font-size: 12px; color: var(--ink-muted, #606569); }
+.solve-stop-cause {
+  background: var(--status-warn-bg, #fef7e0);
+  border: 1px solid var(--status-warn-border, #f6d57a);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.solve-stop-cause-headline { color: var(--ink-primary, #1f1f1f); }
+.solve-stop-cause-detail, .solve-draft-activity { margin: 0; color: var(--ink-secondary, #444746); font-size: 12px; }
+.solve-stop-cause-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.solve-stop-cause-next { font-size: 12px; color: var(--ink-primary, #1f1f1f); }
+.solve-draft-reply, .solve-draft-earlier {
+  border: 1px solid var(--border-subtle, #dce1e8);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--bg-surface, #f8fafd);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.solve-draft-reply-meta, .solve-draft-earlier-summary { font-size: 12px; font-weight: 600; color: var(--ink-secondary, #444746); }
+.solve-draft-earlier-summary { cursor: pointer; }
+.solve-draft-reply-body { font-size: 13px; line-height: 1.5; }
+
+

@@ -17,13 +17,14 @@ import {
   DONE_LABEL, DONE_OPEN_ITEMS_LABEL, NOT_DONE_LABEL,
   computeFinalClosureIds, describeCriterion, renderSolveResultSheet, resolveDoneHeading,
 } from './solve_result_sheet.js';
+import { renderSolveUnverifiedDraft } from './solve_draft.js';
 import { createSolveWhyPopover } from './solve_why.js';
 import { formatEntryTypeLabel } from './solve_why_helpers.js';
 import { mountWriteupButton } from './writeup_btn.js';
 
 export {
   DONE_LABEL, DONE_OPEN_ITEMS_LABEL, NOT_DONE_LABEL,
-  computeFinalClosureIds, describeCriterion, renderSolveResultSheet, resolveDoneHeading,
+  computeFinalClosureIds, describeCriterion, renderSolveResultSheet, renderSolveUnverifiedDraft, resolveDoneHeading,
 };
 export const CLOSURE_FILTER_LABEL = 'Closure of the final answer';
 
@@ -400,6 +401,12 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
       katex: opts.katex, onSelectStep: selectStep, onOpenWhy: openWhy, onAck: opts.onAck,
     });
     if (resultSheet) mainCol.append(resultSheet);
+    if (!resultSheet || view.result_sheet?.done === false) {
+      const draftCard = renderSolveUnverifiedDraft(doc, view.unverified_draft, {
+        katex: opts.katex, onEditSetup: opts.onEditSetup,
+      });
+      if (draftCard) mainCol.append(draftCard);
+    }
 
     const toolbar = el(doc, 'div', 'solve-steps-toolbar');
     toolbar.append(el(doc, 'h3', 'solve-section-title', 'Derivation'));

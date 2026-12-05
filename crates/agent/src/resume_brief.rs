@@ -40,6 +40,14 @@ pub fn build_resume_brief(events: &[Event], upto_seq: u64, budget_chars: usize) 
     let table_sec = render_active_steps_table(&state);
     let open_sec = render_open_items_section(&state);
     let handles_sec = render_handles_section(&state);
+    let prior_budget = (budget_chars / 3)
+        .min(research_tools::solve_draft::DEFAULT_CLI_PRIOR_WORK_BUDGET_CHARS);
+    let prior_work_sec = if state.done.is_none() {
+        research_tools::solve_draft::render_prior_work_for_resume(&prefix, prior_budget, false)
+            .markdown
+    } else {
+        String::new()
+    };
     let (closure_detail_sec, non_closure_sec) = render_closure_and_older_sections(&state);
     let turns_sec = render_last_turns_verbatim(&prefix, 4);
 
@@ -52,6 +60,7 @@ pub fn build_resume_brief(events: &[Event], upto_seq: u64, budget_chars: usize) 
         open_sec,
         handles_sec,
         table_sec,
+        prior_work_sec,
         non_closure_sec,
         closure_detail_sec,
         turns_sec,
@@ -452,6 +461,22 @@ fn render_last_turns_verbatim(events: &[Event], max_turns: usize) -> String {
             "model.text" => {
                 if let Some(t) = ev.payload.get("text").and_then(Value::as_str) {
                     bucket.push(format!("Assistant: {t}"));
+                }
+            }
+            "cli.result" => {
+                if ev.payload.get("is_error").and_then(Value::as_bool) != Some(true) {
+                    if let Some(t) = ev
+                        .payload
+                        .get("result")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let line = format!("Assistant: {t}");
+                        if bucket.last().map(String::as_str) != Some(line.as_str()) {
+                            bucket.push(line);
+                        }
+                    }
                 }
             }
             "model.tool_use" => {
