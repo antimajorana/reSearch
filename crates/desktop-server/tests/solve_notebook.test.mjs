@@ -3,6 +3,7 @@ import test from 'node:test';
 import { makeStageDom } from './stage_dom_fixture.mjs';
 import { createSolveDiscussion } from '../assets/solve_discussion.js';
 import { cases, referenceExperiment } from '../assets/solve_benchmarks.js';
+import { createSolveSetupView } from '../assets/solve_setup.js';
 
 function guided(branch = 0, version = 9) {
   return {
@@ -111,6 +112,48 @@ test('Notes, local checks and grading stay available without a model or call bud
     assert.deepEqual(changes[2].ratings, [0, 0, 0, 0]);
     assert.equal(turns.length, 0);
     assert.equal(dom.innerHtmlWrites, 0);
+  } finally { dom.restore(); }
+});
+
+test('Solve setup redraws keep the open benchmark picker and protect the statement draft', () => {
+  const dom = makeStageDom();
+  try {
+    const host = document.createElement('div');
+    const view = createSolveSetupView(host);
+    const picker = host.querySelector('.solve-benchmarks');
+    const select = picker.querySelector('select');
+    const load = picker.querySelector('button');
+    picker.open = true;
+    select.value = '2';
+
+    view.applyView({
+      connected_models: [{ provider: 'openai', model: 'A' }],
+      toolbox: { available: true, line: 'Toolbox: ready' },
+    });
+    assert.ok(host.querySelector('.solve-benchmarks') === picker);
+    assert.equal(picker.open, true);
+    assert.equal(select.value, '2');
+
+    const input = host.querySelector('#solve-statement-input');
+    input.value = 'Keep this draft.';
+    input.dispatch('input');
+    view.applyPrefill({ prefill: {} });
+    load.dispatch('click');
+    assert.equal(host.querySelector('#solve-statement-input').value, 'Keep this draft.');
+
+    const updatedInput = host.querySelector('#solve-statement-input');
+    updatedInput.value = '';
+    updatedInput.dispatch('input');
+    load.dispatch('click');
+    assert.equal(host.querySelector('#solve-statement-input').value, cases[2].statement);
+    assert.equal(select.value, '2');
+
+    view.destroy();
+    createSolveSetupView(host);
+    const nextPicker = host.querySelector('.solve-benchmarks');
+    assert.notEqual(nextPicker, picker);
+    assert.equal(nextPicker.open, false);
+    assert.equal(nextPicker.querySelector('select').value, '0');
   } finally { dom.restore(); }
 });
 

@@ -3,7 +3,8 @@
 use super::{SolveDiscussion, SolveReply};
 use agent::solve_prompts::GuidedSolveTurn;
 use ledger::Event;
-use research_tools::solve_model::{event_kinds, SolveSetup};
+use research_tools::solve_model::{event_kinds, StepOrigin};
+use research_tools::solve_state::SolveState;
 use serde_json::{json, Value};
 
 /// When the visible history rolls over, retain the current method, the
@@ -39,20 +40,49 @@ impl EarlierProgress {
     }
 }
 
+const STEP_LIMIT: usize = 16_000;
+
+// Keep the conclusion as well as the hypotheses when compressing older work.
 fn excerpt(text: &str, limit: usize) -> String {
-    let mut result: String = text.chars().take(limit).collect();
-    if result.len() < text.len() {
-        result.push('…');
+    let len = text.chars().count();
+    if len <= limit {
+        return text.to_owned();
     }
-    result
+    let start: String = text.chars().take(limit / 2).collect();
+    let end: String = text.chars().skip(len - limit / 2).collect();
+    format!("{start}\n[… middle omitted …]\n{end}")
 }
 
-fn exchange(reply: &SolveReply) -> Value {
+fn exchange(reply: &SolveReply, focused: bool) -> Value {
     json!({
         "action": reply.guided_action,
         "user_direction": excerpt(&reply.question, 1800),
-        "proposed_work": excerpt(&reply.text, 3600),
+        "proposed_work": excerpt(&reply.text, if focused { STEP_LIMIT } else { 3600 }),
     })
+}
+
+// Setup entries are already represented by conventions, symbols and assumptions.
+// Include only additional public givens, never derived work, tool inputs or entire papers.
+fn given_steps(state: &SolveState) -> Value {
+    let entries: Vec<_> = state
+        .active_entries()
+        .into_iter()
+        .filter(|e| matches!(e.origin, Some(StepOrigin::Given | StepOrigin::User)))
+        .collect();
+    let count = entries.len().min(64);
+    let per_entry = 32_000 / count.max(1);
+    let steps: Vec<_> = entries
+        .iter()
+        .take(count)
+        .map(|e| {
+            json!({
+                "id": e.entry_id,
+                "summary": excerpt(&e.summary, 240),
+                "details": excerpt(&e.details, per_entry),
+            })
+        })
+        .collect();
+    json!({"entries": steps, "omitted_entries": entries.len() - count})
 }
 
 impl SolveDiscussion {
@@ -157,7 +187,9 @@ impl SolveDiscussion {
             "explain" => Ok("explain"),
             "check" => Ok("check"),
             "challenge" => Ok("challenge"),
-            "review" if self.last_step().is_none() => Err("Take a step before requesting a review.".into()),
+            "review" if self.last_step().is_none() => {
+                Err("Take a step before requesting a review.".into())
+            }
             "review" => Ok("review"),
             "recap" => Ok("recap"),
             _ => Err("Choose a valid discussion action.".into()),
@@ -166,10 +198,14 @@ impl SolveDiscussion {
 
     pub(crate) fn prepare_turn(
         events: &[Event],
-        setup: &SolveSetup,
+        state: &SolveState,
         req: &Value,
         note: &str,
     ) -> Result<Option<GuidedSolveTurn>, String> {
+        let setup = state
+            .setup
+            .as_ref()
+            .ok_or("Save your problem before starting.")?;
         if !Self::enabled(events) {
             if req.get("guided_action").is_some() {
                 return Err(
@@ -192,13 +228,20 @@ impl SolveDiscussion {
             }
             let provider = agent::ProviderKind::parse(&verifier.provider)?;
             let chosen = provider.resolve_model(name);
-            let author = step.model.as_deref().ok_or("The author of this step is unknown. Use Check my work instead.")?;
-            if chosen.eq_ignore_ascii_case(author) || name.eq_ignore_ascii_case(author)
-                || name.eq_ignore_ascii_case(setup.roles.solver.model.trim()) {
+            let author = step
+                .model
+                .as_deref()
+                .ok_or("The author of this step is unknown. Use Check my work instead.")?;
+            if chosen.eq_ignore_ascii_case(author)
+                || name.eq_ignore_ascii_case(author)
+                || name.eq_ignore_ascii_case(setup.roles.solver.model.trim())
+            {
                 return Err("Select a different model for a second opinion in Edit setup.".into());
             }
-            if step.text.chars().count() > 16000 {
-                return Err("This step is too long to review intact. Ask for a shorter revision.".into());
+            if step.text.chars().count() > STEP_LIMIT {
+                return Err(
+                    "This step is too long to review intact. Ask for a shorter revision.".into(),
+                );
             }
         }
         // Pin the chosen method and the user's corrections even when the initial
@@ -212,6 +255,12 @@ impl SolveDiscussion {
             .collect();
         turns.reverse();
         let oldest = turns.first().map_or(0, |r| r.seq);
+        let latest = turns.last().map(|r| r.seq);
+        let focus = discussion
+            .last_step()
+            .or_else(|| discussion.last_comparison())
+            .map(|r| r.seq);
+        let context = |r: &SolveReply| exchange(r, Some(r.seq) == focus || Some(r.seq) == latest);
         let earlier: Vec<_> = discussion
             .replies
             .iter()
@@ -239,26 +288,39 @@ impl SolveDiscussion {
             "statement": setup.statement, "task": setup.task_kind, "target": setup.target,
             "conventions": setup.conventions, "assumptions": setup.assumptions,
             "symbols": setup.symbols, "dimensions": setup.dimensions,
+            "given_steps": given_steps(state),
         });
         // Give a reviewer the step and its premises, without earlier review verdicts.
         let history = if action == "review" {
-            let step = discussion.last_step().ok_or("There is no step to review.")?;
-            let mut prior = discussion.replies.iter().rev()
-                .filter(|r| r.seq < step.seq && !r.refusal &&
-                    matches!(r.guided_action.as_deref(), Some("step" | "revise")))
-                .take(5).map(exchange).collect::<Vec<_>>();
+            let step = discussion
+                .last_step()
+                .ok_or("There is no step to review.")?;
+            let mut prior = discussion
+                .replies
+                .iter()
+                .rev()
+                .filter(|r| {
+                    r.seq < step.seq
+                        && !r.refusal
+                        && matches!(r.guided_action.as_deref(), Some("step" | "revise"))
+                })
+                .take(5)
+                .map(|r| exchange(r, false))
+                .collect::<Vec<_>>();
             prior.reverse();
             json!({"notebook":discussion.notebook_context(), "prior_proposals":prior,
                    "step_to_review":step.text, "question":step.question, "step_id":step.seq})
-        } else { json!({
-            "notebook":discussion.notebook_context(),
-            "earlier_approaches": discussion.last_comparison().filter(|r| r.seq < oldest).map(exchange),
-            "initial_direction": discussion.chosen_direction().map(|s| excerpt(s, 1800)),
-            "current_step_if_outside_recent_exchanges": discussion.last_step().filter(|r| r.seq < oldest).map(exchange),
-            "earlier_step_excerpts": earlier_steps.into_iter().rev().collect::<Vec<_>>(),
-            "earlier_user_notes": earlier.into_iter().rev().collect::<Vec<_>>(),
-            "recent_exchanges": turns.into_iter().map(exchange).collect::<Vec<_>>(),
-        }) };
+        } else {
+            json!({
+                "notebook":discussion.notebook_context(),
+                "earlier_approaches": discussion.last_comparison().filter(|r| r.seq < oldest).map(context),
+                "initial_direction": discussion.chosen_direction().map(|s| excerpt(s, 1800)),
+                "current_step_if_outside_recent_exchanges": discussion.last_step().filter(|r| r.seq < oldest).map(context),
+                "earlier_step_excerpts": earlier_steps.into_iter().rev().collect::<Vec<_>>(),
+                "earlier_user_notes": earlier.into_iter().rev().collect::<Vec<_>>(),
+                "recent_exchanges": turns.into_iter().map(context).collect::<Vec<_>>(),
+            })
+        };
         let message = format!(
             "Problem and assumptions\n{problem}\n\nQuoted work so far (tentative)\n{history}\n\n\
              Requested action: {action}\nUser direction for this turn\n{}",
@@ -271,6 +333,97 @@ impl SolveDiscussion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn record(log: &mut Vec<Event>, kind: &str, payload: Value) {
+        log.push(Event {
+            session: "guided-context".into(),
+            seq: log.len() as u64 + 1,
+            ts_ms: 0,
+            kind: kind.into(),
+            schema_version: 1,
+            payload,
+            prev_hash: String::new(),
+            event_hash: String::new(),
+        });
+    }
+
+    #[test]
+    fn given_premises_and_the_current_conclusion_reach_the_solver_and_reviewer() {
+        let mut log = vec![];
+        record(
+            &mut log,
+            "solve.setup",
+            json!({
+                "revision": 1, "work_together": true, "statement": "Evaluate c squared.",
+                "task_kind": "calculate", "target": {"form":"closed_form","description":"value"},
+                "roles": {
+                    "solver": {"provider":"openai","model":"gpt-4.1"},
+                    "verifier": {"provider":"openai","model":"gpt-4.1-mini"}
+                },
+                "tool_profile":"solve/1", "math_sha256":"test"
+            }),
+        );
+        for (id, origin, details) in [
+            ("e-1", "given", "Old premise"),
+            ("e-2", "given", "Calibration says c is 137"),
+            ("e-3", "solver", "Different automatic answer"),
+            ("e-4", "user", "Use the positive root"),
+        ] {
+            record(
+                &mut log,
+                "proof.entry",
+                json!({
+                    "entry_id": id, "entry_type": "assumption", "origin": origin, "details": details
+                }),
+            );
+        }
+        record(
+            &mut log,
+            "proof.supersede",
+            json!({"entry_id":"e-1","replaced_by":"e-2"}),
+        );
+        let request = |events: &[Event], action: &str| {
+            let state = SolveState::from_events(events);
+            let req = json!({"guided_action":action});
+            let msg = SolveDiscussion::prepare_turn(events, &state, &req, "")
+                .unwrap()
+                .unwrap()
+                .message;
+            assert!(msg.contains("Calibration says c is 137"));
+            assert!(msg.contains("Use the positive root"));
+            assert!(!msg.contains("Old premise"));
+            assert!(!msg.contains("Different automatic answer"));
+            msg
+        };
+        request(&log, "approaches");
+        let solution = format!("{}Conclusion at the end", "α".repeat(4_000));
+        let respond = |events: &mut Vec<Event>, action: &str, text: &str| {
+            record(
+                events,
+                "session.start",
+                json!({"guided_action":action, "model":"gpt-4.1"}),
+            );
+            record(events, "model.text", json!({"text": text}));
+            record(events, "session.end", json!({}));
+        };
+        respond(&mut log, "approaches", "Two choices");
+        respond(&mut log, "step", &solution);
+        assert!(request(&log, "explain").contains(&solution));
+        for _ in 0..6 {
+            respond(&mut log, "explain", "Clarification");
+        }
+        assert!(request(&log, "check").contains(&solution));
+        assert!(request(&log, "review").contains(&solution));
+    }
+
+    #[test]
+    fn excerpts_mark_omissions_and_preserve_both_ends_on_character_boundaries() {
+        let text = format!("αβ{}δω", "漢".repeat(STEP_LIMIT));
+        let clipped = excerpt(&text, STEP_LIMIT);
+        assert!(clipped.starts_with("αβ") && clipped.ends_with("δω"));
+        assert!(clipped.contains("middle omitted"));
+        assert_eq!(excerpt("αβδω", 4), "αβδω");
+    }
 
     fn answer(d: &mut SolveDiscussion, seq: u64, action: &str, question: &str, refusal: bool) {
         d.guided_action = Some(action.into());

@@ -39,9 +39,12 @@ export const cases = [
   },
 ];
 
-export function benchmarkChooser(node, state, choose) {
+export function benchmarkChooser(node, getStatement, choose) {
   const panel = node('details', 'solve-benchmarks');
-  panel.append(node('summary', '', 'Try a benchmark problem'));
+  panel.open = false;
+  const summary = node('summary', '', 'Try a benchmark problem');
+  summary.setAttribute('data-testid', 'solve-benchmark-toggle');
+  panel.append(summary);
   const select = node('select', 'text-input');
   select.setAttribute('aria-label', 'Benchmark problem');
   cases.forEach((c, i) => {
@@ -49,14 +52,18 @@ export function benchmarkChooser(node, state, choose) {
     option.value = String(i);
     select.append(option);
   });
+  select.value = '0';
   const button = node('button', 'pill-btn sm', 'Load problem');
   button.type = 'button';
-  const notice = node('span', 'solve-muted', 'Start with a known solution. Try open questions after calibrating your judgment.');
+  button.setAttribute('data-testid', 'solve-benchmark-load');
+  const help = 'Start with a known solution. Try open questions after calibrating your judgment.';
+  const notice = node('span', 'solve-muted', help);
   button.addEventListener('click', () => {
-    if (state.statement?.trim()) {
+    if (getStatement()?.trim()) {
       notice.textContent = 'Clear the statement first or start a new Solve session to keep your current problem.';
       return;
     }
+    notice.textContent = help;
     choose(cases[Number(select.value) || 0]);
   });
   const row = node('div', 'solve-book-row');

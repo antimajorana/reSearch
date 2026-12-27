@@ -144,6 +144,7 @@ export function createSolveSetupView(host, options = {}) {
   let approvalCardApi = null, activeRunBtn = null, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
   let lastPickerSig = '', rechecking = false, modelsInPlace = null, noModelBanner = null;
+  let benchmarkPanel = null;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
 
@@ -395,7 +396,7 @@ export function createSolveSetupView(host, options = {}) {
     together.className += ' solve-together-option';
     together.append(el('span', 'solve-muted', 'Compare approaches first. Then pause after each step for your direction.'));
     card.append(together);
-    if (state.phase !== 'revising') card.append(benchmarkChooser(el, state, task => {
+    if (state.phase !== 'revising') card.append(benchmarkPanel ??= benchmarkChooser(el, () => state.statement, task => {
       switchTaskKind(state, task.kind);
       state.workTogether = true;
       state.statement = task.statement;
@@ -536,6 +537,7 @@ export function createSolveSetupView(host, options = {}) {
 
   function render() {
     lastPickerSig = JSON.stringify(getPickerSettings());
+    if (state.phase !== 'setup') benchmarkPanel = null;
     if (activeOptionsDetails && typeof activeOptionsDetails.open === 'boolean') {
       const liveOpen = Boolean(activeOptionsDetails.open);
       if (liveOpen !== lastRenderedOptionsOpen) {

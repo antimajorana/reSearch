@@ -42,6 +42,7 @@ pub struct SolveDiscussion {
     in_leg: bool,
     current: Option<u64>,
     skip_response: bool,
+    response_refused: bool,
     cli_result: Option<String>,
 }
 
@@ -112,6 +113,7 @@ impl SolveDiscussion {
                 }
                 self.current = None;
                 self.skip_response = false;
+                self.response_refused = false;
                 self.cli_result = None;
             }
             "model.error" if self.guided_action.is_some() && self.in_leg => {
@@ -135,6 +137,10 @@ impl SolveDiscussion {
                     self.model = Some(model.to_owned());
                 }
                 self.skip_response = payload["caller"].as_str().is_some_and(|s| s != "solver");
+            }
+            "model.response" if self.in_leg && !self.skip_response => {
+                // Public refusal text can arrive before the dedicated refusal event.
+                self.response_refused = payload["stop_reason"] == "refusal";
             }
             // A single question can span several tool calls and model responses.
             // Keep its public explanation together until the next session leg.
@@ -164,7 +170,7 @@ impl SolveDiscussion {
                     }
                     return;
                 }
-                self.push(ev.seq, text, ev.kind == "model.refusal");
+                self.push(ev.seq, text, self.response_refused || ev.kind == "model.refusal");
             }
             _ => {}
         }
