@@ -6,6 +6,8 @@ use serde_json::Value;
 
 #[path = "solve_guidance.rs"]
 mod guidance;
+#[path = "solve_notebook.rs"]
+mod notebook;
 
 /// Visible solver text only. Tool inputs, reasoning and checkpoint briefs are
 /// intentionally separate from the user's questions and the solver's replies.
@@ -15,6 +17,10 @@ pub struct SolveReply {
     pub question: String,
     pub text: String,
     pub refusal: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guided_action: Option<String>,
 }
@@ -26,6 +32,11 @@ pub struct SolveDiscussion {
     guided_action: Option<String>,
     guided_failure: Option<String>,
     past: guidance::EarlierProgress,
+    book_version: u64,
+    setup_seq: u64,
+    book: notebook::Branch,
+    shelves: std::collections::BTreeMap<u64, notebook::Snapshot>,
+    model: Option<String>,
     problem: Value,
     question: String,
     in_leg: bool,
@@ -83,14 +94,17 @@ impl SolveDiscussion {
                         ..Self::default()
                     };
                 }
+                self.setup_seq = ev.seq;
                 self.work_together = payload["work_together"].as_bool().unwrap_or(false);
             }
             _ if self.problem.is_null() => {}
+            notebook::EVENT if self.work_together => self.apply_notebook(ev),
             event_kinds::NOTE if payload["source"] == "solve_continue" => {
                 self.question = payload["text"].as_str().unwrap_or_default().to_string();
             }
             "session.start" | "session.resume" => {
                 self.in_leg = true;
+                self.model = payload["model"].as_str().map(String::from);
                 self.guided_action = payload["guided_action"].as_str().map(String::from);
                 self.guided_failure = None;
                 if self.guided_action.is_some() {
@@ -117,6 +131,9 @@ impl SolveDiscussion {
                 self.question.clear();
             }
             "model.request" => {
+                if let Some(model) = payload["model"].as_str() {
+                    self.model = Some(model.to_owned());
+                }
                 self.skip_response = payload["caller"].as_str().is_some_and(|s| s != "solver");
             }
             // A single question can span several tool calls and model responses.
@@ -154,6 +171,12 @@ impl SolveDiscussion {
     }
 
     fn push(&mut self, seq: u64, text: &str, refusal: bool) {
+        if !refusal && self.guided_action.as_deref() == Some("revise") {
+            self.invalidate_step_notes(seq);
+        }
+        let reviews = if self.guided_action.as_deref() == Some("review") {
+            self.last_step().map(|r| r.seq)
+        } else { None };
         // A guided session needs the route and the intermediate exchanges.
         let limit = if self.work_together { 64 } else { 5 };
         while self.replies.len() >= limit {
@@ -166,6 +189,8 @@ impl SolveDiscussion {
             question: std::mem::take(&mut self.question),
             text: text.into(),
             refusal,
+            model: self.model.clone(),
+            reviews,
             guided_action: self.guided_action.clone(),
         });
         self.current = Some(seq);

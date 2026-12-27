@@ -2,9 +2,11 @@
 
 import json
 
+from copy import deepcopy
+
 from playwright.sync_api import expect
 
-from h5_support import FakeLlmServer, all_user_text, api_json, assert_no_runtime_errors, open_h5_install, open_h5_page
+from h5_support import CONNECTED_MODELS_FIXTURE, FakeLlmServer, all_user_text, api_json, assert_no_runtime_errors, open_h5_install, open_h5_page
 
 
 PROBLEM = r"For continuous $f$ on $[0,1]$, find $\lim_{n\to\infty} n\int_0^1 x^n f(x)\,dx$."
@@ -35,13 +37,15 @@ def check_solve_guidance(browser, binary, capture=None):
         "For a constant function the integral reduces to a power integral. Can you evaluate it?",
         r"Writing $f(x)=c$ gives $n\int_0^1 x^nf(x)\,dx=nc\int_0^1 x^n\,dx$. "
         "Pulling out the constant keeps the factor of n. Would you like to evaluate the integral?",
+        "The substitution follows for constant f. Nothing here proves the general case.",
+        "A function need not be constant to be continuous. What would happen for f(x)=x?",
     ]
 
     def reply(_path, _body, seq):
         value = results[seq - 1] if seq <= len(results) else "Unexpected extra model call"
         message = value if isinstance(value, dict) else {"role": "assistant", "content": value}
         return {
-            "id": f"chatcmpl_{seq}", "object": "chat.completion", "model": "gpt-4.1",
+            "id": f"chatcmpl_{seq}", "object": "chat.completion", "model": _body.get("model", "gpt-4.1"),
             "choices": [{"index": 0, "message": message,
                          "finish_reason": "tool_calls" if "tool_calls" in message else "stop"}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 24, "total_tokens": 36},
@@ -52,11 +56,19 @@ def check_solve_guidance(browser, binary, capture=None):
         with open_h5_install(binary, api_base=fake.base_url) as install:
             ctx, page = open_h5_page(browser, install, width=1280, height=920, auto_approve=True)
             page.set_default_timeout(12000)
+            models = deepcopy(CONNECTED_MODELS_FIXTURE)
+            openai = next(p for p in models["providers"] if p["id"] == "openai")
+            openai["catalog"].append(dict(openai["catalog"][0], id="gpt-4.1-mini",
+                                          base_id="gpt-4.1-mini", label="GPT-4.1 mini", default=False))
+            page.route("**/api/models*", lambda route: route.fulfill(json=models))
+            page.reload()
             page.locator("#new-solve-btn").click()
             page.get_by_test_id("solve-solver-provider").select_option("openai")
             page.get_by_test_id("solve-solver-select").select_option("openai::gpt-4.1")
             page.locator("#solve-statement-input").fill(PROBLEM)
             page.get_by_test_id("solve-work-together").check()
+            page.get_by_test_id("solve-verifier-provider").select_option("openai")
+            page.get_by_test_id("solve-verifier-select").select_option("openai::gpt-4.1-mini")
             run = page.get_by_test_id("solve-run-btn")
             expect(run).to_have_text("Compare approaches")
             if capture:
@@ -187,12 +199,80 @@ def check_solve_guidance(browser, binary, capture=None):
             expect(page.get_by_role("button", name="Edit setup")).to_be_visible()
             assert view()["run_state"]["model_calls_max"] == 30
             assert view()["guidance"]["step_count"] == 1
+            # Save a result and a local counterexample without spending a model call.
+            latest.get_by_role("button", name="Add note").click()
+            panel.get_by_label("Note category").select_option("result")
+            panel.get_by_label("Notebook entry").fill("Bound M is finite by compactness")
+            panel.get_by_role("button", name="Save note").click()
+            expect(panel.locator(".solve-book-card")).to_contain_text("Bound M")
+            panel.get_by_role("button", name="Check algebra").click()
+            panel.get_by_label("Polynomial equality").fill("(x+1)^2=x^2+1")
+            panel.get_by_role("button", name="Check and save").click()
+            expect(panel.locator(".solve-book-card")).to_contain_text("disagree at")
+            panel.get_by_role("button", name="Evaluate", exact=True).click()
+            for score in panel.locator(".solve-book-rating select").all():
+                score.select_option("2")
+            panel.get_by_label("Evaluation comment").fill("private evaluation marker")
+            panel.get_by_role("button", name="Save evaluation").click()
+            expect(panel.locator(".solve-book")).to_contain_text("8/8")
+            assert len(fake.requests) == 10
+            panel.get_by_role("button", name="Second opinion", exact=True).click()
+            expect(send).to_be_enabled()
+            send.click()
+            expect(latest).to_contain_text("Nothing here proves", timeout=15000)
+            expect(send).to_be_enabled()
+            assert view()["guidance"]["step_count"] == 1
+            review = fake.requests[10][1]
+            assert review["model"] == "gpt-4.1-mini"
+            assert "Bound M is finite" in all_user_text(review)
+            assert "step_to_review" in all_user_text(review)
+            assert "private evaluation marker" not in json.dumps(review)
+            # Changing branches keeps the human draft and isolates new notes.
+            field.fill("Resume on Main")
+            latest.get_by_role("button", name="Branch here").click()
+            panel.get_by_label("Branch name").fill("Linear case")
+            panel.get_by_role("button", name="Create branch").click()
+            expect(panel.get_by_role("button", name="Branches · Linear case")).to_be_visible()
+            expect(field).to_have_value("")
+            latest.get_by_role("button", name="Add note").click()
+            panel.get_by_label("Notebook entry").fill("Does this hold for linear functions?")
+            panel.get_by_role("button", name="Save note").click()
+            expect(panel.locator(".solve-book")).to_contain_text("linear functions")
+            panel.get_by_role("button", name="Challenge me").click()
+            field.fill("Continuity implies constancy.")
+            send.click()
+            expect(latest).to_contain_text("need not be constant", timeout=15000)
+            expect(send).to_be_enabled()
+            assert fake.requests[11][1]["model"] == "gpt-4.1"
+            assert "linear functions" in all_user_text(fake.requests[11][1])
+            assert view()["guidance"]["step_count"] == 1
+            panel.get_by_role("button", name="Branches · Linear case").click()
+            panel.get_by_role("button", name="Switch branch").click()
+            expect(field).to_have_value("Resume on Main")
+            expect(latest).to_contain_text("Nothing here proves")
+            page.reload()
+            page.locator(".session-item:has([data-mode-tag=solve])").click()
+            expect(panel.get_by_role("button", name="Notebook (2)")).to_be_visible()
+            assert view()["guidance"]["notebook"]["active"] == 0
+            assert view()["run_state"]["model_calls_used"] == 12
+            assert len(fake.requests) == 12
             page.get_by_role("button", name="Edit setup").click()
             page.get_by_test_id("solve-work-together").uncheck()
             run.click()
             expect(panel).to_have_count(0)
-            expect(page.get_by_test_id("solve-discussion")).to_contain_text("Pulling out the constant")
-            assert len(fake.requests) == 10
+            discussion = page.get_by_test_id("solve-discussion")
+            expect(discussion).to_contain_text("Nothing here proves")
+            discussion.locator("details.solve-response-history > summary").click()
+            expect(discussion).to_contain_text("Pulling out the constant")
+            assert len(fake.requests) == 12
+            page.locator("#new-solve-btn").click()
+            page.locator(".solve-benchmarks summary").click()
+            page.get_by_label("Benchmark problem", exact=True).select_option("2")
+            page.get_by_role("button", name="Load problem").click()
+            expect(page.get_by_test_id("solve-work-together")).to_be_checked()
+            assert "intermediate states" in page.locator("#solve-statement-input").input_value()
+            assert "42" not in page.locator("#solve-statement-input").input_value()
+            assert len(fake.requests) == 12
             assert_no_runtime_errors(install)
             ctx.close()
     finally:

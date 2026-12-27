@@ -24,8 +24,8 @@ export function createSolveDiscussion(doc, opts) {
       article.append(q);
     }
     const head = node('div', 'solve-result-head');
-    head.append(node('h3', 'solve-section-title', reply.refusal ? 'Solver declined' : title || 'Solver response'));
-    if (!reply.refusal) head.append(node('span', 'solve-flag-chip', 'Not independently checked'));
+    head.append(node('h3', 'solve-section-title', reply.refusal ? 'Solver declined' : title || (reply.guided_action === 'review' ? 'Second opinion' : 'Solver response')));
+    if (!reply.refusal) head.append(node('span', 'solve-flag-chip', reply.guided_action === 'review' ? 'Model opinion' : 'Not independently checked'));
     article.append(head, rich('solve-response-body', reply.text));
     return article;
   }

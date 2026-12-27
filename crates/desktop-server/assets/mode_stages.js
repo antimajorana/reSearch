@@ -45,9 +45,8 @@ export function createModeStagesController(deps = {}) {
   const fetchJson = customFetch
     ? deps.fetchJson
     : (method, path, body) => defaultFetchJson(apiMod, method, path, body);
-  const modeBySession = new Map();
+  const modeBySession = new Map(), conversationDrafts = new Map();
   const solveDrafts = new Map(), followUpDrafts = new Map(), guidanceDrafts = new Map();
-  const conversationDrafts = new Map();
   let exploreDraft = null, exploreSetup = null;
   const solveTabs = new Map();
   registerSolveTab(solveTabs, SOLVE_ARTIFACTS_TAB);
@@ -355,6 +354,7 @@ export function createModeStagesController(deps = {}) {
       activeSolveWorkspace = createSolveWorkspace(workspaceSlot, currentView, {
         document: doc,
         sessionId, followUpDrafts, guidanceDrafts,
+        onNotebook: body => safePost(`/api/sessions/${encSid}/solve/notebook`, body),
         token: resolveAuthToken(apiMod),
         getToken: artifactOpts.getToken,
         fetch: artifactOpts.fetchFn,

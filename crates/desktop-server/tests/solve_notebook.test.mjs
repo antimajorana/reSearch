@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { makeStageDom } from './stage_dom_fixture.mjs';
+import { createSolveDiscussion } from '../assets/solve_discussion.js';
+import { cases, referenceExperiment } from '../assets/solve_benchmarks.js';
+
+function guided(branch = 0, version = 9) {
+  return {
+    setup: {
+      statement: cases[0].statement, work_together: true,
+      roles: { solver: { model: 'A', provider: 'openai' }, verifier: { model: 'B', provider: 'openai' } },
+    },
+    guidance: {
+      approaches_seq: 4, step_count: 1, last_seq: 7, setup_seq: 2,
+      notebook: {
+        step_seq: 7, version, active: branch, items: [],
+        branches: [{ name: branch ? 'Alternative' : 'Main', id: branch, questions: 0, results: [] }],
+      },
+    },
+    solver_replies: [
+      { seq: 4, text: '1. Direct\n2. Change variables', guided_action: 'approaches', model: 'A' },
+      { seq: 7, text: 'Use a parameter.', guided_action: 'step', model: 'A' },
+    ],
+    model_connected: true,
+    run_state: { state: 'paused', model_calls_used: 2, model_calls_max: 3 },
+  };
+}
+
+function fixture() {
+  const dom = makeStageDom();
+  const turns = [], changes = [];
+  const panel = createSolveDiscussion(document, {
+    sessionId: 'math', guidanceDrafts: new Map(),
+    onContinue: async body => { turns.push(body); return { ok: true }; },
+    onNotebook: async body => { changes.push(body); return { ok: true }; },
+  });
+  const button = label => panel.element.querySelectorAll('button').find(b => b.textContent === label);
+  const el = selector => panel.element.querySelector(selector);
+  return { dom, turns, changes, panel, button, el };
+}
+
+test('Switching branches isolates unsent directions and every request carries its revision', async () => {
+  const { dom, turns, panel, button, el } = fixture();
+  try {
+    panel.update(guided());
+    const steer = el('[data-testid="solve-steer"]');
+    steer.value = 'Stay on this route.';
+    steer.dispatch('input');
+    panel.update(guided(10, 10));
+    assert.equal(steer.value, '');
+    button('Challenge me').dispatch('click');
+    steer.value = 'Test the endpoint.';
+    steer.dispatch('input');
+    panel.update(guided(0, 11));
+    assert.equal(steer.value, 'Stay on this route.');
+    panel.update(guided(10, 12));
+    assert.equal(steer.value, 'Test the endpoint.');
+    assert.equal(turns.length, 0);
+    await el('form').dispatchAsync('submit');
+    assert.deepEqual(turns, [{
+      book_version: 12, branch_id: 10, setup_seq: 2, note: 'Test the endpoint.', guided_action: 'challenge', reply_to: 7,
+    }]);
+  } finally { dom.restore(); }
+});
+
+test('A request for another opinion is explicit and refuses to reuse the author', async () => {
+  const { dom, panel, button, turns, el } = fixture();
+  try {
+    const same = guided();
+    same.setup.roles.verifier.model = 'a';
+    panel.update(same);
+    button('Second opinion').dispatch('click');
+    assert.ok(el('[data-testid="solve-steer-send"]').disabled);
+    await el('form').dispatchAsync('submit');
+    assert.equal(turns.length, 0);
+    panel.update(guided());
+    assert.equal(turns.length, 0);
+    assert.ok(!el('[data-testid="solve-steer-send"]').disabled);
+    await el('form').dispatchAsync('submit');
+    assert.equal(turns[0].guided_action, 'review');
+  } finally { dom.restore(); }
+});
+
+test('Notes, local checks and grading stay available without a model or call budget', async () => {
+  const { dom, changes, turns, panel, button, el } = fixture();
+  try {
+    const view = guided();
+    view.model_connected = false;
+    view.run_state.model_calls_max = 2;
+    panel.update(view);
+    assert.ok(el('[data-testid="solve-steer-send"]').disabled);
+    button('Add note').dispatch('click');
+    el('[aria-label="Notebook entry"]').value = 'Test uniformity at the boundary.';
+    button('Save note').dispatch('click');
+    await Promise.resolve();
+    assert.equal(changes[0].kind, 'open');
+    assert.equal(changes[0].at, 7);
+    button('Check algebra').dispatch('click');
+    el('[aria-label="Polynomial equality"]').value = 'x+x=2*x';
+    button('Check and save').dispatch('click');
+    await Promise.resolve();
+    assert.equal(changes[1].op, 'algebra');
+    button('Evaluate · Logarithmic moment').dispatch('click');
+    button('Run local experiment').dispatch('click');
+    assert.match(panel.element.textContent, /3\.8757845850/);
+    button('Save evaluation').dispatch('click');
+    assert.equal(changes.length, 2);
+    for (const row of panel.element.querySelectorAll('.solve-book-rating')) row.querySelector('select').value = '0';
+    button('Save evaluation').dispatch('click');
+    await Promise.resolve();
+    assert.deepEqual(changes[2].ratings, [0, 0, 0, 0]);
+    assert.equal(turns.length, 0);
+    assert.equal(dom.innerHtmlWrites, 0);
+  } finally { dom.restore(); }
+});
+
+test('Reference experiments test four known results and two bounded open-problem subcases', () => {
+  assert.deepEqual(cases.map(c => !!c.open), [false, false, false, false, true, true]);
+  const [moment, endpoint, oscillator, quench, walks, fluid] = cases.map(c => referenceExperiment(c.experiment).values);
+  assert.ok(Math.abs(moment[0] - Math.PI ** 3 / 8) < 1e-10);
+  assert.ok(endpoint.every((v, i) => v > -7 && (!i || v < endpoint[i - 1])));
+  assert.ok(Math.abs(oscillator[0] - 3) < 1e-12 && Math.abs(oscillator[5] + 42) < 1e-12);
+  assert.ok(Math.abs(quench[0] - 1) < 1e-12 && Math.abs(quench[1] - 1 / 3) < 1e-12);
+  assert.deepEqual(walks, [1, 4, 12, 36, 100, 284, 780, 2172, 5916]);
+  assert.ok(fluid.every((v, i) => Math.abs(v - 2 ** (-i)) < 1e-10));
+});

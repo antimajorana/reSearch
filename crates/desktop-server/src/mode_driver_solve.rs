@@ -65,6 +65,14 @@ const SOLVE_ASSETS: &[AssetEntry] = &[
         bytes: include_bytes!("../assets/solve_steps.js"),
     },
     AssetEntry {
+        path: "/assets/solve_notebook.js", content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_notebook.js"),
+    },
+    AssetEntry {
+        path: "/assets/solve_benchmarks.js", content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_benchmarks.js"),
+    },
+    AssetEntry {
         path: "/assets/solve_guidance.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/solve_guidance.js"),

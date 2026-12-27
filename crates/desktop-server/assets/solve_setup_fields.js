@@ -490,19 +490,19 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
     wrap.append(pickerHost);
     return wrap;
   };
-  modelSec.append(modelField('Solver model', 'solve-solver', true, state.solver, state.solverEffort, (v, eff) => {
+  modelSec.append(modelField('Solver model', 'solve-solver', !state.workTogether, state.solver, state.solverEffort, (v, eff) => {
     state.solver = v;
     state.solverEffort = eff;
     state.solverTouched = true;
   }));
-  if (!state.workTogether) modelSec.append(modelField('Verifier model', 'solve-verifier', true, state.verifier, state.verifierEffort, (v, eff) => {
+  modelSec.append(modelField(state.workTogether ? 'Second opinion (optional)' : 'Verifier model', 'solve-verifier', !state.workTogether, state.verifier, state.verifierEffort, (v, eff) => {
     state.verifier = v;
     state.verifierEffort = eff;
     state.verifierTouched = true;
   }));
   card.append(modelSec);
 
-  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. Each turn uses the solver alone, with no tool calls or independent verification.' : SOLVE_PROVIDERS_HINT);
+  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. A different model can review a step on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
   modelSec.hidden = hint.hidden = state.modelsLoaded && !state.modelConnected
     && !state.connectedModels.length && !state.solver?.model && !state.verifier?.model;
   hint.setAttribute('data-testid', 'solve-models-provider-hint');

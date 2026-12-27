@@ -36,7 +36,14 @@ To work through a problem together, open **Solve**, enter your problem and enabl
 
 The app stops after one response. Use **Explain**, **Check my work** or **Recap** to stay on the same step. To challenge a deduction, choose **Revise step** and describe the gap. The original remains in **Earlier exchanges**. Choose **Other approaches** to reconsider the method or **Take next step** to advance. You can reopen the session from the sidebar. The panel shows up to 64 exchanges, and each request includes the starting direction, recent exchanges and selected excerpts from earlier work. Restate any crucial detail if the model loses track.
 
-Guided responses are proposals from one solver. The app runs no automatic tools or independent checks on them. To return to automatic Solve, clear **Work together** in **Edit setup** and save the revision.
+Use **Notebook** to record assumptions, accepted results, failed approaches and open questions. Choose **Add note** on an exchange to link it to that response. A revised step puts its linked results on hold until you edit and confirm them. Active notes, including saved checks, accompany subsequent requests. Your notebook stays with this problem across restarts. Changing the mathematical problem starts a new discussion.
+
+- **Branch here** copies a discussion and its notes. Branching from an earlier exchange restores the notes as of that exchange. Use **Branches** to compare paths and switch back. Up to 12 branches share one model call limit. Each holds up to 32 entries totaling 12,000 characters.
+- **Check algebra** expands a polynomial equality exactly on this computer. Try `(x+y)^2=x^2+y^2` for a counterexample. Use single letters, integer or rational coefficients, explicit multiplication and powers from 1 through 16. The checker rejects undefined division, variable denominators, unsupported syntax and overly large expansions. Its conclusion covers only the entered identity.
+- **Second opinion** sends the current step, its context and your active notes to the selected second model for one response. Choose a different model in **Edit setup**. This feedback can contain errors. **Challenge me** asks the solver for a focused objection or question without advancing the step.
+- **Try a benchmark problem** loads one of four problems with known solutions or two open research questions. Use **Evaluate** to see a suggested challenge, reveal the reference, run a small local experiment and score the branch. Scores and grading comments stay out of both models’ prompts. See the [evaluation guide](docs/guided-evaluation.md).
+
+To return to automatic Solve, clear **Work together** in **Edit setup** and save the revision.
 
 In automatic **Solve**, use **Ask a follow-up** to question a step or request another method. **Check the answer** drafts a question for the current solver. Edit it and click **Ask solver** to send it using the remaining model call budget. The panel shows up to five recent replies. A **Solver response** is the model’s explanation. Look at the result sheet and individual steps to see what the app actually checked.
 
