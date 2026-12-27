@@ -355,6 +355,34 @@ mod tests {
     }
 
     #[test]
+    fn refused_revision_preserves_an_accepted_result_during_and_after_replay() {
+        let mut log = session();
+        let step = turn(&mut log, "step", "First proposal");
+        write(&mut log, json!({"op":"save","kind":"result","text":"Accepted claim"}));
+        let accepted = replay(&log).book.items[0].clone();
+
+        append(&mut log, "session.resume", json!({"guided_action":"revise", "prompt":"Review the premise"}));
+        append(&mut log, "model.response", json!({"stop_reason":"refusal"}));
+        let reply = append(&mut log, "model.text", json!({"text":"Unable to revise this step."}));
+        let partial = replay(&log);
+        assert!(partial.replies.back().unwrap().refusal);
+        assert_eq!(partial.book.items[0], accepted);
+
+        append(&mut log, "model.refusal", json!({"text":"Unable to revise this step."}));
+        append(&mut log, "session.end", json!({"stop_reason":"refusal"}));
+        let refused = replay(&log);
+        assert_eq!(refused.replies.back().unwrap().seq, reply);
+        assert!(refused.replies.back().unwrap().refusal);
+        assert_eq!(refused.last_step().unwrap().seq, step);
+        assert_eq!(refused.book.items[0], accepted);
+
+        let revised = turn(&mut log, "revise", "Corrected proposal");
+        let corrected = replay(&log);
+        assert_eq!(corrected.book.items[0]["stale"], true);
+        assert_eq!(corrected.book.items[0]["replacement"], revised);
+    }
+
+    #[test]
     fn calculations_are_computed_on_the_server_and_assessments_are_bounded() {
         let mut log = session();
         turn(&mut log, "step", "square");

@@ -502,7 +502,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
   }));
   card.append(modelSec);
 
-  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. A different model can review a step on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
+  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. Requests include your given steps and active notes. A second model reviews a step only on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
   modelSec.hidden = hint.hidden = state.modelsLoaded && !state.modelConnected
     && !state.connectedModels.length && !state.solver?.model && !state.verifier?.model;
   hint.setAttribute('data-testid', 'solve-models-provider-hint');

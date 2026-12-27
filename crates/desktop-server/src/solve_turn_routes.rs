@@ -155,8 +155,7 @@ pub(crate) fn run_desktop_solve_turn(
         req.clone(),
         solver_fallback,
     );
-    let setup = solve_state.setup.as_ref().ok_or("Save your problem before starting.")?;
-    hooks.guidance = SolveDiscussion::prepare_turn(&existing, setup, req, prompt)?;
+    hooks.guidance = SolveDiscussion::prepare_turn(&existing, &solve_state, req, prompt)?;
     let cfg = SolveLoopConfig {
         model_requested,
         model,
@@ -276,7 +275,9 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         return Err(bad("`solve/continue` is only available for Solve sessions"));
     }
     let solve_state = SolveState::from_events(&events);
-    let setup = solve_state.setup.as_ref().ok_or_else(|| bad("Solve session requires setup before continuing"))?;
+    if solve_state.setup.is_none() {
+        return Err(bad("Solve session requires setup before continuing"));
+    }
     // No route (in-core or CLI) may open a leg at an exhausted run budget; a leg-cap pause may.
     if let Some((used, max)) = exhausted_run_budget(&events) {
         return Err((409, run_budget_exhausted_message(used, max)));
@@ -296,7 +297,7 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     }
 
     let prompt = build_continue_prompt(&correct_entry_id, note);
-    let guided = SolveDiscussion::prepare_turn(&events, setup, &req, &prompt).map_err(bad)?.is_some();
+    let guided = SolveDiscussion::prepare_turn(&events, &solve_state, &req, &prompt).map_err(bad)?.is_some();
     let meta = state.load_meta(session_id);
     if let Some((kind, cli_model)) =
         resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref())

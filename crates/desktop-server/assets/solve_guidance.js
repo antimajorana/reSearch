@@ -102,7 +102,7 @@ export function createGuidance(opts, { node, response, rich }) {
     notebook.lock(busy || saving || running);
     const reviewing = action === 'review';
     hint.textContent = reviewing && !blocked ? reviewer
-      ? 'Send this step, its context and active notes to ' + reviewer + ' for one independent opinion.'
+      ? 'Send this step, its context, given steps and active notes to ' + reviewer + ' for one opinion.'
       : 'Choose a different second model in Edit setup first.' : regularHint;
     const needChoice = choosing && action === 'step';
     for (const [key, button] of buttons) {
