@@ -172,7 +172,7 @@ impl SolveDiscussion {
 
     fn push(&mut self, seq: u64, text: &str, refusal: bool) {
         if !refusal && self.guided_action.as_deref() == Some("revise") {
-            self.invalidate_step_notes();
+            self.invalidate_step_notes(seq);
         }
         let reviews = if self.guided_action.as_deref() == Some("review") {
             self.last_step().map(|r| r.seq)

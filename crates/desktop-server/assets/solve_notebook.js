@@ -16,6 +16,8 @@ export function createNotebook(opts, { node, rich }, setBusy) {
   let book, guard, task, page = '', lastKey, locked = false;
   let editor, selected;
   const buttons = new Set();
+  const noteDrafts = new Map(), equations = new Map();
+  let currentProblem;
 
   function button(label, fn, primary = false) {
     const b = node('button', 'pill-btn sm' + (primary ? ' primary' : ''), label);
@@ -44,11 +46,14 @@ export function createNotebook(opts, { node, rich }, setBusy) {
   }
   async function save(change) {
     if (locked) return;
+    const branch = book.active;
     setBusy(true);
     notice.textContent = '';
     try {
       const result = await opts.onNotebook({ ...guard, ...change });
       if (result?.ok === false) throw new Error(result.error || 'Could not save your change.');
+      if (change.op === 'save' && !change.id) noteDrafts.delete(branch);
+      if (change.op === 'algebra') equations.delete(branch);
       const next = { fork: 'branches', switch: 'branches', evaluate: 'evaluation', algebra: 'algebra' };
       open(next[change.op] || 'notes');
       notice.textContent = change.op === 'fork' || change.op === 'switch'
@@ -70,7 +75,8 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     return r;
   }
   function notes() {
-    const entry = editor || {};
+    const draft = noteDrafts.get(book.active);
+    const entry = editor?.id ? editor : { ...draft, ...editor };
     const kind = node('select', 'text-input');
     kind.setAttribute('aria-label', 'Note category');
     for (const [value, label] of Object.entries(kinds)) {
@@ -81,11 +87,19 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     kind.value = entry.kind || 'open';
     const input = field('textarea', 'Notebook entry', 1200, 'Write a claim, assumption, dead end or question…');
     input.value = entry.text || '';
-    const at = entry.at ?? book.step_seq ?? guard.reply_to;
+    const at = entry.replacement ?? entry.at ?? book.step_seq ?? guard.reply_to;
+    const keep = () => {
+      if (!entry.id) noteDrafts.set(book.active, { at, kind: kind.value, text: input.value });
+    };
+    input.addEventListener('input', keep);
+    kind.addEventListener('change', keep);
     const actions = row(kind, node('span', 'solve-muted', at ? 'Linked to #' + at : 'For this problem'));
     const controls = row(button(entry.id ? 'Save changes' : 'Save note', () =>
       save({ op: 'save', id: entry.id || 0, at, kind: kind.value, text: input.value }), true));
-    if (editor) controls.append(button('Cancel', () => open('notes')));
+    if (editor || draft) controls.append(button('Cancel', () => {
+      if (!entry.id) noteDrafts.delete(book.active);
+      open('notes');
+    }));
     body.append(node('span', 'solve-muted', 'You decide what to accept. Active notes and exact checks go to the model on the next turn.'),
       actions, input, controls);
     if (!book.items.length) return;
@@ -155,6 +169,8 @@ export function createNotebook(opts, { node, rich }, setBusy) {
   }
   function algebra() {
     const input = field('input', 'Polynomial equality', 512, '(x+y)^2 = x^2 + 2*x*y + y^2');
+    input.value = equations.get(book.active) || '';
+    input.addEventListener('input', () => equations.set(book.active, input.value));
     body.append(node('strong', '', 'Check a polynomial identity locally'),
       node('span', 'solve-muted', 'Use single letters, integer or fractional coefficients, explicit * and powers 1–16. Divide only by nonzero constants. This checks only the equality you enter.'),
       input, row(button('Check and save', () => save({
@@ -170,8 +186,9 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     tabs.replaceChildren();
     body.replaceChildren();
     const [active] = book.branches;
+    const stale = book.items.filter(item => item.stale).length;
     const labels = {
-      notes: 'Notebook (' + book.items.length + ')', branches: 'Branches · ' + active.name,
+      notes: 'Notebook (' + book.items.length + ')' + (stale ? ' · ' + stale + ' to review' : ''), branches: 'Branches · ' + active.name,
       algebra: 'Check algebra', evaluation: task ? 'Evaluate · ' + task.name : 'Evaluate',
     };
     for (const [key, label] of Object.entries(labels)) {
@@ -189,7 +206,13 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     const next = view.guidance?.notebook;
     element.hidden = !next || !opts.onNotebook;
     if (element.hidden) return;
-    const key = JSON.stringify([view.setup.statement, meta.setup_seq, next.active, next.version, meta.reply_to]);
+    const problem = JSON.stringify([view.setup.statement, view.setup.task_kind, view.setup.target, view.setup.math_sha256, view.setup.sources]);
+    if (problem !== currentProblem) {
+      currentProblem = problem;
+      noteDrafts.clear();
+      equations.clear();
+    }
+    const key = JSON.stringify([problem, meta.setup_seq, next.active, next.version, meta.reply_to]);
     if (key === lastKey) return;
     lastKey = key;
     if (book?.active !== next.active || guard?.setup_seq !== meta.setup_seq) {

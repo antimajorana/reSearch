@@ -146,7 +146,7 @@ impl SolveDiscussion {
                 if id == 0 && self.book.items.len() >= MAX_ITEMS { return Err(FULL.into()); }
                 if at != 0 && reply.is_none() && item.is_none() && at != head
                     && self.last_step().is_none_or(|step| step.seq != at) { return Err(STALE.into()); }
-                let anchor = item.and_then(|v| v["at"].as_u64()).unwrap_or(at);
+                let anchor = item.and_then(|v| v["replacement"].as_u64().or_else(|| v["at"].as_u64())).unwrap_or(at);
                 let mut value = if op == "algebra" {
                     let expression = text(req, "text", 512)?;
                     let outcome = algebra::check(expression)?;
@@ -184,10 +184,13 @@ impl SolveDiscussion {
         Ok(event)
     }
 
-    pub(super) fn invalidate_step_notes(&mut self) {
+    pub(super) fn invalidate_step_notes(&mut self, replacement: u64) {
         if let Some(seq) = self.last_step().map(|r| r.seq) {
             for item in &mut self.book.items {
-                if item["at"] == seq && item["kind"] == "result" { item["stale"] = json!(true); }
+                if (item["at"] == seq || item["replacement"] == seq) && item["kind"] == "result" {
+                    item["stale"] = json!(true);
+                    item["replacement"] = json!(replacement);
+                }
             }
         }
     }
@@ -336,7 +339,7 @@ mod tests {
         assert_eq!(d.replies.back().unwrap().reviews, Some(step));
         assert_eq!(d.guidance_view()["step_count"], 1);
         assert!(d.notebook_context().to_string().contains("claim"));
-        turn(&mut log, "revise", "exclude zero");
+        let revised = turn(&mut log, "revise", "exclude zero");
         let d = replay(&log);
         assert_eq!(d.book.items[0]["stale"], true);
         assert!(!d.notebook_context().to_string().contains("claim"));
@@ -344,6 +347,9 @@ mod tests {
         write(&mut log, json!({"op":"evaluate","ratings":[0,1,2,2],"comment":"private grading"}));
         let d = replay(&log);
         assert!(d.notebook_context().to_string().contains("corrected claim"));
+        assert_eq!(d.book.items[0]["at"], revised);
+        turn(&mut log, "revise", "also exclude negative values");
+        assert_eq!(replay(&log).book.items[0]["stale"], true);
         assert!(!d.notebook_context().to_string().contains("private grading"));
         assert_eq!(d.notebook_view()["evaluation"]["model"], "A");
     }

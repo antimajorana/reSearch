@@ -406,6 +406,7 @@ export function createSolveSetupView(host, options = {}) {
       switchTaskKind(state, task.kind); state.workTogether = true; state.statement = task.statement;
       render(); prefill.schedule();
     }));
+    else if (state.workTogether) card.append(el('span', 'solve-muted', 'Changing the problem or its mathematical assumptions starts a new notebook. Model and budget edits keep your branches.'));
     renderInheritedPremisesSection(card, state.inheritedPremises);
     const modelsHost = el('div', 'solve-models-host');
     modelsHost.style.display = 'contents';

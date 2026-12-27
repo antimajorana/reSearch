@@ -197,7 +197,7 @@ export function createGuidance(opts, { node, response, rich }) {
     const author = replies.find(r => r.seq === info.notebook?.step_seq)?.model;
     const second = roles.verifier?.model?.trim();
     reviewer = second && roles.verifier?.provider && ![author, roles.solver?.model]
-      .some(m => m?.toLowerCase() === second.toLowerCase()) ? second : '';
+      .some(m => m?.toLowerCase() === second.toLowerCase()) ? roles.verifier.provider + ' / ' + second : '';
     const key = JSON.stringify([branch, view.setup.statement, view.setup.task_kind, view.setup.target, view.setup.math_sha256, view.setup.sources]);
     if (key !== problem) {
       problem = key;

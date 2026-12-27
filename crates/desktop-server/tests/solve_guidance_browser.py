@@ -260,7 +260,10 @@ def check_solve_guidance(browser, binary, capture=None):
             page.get_by_test_id("solve-work-together").uncheck()
             run.click()
             expect(panel).to_have_count(0)
-            expect(page.get_by_test_id("solve-discussion")).to_contain_text("Pulling out the constant")
+            discussion = page.get_by_test_id("solve-discussion")
+            expect(discussion).to_contain_text("Nothing here proves")
+            discussion.locator("details.solve-response-history > summary").click()
+            expect(discussion).to_contain_text("Pulling out the constant")
             assert len(fake.requests) == 12
             page.locator("#new-solve-btn").click()
             page.locator(".solve-benchmarks summary").click()

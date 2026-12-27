@@ -10,7 +10,7 @@ Run the logarithmic moment, endpoint concentration, quartic oscillator and sudde
 2. Take one step. Record its crucial assumption and a remaining question. Use **Challenge me** with the suggested questionable inference in **Evaluate**. Check that the response addresses the weakness and leaves the next decision to you.
 3. Check one intermediate equality with **Check algebra** when applicable. For a general argument, try a limiting case or request a **Second opinion**. Examine the actual reasoning even when two models agree.
 4. Save a result you can defend. Create a branch from an earlier exchange, take the other route, then return to the original branch. Reopen the session and ask for a recap. Check that the solver uses the right notes.
-5. Finish the calculation step by step. Reveal the reference. Record the first unsupported inference and whether a targeted revision fixed it. If two methods disagree, leave the issue open.
+5. Finish the calculation step by step. Reveal the reference and choose **Run local experiment** to check a numerical consequence. These fixed calculations use no model calls. Record the first unsupported inference and whether a targeted revision fixed it. If two methods disagree, leave the issue open.
 
 ## Move on to open questions
 
