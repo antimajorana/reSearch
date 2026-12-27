@@ -45,9 +45,8 @@ export function createModeStagesController(deps = {}) {
   const fetchJson = customFetch
     ? deps.fetchJson
     : (method, path, body) => defaultFetchJson(apiMod, method, path, body);
-  const modeBySession = new Map();
+  const modeBySession = new Map(), conversationDrafts = new Map();
   const solveDrafts = new Map(), followUpDrafts = new Map(), guidanceDrafts = new Map();
-  const conversationDrafts = new Map();
   let exploreDraft = null, exploreSetup = null;
   const solveTabs = new Map();
   registerSolveTab(solveTabs, SOLVE_ARTIFACTS_TAB);

@@ -8,10 +8,7 @@ import { keepFocus } from './dom_focus.js';
 import { getPickerSettings } from './model_catalog_client.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
 import {
-  checkboxRow,
-  el,
-  formatOptionsHint,
-  hasPendingApprovalAttention,
+  checkboxRow, el, formatOptionsHint, hasPendingApprovalAttention,
   renderChecklistSection,
   renderConventionsSection,
   renderDimensionsSection,
@@ -20,11 +17,7 @@ import {
   renderSymbolsSection,
 } from './solve_setup_fields.js';
 import {
-  ASK_BEFORE_RUNNING_LABEL,
-  NO_MODEL_BANNER,
-  PROVE_PROSE_NOTICE,
-  SAME_MODEL_WARNING,
-  TASK_KINDS,
+  ASK_BEFORE_RUNNING_LABEL, NO_MODEL_BANNER, PROVE_PROSE_NOTICE, SAME_MODEL_WARNING, TASK_KINDS,
   applyPrefillToState,
   applySolveViewToState,
   buildLocalGivenPreviewSteps,
@@ -403,8 +396,11 @@ export function createSolveSetupView(host, options = {}) {
     together.append(el('span', 'solve-muted', 'Compare approaches first. Then pause after each step for your direction.'));
     card.append(together);
     if (state.phase !== 'revising') card.append(benchmarkChooser(el, state, task => {
-      switchTaskKind(state, task.kind); state.workTogether = true; state.statement = task.statement;
-      render(); prefill.schedule();
+      switchTaskKind(state, task.kind);
+      state.workTogether = true;
+      state.statement = task.statement;
+      render();
+      prefill.schedule();
     }));
     else if (state.workTogether) card.append(el('span', 'solve-muted', 'Changing the problem or its mathematical assumptions starts a new notebook. Model and budget edits keep your branches.'));
     renderInheritedPremisesSection(card, state.inheritedPremises);
