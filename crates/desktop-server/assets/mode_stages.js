@@ -355,6 +355,7 @@ export function createModeStagesController(deps = {}) {
       activeSolveWorkspace = createSolveWorkspace(workspaceSlot, currentView, {
         document: doc,
         sessionId, followUpDrafts, guidanceDrafts,
+        onNotebook: body => safePost(`/api/sessions/${encSid}/solve/notebook`, body),
         token: resolveAuthToken(apiMod),
         getToken: artifactOpts.getToken,
         fetch: artifactOpts.fetchFn,

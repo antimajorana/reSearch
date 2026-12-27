@@ -36,6 +36,14 @@ fn resolve_solve_solver_model(
     meta: Option<&crate::state::SessionMeta>,
     ui: &crate::state::UiSettings,
 ) -> Result<(agent::ProviderKind, String, String), String> {
+    // Never use the solver, an agent override or an implicit fallback for a second opinion.
+    if req["guided_action"] == "review" {
+        let role = &setup.ok_or("Save your problem before requesting a review.")?.roles.verifier;
+        let provider = agent::ProviderKind::parse(role.provider.trim())?;
+        let name = role.model.trim();
+        if name.is_empty() { return Err("Choose a second model in Edit setup.".into()); }
+        return Ok((provider, name.to_owned(), provider.resolve_model(name)));
+    }
     let has_subagent_override = subagent
         .and_then(|sa| sa.provider.as_deref().zip(sa.model.as_deref()))
         .is_some_and(|(p, m)| !p.trim().is_empty() && !m.trim().is_empty());
@@ -153,7 +161,7 @@ pub(crate) fn run_desktop_solve_turn(
         model_requested,
         model,
         max_tokens,
-        reasoning_effort,
+        reasoning_effort: if req["guided_action"] == "review" { None } else { reasoning_effort },
         containment: bundle.containment,
         contained: bundle.contained,
         prompt: prompt.to_string(),
@@ -348,6 +356,14 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     let _ = state.build_transport(provider, &model).map_err(bad)?;
 
     let activity = reserve_turn(state, session_id)?;
+    // A branch switch or a setup revision could have won the reservation
+    // between admission and starting the worker. Check before writing the note.
+    if guided {
+        let now = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+        if now.last().map(|e| e.seq) != events.last().map(|e| e.seq) {
+            return Err((409, "The session changed. Reopen it before sending.".into()));
+        }
+    }
     {
         let mut active = state.active_turns.lock().map_err(|_| internal("active_turns lock poisoned"))?;
         if !active.insert(session_id.to_string()) {

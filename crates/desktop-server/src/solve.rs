@@ -85,6 +85,7 @@ pub fn handle_solve(
     match (method, rest) {
         ("POST", ["prefill"]) => handle_prefill(state, session_id, body),
         ("POST", ["setup"]) => handle_setup(state, session_id, body),
+        ("POST", ["notebook"]) => handle_notebook(state, session_id, body),
         ("POST", ["attach-source"]) => crate::solve_routes_ext::handle_attach_source(state, session_id, body),
         ("POST", ["ack"]) => crate::solve_routes_ext::handle_ack(state, session_id, body),
         ("POST", ["check"]) => crate::solve_check_routes::handle_check(state, session_id, body),
@@ -283,6 +284,25 @@ fn handle_prefill(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRes
     ))
 }
 
+/// Bookkeeping is local. It never schedules a turn and remains available at the call cap.
+fn handle_notebook(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResult {
+    let req = parse_json_body(body)?;
+    if is_turn_running(state, session_id) {
+        return Err((409, "Wait for the current response before changing branches or notes.".into()));
+    }
+    let _reservation = crate::session_lifecycle::reserve_turn(state, session_id)?;
+    let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
+    let ledger = state.open_ledger_readwrite().map_err(internal)?;
+    let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+    if session_mode(&events) != Mode::Solve {
+        return Err(bad("The research notebook is only available in Solve."));
+    }
+    let payload = crate::solve_projection::SolveDiscussion::notebook_command(&events, &req).map_err(bad)?;
+    let ev = ledger.append_with_hash(session_id, "solve.notebook", 1, &payload)
+        .map_err(|e| internal(e.to_string()))?;
+    Ok((200, json!({"ok":true, "seq":ev.seq})))
+}
+
 fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResult {
     let input: SolveSetupInput =
         serde_json::from_slice(body).map_err(|e| bad(format!("invalid solve setup JSON: {e}")))?;
@@ -299,6 +319,7 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
         &raw["budgets"], input.budgets.max_model_calls,
     ).map_err(bad)?;
 
+    let _reservation = crate::session_lifecycle::reserve_turn(state, session_id)?;
     let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
     let ledger = state.open_ledger().map_err(internal)?;
     let existing = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;

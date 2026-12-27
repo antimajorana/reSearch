@@ -1,6 +1,7 @@
 // Centre-stage Solve setup card & first screen (package S5b; `solve.md` 2, 3, D2, D4, D5, D15, D20, D21;
 // `00-overview.md` 5.1, 8.3 #9). Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
+import { benchmarkChooser } from './solve_benchmarks.js';
 import { createApprovalCard } from './approval_card.js';
 import { createSolvePrefill } from './solve_prefill.js';
 import { keepFocus } from './dom_focus.js';
@@ -344,8 +345,6 @@ export function createSolveSetupView(host, options = {}) {
     toolboxLine.setAttribute('data-testid', 'solve-toolbox-line');
     if (!state.workTogether) head.append(toolboxLine);
     card.append(head);
-
-    // 3-way kind switch: Calculate / Prove / Check a derivation.
     const kindBar = el('div', 'solve-kind-switch');
     kindBar.setAttribute('role', 'group');
     kindBar.setAttribute('aria-label', 'Solve task kind');
@@ -366,8 +365,6 @@ export function createSolveSetupView(host, options = {}) {
       notice.setAttribute('data-testid', 'solve-prove-notice');
       card.append(notice);
     }
-
-    // Statement input + live KaTeX preview.
     const stmtField = el('div', 'solve-field');
     const stmtLabel = el('label', 'solve-label', 'Problem statement (TeX supported, max 16,000 chars)');
     stmtLabel.setAttribute('for', 'solve-statement-input');
@@ -405,6 +402,10 @@ export function createSolveSetupView(host, options = {}) {
     together.className += ' solve-together-option';
     together.append(el('span', 'solve-muted', 'Compare approaches first. Then pause after each step for your direction.'));
     card.append(together);
+    if (state.phase !== 'revising') card.append(benchmarkChooser(el, state, task => {
+      switchTaskKind(state, task.kind); state.workTogether = true; state.statement = task.statement;
+      render(); prefill.schedule();
+    }));
     renderInheritedPremisesSection(card, state.inheritedPremises);
     const modelsHost = el('div', 'solve-models-host');
     modelsHost.style.display = 'contents';

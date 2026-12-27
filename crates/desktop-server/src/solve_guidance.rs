@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct EarlierProgress {
     comparison: Option<SolveReply>,
-    last_step: Option<SolveReply>,
+    pub(super) last_step: Option<SolveReply>,
     direction: Option<String>,
     steps: usize,
 }
@@ -72,7 +72,7 @@ impl SolveDiscussion {
             .or(self.past.comparison.as_ref())
     }
 
-    fn last_step(&self) -> Option<&SolveReply> {
+    pub(super) fn last_step(&self) -> Option<&SolveReply> {
         let start = self.last_comparison()?.seq;
         self.replies
             .iter()
@@ -110,6 +110,8 @@ impl SolveDiscussion {
             return Value::Null;
         }
         json!({
+            "notebook": self.notebook_view(),
+            "setup_seq": self.setup_seq,
             "approaches_seq": self.last_comparison().map(|r| r.seq),
             "step_count": self.earlier_steps() + self.current_steps().count(),
             "steps_before_window": self.past.steps,
@@ -122,6 +124,10 @@ impl SolveDiscussion {
     }
 
     fn action(&self, req: &Value, note: &str) -> Result<&'static str, String> {
+        self.check_branch(req)?;
+        if req.get("setup_seq").is_some() && req["setup_seq"].as_u64() != Some(self.setup_seq) {
+            return Err("The problem setup changed. Reopen this session.".into());
+        }
         if let Some(seq) = req.get("reply_to") {
             if seq.as_u64() != Some(self.replies.back().map_or(0, |r| r.seq)) {
                 return Err(
@@ -150,6 +156,9 @@ impl SolveDiscussion {
             "revise" => Ok("revise"),
             "explain" => Ok("explain"),
             "check" => Ok("check"),
+            "challenge" => Ok("challenge"),
+            "review" if self.last_step().is_none() => Err("Take a step before requesting a review.".into()),
+            "review" => Ok("review"),
             "recap" => Ok("recap"),
             _ => Err("Choose a valid discussion action.".into()),
         }
@@ -174,6 +183,24 @@ impl SolveDiscussion {
             discussion.apply(event);
         }
         let action = discussion.action(req, note)?;
+        if action == "review" {
+            let step = discussion.last_step().ok_or("Choose a step to review.")?;
+            let verifier = &setup.roles.verifier;
+            let name = verifier.model.trim();
+            if name.is_empty() || verifier.provider.trim().is_empty() {
+                return Err("Select a second model in Edit setup first.".into());
+            }
+            let provider = agent::ProviderKind::parse(&verifier.provider)?;
+            let chosen = provider.resolve_model(name);
+            let author = step.model.as_deref().ok_or("The author of this step is unknown. Use Check my work instead.")?;
+            if chosen.eq_ignore_ascii_case(author) || name.eq_ignore_ascii_case(author)
+                || name.eq_ignore_ascii_case(setup.roles.solver.model.trim()) {
+                return Err("Select a different model for a second opinion in Edit setup.".into());
+            }
+            if step.text.chars().count() > 16000 {
+                return Err("This step is too long to review intact. Ask for a shorter revision.".into());
+            }
+        }
         // Pin the chosen method and the user's corrections even when the initial
         // exchange has fallen outside the recent history window.
         let mut turns: Vec<_> = discussion
@@ -213,14 +240,25 @@ impl SolveDiscussion {
             "conventions": setup.conventions, "assumptions": setup.assumptions,
             "symbols": setup.symbols, "dimensions": setup.dimensions,
         });
-        let history = json!({
+        // Give a reviewer the step and its premises, without earlier review verdicts.
+        let history = if action == "review" {
+            let step = discussion.last_step().ok_or("There is no step to review.")?;
+            let mut prior = discussion.replies.iter().rev()
+                .filter(|r| r.seq < step.seq && !r.refusal &&
+                    matches!(r.guided_action.as_deref(), Some("step" | "revise")))
+                .take(5).map(exchange).collect::<Vec<_>>();
+            prior.reverse();
+            json!({"notebook":discussion.notebook_context(), "prior_proposals":prior,
+                   "step_to_review":step.text, "question":step.question, "step_id":step.seq})
+        } else { json!({
+            "notebook":discussion.notebook_context(),
             "earlier_approaches": discussion.last_comparison().filter(|r| r.seq < oldest).map(exchange),
             "initial_direction": discussion.chosen_direction().map(|s| excerpt(s, 1800)),
             "current_step_if_outside_recent_exchanges": discussion.last_step().filter(|r| r.seq < oldest).map(exchange),
             "earlier_step_excerpts": earlier_steps.into_iter().rev().collect::<Vec<_>>(),
             "earlier_user_notes": earlier.into_iter().rev().collect::<Vec<_>>(),
             "recent_exchanges": turns.into_iter().map(exchange).collect::<Vec<_>>(),
-        });
+        }) };
         let message = format!(
             "Problem and assumptions\n{problem}\n\nQuoted work so far (tentative)\n{history}\n\n\
              Requested action: {action}\nUser direction for this turn\n{}",
