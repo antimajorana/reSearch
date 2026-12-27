@@ -445,7 +445,10 @@ fn external_client_cannot_inject_internal_paper_scope_and_question_only_can_open
     let turn1_has_readers = mock.captured().iter().any(|(_, b)| has_tool(b, "delegate_read_paper"));
 
     let sid_q = "s-question-only";
-    let src_q = boot.new_session(sid_q, "flat.txt", b"Line 1: Fixed endpoints.\nLine 2: Zero boundary term.\n");
+    // Keep L1 outside the excerpt supplied for the question. A short paper
+    // would send every line to the model, making the cited range legitimate.
+    let paper = format!("Fixed endpoints.\n{}The boundary term vanishes.\n", "Intermediate derivation.\n".repeat(400));
+    let src_q = boot.new_session(sid_q, "flat.txt", paper.as_bytes());
     req(
         &boot.srv,
         "POST",
@@ -460,6 +463,9 @@ fn external_client_cannot_inject_internal_paper_scope_and_question_only_can_open
     );
     let sv_q = wait_idle(&boot.srv, sid_q, 1);
     assert_eq!(sv_q["investigation"]["answers"].as_array().unwrap().len(), 1);
+    let question_body = mock.captured().last().unwrap().1.to_string();
+    assert!(question_body.contains("The boundary term vanishes."));
+    assert!(!question_body.contains("Fixed endpoints."));
     let (handoff_st, handoff_body) = req(
         &boot.srv,
         "POST",

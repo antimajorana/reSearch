@@ -462,9 +462,9 @@ where
         }
         Err(err) => {
             let msg = match &err {
-                ExchangeError::ValidationExhausted { last_faults, .. }
+                ExchangeError::ValidationExhausted { last_faults, attempts }
                     if last_faults.iter().any(|f| f.contains("did not call required recorder")) =>
-                    "The model did not save a search plan. Discuss the idea in Conversation or retry Sharpen with a model that supports tools.".into(),
+                    format!("Search plan validation failed after {attempts} attempts. Retry Sharpen or discuss the idea in Conversation."),
                 _ => err.to_string(),
             };
             emit_stage(

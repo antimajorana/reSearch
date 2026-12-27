@@ -531,7 +531,8 @@ impl Transport for CliExchangeTransport {
                 }],
             ),
             Err(parse_err) => (
-                StopReason::EndTurn,
+                // This is a repairable protocol error, never a public Sharpen note.
+                StopReason::Other("cli_json_extraction_failed".into()),
                 vec![ContentBlock::Text {
                     text: format!("{final_text}\n\n[CLI JSON extraction fault: {parse_err}]"),
                 }],

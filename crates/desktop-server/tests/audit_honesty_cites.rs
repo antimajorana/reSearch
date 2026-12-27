@@ -100,6 +100,25 @@ fn ingest_text(data_dir: &Path, sid: &str, name: &str, text: &str) -> IngestedSo
 
 #[test]
 fn subagent_read_must_not_mark_orchestrator_answer_citation_as_read() {
+    // The automatic excerpt is near the end. Only the worker gets line 20.
+    let (cites, received) = delegated_question_cites(420);
+    assert!(!received, "the orchestrator must not see the worker-only line");
+    assert_eq!(
+        cites[0]["read"],
+        json!(false),
+        "orchestrator never received line 20 (only literature_worker ran fs_read), yet cites={cites}"
+    );
+}
+
+#[test]
+fn short_paper_excerpt_supplies_the_cited_line_directly_to_the_orchestrator() {
+    // The same delegation on a short paper also supplies the whole paper in the question.
+    let (cites, received) = delegated_question_cites(25);
+    assert!(received, "the orchestrator must get the short paper excerpt");
+    assert_eq!(cites[0]["read"], json!(true));
+}
+
+fn delegated_question_cites(lines: usize) -> (Value, bool) {
     let primary_slot: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
     let primary_for_mock = Arc::clone(&primary_slot);
 
@@ -119,7 +138,7 @@ fn subagent_read_must_not_mark_orchestrator_answer_citation_as_read() {
             // Worker returns only a vague summary without quoting line 20.
             return ant_text("claude-sonnet-4-6", "Found relevant discussion near the end.");
         }
-        // Orchestrator delegates to literature_worker and NEVER reads the paper itself.
+        // The orchestrator delegates and never invokes a reader tool itself.
         if results.is_empty() {
             ant_tool(
                 "claude-sonnet-4-6",
@@ -139,8 +158,12 @@ fn subagent_read_must_not_mark_orchestrator_answer_citation_as_read() {
     let sid = "s-honesty-subagent-cite";
     create_inv_session(&client, sid);
 
-    let paper_lines: String = (1..=25)
-        .map(|i| format!("Paper statement on line {i}.\n"))
+    let paper_lines: String = (1..=lines)
+        .map(|i| if i == lines {
+            "The following section explains where topological protection is established.\n".into()
+        } else {
+            format!("Paper statement on line {i}.\n")
+        })
         .collect();
     let src = ingest_text(&data_dir, sid, "topo.txt", &paper_lines);
     *primary_slot.lock().unwrap() = src.primary_path.clone().unwrap();
@@ -157,11 +180,18 @@ fn subagent_read_must_not_mark_orchestrator_answer_citation_as_read() {
     );
     let sv = client.wait_idle(sid, 6);
     let cites = &sv["investigation"]["answers"][0]["cites"];
-    assert_eq!(
-        cites[0]["read"],
-        json!(false),
-        "orchestrator never received line 20 (only literature_worker ran fs_read), yet cites={cites}"
-    );
+    assert_eq!(cites[0]["start"], 20);
+    let requests = mock.captured();
+    let marker = "Paper statement on line 20.";
+    assert!(requests.iter().any(|(_, body)| {
+        body["system"].as_str().unwrap_or("").contains("Literature Worker")
+            && ant_tool_results(body).iter().any(|r| r.to_string().contains(marker))
+    }), "the worker must actually receive line 20 via fs_read");
+    let (_, answering) = requests.iter().rev().find(|(_, body)| {
+        ant_tool_results(body).iter().any(|r| r["tool_use_id"] == "tu_del")
+    }).expect("orchestrator request after delegation");
+    assert!(answering.to_string().contains("The following section explains where topological protection is established."));
+    (cites.clone(), answering.to_string().contains(marker))
 }
 
 #[test]

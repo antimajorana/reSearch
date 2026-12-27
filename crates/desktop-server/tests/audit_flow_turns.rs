@@ -133,6 +133,10 @@ III. CONCLUSIONS
 The zero mode is topologically protected against chiral-preserving disorder.";
 
 fn ingest_aps(data_dir: &Path, sid: &str) -> (String, String) {
+    ingest_aps_text(data_dir, sid, APS_SHORT_PAPER)
+}
+
+fn ingest_aps_text(data_dir: &Path, sid: &str, paper: &str) -> (String, String) {
     let env = ResearchEnv::new(data_dir.to_path_buf());
     let db = Mutex::new(Ledger::open(data_dir).unwrap());
     let src = ingest_bytes(
@@ -142,7 +146,7 @@ fn ingest_aps(data_dir: &Path, sid: &str) -> (String, String) {
             session_id: sid,
             file_name: "aps.txt",
             origin: "upload",
-            raw_bytes: APS_SHORT_PAPER.as_bytes(),
+            raw_bytes: paper.as_bytes(),
             source_id_hint: Some("aps-1"),
             section_filter: None,
             title: Some("Crystalline Defects in Chiral Chains"),
@@ -437,14 +441,18 @@ fn checked_answer_cites_ignore_isolated_worker_reads_and_eof_zero_char_fs_read()
         "/api/sessions",
         Some(&json!({ "id": sid, "mode": "investigation" })),
     );
-    let (src_id, rel_path) = ingest_aps(&data_dir, sid);
+    // Aim the automatic excerpt at a later passage so it cannot directly
+    // supply either L1 (worker only) or L19 (empty past-EOF read).
+    let paper = format!("{APS_SHORT_PAPER}\n{}Results for a staggered potential.\n",
+        "Intermediate derivation.\n".repeat(400));
+    let (src_id, rel_path) = ingest_aps_text(&data_dir, sid, &paper);
     *tmp_holder.lock().unwrap() = (src_id.clone(), rel_path);
 
     let (st, _, raw) = client.req(
         "POST",
         &format!("/api/sessions/{sid}/messages"),
         Some(&json!({
-            "prompt": "Summarize lines 1 and 19.",
+            "prompt": "What are the results for a staggered potential?",
             "investigation_source_id": src_id,
             "investigation_scope": "question",
             "provider": "anthropic",

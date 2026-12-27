@@ -108,10 +108,13 @@ def check_draft_navigation(browser, binary):
             expect(composer).to_have_value("My own research question")
             expect(page.locator(".session-item")).to_have_count(3)
             page.set_viewport_size({"width": 390, "height": 844})
-            if page.locator("#app-shell").get_attribute("data-rail-open") == "false":
-                page.locator("#rail-toggle").click()
+            # The resize handler closes the rail asynchronously on narrow screens.
+            shell = page.locator("#app-shell")
+            expect(shell).to_have_attribute("data-rail-open", "false")
+            page.locator("#rail-toggle").click()
+            expect(shell).to_have_attribute("data-rail-open", "true")
             page.locator("#new-explore-btn").click()
-            expect(page.locator("#app-shell")).to_have_attribute("data-rail-open", "false")
+            expect(shell).to_have_attribute("data-rail-open", "false")
             expect(idea).to_be_focused()
             page.locator("#topbar-home").click()
             expect(composer).to_have_value("My own research question")

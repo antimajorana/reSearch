@@ -249,6 +249,8 @@ fn cli_exchange_repairs_malformed_json_stops_at_two_repairs_and_honors_budget_ca
         .unwrap_err();
     assert!(err.contains("validation failed after 3 attempt"), "{err}");
     assert_eq!(cli_ex.attempts_run(), 3, "must cap at 1 + 2 repairs");
+    assert!(!ledger.read_session(sid_ex).unwrap().iter().any(|e| e.kind == "idea.sharpen_notes"),
+        "CLI JSON extraction diagnostics must stay out of public notes");
 
     // C. Budget cap (Rule P3): Quick preset cap=5 reached -> StoppedAtCap with ZERO CLI calls.
     let sid_cap = "s-x18-cap";

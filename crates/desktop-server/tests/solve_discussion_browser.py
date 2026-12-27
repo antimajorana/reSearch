@@ -81,13 +81,14 @@ def check_solve_discussion(browser, binary):
             discussion.locator("summary").click()
             expect(discussion.locator(".solve-response-history .solve-response")).to_contain_text("The power rule")
             page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.locator("#app-shell")).to_have_attribute("data-rail-open", "false")
             expect(draft).to_be_visible()
             assert discussion.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
             assert len(fake.requests) == 2
 
             page.set_viewport_size({"width": 1280, "height": 820})
-            if page.locator("#app-shell").get_attribute("data-rail-open") == "false":
-                page.locator("#rail-toggle").click()
+            page.locator("#rail-toggle").click()
+            expect(page.locator("#app-shell")).to_have_attribute("data-rail-open", "true")
             page.locator("#new-solve-btn").click()
             page.get_by_test_id("solve-solver-provider").select_option("openai")
             page.get_by_test_id("solve-solver-select").select_option("openai::gpt-4.1")
