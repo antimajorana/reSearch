@@ -23,6 +23,18 @@ use crate::idea::{
 #[path = "idea_projection_queries.rs"]
 mod queries;
 
+// Library-only search persists its results without an online Search stage.
+// Both the cached view and the recorder gate must see the same evidence.
+pub(crate) fn has_library_results(events: &[Event], revision: u64) -> bool {
+    let mut recent = events.iter().rev().take_while(|ev| ev.seq > revision);
+    let Some(candidates) = recent.find(|ev| ev.kind == EVENT_IDEA_CANDIDATES) else {
+        return false;
+    };
+    candidates.payload["candidates"].as_array().is_some_and(|items| !items.is_empty())
+        && recent.find(|ev| ev.kind == EVENT_IDEA_SEARCH_FINISHED)
+            .is_some_and(|ev| ev.payload["offline"] == true)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct IdeaProjection {
     pub mode: Mode,

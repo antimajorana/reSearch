@@ -2,10 +2,11 @@
 // Renders verbatim Idea card, 7-stage rail mapped through F9 run states, shared F6 run_bar.js
 // cost line, no-model notice, empty/failure states, candidate list, and "Where I looked" skeleton.
 // Zero innerHTML writes. Rule S8: zero "verified", "new", "novel", or "proved" strings in DOM.
+import { createExploreConversation } from './idea_conversation.js';
 import { decideIdeaApproval, getExploreSession, postIdeaOp } from './api_idea.js';
 import {
-  appendMathText, createAttachPdfHelper, mountExploreExportBar, openExploreSseBridge,
-  postExploreMessage, renderExploreConversationView, renderExploreViewToggle,
+  appendMathText, createAttachPdfHelper, mountExploreExportBar, renderExploreNotes, renderExploreApprovals,
+  renderExploreConversationView, renderExploreViewToggle,
   renderIdleStartButton, stripOuterLatexWrapper,
 } from './idea_actions.js';
 import { executeExploreHandoff, fetchExploreHandoffsSafe, openChildSessionDefault, renderIdeaDirectionsSection } from './idea_directions.js';
@@ -98,6 +99,9 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     shell.append(renderExploreViewToggle(activeView, callbacks.onSwitchView));
   }
 
+  const pending = state?.pendingApprovals || [];
+  renderExploreApprovals(shell, pending, callbacks.onDecide, Boolean(view.offline));
+
   // 2. Shared F6 run_bar.js cost line + idle Start button (`explore.md` 3 & QA-47).
   const runBarHost = el('div', 'idea-run-bar-host');
   runBarHost.setAttribute('data-idea-section', 'run-bar');
@@ -110,7 +114,22 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
     onStart: callbacks.onContinue,
   });
   if (startBtn) runBarHost.append(startBtn);
-  shell.append(runBarHost);
+  const noMatches = view.offline && view.sharpened_idea && !view.candidates?.length && !view.next_stage;
+  if (activeView === 'explore' && noMatches && rbModel.state === 'idle') {
+    const row = el('div', 'idea-controls-row');
+    row.append(el('span', 'idea-card-meta', 'No library matches. You can still work through the idea with your model.'));
+    const discuss = el('button', 'pill-btn primary sm', 'Test the idea');
+    discuss.type = 'button';
+    discuss.addEventListener('click', () => callbacks.onSwitchView?.('conversation',
+      'Use my sharpened idea and assumptions to work through one concrete example. What could disprove the claim, and what should I check next?'));
+    row.append(discuss);
+    shell.append(row, el('div', 'idea-card-meta', rbModel.costLine));
+  } else if (activeView === 'explore') {
+    shell.append(runBarHost);
+    if (view.sharpen_notes) renderExploreNotes(shell, view.sharpen_notes, callbacks);
+  } else {
+    shell.append(el('div', 'idea-card-meta', rbModel.costLine));
+  }
   // F20: a failed Start/Continue shows next to the run bar, in both views.
   if (state?.error) {
     const errBanner = el('div', 'idea-banner idea-banner--err');
@@ -133,15 +152,8 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   activeExplorePickers.set(hostEl, picker);
   shell.append(modelBarHost);
 
-  // 2b. Write-up & JSON/BibTeX export bar (QA-51).
   activeExploreExports.get(hostEl)?.destroy?.();
   activeExploreExports.delete(hostEl);
-  if (state?.sessionId) {
-    activeExploreExports.set(hostEl, mountExploreExportBar(shell, {
-      sessionId: state.sessionId, fetchFn: callbacks.fetchFn, urlApi: callbacks.urlApi, scheduleRevoke: callbacks.scheduleRevoke,
-    }));
-  }
-
   // 3. No-model banner (`explore.md` 3).
   if (!state?.hasModel) {
     const notice = el('div', 'idea-banner idea-banner--notice');
@@ -153,7 +165,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
 
   if (activeView === 'conversation') {
     const convUi = renderExploreConversationView(shell, {
-      sessionId: state?.sessionId,
+      sessionId: state?.sessionId, onSwitchView: callbacks.onSwitchView,
       messages: callbacks.messages ?? view.conversation,
       chatCitations: callbacks.chatCitations ?? view.chat_citations,
       streamingText: callbacks.streamingText, chatBusy: Boolean(callbacks.chatBusy), chatError: callbacks.chatError,
@@ -178,7 +190,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   }
 
   const emptyState = selectEmptyState(state);
-  if (emptyState) {
+  if (emptyState && !(noMatches && rbModel.state === 'idle' && emptyState.code === 'offline_library_only')) {
     const toneClass = emptyState.code === 'all_services_failed' || emptyState.code === 'stage_failed' ? 'idea-banner--err' : 'idea-banner--warn';
     const banner = el('div', `idea-banner ${toneClass}`);
     banner.setAttribute('data-empty-state', emptyState.code);
@@ -230,13 +242,14 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
 
   // 5b. "Sharpened idea" card (NEVER the word "brief" on screen — `00-overview.md` 3.2 row 18).
   if (sharpened) {
-    const sharpenedCard = renderSharpenedIdeaCard(sharpened, { answers: view.question_answers, onSave: callbacks.onSaveAnswer, onPlan: callbacks.onPlan });
+    const sharpenedCard = renderSharpenedIdeaCard(sharpened, {
+      answers: view.question_answers, onSave: callbacks.onSaveAnswer, onPlan: view.offline ? null : callbacks.onPlan,
+    });
     if (sharpenedCard) shell.append(sharpenedCard);
   }
 
   // 5c. Search plan approval card via shared read-only `approval_card.js` (package X7).
-  const liveApprovals = Array.isArray(state?.pendingApprovals) ? state.pendingApprovals : [];
-  const effectiveApproval = buildEffectivePlanApproval(view.plan_approval, liveApprovals);
+  const effectiveApproval = pending.length ? null : view.plan_approval;
   if (effectiveApproval) {
     const planCard = renderSearchPlanApproval(effectiveApproval, { onAllowGrant: callbacks.onAllowGrant, onDenyGrant: callbacks.onDenyGrant });
     if (planCard) shell.append(planCard);
@@ -274,23 +287,14 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   // 8. Map & verdict UI + 9. Directions cards & F7 hand-over buttons.
   shell.append(renderIdeaMapSection(view, callbacks));
   shell.append(renderIdeaDirectionsSection(view, callbacks));
+  if (state?.sessionId) {
+    activeExploreExports.set(hostEl, mountExploreExportBar(shell, {
+      sessionId: state.sessionId, fetchFn: callbacks.fetchFn, urlApi: callbacks.urlApi, scheduleRevoke: callbacks.scheduleRevoke,
+    }));
+  }
+
   hostEl.replaceChildren(shell);
   return shell;
-}
-
-function buildEffectivePlanApproval(planApproval, pendingApprovals) {
-  const live = pendingApprovals.filter(
-    (p) => p && p.call_id && (p.tool_id === 'idea_search' || String(p.caller || '').startsWith('host:idea:')),
-  );
-  if (live.length === 0) return planApproval || null;
-  const base = planApproval && typeof planApproval === 'object' ? planApproval : { round: 1, queries: [], services: [] };
-  const grants = live.map((p) => ({
-    id: String(p.call_id), kind: p.allow_session_approve ? 'session_capability' : 'worker_session',
-    label: `Allow ${p.tool_id || 'idea_search'} (${p.effect || 'network-read'})`,
-    caller: p.caller || null, tool_id: p.tool_id || 'idea_search', effect: p.effect || 'network-read',
-    call_id: String(p.call_id), digest: String(p.digest || ''), granted: false, status: 'pending',
-  }));
-  return { ...base, grants };
 }
 
 /** Stateful Explore session controller coordinating REST ops, focus-safe filters, Conversation, and SSE updates. */
@@ -298,41 +302,17 @@ export function createExploreSessionController(hostEl, deps = {}) {
   const fetchSession = deps.getExploreSession || getExploreSession;
   const runOp = deps.postIdeaOp || postIdeaOp;
   const sendApproval = deps.decideIdeaApproval || decideIdeaApproval;
-  const sendMessageFn = deps.postExploreMessage || postExploreMessage;
   let state = createInitialIdeaState({ hasModel: Boolean(deps.hasModel) });
   let modelChoice = { provider: String(deps.modelChoice?.provider || ''), model: String(deps.modelChoice?.model || ''), effort: String(deps.modelChoice?.effort || '') };
   let loadSeq = 0;
   let selectedMapNodeId = null;
   let selectedMapNodeLabel = null;
   let handoffsView = null;
-  let activeView = 'explore';
-  let conversationMessages = [];
-  let chatCitations = [];
-  let streamingText = '';
-  let chatBusy = false;
-  let chatError = null;
-  let draftText = '';
-  let activeChatUi = null;
   let activeAttachHelper = null;
-  let sseSource = null;
-
-  function syncSseForView(sessionId = state.sessionId) {
-    sseSource?.close?.(); sseSource = null;
-    if (activeView !== 'conversation' || !sessionId) return;
-    sseSource = openExploreSseBridge(sessionId, deps, {
-      onSessionEvent: (d) => handleSseEvent(d),
-      onTextDelta: (delta) => { streamingText += delta; if (activeView === 'conversation') { activeChatUi?.updateStreaming ? activeChatUi.updateStreaming(streamingText) : render(); } },
-      onTurnComplete: () => { chatBusy = false; streamingText = ''; void loadSession(sessionId); },
-      onTurnError: (msg) => { chatBusy = false; streamingText = ''; chatError = msg; if (activeView === 'conversation') render(); },
-    });
-  }
-
-  function syncConversation(data, view, reset = false) {
-    if (reset) { conversationMessages = []; chatCitations = []; streamingText = ''; chatError = null; chatBusy = false; draftText = ''; activeView = 'explore'; }
-    if (Array.isArray(view?.conversation) && view.conversation.length > 0) conversationMessages = [...view.conversation];
-    else if (Array.isArray(data?.messages)) conversationMessages = [...data.messages];
-    if (Array.isArray(view?.chat_citations)) chatCitations = [...view.chat_citations];
-  }
+  const chat = createExploreConversation(deps, {
+    render, onEvent: handleSseEvent, reload: loadSession, fetchSession,
+    modelPayload: () => ({ ...modelPayload(), ...(selectedMapNodeId ? { node_id: selectedMapNodeId } : {}) }),
+  });
 
   function patchCandidateCardsOnly() {
     const countEl = hostEl?.querySelector?.('[data-idea-candidate-count="true"]');
@@ -359,7 +339,9 @@ export function createExploreSessionController(hostEl, deps = {}) {
       selectedMapNodeLabel = null;
       handoffsView = null;
     }
-    state = ideaReducer(state, action);
+    const next = ideaReducer(state, action);
+    if (next === state) return;
+    state = next;
     if (candidatesOnly && patchCandidateCardsOnly()) return;
     render();
   }
@@ -374,35 +356,20 @@ export function createExploreSessionController(hostEl, deps = {}) {
     });
   }
 
-  async function sendExploreMessage(text) {
-    const sid = state.sessionId;
-    if (!sid || !text) return null;
-    chatBusy = true; chatError = null; draftText = '';
-    conversationMessages = [...conversationMessages, { role: 'user', text }];
-    render();
-    try {
-      const payload = { prompt: text, ...modelPayload(), ...(selectedMapNodeId ? { node_id: selectedMapNodeId } : {}) };
-      const res = await sendMessageFn(sid, payload, deps.fetchFn);
-      if (state.sessionId !== sid) return null;
-      if (res?.reply) { conversationMessages = [...conversationMessages, { role: 'assistant', text: String(res.reply) }]; chatBusy = false; render(); }
-      else if (!sseSource) { chatBusy = false; render(); }
-      return res;
-    } catch (err) {
-      if (state.sessionId !== sid) return null;
-      chatBusy = false; chatError = err?.message || 'Could not send message'; render();
-      return null;
-    }
-  }
-
   function render() {
+    const input = hostEl?.querySelector?.('.idea-chat-input');
+    const caret = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
     renderExploreSession(hostEl, state, {
       ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
-      modelChoice, activeView,
-      onSwitchView: (next) => { activeView = next === 'conversation' ? 'conversation' : 'explore'; syncSseForView(); render(); },
-      messages: conversationMessages, chatCitations, streamingText, chatBusy, chatError, draftText,
-      onDraftChange: (v) => { draftText = v; },
-      onSendMessage: (txt) => void sendExploreMessage(txt),
-      onChatMount: (ui) => { activeChatUi = ui; },
+      modelChoice, ...chat.props(),
+      onDecide: async (req, approved, forSession) => {
+        const sid = state.sessionId;
+        if (!sid || (req.session && req.session !== sid)) return;
+        await sendApproval(sid, req.call_id, {
+          digest: req.digest, approved, approve_for_session: approved && forSession && req.allow_session_approve === true,
+        });
+        if (state.sessionId === sid) handleSseEvent('approval_resolved', req);
+      },
       onAttachHelperMount: (helper) => { activeAttachHelper = helper; },
       onAttachPdf: deps.onAttachPdf, onAttachPdfPayload: (attach_pdf) => void invokeOp('read', { attach_pdf }),
       onCitedSince: deps.onCitedSince || ((payload) => void invokeOp('cited-since', payload || {})),
@@ -437,6 +404,11 @@ export function createExploreSessionController(hostEl, deps = {}) {
         await invokeOp('stop', {});
       },
     });
+    if (caret) {
+      const field = hostEl.querySelector('.idea-chat-input');
+      field?.focus?.({ preventScroll: true });
+      field?.setSelectionRange?.(...caret);
+    }
   }
 
   function modelPayload() {
@@ -463,10 +435,20 @@ export function createExploreSessionController(hostEl, deps = {}) {
     try {
       const res = await runOp(sid, op, payload);
       if (seq !== loadSeq || state.sessionId !== sid) return null;
-      if (res && res.idea) { syncConversation(res, res.idea); dispatch({ type: 'SET_IDEA_VIEW', sessionId: sid, view: res.idea }); }
+      if (res && res.idea) { chat.sync(sid, res, res.idea); dispatch({ type: 'SET_IDEA_VIEW', sessionId: sid, view: res.idea }); }
       return res;
     } catch (err) {
       if (seq !== loadSeq || state.sessionId !== sid) return null;
+      if (err?.status >= 500 && op === 'continue') {
+        // A failed exchange can still consume budget and save public model notes.
+        const data = await fetchSession(sid).catch(() => null);
+        if (seq !== loadSeq || state.sessionId !== sid) return null;
+        if (data?.idea) {
+          chat.sync(sid, data, data.idea);
+          dispatch({ type: 'SET_IDEA_VIEW', sessionId: sid, view: data.idea });
+          if (data.idea.run_bar?.state === 'failed') return null;
+        }
+      }
       if (err?.status === 501) dispatch({ type: 'SET_NOTICE', notice: err.message });
       else dispatch({ type: 'SET_ERROR', error: err?.message || `Operation ${op} failed` });
       return null;
@@ -475,20 +457,19 @@ export function createExploreSessionController(hostEl, deps = {}) {
     }
   }
 
-  async function loadSession(sessionId, hasModel) {
+  async function loadSession(sessionId, hasModel, snapshot = null) {
     const seq = ++loadSeq;
     if (hasModel !== undefined) state = ideaReducer(state, { type: 'SET_HAS_MODEL', hasModel });
     dispatch({ type: 'SET_BUSY', busy: true });
     try {
-      const data = await fetchSession(sessionId);
+      const data = snapshot || await fetchSession(sessionId);
       if (seq !== loadSeq) return null;
       const meta = data?.meta || data;
-      if (meta?.default_provider && meta?.default_model) {
+      if (sessionId !== state.sessionId && meta?.default_provider && meta?.default_model) {
         modelChoice = { provider: String(meta.default_provider), model: String(meta.default_model), effort: String(meta.reasoning_effort || '') };
       }
-      syncConversation(data, data?.idea, sessionId !== state.sessionId);
-      dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null });
-      syncSseForView(sessionId);
+      chat.sync(sessionId, data, data?.idea);
+      dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null, pendingApprovals: data?.pending_approvals });
       void fetchExploreHandoffsSafe(sessionId, deps.getExploreHandoffs).then((next) => {
         if (next && seq === loadSeq && state.sessionId === sessionId) { handoffsView = next; render(); }
       });
@@ -505,9 +486,8 @@ export function createExploreSessionController(hostEl, deps = {}) {
   function setSessionView(sessionId, view, hasModel) {
     loadSeq += 1;
     if (hasModel !== undefined) state = ideaReducer(state, { type: 'SET_HAS_MODEL', hasModel });
-    syncConversation(null, view, sessionId !== state.sessionId);
+    chat.sync(sessionId, null, view);
     dispatch({ type: 'SET_IDEA_VIEW', sessionId, view });
-    syncSseForView(sessionId);
   }
 
   function handleSseEvent(kindOrEnvelope, maybePayload) {
@@ -515,26 +495,25 @@ export function createExploreSessionController(hostEl, deps = {}) {
     const payload = kindOrEnvelope && typeof kindOrEnvelope === 'object'
       ? (kindOrEnvelope.payload ?? kindOrEnvelope.data ?? {})
       : (maybePayload || {});
-    if (!kind) return;
+    if (!kind || (payload.session && payload.session !== state.sessionId)) return;
     if (kind === 'idea.chat_citations') {
-      chatCitations = [...chatCitations, payload];
-      activeChatUi?.citeCtrl?.applySseEvent?.(kind, payload);
-      if (activeView === 'conversation') render();
+      chat.addCitations(payload);
       return;
     }
+    const previous = state;
     dispatch({ type: 'APPLY_SSE_EVENT', kind, payload });
+    if (kind === 'approval_requested' && state !== previous) {
+      hostEl.querySelector?.('.approval-card[data-call-id]')?.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 
   function destroy() {
     loadSeq += 1;
-    sseSource?.close?.();
-    sseSource = null;
+    chat.destroy();
     activeExplorePickers.get(hostEl)?.destroy?.();
     activeExplorePickers.delete(hostEl);
     activeExploreExports.get(hostEl)?.destroy?.();
     activeExploreExports.delete(hostEl);
-    activeChatUi?.citeCtrl?.destroy?.();
-    activeChatUi = null;
   }
 
   return {

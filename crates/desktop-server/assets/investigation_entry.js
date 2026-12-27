@@ -8,7 +8,7 @@ export const INVESTIGATE_CARD_TITLE = 'Investigate a paper';
 export const INVESTIGATE_OPEN_VERB = 'Open';
 export const INVESTIGATE_PLACEHOLDER = 'Paste arXiv id, DOI, link, or pick from library';
 export const NEEDS_FILE_MESSAGE = 'This DOI has no arXiv version and is not in your library; drop the PDF or TeX.';
-export const NO_MODEL_NOTE = 'Works without a model: builds the outline, results list, and structure map from source.';
+export const NO_MODEL_NOTE = 'Open a searchable PDF or TeX paper without a model. Questions, page ranges and text files need a model.';
 export const CHOOSE_FILE_LABEL = 'Choose file';
 export const DROP_OR_CHOOSE_FILE_LABEL = 'Drop or choose PDF / TeX';
 export const RECENT_LIBRARY_HEADING = 'Recent library papers';
@@ -220,6 +220,7 @@ export function renderInvestigationEntry(host, opts = {}) {
   const input = el('input', 'inv-entry-input');
   input.id = 'investigation-v4-entry-input';
   input.type = 'text';
+  input.value = opts.identifierDraft || '';
   input.placeholder = INVESTIGATE_PLACEHOLDER;
   input.setAttribute('aria-label', INVESTIGATE_PLACEHOLDER);
 
@@ -227,7 +228,8 @@ export function renderInvestigationEntry(host, opts = {}) {
   openBtn.type = 'submit';
   const fileBtn = el('button', 'inv-entry-file-btn', CHOOSE_FILE_LABEL);
   fileBtn.type = 'button';
-  form.append(input, openBtn, fileBtn);
+  form.append(input, openBtn);
+  if (!opts.separateFileInput) form.append(fileBtn);
 
   const libraryEl = el('div', 'inv-entry-library');
   const progressEl = el('div', 'inv-entry-progress');
@@ -238,7 +240,7 @@ export function renderInvestigationEntry(host, opts = {}) {
 
   const syncBusy = () => {
     input.disabled = isBusy;
-    openBtn.disabled = isBusy;
+    openBtn.disabled = isBusy || !input.value.trim();
     fileBtn.disabled = isBusy;
     card.classList.toggle('is-busy', isBusy);
     card.setAttribute('aria-busy', isBusy ? 'true' : 'false');
@@ -307,6 +309,8 @@ export function renderInvestigationEntry(host, opts = {}) {
   };
 
   form.addEventListener('submit', handleSubmit);
+  input.addEventListener('input', syncBusy);
+  openBtn.disabled = !input.value.trim();
   input.addEventListener('paste', handlePaste);
   fileBtn.addEventListener('click', handleFileClick);
   card.addEventListener('dragover', handleDragOver);
@@ -325,6 +329,7 @@ export function renderInvestigationEntry(host, opts = {}) {
     focusInput() { input.focus?.(); },
     destroy() {
       form.removeEventListener('submit', handleSubmit);
+      input.removeEventListener('input', syncBusy);
       input.removeEventListener('paste', handlePaste);
       fileBtn.removeEventListener('click', handleFileClick);
       card.removeEventListener('dragover', handleDragOver);

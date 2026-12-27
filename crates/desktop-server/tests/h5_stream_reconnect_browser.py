@@ -330,12 +330,15 @@ def _check_explore_reconnect(page: Page, ctx: Any) -> None:
         page,
         "POST",
         f"/api/sessions/{sid}/messages",
-        {"prompt": "Run Explore search tool mid-turn", "provider": "anthropic", "model": "claude-haiku-4-5"},
+        {"prompt": "Run Explore library lookup mid-turn", "provider": "anthropic", "model": "claude-haiku-4-5"},
     )
     assert turn_res["status"] == 202, f"explore message POST failed: {turn_res}"
 
-    card_loc = page.locator("#message-stream .approval-card[data-call-id]")
+    # Explore hides the shared stream. Check the actual card a user can act on.
+    card_loc = page.locator("#explore-session-stage .approval-card[data-call-id]")
     expect(card_loc).to_have_count(1, timeout=12000)
+    expect(card_loc).to_be_visible()
+    expect(card_loc).to_contain_text("arxiv:2502.00009")
     deadline = time.monotonic() + 12.0
     pending: list[dict[str, Any]] = []
     while time.monotonic() < deadline:
@@ -353,19 +356,21 @@ def _check_explore_reconnect(page: Page, ctx: Any) -> None:
 
     drop_sse_once_and_reconnect(page, ctx, sid)
 
-    expect(page.locator(f'#message-stream .approval-card[data-call-id="{call_id}"]')).to_have_count(1)
+    expect(card_loc).to_have_count(1)
+    expect(card_loc).to_be_visible()
+    expect(card_loc).to_have_attribute("data-call-id", call_id)
     st_after = api_json(page, "GET", f"/api/sessions/{sid}")
     pending_after = st_after["data"].get("pending_approvals") or []
     assert len(pending_after) == 1 and pending_after[0]["call_id"] == call_id and pending_after[0]["digest"] == digest
     assert page.locator("#explore-session-stage section").count() == pre_sections
 
-    deny_res = api_json(
-        page,
-        "POST",
-        f"/api/sessions/{sid}/approvals/{call_id}",
-        {"digest": digest, "approved": False, "approve_for_session": False},
-    )
-    assert deny_res["status"] == 200, f"Explore approval deny failed: {deny_res}"
+    with page.expect_response(f"**/api/sessions/{sid}/approvals/{call_id}") as deny:
+        card_loc.get_by_role("button", name="Decline").click()
+    assert deny.value.status == 200
+    assert deny.value.request.post_data_json == {
+        "digest": digest, "approved": False, "approve_for_session": False,
+    }
+    expect(card_loc).to_have_count(0)
     expect(page.locator("#stream-status-pill")).not_to_contain_text("Reconnecting", timeout=12000)
     _wait_turn_done(page, sid, "Explore reconnect done")
 
@@ -430,11 +435,11 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
             if tcount == 0:
                 return anthropic_tools("claude-haiku-4-5", [("tu_h5_investigate", "fs_write", {"path": "h5_i.txt", "content": "ok"})], f"m_{seq}")
             return anthropic_text("claude-haiku-4-5", "Investigate reconnect done.", f"m_{seq}")
-        if "Explore search tool" in prompt:
+        if "Explore library lookup" in prompt:
             if tcount == 0:
                 return anthropic_tools(
                     "claude-haiku-4-5",
-                    [("tu_h5_explore", "idea_search", {"queries": [{"qid": "q1", "provider": "theoremsearch", "q": "Krylov complexity"}]})],
+                    [("tu_h5_explore", "idea_fetch_papers", {"keys": ["arxiv:2502.00009"]})],
                     f"m_{seq}",
                 )
             return anthropic_text("claude-haiku-4-5", "Explore reconnect done.", f"m_{seq}")

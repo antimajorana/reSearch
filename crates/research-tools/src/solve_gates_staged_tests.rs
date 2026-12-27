@@ -83,6 +83,38 @@ fn staged_pilot_cap_escalates_only_when_unsettled_and_honors_setup_overrides() {
 }
 
 #[test]
+fn guided_solve_can_resume_past_the_pilot_but_never_past_the_total_budget() {
+    let dir = TempDir::new().unwrap();
+    let ledger = Ledger::open(dir.path()).unwrap();
+    let sid = "s-guided-budget";
+    let seq = seed_setup(&ledger, sid, SolveBudgets::for_task_kind(TaskKind::Calculate));
+    let mut setup = ledger.read_session(sid).unwrap().into_iter()
+        .find(|e| e.kind == event_kinds::SOLVE_SETUP).unwrap().payload;
+    let gate = SolveGate::new(Arc::new(ResearchEnv::new(dir.path())), seq, seq);
+    setup["work_together"] = json!(true);
+    setup["budgets"]["pilot_max_model_calls"] = json!(2);
+    setup["budgets"]["max_model_calls_per_leg"] = json!(2);
+    setup["budgets"]["max_model_calls"] = json!(2);
+    ledger.append_with_hash(sid, event_kinds::SOLVE_SETUP, 1, &setup).unwrap();
+    for turn in 1..=4 {
+        ledger.append_with_hash(sid, "model.request", 1, &json!({ "turn": turn })).unwrap();
+        let resume = ledger.append_with_hash(sid, "session.resume", 1, &json!({"guided_action":"step"})).unwrap();
+        gate.set_leg_start_seq(resume.seq);
+        if turn == 2 || turn == 4 {
+            let trigger = gate.check_pause_trigger(sid).unwrap().expect("total cap");
+            assert_eq!(trigger.open_items[0]["kind"], "budget_model_calls");
+        }
+        if turn == 2 {
+            setup["budgets"]["max_model_calls"] = json!(4);
+            ledger.append_with_hash(sid, event_kinds::SOLVE_SETUP, 1, &setup).unwrap();
+        }
+        if turn < 4 {
+            assert!(gate.check_pause_trigger(sid).unwrap().is_none());
+        }
+    }
+}
+
+#[test]
 fn staged_pilot_does_not_escalate_when_settled() {
     let dir = TempDir::new().unwrap();
     let ledger = Ledger::open(dir.path()).unwrap();

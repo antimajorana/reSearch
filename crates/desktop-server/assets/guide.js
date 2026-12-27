@@ -22,6 +22,8 @@ const GUIDE_SECTIONS = [
   {
     title: 'Steering and follow-up questions',
     items: [
+      'In <em>Solve</em>, enter a problem, enable <strong>Work together</strong> and choose <strong>Compare approaches</strong>. Select a method or write your own, add any constraints, then choose <strong>Take first step</strong>.',
+      'Each turn waits for your next instruction. Use <strong>Explain</strong> to unpack a step, <strong>Revise step</strong> to challenge it, <strong>Check my work</strong> to test your reasoning, or <strong>Recap</strong> to review progress. Choose <strong>Other approaches</strong> to reconsider your method. Each request uses your connected ChatGPT or API solver without tools or independent verification.',
       '<strong>Live Steering:</strong> During an in-core turn, Submit becomes <code>Steer</code> so you can redirect the agent at its next step without aborting.',
       '<strong>Plan &amp; Explore Checkpoints:</strong> <code>Interactive</code> mode and <code>Pause on Explore</code> pause for branch comparison or convention decisions.',
       '<strong>Explain Tab:</strong> Ask clarifying questions or click <code>Explain in Detail</code> on any Proof-DAG node without altering the ledger, then promote notes via <code>Pin to Conventions</code> or <code>Send to Orchestrator</code>.',

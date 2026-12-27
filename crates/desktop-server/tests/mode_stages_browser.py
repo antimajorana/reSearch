@@ -5,9 +5,126 @@ import tempfile
 
 from playwright.sync_api import expect
 from recovery_example_browser import open_install
+from solve_discussion_browser import check_solve_discussion
+from solve_guidance_browser import check_solve_guidance
+from problem_solving_modes_browser import check_problem_solving_modes
+
+
+def check_draft_navigation(browser, binary):
+    with tempfile.TemporaryDirectory(prefix="re-search-drafts-") as directory:
+        root = Path(directory)
+        (root / "paper").mkdir()
+
+        def no_models(page):
+            page.route("**/api/models*", lambda route: route.fulfill(json={"providers": []}))
+
+        with open_install(browser, binary, root, before_navigate=no_models) as page:
+            errors, posts = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+            composer = page.locator("#composer-input")
+            page.get_by_role("button", name="Find a paper").click()
+            page.get_by_role("button", name="Check a derivation").click()
+            assert "Klein" in composer.input_value()
+            composer.fill("My own research question")
+            page.get_by_role("button", name="Find a paper").click()
+            expect(composer).to_have_value("My own research question")
+
+            page.locator(".hero-tasks").get_by_role("button", name="Solve a problem").click()
+            statement = page.locator("#solve-statement-input")
+            with page.expect_response(lambda r: r.url.endswith("/solve/prefill") and bool(r.request.post_data_json["statement"])):
+                statement.fill("Derive the spectrum of the harmonic oscillator")
+            expect(page.locator(".solve-run-btn")).to_have_text("Save setup")
+            total = page.get_by_test_id("solve-full-cap")
+            pilot = page.get_by_test_id("solve-pilot-cap")
+            expect(pilot).to_have_value("4")
+            pilot.fill("5")
+            pilot.press("Tab")
+            page.get_by_test_id("solve-debug-depth").fill("3")
+            page.get_by_test_id("solve-review-count").select_option("2")
+            total.fill("")
+            total.press_sequentially("36")
+            total.press("Tab")
+            expect(total).to_have_value("36")
+            expect(pilot).to_have_value("5")
+            page.locator("#new-explore-btn").click()
+            idea = page.locator("#idea-setup-text")
+            idea.fill("The entanglement area law for spin chains")
+            page.locator("#idea-setup-seeds").fill("2405.01234")
+            page.locator("#idea-setup-offline").check()
+            page.locator(".session-item:has([data-mode-tag=solve])").click()
+            expect(statement).to_have_value("Derive the spectrum of the harmonic oscillator")
+            expect(total).to_have_value("36")
+            expect(pilot).to_have_value("5")
+            with page.expect_response("**/solve/setup") as saved:
+                page.locator(".solve-run-btn").click()
+            budgets = saved.value.request.post_data_json["budgets"]
+            for name, value in {"max_model_calls": 36, "pilot_max_model_calls": 5, "max_model_calls_per_leg": 16,
+                                "max_debug_depth": 3, "review_count": 2}.items():
+                assert budgets[name] == value, budgets
+            assert saved.value.json()["view"]["setup"]["budgets"] == budgets
+            expect(page.get_by_test_id("solve-collapsed-bar")).to_be_visible()
+            assert not any(url.endswith("/solve/continue") for url in posts), posts
+            page.locator("#new-explore-btn").click()
+            expect(idea).to_have_value("The entanglement area law for spin chains")
+            expect(page.locator("#idea-setup-seeds")).to_have_value("2405.01234")
+            expect(page.locator("#idea-setup-offline")).to_be_checked()
+            page.locator(".session-item:has([data-mode-tag=solve])").click()
+            page.locator('[data-action="edit-setup"]').click()
+            expect(total).to_have_value("36")
+            expect(pilot).to_have_value("5")
+            expect(page.get_by_test_id("solve-debug-depth")).to_have_value("3")
+            expect(page.get_by_test_id("solve-review-count")).to_have_value("2")
+            page.locator("#new-explore-btn").click()
+
+            idea.fill("2405.01234")
+            expect(idea).to_be_focused()
+            page.get_by_role("button", name="Investigate this paper").click()
+            identifier = page.locator("#investigation-v4-entry-input")
+            expect(identifier).to_have_value("2405.01234")
+            expect(identifier).to_be_focused()
+            expect(page.locator('#investigation-panel input[type="file"]:visible')).to_have_count(1)
+            question = page.locator("#investigation-question")
+            question.fill("Which assumptions are essential?")
+            page.locator(".inv-entry-card").evaluate("""card => {
+                const dataTransfer = new DataTransfer();
+                dataTransfer.items.add(new File(['sample'], 'draft.tex', { type: 'text/plain' }));
+                card.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }));
+            }""")
+            paper = page.locator("#investigation-file")
+            assert paper.evaluate("el => el.files[0].name") == "draft.tex"
+            page.locator("#new-investigation-btn").click()
+            expect(identifier).to_have_value("")
+            expect(question).to_have_value("")
+            expect(paper).to_have_value("")
+            page.locator(".session-item:has([data-mode-tag=investigate]):not(.is-active)").click()
+            expect(identifier).to_have_value("2405.01234")
+            expect(question).to_have_value("Which assumptions are essential?")
+            assert paper.evaluate("el => el.files[0].name") == "draft.tex"
+            expect(page.locator("#investigation-setup button[type=submit]")).to_have_text("Answer my question")
+            assert not any("/investigation/open" in url or "/upload" in url or "/messages" in url for url in posts), posts
+
+            page.locator("#research-home").click()
+            expect(composer).to_have_value("My own research question")
+            expect(page.locator(".session-item")).to_have_count(3)
+            page.set_viewport_size({"width": 390, "height": 844})
+            if page.locator("#app-shell").get_attribute("data-rail-open") == "false":
+                page.locator("#rail-toggle").click()
+            page.locator("#new-explore-btn").click()
+            expect(page.locator("#app-shell")).to_have_attribute("data-rail-open", "false")
+            expect(idea).to_be_focused()
+            page.locator("#topbar-home").click()
+            expect(composer).to_have_value("My own research question")
+            page.locator(".hero-tasks").get_by_role("button", name="Explore an idea").click()
+            expect(idea).to_have_value("2405.01234")
+            assert not errors, errors
 
 
 def check_mode_stages(browser, binary):
+    check_problem_solving_modes(browser, binary)
+    check_solve_discussion(browser, binary)
+    check_solve_guidance(browser, binary)
+    check_draft_navigation(browser, binary)
     with tempfile.TemporaryDirectory(prefix="re-search-mode-stages-") as directory:
         root = Path(directory)
         (root / "paper").mkdir()
@@ -75,6 +192,9 @@ def check_mode_stages(browser, binary):
             expect(explore_stage.locator('[data-idea-section="idea-card"]')).to_contain_text(
                 "Explore spectral gap scaling in coupled harmonic chains"
             )
+            page.locator("#new-explore-btn").click()
+            expect(explore_stage.locator("#idea-setup-text")).to_have_value("")
+            expect(explore_stage.locator("#idea-setup-offline")).not_to_be_checked()
 
             # 3. Click left-rail Solve directly (no reload/API workaround) ->
             #    `mode_stages.js` mounts `solve_setup.js`, `solve_steps.js`, and `solve_transcribe.js` in `#solve-session-stage`!
@@ -221,6 +341,7 @@ def check_mode_stages(browser, binary):
             # #22: Solve shows ALL signed-in providers (including Claude & Antigravity) in BOTH Solver AND Verifier.
             page.locator("#new-solve-btn").click()
             expect(solve_stage.locator('[data-testid="solve-solver-provider"] option')).to_have_count(3)
+            expect(solve_stage.get_by_test_id("solve-run-btn")).to_have_text("Run")
             expect(solve_stage.locator('[data-testid="solve-verifier-provider"] option')).to_have_count(3)
             solve_stage.locator('[data-testid="solve-solver-provider"]').select_option("chatgpt")
             assert "Astra 6.1" not in solve_stage.locator('[data-testid="solve-solver-select"]').inner_text()
@@ -268,6 +389,10 @@ def check_mode_stages(browser, binary):
             explore_prov_opts = fresh_explore_stage.locator('[data-testid="explore-model-provider"] option')
             expect(explore_prov_opts).to_have_count(4)
             expect(explore_prov_opts.nth(0)).to_have_text("Not selected")
+            provider = fresh_explore_stage.locator('[data-testid="explore-model-provider"]')
+            provider.select_option("chatgpt")
+            provider.select_option("")
+            expect(provider).to_have_value("")
             fresh_explore_stage.locator('[data-testid="explore-model-provider"]').select_option("claude-cli")
             expect(fresh_explore_stage.locator('[data-testid="explore-model-select"]')).to_contain_text("Sonnet 5.5")
             assert "Sonnet 4.6" not in fresh_explore_stage.locator('[data-testid="explore-model-select"]').inner_text()

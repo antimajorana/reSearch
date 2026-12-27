@@ -89,6 +89,10 @@ body {
 }
 
 .brand-lockup {
+  border: none;
+  padding: 3px 0;
+  background: transparent;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -98,6 +102,7 @@ body {
   color: var(--ink-primary);
   white-space: nowrap;
 }
+.brand-lockup:hover { color: var(--accent); }
 
 .brand-mark,
 .topbar-brand-mark {
@@ -106,7 +111,12 @@ body {
 
 .topbar-brand-mark {
   display: none;
+  padding: 3px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
 }
+.topbar-brand-mark img { display: block; }
 
 #app-shell[data-rail-open="false"] .topbar-brand-mark {
   display: block;
@@ -470,6 +480,7 @@ body {
   .topbar-right { margin-inline-start: auto; gap: 5px; }
   .topbar-left { gap: 3px; }
   .session-heading { max-width: 100%; flex-shrink: 1; }
+  .topbar-left { flex-basis: 0; }
   #active-workspace-pill { display: none; }
   #session-grants-pill { max-width: 80px; overflow: hidden; text-overflow: ellipsis; }
   #composer-pill { border-radius: 18px; padding: 9px 11px; }

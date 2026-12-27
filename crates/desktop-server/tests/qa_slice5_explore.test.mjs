@@ -86,6 +86,44 @@ function installMockDom() {
   return { makeNode, get innerHtmlWrites() { return innerHtmlWrites; }, restore() { globalThis.document = prevDoc; } };
 }
 
+test('Explore decisions are scoped to one request and session grants require an explicit choice', async () => {
+  const dom = installMockDom();
+  try {
+    const { createExploreSessionController } = await import('../assets/idea.js');
+    const host = dom.makeNode('div');
+    const decisions = [];
+    const ctrl = createExploreSessionController(host, {
+      providers: [], openSessionEvents: false,
+      decideIdeaApproval: async (...args) => { decisions.push(args); },
+    });
+    ctrl.setSessionView('s-approval', { statement: { text: 'My idea' } });
+    const req = {
+      call_id: 'p1', session: 's-approval', tool_id: 'idea_search', digest: 'exact-request',
+      canonical_args: JSON.stringify({ queries: [{ provider: 'arxiv', q: '<i>boundary law</i>' }] }),
+    };
+    ctrl.handleSseEvent('approval_requested', { ...req, session: 'another' });
+    assert.equal(host.querySelector('.approval-card'), null);
+    ctrl.handleSseEvent('approval_requested', req);
+    ctrl.handleSseEvent('approval_requested', req);
+    assert.equal(host.querySelectorAll('.approval-card').length, 1);
+    const card = host.querySelector('.approval-card');
+    assert.match(card.querySelector('li').textContent, /arxiv · <i>boundary law<\/i>/);
+    assert.deepEqual(card.querySelectorAll('button').map(b => b.textContent), ['Decline', 'Approve once']);
+    card.querySelectorAll('button')[1].click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(host.querySelector('.approval-card'), null);
+    ctrl.handleSseEvent('approval_requested', { ...req, call_id: 'p2', allow_session_approve: true });
+    host.querySelector('.approval-card').querySelectorAll('button')[2].click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(decisions, [
+      ['s-approval', 'p1', { digest: 'exact-request', approved: true, approve_for_session: false }],
+      ['s-approval', 'p2', { digest: 'exact-request', approved: true, approve_for_session: true }],
+    ]);
+    assert.equal(dom.innerHtmlWrites, 0);
+    ctrl.destroy();
+  } finally { dom.restore(); }
+});
+
 test('QA-05 & QA-47: offline Search stage renders Offline (not Done) and idle Start button invokes continue', async () => {
   const dom = installMockDom();
   try {
@@ -213,6 +251,100 @@ test('QA-45: idea_chat_ui tolerates legacy { since_seq, cites: [{ raw_ref, read 
   } finally {
     dom.restore();
   }
+});
+
+test('A rejected send restores the draft without a phantom turn, including across remounts', async () => {
+  const dom = installMockDom();
+  try {
+    const { createExploreSessionController } = await import('../assets/idea.js');
+    const host = dom.makeNode('div');
+    const conversationDrafts = new Map();
+    const deps = {
+      conversationDrafts, hasModel: true, providers: [], openSessionEvents: false,
+      postExploreMessage: async () => { throw new Error('Please reconnect'); },
+    };
+    const view = { statement: { text: 'My idea' }, conversation: [] };
+    let ctrl = createExploreSessionController(host, deps);
+    ctrl.setSessionView('s-try', view);
+    host.querySelector('[data-explore-view="conversation"]').click();
+    const input = host.querySelector('.idea-chat-input');
+    input.value = 'Check the limiting case.';
+    input.dispatch('input');
+    host.querySelector('form').dispatch('submit');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(host.textContent, /Please reconnect/);
+    assert.equal(host.querySelectorAll('[data-chat-role="user"]').length, 0);
+    assert.equal(host.querySelector('.idea-chat-input').value, input.value);
+    assert.equal(host.querySelector('.idea-chat-send-btn').disabled, false);
+    ctrl.destroy();
+    ctrl = createExploreSessionController(host, deps);
+    ctrl.setSessionView('s-other', view);
+    host.querySelector('[data-explore-view="conversation"]').click();
+    assert.equal(host.querySelector('.idea-chat-input').value, '');
+    ctrl.setSessionView('s-try', view);
+    assert.equal(host.querySelector('.idea-chat-input').value, input.value);
+    ctrl.destroy();
+  } finally { dom.restore(); }
+});
+
+test('Explore finishes a turn while in the workflow tab and keeps a second draft', async () => {
+  const dom = installMockDom();
+  try {
+    const { createExploreSessionController } = await import('../assets/idea.js');
+    const host = dom.makeNode('div');
+    let stream;
+    const view = { statement: { text: 'Test' }, conversation: [] };
+    const ctrl = createExploreSessionController(host, {
+      hasModel: true, providers: [],
+      openSessionEvents: (_id, handlers) => {
+        stream = handlers;
+        return { close: () => { stream = null; } };
+      },
+      getExploreHandoffs: async () => null,
+      getExploreSession: async () => ({ running: false, idea: { ...view, conversation: [
+        { role: 'user', text: 'Show me', seq: 5 }, { role: 'assistant', text: 'A result', seq: 9 },
+      ] } }),
+      postExploreMessage: async () => ({ accepted: true }),
+    });
+    ctrl.setSessionView('s-test', view);
+    host.querySelector('[data-explore-view="conversation"]').click();
+    host.querySelector('.idea-chat-input').value = 'Show me';
+    host.querySelector('form').dispatch('submit');
+    await Promise.resolve();
+    const field = host.querySelector('.idea-chat-input');
+    field.value = 'Next question';
+    field.dispatch('input');
+    host.querySelector('[data-explore-view="explore"]').click();
+    assert.ok(stream);
+    stream.turn_complete();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    host.querySelector('[data-explore-view="conversation"]').click();
+    assert.match(host.textContent, /A result/);
+    assert.equal(host.querySelector('.idea-chat-input').value, 'Next question');
+    assert.equal(host.querySelector('.idea-chat-send-btn').disabled, false);
+    ctrl.destroy();
+  } finally { dom.restore(); }
+});
+
+test('Explore links repeated citations to the matching turn only', async () => {
+  const dom = installMockDom();
+  try {
+    const { renderExploreConversationView } = await import('../assets/idea_actions.js');
+    const host = dom.makeNode('div');
+    const cite = { paper_ref: 'src-a', source_id: 'src-a', path: 'body.tex', start_line: 1, end_line: 2 };
+    renderExploreConversationView(host, {
+      messages: [2, 8].flatMap(seq => [
+        { role: 'user', text: 'Read it', seq }, { role: 'assistant', text: 'See [src-a: L1-2].', seq: seq + 3 },
+      ]),
+      chatCitations: [
+        { turn_seq: 2, citations: [{ ...cite, matched: false, status: 'unread' }] },
+        { turn_seq: 8, citations: [{ ...cite, matched: true, status: 'matched' }] },
+      ],
+    });
+    const answers = host.querySelectorAll('[data-chat-role="assistant"]');
+    assert.equal(answers[0].querySelector('.idea-chat-inline-matched'), null);
+    assert.ok(answers[1].querySelector('.idea-chat-inline-matched'));
+  } finally { dom.restore(); }
 });
 
 test('QA-46: Explore | Conversation toggle renders messages, links citations, handles SSE, and submits messages', async () => {

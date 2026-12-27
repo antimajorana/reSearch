@@ -43,8 +43,8 @@ pub(super) fn emit_brief_resume(
 ) -> Result<ledger::AppendedEvent, String> {
     let info = transport.info();
     let defs = router.registry().defs();
-    let max_turns = setup.budgets.max_model_calls_per_leg;
-    let prompt_val = if cfg.prompt.trim().is_empty() {
+    let max_turns = cfg.max_leg_turns(setup);
+    let prompt_val = if cfg.guided().is_none() && cfg.prompt.trim().is_empty() {
         brief
     } else {
         cfg.prompt.trim()
@@ -68,7 +68,8 @@ pub(super) fn emit_brief_resume(
         "leg": leg,
         "run_id": run_id,
         "caller": SOLVE_CALLER,
-        "tool_defs": tool_defs_json(&defs),
+        "tool_defs": if cfg.guided().is_some() { vec![] } else { tool_defs_json(&defs) },
+        "guided_action": cfg.guided().map(|g| g.action),
     });
     if repair_round {
         // An auto checkpoint inside the D6 repair round keeps the fold's "Done with open items".

@@ -64,13 +64,19 @@ struct VerifierParams<'a> {
     claim: Option<AnswerClaim<'a>>,
 }
 
+fn require_verdict(report: Option<VerificationReport>) -> Result<VerificationReport, String> {
+    report.ok_or_else(|| "The verifier did not return a complete review. No verdict was recorded.".into())
+}
+
+// None is a provider response without a usable verdict. Only an actual rejection
+// (including a deterministic blocker) can justify an automatic revision.
 fn execute_verifier(
     transport: &dyn Transport,
     ledger: &Ledger,
     env: &ResearchEnv,
     session: &str,
     params: VerifierParams<'_>,
-) -> Result<VerificationReport, String> {
+) -> Result<Option<VerificationReport>, String> {
     let target_entry_id = params.target_entry_id;
     let kind = params.kind;
     let entries_slice = params.entries_slice;
@@ -167,23 +173,29 @@ fn execute_verifier(
         .collect::<Vec<_>>()
         .join("\n");
 
-    let parsed = raw_verdict(&text);
-    if params.on_demand && (!matches!(resp.stop_reason, StopReason::EndTurn | StopReason::StopSequence)
-        || validate_turn(&resp).is_some()
-        || !parsed.as_ref().is_some_and(|p| p.verdict.as_deref().is_some_and(|v|
-            v.eq_ignore_ascii_case("accepted") || v.eq_ignore_ascii_case("rejected"))
-            && p.summary.as_ref().is_some_and(|s| !s.trim().is_empty()))) {
-        ledger.append_with_hash(session, "verifier.incomplete", EVENT_VERSION,
-            &json!({"model": model, "kind": kind, "raw_blob": resp_blob, "attempt_seq": attempt_seq}))
-            .map_err(|e| e.to_string())?;
-        return Err("The verifier did not return a complete review. No verdict was recorded.".into());
-    }
     if params.cancel.is_some_and(CancelToken::is_cancelled) {
         ledger.append_with_hash(session, "verifier.cancelled", EVENT_VERSION,
             &json!({"kind": kind, "raw_blob": resp_blob, "attempt_seq": attempt_seq})).map_err(|e| e.to_string())?;
         return Err("Review cancelled.".into());
     }
+    let parsed = raw_verdict(&text);
+    let complete = matches!(resp.stop_reason, StopReason::EndTurn | StopReason::StopSequence)
+        && validate_turn(&resp).is_none()
+        && parsed.as_ref().is_some_and(|p| p.verdict.as_deref().is_some_and(|v|
+            v.eq_ignore_ascii_case("accepted") || v.eq_ignore_ascii_case("rejected"))
+            && p.summary.as_ref().is_some_and(|s| !s.trim().is_empty()));
+    if !complete && (params.on_demand || params.delivered_answer.is_some()) {
+        ledger.append_with_hash(session, "verifier.incomplete", EVENT_VERSION,
+            &json!({"model": model, "kind": kind, "raw_blob": resp_blob, "attempt_seq": attempt_seq}))
+            .map_err(|e| e.to_string())?;
+        if params.on_demand || tex_audit.blocker_count == 0 {
+            return Ok(None);
+        }
+    }
     let (mut verdict, mut summary, counterexample, mut issues) = match resp.stop_reason {
+        _ if !complete && params.delivered_answer.is_some() => (
+            VerificationVerdict::Rejected, "The model review was incomplete.".into(), None, Vec::new(),
+        ),
         StopReason::Refusal => (
             VerificationVerdict::Rejected,
             "Verifier refused to validate the proof.".to_string(),
@@ -260,7 +272,7 @@ fn execute_verifier(
         .map_err(|e| format!("failed to record proof.verification: {e}"))?
         .seq;
 
-    Ok(VerificationReport {
+    Ok(Some(VerificationReport {
         target_entry_id: target_entry_id.to_string(),
         kind: kind.to_string(),
         verdict,
@@ -270,7 +282,7 @@ fn execute_verifier(
         tex_audit,
         raw_blob: resp_blob,
         event_seq,
-    })
+    }))
 }
 
 /// Stateless step verifier: isolates `entry_id` + its `depends_on` ancestors
@@ -324,7 +336,7 @@ fn verify_step_inner(
             claim: None,
             on_demand: cancel.is_some(),
         },
-    )
+    ).and_then(require_verdict)
 }
 
 pub fn review_answer_claim(
@@ -350,7 +362,7 @@ pub fn review_answer_claim(
     execute_verifier(transport, ledger, env, session, VerifierParams {
         target_entry_id: "", kind: "claim", entries_slice: &evidence, problem_context: &context,
         events: history, delivered_answer: None, model, cancel: Some(cancel), on_demand: true, claim: Some(selection),
-    })
+    }).and_then(require_verdict)
 }
 
 /// Stateless full-solution verifier: slims superseded entries out of the proof DAG
@@ -373,7 +385,7 @@ pub fn verify_full_solution_cancellable(
     model: &str,
     cancel: Option<&CancelToken>,
 ) -> Result<VerificationReport, String> {
-    verify_full(transport, ledger, env, session, model, cancel, None)
+    verify_full(transport, ledger, env, session, model, cancel, None).and_then(require_verdict)
 }
 
 pub(crate) struct DeliveredAnswer<'a> {
@@ -389,7 +401,7 @@ pub(crate) fn verify_delivered_answer(
     model: &str,
     cancel: Option<&CancelToken>,
     answer: DeliveredAnswer<'_>,
-) -> Result<VerificationReport, String> {
+) -> Result<Option<VerificationReport>, String> {
     if answer.text.trim().is_empty() {
         return Err("the solver produced no final answer text to verify".to_string());
     }
@@ -404,7 +416,7 @@ fn verify_full(
     model: &str,
     cancel: Option<&CancelToken>,
     delivered_answer: Option<DeliveredAnswer<'_>>,
-) -> Result<VerificationReport, String> {
+) -> Result<Option<VerificationReport>, String> {
     let (problem_context, entries, events) = load_context_and_entries(ledger, session)?;
     let active: Vec<ProofEntry> = entries
         .into_iter()

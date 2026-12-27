@@ -18,6 +18,7 @@ import {
   computeFinalClosureIds, describeCriterion, renderSolveResultSheet, resolveDoneHeading,
 } from './solve_result_sheet.js';
 import { createSolveWhyPopover } from './solve_why.js';
+import { createSolveDiscussion } from './solve_discussion.js';
 import { formatEntryTypeLabel } from './solve_why_helpers.js';
 import { mountWriteupButton } from './writeup_btn.js';
 
@@ -120,7 +121,8 @@ export function mapRunStateToBarProps(runState, view = {}) {
   return {
     // F12: 'ready' offers Continue only once a setup exists; a never-run session is 'Not started'.
     state: rawState === 'ready' ? (hasSetup ? 'paused' : 'idle') : rawState,
-    reason: rawState === 'ready' ? (hasSetup ? 'ready' : '') : (rs.reason || ''),
+    reason: view.setup?.work_together && rs.reason === 'end_turn' ? 'your turn' : rawState === 'ready' ? (hasSetup ? 'ready' : '')
+      : rs.reason === 'end_turn' && view.solver_replies?.length ? 'response available' : (rs.reason || ''),
     detail: sanitizeRunReason(rs.detail), elapsedMs: rs.elapsed_ms, elapsedSec: rs.elapsed_sec,
     extras: rs.reason === 'leg_cap' && rs.leg_calls_max != null ? [`leg ${rs.leg_calls_used ?? rs.leg_calls_max}/${rs.leg_calls_max}`] : [],
     modelCallsUsed: rs.model_calls_used, modelCallsMax: rs.model_calls_max,
@@ -219,7 +221,16 @@ function renderStepCard(doc, step, handleMap, receiptsById, handlesByCallId, che
     const det = el(doc, 'details', 'solve-step-caret');
     det.append(el(doc, 'summary', 'solve-step-caret-summary',
       `Details · ${stepChecks.length} check${stepChecks.length === 1 ? '' : 's'} · ${receiptRefs.length} receipt${receiptRefs.length === 1 ? '' : 's'}`));
-    if (step.details) { const dEl = el(doc, 'div', 'solve-step-details rich-prose'); renderRich(dEl, String(step.details), opts.katex, true); det.append(dEl); }
+    if (step.details) {
+      const dEl = el(doc, 'div', 'solve-step-details rich-prose');
+      const renderDetails = () => renderRich(dEl, String(step.details), opts.katex, true);
+      if (opts.deferDetails) {
+        // Keep collapsed text searchable, and typeset the math on first expansion.
+        dEl.textContent = String(step.details);
+        det.addEventListener('toggle', renderDetails, { once: true });
+      } else renderDetails();
+      det.append(dEl);
+    }
     for (const rr of receiptRefs) {
       const cid = String(rr.call_id || '');
       const rec = receiptsById.get(cid);
@@ -273,11 +284,14 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
   const root = el(doc, 'section', 'solve-workspace');
   root.setAttribute('data-testid', 'solve-workspace');
   const runBarHost = el(doc, 'div', 'solve-run-bar-host'), writeupHost = el(doc, 'div', 'solve-writeup-host');
+  const discussion = createSolveDiscussion(doc, opts), resultHost = el(doc, 'div', 'solve-result-host');
+  const tools = el(doc, 'details', 'solve-guidance-tools');
+  tools.append(el(doc, 'summary', 'solve-step-caret-summary', 'Derivation and tools'));
   const grid = el(doc, 'div', 'solve-workspace-grid'), mainCol = el(doc, 'div', 'solve-derivation-col');
   const sideCol = el(doc, 'aside', 'solve-canvas-col'), whyHost = el(doc, 'div', 'solve-why-host');
   whyHost.hidden = true;
   grid.append(mainCol, sideCol);
-  root.append(runBarHost, grid, whyHost);
+  root.append(runBarHost, resultHost, discussion.element, grid, whyHost);
   host.replaceChildren(root);
 
   function allTabs() {
@@ -332,7 +346,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
 
   function renderRunBarSection() {
     const props = mapRunStateToBarProps(view.run_state, view);
-    const cbs = { onStop: opts.onStop, onContinue: opts.onContinue, onRetry: opts.onRetry };
+    const cbs = { onStop: opts.onStop, onContinue: view.setup?.work_together ? null : opts.onContinue, onRetry: view.setup?.work_together ? null : opts.onRetry };
     if (!runBarApi) runBarApi = createRunBar(runBarHost, props, cbs);
     else runBarApi.update(props, cbs);
     const noteText = typeof view.confinement_note === 'string' ? view.confinement_note.trim() : '';
@@ -399,7 +413,8 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     const resultSheet = renderSolveResultSheet(doc, view, handleMap, {
       katex: opts.katex, onSelectStep: selectStep, onOpenWhy: openWhy, onAck: opts.onAck,
     });
-    if (resultSheet) mainCol.append(resultSheet);
+    resultHost.hidden = !resultSheet;
+    resultHost.replaceChildren(...(resultSheet ? [resultSheet] : []));
 
     const toolbar = el(doc, 'div', 'solve-steps-toolbar');
     toolbar.append(el(doc, 'h3', 'solve-section-title', 'Derivation'));
@@ -432,6 +447,7 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
     const list = el(doc, 'div', 'solve-steps-list');
     list.setAttribute('data-testid', 'solve-steps-list');
     const cardOpts = {
+      deferDetails: visibleSteps.length > 30,
       katex: opts.katex, selectedStepId, onSelectStep: selectStep, onOpenWhy: openWhy, onOpenSource: opts.onOpenSource,
     };
     if (mainSteps.length === 0 && outsideActiveSteps.length === 0) {
@@ -552,7 +568,10 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
   }
 
   function renderAll() {
+    if (view.setup?.work_together && grid.parentNode !== tools) { tools.append(grid); root.replaceChildren(runBarHost, discussion.element, resultHost, tools, whyHost); }
+    if (!view.setup?.work_together && grid.parentNode === tools) root.replaceChildren(runBarHost, resultHost, discussion.element, grid, whyHost);
     renderRunBarSection();
+    discussion.update(view);
     renderMain();
     renderSideTabs(false);
     if (whyEntryId) {
@@ -566,6 +585,11 @@ export function createSolveWorkspace(host, initialView = {}, opts = {}) {
   return {
     element: root,
     update(nextView) { view = nextView && typeof nextView === 'object' ? nextView : {}; renderAll(); },
+    setConnectedModels(models) {
+      view = { ...view, connected_models: models };
+      discussion.update(view);
+      if (whyEntryId) openWhy(whyEntryId);
+    },
     selectStep, openWhy, closeWhy,
     selectTab(tabId) { activeTabId = String(tabId || 'graph'); renderSideTabs(true); },
     registerTab(tab) { if (tab?.id) { localTabs.set(String(tab.id), tab); renderSideTabs(true); } },

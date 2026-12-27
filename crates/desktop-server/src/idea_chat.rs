@@ -12,7 +12,7 @@ pub use crate::idea_chat_cites::{
 
 use crate::idea::{budget_snapshot, latest_statement_seq};
 use crate::idea_system_prompt::{
-    build_explore_chat_system_prompt, build_selected_node_turn_context,
+    build_explore_chat_system_prompt, updated_turn_context,
 };
 use crate::routers::build_idea_router;
 use crate::session_mode::session_mode;
@@ -261,11 +261,10 @@ pub fn run_explore_chat_turn_with_transport(
             router.tool_profile(),
         )
         .map_err(|e| e.to_string())?;
-        let turn_node_context =
-            selected_node_id.and_then(|nid| build_selected_node_turn_context(&existing, nid));
+        let turn_context = updated_turn_context(&existing, selected_node_id);
         let auto_cfg = AutonomousConfig {
             guardrails: GuardrailConfig::default(),
-            project_context: turn_node_context,
+            project_context: turn_context,
             ..AutonomousConfig::default()
         };
         let cfg = ResumeConfig {
@@ -298,6 +297,9 @@ pub fn run_explore_chat_turn_with_transport(
         | SessionOutcome::Refusal { .. }
         | SessionOutcome::Paused { .. } => {
             let reply = sink.final_text().to_string();
+            if reply.trim().is_empty() {
+                return Err("The model returned no answer. Try a more specific question or choose another model.".into());
+            }
             let post_events = ledger.read_session(session_id).map_err(|e| e.to_string())?;
             let caller = format!("agent:{}:{}", transport.info().provider, session_id);
             let turn_seq = post_events

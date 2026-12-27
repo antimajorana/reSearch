@@ -30,10 +30,10 @@
     <!-- Left Collapsible Rail -->
     <aside id="left-rail" aria-label="Research sessions and settings">
       <div class="rail-header">
-        <span class="brand-lockup">
+        <button id="research-home" type="button" class="brand-lockup" aria-label="Research home" title="Return to the start page">
           <img class="brand-mark" src="/assets/re-search-icon.png" width="24" height="24" alt="">
           <span>reSearch</span>
-        </span>
+        </button>
         <span id="health-badge" class="badge">Local</span>
         <button id="rail-close-btn" type="button" class="icon-btn drawer-close" aria-label="Close sessions">×</button>
       </div>
@@ -81,7 +81,9 @@
               <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
             </svg>
           </button>
-          <img class="topbar-brand-mark" src="/assets/re-search-icon.png" width="24" height="24" alt="reSearch">
+          <button id="topbar-home" type="button" class="topbar-brand-mark" aria-label="Research home" title="Return to the start page">
+            <img src="/assets/re-search-icon.png" width="24" height="24" alt="">
+          </button>
           <h1 id="active-session-title" class="session-heading">New research</h1>
           <button id="topbar-title-rename-btn" type="button" class="icon-btn topbar-title-rename-btn" title="Rename chat" aria-label="Rename chat" hidden>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

@@ -420,6 +420,9 @@ export function buildStructuredTraceCard(tr, opts = {}) {
 
 export function buildRecoveryPrompt(action, ctx = {}) {
   const target = ctx.targetId ? ` (${ctx.targetId})` : '';
+  if (action === 'check') {
+    return `Check the previous answer${target} independently against my question. Test the assumptions, work through the key steps, and correct any errors you find.`;
+  }
   const summary = String(ctx.summary || '').trim();
   const topIssues = (Array.isArray(ctx.issues) ? ctx.issues : [])
     .slice(0, 3)
@@ -457,10 +460,11 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
     ? msgPayload.verifications.filter((v) => v && v.verified_status)
     : [];
 
-  const latest = verifications.findLast((v) => v.verified_status === status);
+  const incomplete = isDraft && msgPayload.review_incomplete === true;
+  const latest = incomplete ? null : verifications.findLast((v) => v.verified_status === status);
   const rounds = Number(msgPayload.verification_rounds) || verifications.length || 1;
   const targetId = String(msgPayload.verified_entry_id || (latest && latest.target_entry_id) || '');
-  const summary = proofOnly
+  const summary = incomplete ? 'The verifier did not return a usable review for this answer.' : proofOnly
     ? 'An earlier model review covered the proof graph. The displayed answer has no recorded review.'
     : String((latest && latest.summary) || (isVerified ? 'A separate model review accepted this answer.' : 'Independent Verifier reported unresolved issues.'));
   const issues = Array.isArray(latest && latest.issues) ? latest.issues : [];
@@ -487,9 +491,10 @@ export function buildVerificationVerdictCard(msgPayload, onInspectStep, onRecove
     ? `<div class="verdict-recovery">
         ${recovery ? `<div class="verdict-recovery-body rich-prose">${richBlockToHtml(recovery, { katex })}</div>` : ''}
         <div class="verdict-actions">
+          ${incomplete ? '<button type="button" class="pill-btn sm primary verdict-recover-btn" data-recovery="check">Draft a follow-up check</button>' : `
           <button type="button" class="pill-btn sm primary verdict-recover-btn" data-recovery="alternative">Try Another Approach</button>
           <button type="button" class="pill-btn sm verdict-recover-btn" data-recovery="fix">Fix Flagged Issues</button>
-          <button type="button" class="pill-btn sm verdict-recover-btn" data-recovery="explain">Discuss in Explain</button>
+          <button type="button" class="pill-btn sm verdict-recover-btn" data-recovery="explain">Discuss in Explain</button>`}
         </div>
       </div>`
     : '';

@@ -399,7 +399,10 @@ def check_investigation_layout(browser, binary):
             page.locator("#new-solve-btn").click()
             expect(page.locator("#app-shell")).to_have_attribute("data-session-mode", "solve")
             expect(page.locator("#solve-session-stage")).to_be_visible()
-            expect(page.locator("#solve-session-stage button", has_text="Run").first).to_be_visible()
+            # The setup action saves offline and runs when a model is connected.
+            setup_action = page.locator("#solve-session-stage").get_by_test_id("solve-run-btn")
+            expect(setup_action).to_be_visible()
+            expect(setup_action).to_be_enabled()
             expect(page.locator("#composer-input")).to_be_hidden()
             _open_new_research(page)
             _assert_composer_healthy(page, "Solve->Research")

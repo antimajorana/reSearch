@@ -1,5 +1,4 @@
-// Field-section renderers and DOM primitives for the Solve setup card (split from solve_setup.js).
-// Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
+// Field sections and DOM helpers for the Solve setup card.
 
 import { katexOptions } from './math_katex.js';
 import { MATH_ENVS, extractMath, findMatchingEnvEnd } from './math_scan.js';
@@ -491,25 +490,25 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
     wrap.append(pickerHost);
     return wrap;
   };
-  modelSec.append(
-    modelField('Solver model', 'solve-solver', true, state.solver, state.solverEffort, (v, eff) => {
-      state.solver = v;
-      state.solverEffort = eff;
-      state.solverTouched = true;
-    }),
-    modelField('Verifier model', 'solve-verifier', true, state.verifier, state.verifierEffort, (v, eff) => {
-      state.verifier = v;
-      state.verifierEffort = eff;
-      state.verifierTouched = true;
-    }),
-  );
+  modelSec.append(modelField('Solver model', 'solve-solver', true, state.solver, state.solverEffort, (v, eff) => {
+    state.solver = v;
+    state.solverEffort = eff;
+    state.solverTouched = true;
+  }));
+  if (!state.workTogether) modelSec.append(modelField('Verifier model', 'solve-verifier', true, state.verifier, state.verifierEffort, (v, eff) => {
+    state.verifier = v;
+    state.verifierEffort = eff;
+    state.verifierTouched = true;
+  }));
   card.append(modelSec);
 
-  const hint = el('p', 'solve-models-hint', SOLVE_PROVIDERS_HINT);
+  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. Each turn uses the solver alone, with no tool calls or independent verification.' : SOLVE_PROVIDERS_HINT);
+  modelSec.hidden = hint.hidden = state.modelsLoaded && !state.modelConnected
+    && !state.connectedModels.length && !state.solver?.model && !state.verifier?.model;
   hint.setAttribute('data-testid', 'solve-models-provider-hint');
   card.append(hint);
 
-  if (state.sameModel) {
+  if (!state.workTogether && state.sameModel) {
     const warn = el('div', 'solve-warning-banner solve-same-model-banner');
     warn.setAttribute('data-testid', 'solve-same-model-warning');
     warn.setAttribute('role', 'alert');
@@ -536,7 +535,7 @@ export function resolveStageCaps(state) {
   const fullMaxCalls = Math.max(1, Math.floor(Number(b.max_model_calls) || (isCalc ? 24 : 60)));
   const pilotMaxCalls = Math.min(fullMaxCalls, Math.max(1, Math.floor(Number(b.pilot_max_model_calls) || (isCalc ? 4 : 6))));
   const d = Number(b.max_debug_depth ?? 2);
-  return { pilotMaxCalls, fullMaxCalls, maxDebugDepth: Number.isFinite(d) ? Math.max(0, Math.min(10, Math.floor(d))) : 2 };
+  return { pilotMaxCalls, fullMaxCalls, maxDebugDepth: Number.isFinite(d) ? Math.max(1, Math.min(10, Math.floor(d))) : 2 };
 }
 
 export function renderStageAndReviewControls(card, state, render) {
@@ -547,25 +546,31 @@ export function renderStageAndReviewControls(card, state, render) {
     const wrap = el('label', 'solve-cap-field'), inp = el('input', 'text-input solve-cap-input');
     inp.type = 'number'; inp.min = String(min); inp.max = String(max); inp.value = String(val);
     inp.setAttribute('data-testid', testId); inp.setAttribute('aria-label', labelText);
-    const onEv = (ev) => onEdit(ev.target.value, inp);
-    inp.addEventListener('change', onEv); inp.addEventListener('input', onEv);
+    // Keep partial numbers through prefill redraws. Clamp dependent caps only on commit.
+    if (state.limitEdit?.id === testId) inp.value = state.limitEdit.value;
+    inp.addEventListener('input', () => { state.limitEdit = { id: testId, value: inp.value }; });
+    const commit = () => { state.limitEdit = null; onEdit(inp.value, inp); };
+    inp.addEventListener('change', commit);
+    // A replacement field with a programmatically restored value may only fire blur.
+    inp.addEventListener('blur', () => { if (state.limitEdit?.id === testId) commit(); });
     wrap.append(el('span', 'solve-cap-label', labelText), inp);
     return { wrap, inp };
   };
-  const pilotCtl = capField('Pilot pass cap', 'solve-pilot-cap', caps.pilotMaxCalls, 1, caps.fullMaxCalls, (raw, inp) => {
+  const pilotCtl = capField('Pilot call limit', 'solve-pilot-cap', caps.pilotMaxCalls, 1, caps.fullMaxCalls, (raw, inp) => {
     const next = Math.min(resolveStageCaps(state).fullMaxCalls, Math.max(1, Math.floor(Number(raw) || 1)));
     setBudget('pilot_max_model_calls', next); inp.value = String(next);
   });
-  const fullCtl = capField('Full budget cap', 'solve-full-cap', caps.fullMaxCalls, 1, 500, (raw, inp) => {
+  const fullCtl = capField('Total model call limit', 'solve-full-cap', caps.fullMaxCalls, 1, 500, (raw, inp) => {
     const next = Math.min(500, Math.max(1, Math.floor(Number(raw) || 1)));
     setBudget('max_model_calls', next); inp.value = String(next);
+    pilotCtl.inp.max = String(next);
     if ((state.budgets.pilot_max_model_calls ?? caps.pilotMaxCalls) > next) { state.budgets.pilot_max_model_calls = next; pilotCtl.inp.value = String(next); }
     // The server requires max_model_calls_per_leg <= max_model_calls (role default 16 / 48).
     const legDefault = String(state?.taskKind || 'calculate') === 'calculate' ? 16 : 48;
     if (Number(state.budgets.max_model_calls_per_leg ?? legDefault) > next) state.budgets.max_model_calls_per_leg = next;
   });
-  const debugCtl = capField('Debug retry depth', 'solve-debug-depth', caps.maxDebugDepth, 0, 10, (raw, inp) => {
-    const p = Number(raw); const next = Number.isFinite(p) ? Math.max(0, Math.min(10, Math.floor(p))) : 0;
+  const debugCtl = capField('Debug retry depth', 'solve-debug-depth', caps.maxDebugDepth, 1, 10, (raw, inp) => {
+    const next = Math.max(1, Math.min(10, Math.floor(Number(raw) || 1)));
     setBudget('max_debug_depth', next); inp.value = String(next);
   });
   const revWrap = el('label', 'solve-cap-field'), revSel = el('select', 'compact-select solve-review-select');
@@ -587,6 +592,7 @@ export function renderStageAndReviewControls(card, state, render) {
     if (typeof render === 'function') render();
   });
   revWrap.append(el('span', 'solve-cap-label', 'Independent reviews'), revSel, costEl);
-  sec.append(pilotCtl.wrap, fullCtl.wrap, debugCtl.wrap, revWrap);
+  if (state.workTogether) sec.append(fullCtl.wrap);
+  else sec.append(pilotCtl.wrap, fullCtl.wrap, debugCtl.wrap, revWrap);
   card.append(sec);
 }

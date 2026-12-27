@@ -4,6 +4,8 @@
 //! and cooperative `CancelToken` mid-stream Stop cancellation.
 
 mod common;
+#[path = "autonomous_and_streaming/incomplete.rs"]
+mod incomplete;
 
 use agent::{
     explore_worker_tools, resume_autonomous_research_loop, run_autonomous_research_loop,

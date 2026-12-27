@@ -10,9 +10,47 @@ import { latestRequestEvent, paperViewState, renderInvestigationOrigin, setupBut
 
 let callbacks, paperMap, conventionCatalog, answerCard, scopeChip, sessionId, session, view, readRevision = 0, submitting = false, creating = false;
 let summaryTimer = null, statusTimer = null, uploadingKind = null, runStartedAt = null;
-let approvalWaiting = false, localStatus = '', orientRunBarVisible = false, pendingEntryFilePick = false;
+let approvalWaiting = false, localStatus = '', orientRunBarVisible = false;
 const byId = id => document.getElementById(id);
 const setupDrafts = new Map();
+export function discardInvestigationDraft(id) { setupDrafts.delete(id); }
+
+export async function startInvestigation(identifier = '') {
+  const button = byId('new-investigation-btn');
+  if (button.disabled || creating) return;
+  button.disabled = true;
+  creating = true;
+  syncSetupControls();
+  try {
+    const id = await callbacks.create();
+    if (!id || id !== sessionId || session?.mode !== 'investigation') return;
+    const input = byId('investigation-v4-entry-input');
+    if (!input || input.value || byId('investigation-panel').hidden) return;
+    if (identifier) {
+      input.value = identifier;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (identifier || document.activeElement === byId('active-session-title')) input.focus();
+  } finally {
+    creating = false;
+    button.disabled = false;
+    syncSetupControls();
+  }
+}
+
+function setPaperFile(file) {
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  byId('investigation-file').files = transfer.files;
+}
+
+function stagePaperFile(file) {
+  const input = byId('investigation-file');
+  if (!file || input.disabled || byId('investigation-setup').hidden) return;
+  setPaperFile(file);
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  input.focus();
+}
 
 export function initInvestigation(options) {
   callbacks = options;
@@ -37,6 +75,7 @@ export function initInvestigation(options) {
     act: handleClaimAction,
   });
   answerCard = createAnswerCard(answerHost, {
+    onDraft: callbacks.useQuestion,
     onFindMainResults: findMainResultsFromAnswer,
     onOpenConversation: () => selectView('chat'),
     openCite: (start, end) => {
@@ -60,30 +99,22 @@ export function initInvestigation(options) {
       await refreshInvestigation(id);
     }
   });
-  byId('new-investigation-btn').addEventListener('click', async event => {
-    const button = event.currentTarget;
-    if (button.disabled || creating) return;
-    button.disabled = true;
-    creating = true;
-    syncSetupControls();
-    try { await callbacks.create(); }
-    finally { creating = false; button.disabled = false; syncSetupControls(); }
-  });
+  byId('new-investigation-btn').addEventListener('click', () => startInvestigation());
   byId('show-paper-map').addEventListener('click', () => selectView('map'));
   byId('show-investigation-chat').addEventListener('click', () => selectView('chat'));
   byId('investigation-question').addEventListener('input', syncSetupButton);
-  byId('investigation-file').addEventListener('cancel', () => { pendingEntryFilePick = false; });
+  byId('investigation-connect')?.addEventListener('click', () => byId('settings-btn')?.click());
+  const setup = byId('investigation-setup');
+  setup.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault(); });
+  setup.addEventListener('drop', event => {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    stagePaperFile(event.dataTransfer.files[0]);
+  });
   byId('investigation-file').addEventListener('change', () => {
-    const fromEntry = pendingEntryFilePick;
-    pendingEntryFilePick = false;
     const fileInput = byId('investigation-file');
     if (fileInput.files.length) byId('investigation-existing').value = '';
     syncPdfButton();
-    if (fromEntry && fileInput.files.length) {
-      const setupForm = byId('investigation-setup');
-      if (typeof setupForm?.requestSubmit === 'function') setupForm.requestSubmit();
-      else setupForm?.dispatchEvent?.(new Event('submit', { cancelable: true }));
-    }
   });
   byId('investigation-existing').addEventListener('change', () => {
     if (byId('investigation-existing').value) byId('investigation-file').value = '';
@@ -115,7 +146,8 @@ function primaryPdf() {
 
 function syncSetupButton() {
   const btn = byId('investigation-setup')?.querySelector('button');
-  if (btn) btn.textContent = setupButtonLabel(byId('investigation-question')?.value);
+  if (!btn) return;
+  btn.textContent = setupButtonLabel(byId('investigation-question')?.value);
 }
 
 function syncSetupControls() {
@@ -139,6 +171,7 @@ function syncSetupControls() {
 
 function syncPdfButton() {
   const pdf = primaryPdf();
+  byId('investigation-file').required = !byId('investigation-existing').value && !session?.investigation?.source_id;
   const file = byId('investigation-file').files[0];
   byId('investigation-original').hidden = !pdf || Boolean(file);
   const pages = byId('investigation-pages');
@@ -240,16 +273,20 @@ export function showInvestigationSession(id, data) {
     return;
   }
   if (sessionId !== id) {
-    if (sessionId && session?.mode === 'investigation') {
-      setupDrafts.set(sessionId, { question: byId('investigation-question').value, source: byId('investigation-existing').value,
-        start: byId('investigation-page-start').value, end: byId('investigation-page-end').value });
+    if (sessionId && session?.mode === 'investigation' && !byId('investigation-setup').hidden) {
+      setupDrafts.set(sessionId, {
+        question: byId('investigation-question').value, source: byId('investigation-existing').value,
+        start: byId('investigation-page-start').value, end: byId('investigation-page-end').value,
+        file: byId('investigation-file').files?.[0],
+        identifier: byId('investigation-v4-entry-input')?.value,
+      });
     }
     sessionId = id;
     view = 'map';
     submitting = false;
     uploadingKind = null;
     runStartedAt = null;
-    approvalWaiting = false; orientRunBarVisible = false; pendingEntryFilePick = false;
+    approvalWaiting = false; orientRunBarVisible = false;
     localStatus = '';
     clearStatusTimer();
     paperMap.reset();
@@ -258,9 +295,11 @@ export function showInvestigationSession(id, data) {
     scopeChip.reset();
     byId('investigation-setup').reset();
     byId('investigation-existing').replaceChildren();
-    byId('investigation-question').value = setupDrafts.get(id)?.question || '';
-    byId('investigation-page-start').value = setupDrafts.get(id)?.start || '';
-    byId('investigation-page-end').value = setupDrafts.get(id)?.end || '';
+    const draft = setupDrafts.get(id);
+    if (draft?.file && !data?.investigation?.source_id) setPaperFile(draft.file);
+    byId('investigation-question').value = draft?.question || '';
+    byId('investigation-page-start').value = draft?.start || '';
+    byId('investigation-page-end').value = draft?.end || '';
     byId('investigation-origin').dataset.parent = '';
     byId('investigation-origin').hidden = true;
     showStatus('');
@@ -270,7 +309,7 @@ export function showInvestigationSession(id, data) {
   renderOrigin(data?.investigation?.origin);
   if (data?.mode !== 'investigation') {
     globalThis.__reSearchInvestigationV3?.syncSession(null, null);
-    orientRunBarVisible = false; pendingEntryFilePick = false; clearStatusTimer();
+    orientRunBarVisible = false; clearStatusTimer();
     answerCard.reset(); scopeChip.reset();
     byId('app-shell').setAttribute('data-investigation-has-paper', 'false');
     byId('app-shell').setAttribute('data-investigation-v3', 'false');
@@ -326,9 +365,11 @@ export function showInvestigationSession(id, data) {
     isModelConnected: () => { const m = byId('composer-model'); return Boolean(m && !m.hidden && !m.classList?.contains?.('is-empty') && m.value && m.value !== '__none__' && m.value !== '__connect__' && m.value !== '__refresh__'); },
     getTaskModelOptions: () => { try { const o = callbacks.requestOptions?.(); return o?.provider && o?.model && !['claude-cli', 'claude-code-cli', 'antigravity'].includes(o.provider) ? { provider: o.provider, model: o.model } : null; } catch { return null; } },
     onOrientRunBarChange: (visible) => { orientRunBarVisible = Boolean(visible); syncStatus(); },
-    markEntryFilePick: () => { pendingEntryFilePick = true; },
+    stagePaperFile,
+    identifierDraft: setupDrafts.get(id)?.identifier,
     refresh: refreshInvestigation, showStatus, openSession: callbacks?.open,
   });
+  setupDrafts.delete(id);
 }
 
 function scheduleSummaryRefresh() {

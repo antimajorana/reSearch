@@ -304,7 +304,7 @@ fn drive_autonomous_rounds(
     let overall_started = Instant::now();
     let solver_prompt = if auto_cfg.guardrails.verification_mode {
         Cow::Owned(format!(
-            "{system_prompt}\n\nThe app automatically starts the full verifier review after you submit +             your complete answer. Submit the answer when ready and let the app display its verification status."
+            "{system_prompt}\n\nThe app automatically starts the full verifier review after you submit your complete answer. Submit the answer when ready and let the app display its verification status."
         ))
     } else {
         Cow::Borrowed(system_prompt)
@@ -471,6 +471,33 @@ fn drive_autonomous_rounds(
         };
         audit.flush_interleaved()?;
 
+        let finish_unverified = |audit: &mut Audit<'_>| -> Result<SessionOutcome, String> {
+            audit.emit("campaign.phase", json!({ "phase": CampaignPhase::Complete.as_str() }))?;
+            audit.emit(
+                "session.end",
+                json!({
+                    "outcome": "completed_unverified",
+                    "stop_reason": stop_reason,
+                    "verification_rounds": round,
+                    "num_turns": turns_used,
+                    "last_turn": leg.last_turn,
+                    "duration_ms": overall_started.elapsed().as_millis() as u64,
+                }),
+            )?;
+            Ok(SessionOutcome::Completed { turns: turns_used, stop_reason: "completed_unverified".into() })
+        };
+        let Some(report) = report else {
+            audit.emit("guardrail.warning", json!({
+                "rounds_attempted": round,
+                "target_entry_id": target_entry_id,
+                "review_incomplete": true,
+                "summary": "The verifier returned no usable verdict.",
+                "banner": "Unverified answer. The independent review was incomplete.",
+                "recovery": "The answer is saved. Check its assumptions and calculations before relying on it.",
+            }))?;
+            return finish_unverified(audit);
+        };
+
         if report.verdict == VerificationVerdict::Accepted {
             let current = read_proof_dag(audit.ledger, audit.session)?;
             let active_final = current.entries.iter().rev().find(|entry| {
@@ -535,19 +562,7 @@ fn drive_autonomous_rounds(
                     "recovery": recovery,
                 }),
             )?;
-            audit.emit("campaign.phase", json!({ "phase": CampaignPhase::Complete.as_str() }))?;
-            audit.emit(
-                "session.end",
-                json!({
-                    "outcome": "completed_unverified",
-                    "stop_reason": stop_reason,
-                    "verification_rounds": round,
-                    "num_turns": turns_used,
-                    "last_turn": leg.last_turn,
-                    "duration_ms": overall_started.elapsed().as_millis() as u64,
-                }),
-            )?;
-            return Ok(SessionOutcome::Completed { turns: turns_used, stop_reason: "completed_unverified".into() });
+            return finish_unverified(audit);
         }
 
         if turns_used >= effective_turn_budget {

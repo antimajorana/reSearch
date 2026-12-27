@@ -2,6 +2,7 @@
 // `00-overview.md` 5.1, 8.3 #9). Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
 import { createApprovalCard } from './approval_card.js';
+import { createSolvePrefill } from './solve_prefill.js';
 import { keepFocus } from './dom_focus.js';
 import { getPickerSettings } from './model_catalog_client.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
@@ -29,7 +30,7 @@ import {
   buildSetupSubmission,
   createInitialSolveState,
   defaultVerifierFor, formatRecheckSummary,
-  isSameModelSelection,
+  isCitedReferenceStep, isGivenSetupStep, isSameModelSelection,
   prefillTaskKindOverride,
   setupCardSig, setupCardSigWithoutModels,
   summarizeCollapsedSetup,
@@ -38,22 +39,6 @@ import {
 import { BORDER_SOLID, createBadge } from './ui_badge.js';
 
 export { renderSafeMathPreview };
-
-function isGivenSetupStep(s) {
-  if (!s || s.superseded_by) return false;
-  const origin = String(s.origin || '').trim().toLowerCase();
-  if (origin === 'setup' || origin === 'given' || origin === 'user' || origin === 'handoff' || origin === 'inherited') return true;
-  if (origin === 'solver' || origin === 'worker') return false;
-  return s.badge?.own === 'given' || s.badge?.label === 'Given';
-}
-
-function isCitedReferenceStep(step) {
-  if (!step || typeof step !== 'object') return false;
-  if (step.entry_type === 'reference_lookup' && step.source_ref) return true;
-  const own = String(step.badge?.own || '').trim().toLowerCase();
-  const label = String(step.badge?.label || '').trim().toLowerCase();
-  return own === 'cited' || label === 'found' || label === 'cited';
-}
 
 function formatSourceProvenance(rec) {
   if (!rec || typeof rec !== 'object') return '';
@@ -148,7 +133,7 @@ function renderInheritedPremisesSection(card, inherited) {
 export function createSolveSetupView(host, options = {}) {
   if (!host) throw new Error('createSolveSetupView requires a host element');
 
-  let state = createInitialSolveState(options.initial || {});
+  let state = createInitialSolveState(options.initial || {}), givenOpen = false;
   state.inheritedPremises = resolveInheritedPremises(options.initial, null);
   const onPrefill = typeof options.onPrefill === 'function' ? options.onPrefill : null;
   const onSubmitSetup = typeof options.onSubmitSetup === 'function' ? options.onSubmitSetup : null;
@@ -162,7 +147,7 @@ export function createSolveSetupView(host, options = {}) {
     else node.textContent = String(text ?? '');
   };
 
-  let approvalCardApi = null, activeRunBtn = null, prefillTimer = null, prefillSeq = 0, submitting = false;
+  let approvalCardApi = null, activeRunBtn = null, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
   let lastPickerSig = '', rechecking = false, modelsInPlace = null, noModelBanner = null;
   const root = el('section', 'solve-stage');
@@ -177,43 +162,39 @@ export function createSolveSetupView(host, options = {}) {
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
   }
 
-  async function triggerPrefill() {
-    if (!onPrefill) return;
-    const seq = ++prefillSeq;
-    try {
-      const resp = await onPrefill({
-        statement: state.statement,
-        conventions: state.conventions,
-        task_kind: prefillTaskKindOverride(state),
-        solver: state.solver,
-        // F18: send only a user-picked verifier, so the reply carries the Agents-tab default, not an echo.
-        verifier: state.verifierTouched ? state.verifier : { provider: '', model: '' },
-        allow_numeric_target: state.allowNumericTarget,
-      });
-      if (seq !== prefillSeq) return;
-      if (resp) {
-        const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
-        state = applyPrefillToState(state, resp);
-        state.inheritedPremises = nextInherited;
-        render();
-      }
-    } catch (err) {
-      if (seq !== prefillSeq) return;
-      state.error = String(err?.message || err || 'Prefill failed');
-      render();
-    }
+  function applyPrefill(resp) {
+    const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
+    state = applyPrefillToState(state, resp);
+    state.inheritedPremises = nextInherited;
+    render();
   }
 
-  function schedulePrefill(ev) {
-    if (!onPrefill || ev?.isComposing) return;
-    if (prefillTimer) clearTimeout(prefillTimer);
-    prefillTimer = setTimeout(() => { triggerPrefill(); }, options.debounceMs ?? 250);
-  }
+  const prefill = createSolvePrefill(onPrefill, () => ({
+    statement: state.statement,
+    conventions: state.conventions,
+    task_kind: prefillTaskKindOverride(state),
+    solver: state.solver,
+    // Send only a user-picked verifier so the reply carries the Agents-tab default.
+    verifier: state.verifierTouched ? state.verifier : { provider: '', model: '' },
+    allow_numeric_target: state.allowNumericTarget,
+  }), applyPrefill, (err) => {
+    state.error = String(err?.message || err || 'Prefill failed');
+    render();
+  }, options.debounceMs);
 
   async function submitSetup() {
     if (submitting) return null;
-    if (prefillTimer) { clearTimeout(prefillTimer); prefillTimer = null; }
-    prefillSeq += 1;
+    const pending = prefill.flush();
+    if (pending) {
+      submitting = true;
+      if (activeRunBtn) activeRunBtn.disabled = true;
+      const current = await pending;
+      submitting = false;
+      if (!current || state.phase === 'collapsed') {
+        if (activeRunBtn) activeRunBtn.disabled = false;
+        return null;
+      }
+    }
     const payload = buildSetupSubmission(state);
     if (!payload.statement) {
       state.error = 'Enter a problem statement before running.';
@@ -289,7 +270,7 @@ export function createSolveSetupView(host, options = {}) {
       rechecking = false; state.recheckNotice = formatRecheckSummary(res);
       render();
     });
-    btns.append(recheckBtn);
+    if (!state.workTogether) btns.append(recheckBtn);
     bar.append(btns);
     root.append(bar);
 
@@ -297,10 +278,13 @@ export function createSolveSetupView(host, options = {}) {
     notice.setAttribute('data-testid', 'solve-recheck-result'); notice.setAttribute('role', 'status');
     if (state.recheckNotice) root.append(notice);
 
-    const givenWrap = el('div', 'solve-given-list');
+    const compact = state.hasSolverReply || state.doneResult || state.workTogether;
+    const givenWrap = el(compact ? 'details' : 'div', 'solve-given-list');
     givenWrap.setAttribute('data-testid', 'solve-given-steps');
     const steps = state.steps.filter(isGivenSetupStep);
-    givenWrap.append(el('h3', 'solve-section-title', 'Given steps'));
+    givenWrap.append(el(compact ? 'summary' : 'h3', 'solve-section-title', 'Given steps'));
+    givenWrap.open = givenOpen;
+    givenWrap.addEventListener('toggle', () => { givenOpen = givenWrap.open; });
     if (steps.length === 0) {
       givenWrap.append(el('p', 'solve-muted', 'No setup conventions or assumptions recorded.'));
     } else {
@@ -345,6 +329,11 @@ export function createSolveSetupView(host, options = {}) {
     root.append(givenWrap);
   }
 
+  function runLabel() {
+    if (state.phase === 'revising') return 'Save revision';
+    return state.askBeforeRunning || !state.modelConnected ? 'Save setup' : state.workTogether ? 'Compare approaches' : 'Run';
+  }
+
   function renderSetupCard() {
     const card = el('div', 'solve-setup-card');
     card.setAttribute('data-testid', 'solve-setup-card');
@@ -353,12 +342,12 @@ export function createSolveSetupView(host, options = {}) {
     head.append(el('h2', 'solve-setup-title', state.phase === 'revising' ? 'Revise Solve setup' : 'Solve a problem'));
     const toolboxLine = el('span', 'solve-toolbox-line', state.toolbox?.line || 'Toolbox: unavailable');
     toolboxLine.setAttribute('data-testid', 'solve-toolbox-line');
-    head.append(toolboxLine);
+    if (!state.workTogether) head.append(toolboxLine);
     card.append(head);
 
     // 3-way kind switch: Calculate / Prove / Check a derivation.
     const kindBar = el('div', 'solve-kind-switch');
-    kindBar.setAttribute('role', 'radiogroup');
+    kindBar.setAttribute('role', 'group');
     kindBar.setAttribute('aria-label', 'Solve task kind');
     for (const kind of TASK_KINDS) {
       const btn = el('button', state.taskKind === kind.id ? 'seg-btn is-active' : 'seg-btn', kind.label);
@@ -387,7 +376,11 @@ export function createSolveSetupView(host, options = {}) {
     stmtIn.id = 'solve-statement-input';
     stmtIn.rows = 4;
     stmtIn.value = state.statement;
-    stmtIn.placeholder = 'State the calculation, proof, or derivation to check…';
+    stmtIn.placeholder = ({
+      calculate: 'What should the solver calculate? Include any assumptions, units, and the form you need.',
+      prove: 'State the claim to prove, the hypotheses, and which results the proof may use.',
+      check_derivation: 'Paste the derivation, including the starting assumptions. Point out any step you want checked closely.',
+    })[state.taskKind];
     stmtIn.setAttribute('maxlength', '16000');
     stmtIn.setAttribute('data-testid', 'solve-statement-input');
     const preview = el('div', 'solve-katex-preview rich-prose');
@@ -396,18 +389,23 @@ export function createSolveSetupView(host, options = {}) {
     stmtIn.addEventListener('input', (ev) => {
       state.statement = ev.target.value;
       renderSafeMathPreview(preview, state.statement, getKatex());
-      schedulePrefill(ev);
+      prefill.schedule(ev);
     });
     stmtIn.addEventListener('compositionend', (ev) => {
       state.statement = ev.target.value;
       renderSafeMathPreview(preview, state.statement, getKatex());
-      schedulePrefill();
+      prefill.schedule();
     });
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
-
+    const together = checkboxRow('Work together', state.workTogether, 'solve-work-together', checked => {
+      state.workTogether = checked;
+      render();
+    });
+    together.className += ' solve-together-option';
+    together.append(el('span', 'solve-muted', 'Compare approaches first. Then pause after each step for your direction.'));
+    card.append(together);
     renderInheritedPremisesSection(card, state.inheritedPremises);
-    // F14: a picker change rebuilds only the models block, so other setup nodes stay mounted.
     const modelsHost = el('div', 'solve-models-host');
     modelsHost.style.display = 'contents';
     const renderModels = () => {
@@ -421,7 +419,6 @@ export function createSolveSetupView(host, options = {}) {
     renderModels();
     modelsInPlace = renderModels; // U2: a model-list load redraws only this block (see applyView).
 
-    // Secondary setup options tucked into a collapsible disclosure (collapsed by default on fresh setup).
     const autoExpand = state.phase === 'revising'
       || Boolean(state.error)
       || hasPendingApprovalAttention(state);
@@ -450,7 +447,7 @@ export function createSolveSetupView(host, options = {}) {
     const summary = el('summary', 'solve-options-summary');
     summary.setAttribute('data-testid', 'solve-setup-options-summary');
     summary.append(el('span', 'solve-options-title', 'Options'));
-    const hintMeta = formatOptionsHint(state);
+    const hintMeta = state.workTogether ? { text: 'Conventions, symbols and dimensions' } : formatOptionsHint(state);
     const hintEl = el(
       'span',
       hintMeta.attention ? 'solve-options-hint solve-options-hint--attention' : 'solve-options-hint',
@@ -464,7 +461,7 @@ export function createSolveSetupView(host, options = {}) {
     renderConventionsSection(optionsBody, state);
     renderSymbolsSection(optionsBody, state, render);
     renderDimensionsSection(optionsBody, state, render);
-    renderChecklistSection(optionsBody, state, render);
+    if (!state.workTogether) renderChecklistSection(optionsBody, state, render);
 
     // Shared approval card (S5a, D5).
     const approvalHost = el('div', 'solve-approval-host');
@@ -481,7 +478,7 @@ export function createSolveSetupView(host, options = {}) {
         state.approvalGrants = { ...(state.approvalGrants || {}), grants: nextGrants };
       },
     });
-    optionsBody.append(approvalHost);
+    if (!state.workTogether) optionsBody.append(approvalHost);
     optionsDetails.append(optionsBody);
     card.append(optionsDetails);
 
@@ -489,6 +486,7 @@ export function createSolveSetupView(host, options = {}) {
     const footer = el('div', 'solve-setup-footer');
     footer.append(checkboxRow(ASK_BEFORE_RUNNING_LABEL, state.askBeforeRunning, 'solve-ask-before-running', (c) => {
       state.askBeforeRunning = c;
+      runBtn.textContent = runLabel();
     }));
 
     const actions = el('div', 'solve-setup-actions');
@@ -496,10 +494,10 @@ export function createSolveSetupView(host, options = {}) {
       const cancelBtn = el('button', 'pill-btn', 'Cancel');
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-action', 'cancel-revision');
-      cancelBtn.addEventListener('click', () => { state.phase = 'collapsed'; render(); });
+      cancelBtn.addEventListener('click', () => { prefill.cancel(); state.phase = 'collapsed'; render(); });
       actions.append(cancelBtn);
     }
-    const runBtn = el('button', 'pill-btn primary solve-run-btn', state.phase === 'revising' ? 'Save revision' : 'Run');
+    const runBtn = el('button', 'pill-btn primary solve-run-btn', runLabel());
     runBtn.type = 'button';
     runBtn.disabled = submitting;
     runBtn.setAttribute('data-testid', 'solve-run-btn');
@@ -520,6 +518,7 @@ export function createSolveSetupView(host, options = {}) {
 
   // U2: add or drop the no-model banner in place (`top`: above the card); false if this DOM cannot.
   function syncNoModelBanner(top = false) {
+    if (activeRunBtn) activeRunBtn.textContent = runLabel();
     if (state.modelConnected === !noModelBanner) return true; // already in sync
     if (noModelBanner) {
       if (typeof noModelBanner.remove !== 'function') return false;
@@ -527,7 +526,11 @@ export function createSolveSetupView(host, options = {}) {
       return true;
     }
     if (top && typeof root.prepend !== 'function') return false;
-    noModelBanner = el('div', 'solve-no-model-banner', NO_MODEL_BANNER);
+    noModelBanner = el('div', 'solve-no-model-banner');
+    const connect = el('button', 'pill-btn sm', 'Connect model');
+    connect.type = 'button';
+    connect.addEventListener('click', () => document.getElementById('settings-btn')?.click());
+    noModelBanner.append(el('span', '', NO_MODEL_BANNER), connect);
     noModelBanner.setAttribute('data-testid', 'solve-no-model-banner');
     if (top) root.prepend(noModelBanner); else root.append(noModelBanner);
     return true;
@@ -562,14 +565,10 @@ export function createSolveSetupView(host, options = {}) {
 
   return {
     element: root,
+    destroy: prefill.cancel,
     getState: () => ({ ...state }),
     getApprovalCard: () => approvalCardApi,
-    applyPrefill(resp) {
-      const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
-      state = applyPrefillToState(state, resp);
-      state.inheritedPremises = nextInherited;
-      render();
-    },
+    applyPrefill,
     applyView(view) {
       const prevPhase = state.phase;
       const prevSig = setupCardSig(state);
@@ -594,6 +593,6 @@ export function createSolveSetupView(host, options = {}) {
       render();
     },
     submitSetup,
-    triggerPrefill,
+    triggerPrefill: prefill.trigger,
   };
 }

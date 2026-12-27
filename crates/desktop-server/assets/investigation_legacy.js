@@ -170,7 +170,9 @@ export function mountLegacyEarlierMap(nodeHost, legacyNodes, opts = {}) {
  * (`investigate.md` §8 #6), and restores it when switching to a session without legacy records.
  */
 export function relabelOldSessionButtons(root, legacyPayload) {
-  const isLegacy = Boolean(legacyPayload?.has_legacy);
+  const answersOnly = legacyPayload?.answers?.length && !legacyPayload.map_seq && !legacyPayload.nodes?.length
+    && !legacyPayload.unplaced?.length && !legacyPayload.summary && !legacyPayload.conventions;
+  const isLegacy = Boolean(legacyPayload?.has_legacy && !answersOnly);
   const doc = root || (typeof document !== 'undefined' ? document : null);
   if (!doc) return 0;
 

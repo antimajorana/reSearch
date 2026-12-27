@@ -330,6 +330,24 @@ test('Solve steps & result sheet (solve_steps.js) render prose/math via rich_ren
     assert.match(sheetSummary, /class="math-source-fallback"/);
     assert.ok(!sheetSummary.includes('katex-error'));
     assertNoXss(sheetSummary, 'solve-result-summary');
+    ws.update({ setup: {}, solver_replies: [{ seq: 3, question: COMBINED_XSS,
+      text: TABLE_FENCE_MATH + '\n\n' + COMBINED_XSS }] });
+    const reply = host.querySelector('.solve-response-body').innerHTML;
+    assertTableFenceDisplay(reply, 'solve-response');
+    assertNoXss(reply, 'solve-response');
+    assertNoXss(host.querySelector('.solve-response-question').querySelector('.rich-prose').innerHTML, 'follow-up');
+    const steps = Array.from({ length: 100 }, (_, i) => ({
+      entry_id: `e-${i}`, entry_type: 'derivation', summary: 'A derivation step',
+      details: TABLE_FENCE_MATH, badge: { own: 'unchecked', label: 'Unchecked' },
+    }));
+    ws.update({ steps, graph: { nodes: [], edges: [], legend: [] } });
+    const first = host.querySelector('.solve-step-caret');
+    const details = first.querySelector('.solve-step-details');
+    assert.equal(details.textContent, TABLE_FENCE_MATH);
+    first.dispatch('toggle');
+    assertTableFenceDisplay(details.innerHTML, 'expanded step in a long derivation');
+    ws.setConnectedModels([]);
+    assert.equal(host.querySelector('.solve-step-caret'), first);
     ws.destroy();
   } finally { dom.restore(); }
 });

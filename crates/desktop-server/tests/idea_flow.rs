@@ -333,6 +333,29 @@ fn idea_user_queries_are_exactly_shown_ones() {
 }
 
 #[test]
+fn offline_explore_never_requests_an_online_stage_and_requires_results_before_triage() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let stmt = build_idea_statement(1, SAMPLE_IDEA, &[], &[]).unwrap();
+    for (sid, items, next) in [
+        ("s-lib-empty", json!([]), None),
+        ("s-lib-hits", json!([{"paper_key":"arxiv:2405.03333","in_library":true}]), Some(IdeaStage::Triage)),
+    ] {
+        append_explore_session_start(&ledger, sid, IdeaPreset::Quick, true, &stmt).unwrap();
+        ledger.append(sid, "idea.search_finished", 1, &json!({"offline": true})).unwrap();
+        ledger.append(sid, EVENT_IDEA_CANDIDATES, 1, &json!({"candidates":items})).unwrap();
+        ledger.append(sid, EVENT_IDEA_BRIEF, 1, &json!({"restatement":"A claim"})).unwrap();
+        ledger.append(sid, EVENT_IDEA_STAGE, 1, &json!({"stage":"sharpen","state":"finished"})).unwrap();
+        let events = ledger.read_session(sid).unwrap();
+        assert_eq!(next_stage(&events), next);
+        assert_eq!(idea_view::view(&events, false)["next_stage"], json!(next.map(IdeaStage::as_str)));
+        ledger.append(sid, EVENT_IDEA_STAGE, 1, &json!({"stage":"triage","state":"requested"})).unwrap();
+        let events = ledger.read_session(sid).unwrap();
+        assert_eq!(validate_recorder_stage(&events, IdeaRecorder::RecordIdeaTriage).is_ok(), next.is_some());
+    }
+}
+
+#[test]
 fn idea_recorder_refused_outside_stage_and_resumes_after_crash() {
     let tmp = TempDir::new().unwrap();
     let data_dir = tmp.path().join("data");

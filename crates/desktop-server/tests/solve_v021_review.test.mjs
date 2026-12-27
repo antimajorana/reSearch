@@ -155,7 +155,8 @@ test('Continue button click event sends clean {} body, surfaces HTTP 400 banner,
   const dom = makeDom();
   try {
     const calls = [];
-    let resolveSetup = null;
+    let resolveSetup = null, onSetupStarted;
+    const setupStarted = new Promise((resolve) => { onSetupStarted = resolve; });
     let continueShouldFail = false;
 
     const stages = createModeStagesController({
@@ -173,6 +174,7 @@ test('Continue button click event sends clean {} body, surfaces HTTP 400 banner,
           return { prefill: { task_kind: 'calculate' }, model_connected: true };
         }
         if (method === 'POST' && url.endsWith('/solve/setup')) {
+          onSetupStarted();
           return new Promise((resolve) => {
             resolveSetup = () => resolve({
               setup: { ...body, revision: 1 },
@@ -198,6 +200,7 @@ test('Continue button click event sends clean {} body, surfaces HTTP 400 banner,
     runBtn.dispatch('click');
     assert.equal(runBtn.disabled, true);
     runBtn.dispatch('click');
+    await setupStarted; // Both clicks can land before the latest prefill resolves.
     resolveSetup();
     await new Promise((r) => setTimeout(r, 15));
 

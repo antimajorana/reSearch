@@ -1,6 +1,8 @@
 //! HTTP integration tests for S12d Solve continue & interrupted reconciliation routes.
 
 mod common;
+#[path = "solve_loop_routes/chatgpt.rs"]
+mod chatgpt;
 
 use common::{raw_http, test_cfg, MockHttp, MockReply};
 use desktop_server::start_desktop_server;

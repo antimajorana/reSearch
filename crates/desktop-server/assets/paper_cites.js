@@ -1,7 +1,7 @@
 // Link checked [Lstart–end] paper citations inside Answer card prose.
 
-const CITE_GROUP_RE = /\[L(\d+)(?:[–-](\d+))?(?:,\s*L(\d+)(?:[–-](\d+))?)*\]/g;
-const CITE_PART_RE = /L(\d+)(?:[–-](\d+))?/g;
+const CITE_GROUP_RE = /\[L(\d+)(?:[–-]L?(\d+))?(?:,\s*L(\d+)(?:[–-]L?(\d+))?)*\]/g;
+const CITE_PART_RE = /L(\d+)(?:[–-]L?(\d+))?/g;
 const SKIP_TAGS = new Set(['CODE', 'PRE', 'BUTTON', 'A', 'SCRIPT', 'STYLE']);
 const SKIP_CLASSES = new Set(['katex', 'katex-display', 'math-source-fallback', 'math-pending']);
 const CITE_TITLE = 'Opens these lines with context. The model chose this citation; the app has not checked that it supports the sentence.';

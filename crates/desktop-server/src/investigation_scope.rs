@@ -13,7 +13,13 @@ use std::io::Read;
 const MAX_OUTLINE_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 const OUTLINE_PROMPT_BUDGET: usize = 1536;
 
+#[path = "investigation_question_evidence.rs"]
+mod question_evidence;
+
 pub(crate) struct PreparedScope {
+    verified_text: String,
+    file_sha256: String,
+    page_lines: Vec<(usize, usize, usize)>,
     pub(crate) outline_prompt: Option<String>,
     pub(crate) resolution: ScopeResolution,
     pub(crate) outline_style: String,
@@ -168,6 +174,9 @@ pub(crate) fn compute_scope(
     .filter(|s| !s.is_empty());
 
     Some(PreparedScope {
+        verified_text: text,
+        file_sha256: expected_sha.to_owned(),
+        page_lines,
         outline_prompt,
         resolution,
         outline_style: outline.style,

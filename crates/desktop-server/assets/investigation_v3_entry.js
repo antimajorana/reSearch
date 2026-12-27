@@ -4,13 +4,6 @@
 import { renderInvestigationEntry } from './investigation_entry.js';
 import { filterResultNodes } from './investigation_results.js';
 
-function bufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -110,8 +103,9 @@ export function createEntryCardHost({ apiMod, getActiveSessionId }) {
     entrySessionId = sessionId;
     const pollJob = async (jobId) => {
       for (let i = 0; i < 120; i += 1) {
-        if (getActiveSessionId() !== sessionId) return;
+        if (entryCtrl !== ctrl || getActiveSessionId() !== sessionId) break;
         const res = await apiMod.getInvestigationOpenStatus(sessionId, jobId);
+        if (entryCtrl !== ctrl || getActiveSessionId() !== sessionId) break;
         const snap = res?.job || res;
         entryCtrl?.setSnapshot(snap);
         if (snap?.metadata) entryCtrl?.setMetadata(snap.metadata);
@@ -122,12 +116,13 @@ export function createEntryCardHost({ apiMod, getActiveSessionId }) {
         }
         await new Promise((r) => setTimeout(r, 250));
       }
-      entryCtrl?.setBusy(false);
+      ctrl?.setBusy(false);
     };
     const startOpen = async (payload) => {
       entryCtrl?.setBusy(true);
       try {
         const res = await apiMod.openInvestigationPaper(sessionId, payload);
+        if (entryCtrl !== ctrl || getActiveSessionId() !== sessionId) return ctrl?.setBusy(false);
         const snap = res?.job || res;
         entryCtrl?.setSnapshot(snap);
         if (snap?.metadata) entryCtrl?.setMetadata(snap.metadata);
@@ -138,42 +133,21 @@ export function createEntryCardHost({ apiMod, getActiveSessionId }) {
           if (snap?.status === 'done') await hooks?.refresh?.(sessionId);
         }
       } catch (err) {
-        entryCtrl?.setBusy(false);
-        entryCtrl?.setSnapshot({ status: 'failed', error: err?.message || 'Could not open paper' });
-      }
-    };
-    const uploadAndOpen = async (file) => {
-      if (!file || getActiveSessionId() !== sessionId) return;
-      if (file.size > 10 * 1024 * 1024) {
-        entryCtrl?.setSnapshot({ status: 'failed', error: 'This paper exceeds 10 MiB. Choose a smaller file.' });
-        return;
-      }
-      entryCtrl?.setBusy(true);
-      entryCtrl?.setSnapshot({ status: 'running', step: 'ingest' });
-      try {
-        const content = bufferToBase64(await file.arrayBuffer());
-        if (getActiveSessionId() !== sessionId) return;
-        const upload = await apiMod.uploadFilesBase64(sessionId, [{ name: file.name, content_base64: content }]);
-        if (getActiveSessionId() !== sessionId) return;
-        const source = upload?.ingested?.[0];
-        if (!source?.source_id) throw new Error('Could not confirm ingestion. Check Sources before uploading again.');
-        await startOpen({ source_id: source.source_id });
-      } catch (err) {
-        entryCtrl?.setBusy(false);
-        entryCtrl?.setSnapshot({ status: 'failed', error: err?.message || 'Could not open paper' });
+        ctrl?.setBusy(false);
+        ctrl?.setSnapshot({ status: 'failed', error: err?.message || 'Could not open paper' });
       }
     };
     entryCtrl?.destroy?.();
-    entryCtrl = renderInvestigationEntry(entryHost, {
+    const ctrl = renderInvestigationEntry(entryHost, {
+      identifierDraft: hooks?.identifierDraft,
       modelConnected: Boolean(hooks?.isModelConnected?.()),
       onOpenInput: (payload) => { void startOpen(payload); },
       onOpenLibraryKey: (key) => { void startOpen({ library_key: key }); },
-      onRequestFile: () => {
-        hooks?.markEntryFilePick?.();
-        document.getElementById('investigation-file')?.click?.();
-      },
-      onUploadFile: (file) => { void uploadAndOpen(file); },
+      separateFileInput: true,
+      onRequestFile: () => document.getElementById('investigation-file')?.click?.(),
+      onUploadFile: (file) => hooks?.stagePaperFile?.(file),
     });
+    entryCtrl = ctrl;
     void apiMod.listLibraryPapers?.({ limit: '5' })?.then((res) => {
       if (entrySessionId === sessionId) {
         const raw = res?.papers || res?.items || [];

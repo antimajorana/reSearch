@@ -14,7 +14,30 @@ use research_tools::tool_profile::{
     MARKER_IDEA_STARTED, MARKER_INVESTIGATION_HANDOFF, MARKER_INVESTIGATION_STARTED,
     MARKER_SOLVE_STARTED,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+#[path = "solve_discussion.rs"]
+mod discussion;
+pub(crate) use discussion::SolveDiscussion;
+
+// SolveBudgets holds the run-wide limits. The stage gate reads these optional
+// overrides directly from the latest setup event. Keep them through a view round trip.
+pub(crate) fn budget_overrides(budgets: &Value, total: u32) -> Result<Map<String, Value>, String> {
+    let mut overrides = Map::new();
+    for (name, max) in [
+        ("pilot_max_model_calls", total),
+        ("max_debug_depth", 10),
+        ("review_count", 5),
+    ] {
+        if let Some(value) = budgets.get(name) {
+            if !value.as_u64().is_some_and(|n| (1..=u64::from(max)).contains(&n)) {
+                return Err(format!("{name} must be an integer from 1 to {max}"));
+            }
+            overrides.insert(name.into(), value.clone());
+        }
+    }
+    Ok(overrides)
+}
 
 /// Unresolved code source from a `tool.request` (`sympy_eval`) event.
 ///
@@ -31,6 +54,7 @@ pub enum SympyCodeSource {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolveViewProjection {
     pub solve: SolveState,
+    pub discussion: SolveDiscussion,
     pub mode: Mode,
     pub model_calls: ModelCallCounter,
     has_leg_start: bool,
@@ -40,6 +64,7 @@ pub struct SolveViewProjection {
     has_orphan_before_start: bool,
     pub antigravity_init_builtin_count: Option<usize>,
     pub ask_before_running: bool,
+    pub budget_overrides: Map<String, Value>,
     pub sympy_code_sources: BTreeMap<String, SympyCodeSource>,
     pub supplied_records: Vec<SuppliedLessonsRecord>,
 }
@@ -48,6 +73,7 @@ impl Default for SolveViewProjection {
     fn default() -> Self {
         Self {
             solve: SolveState::new(),
+            discussion: SolveDiscussion::default(),
             mode: Mode::Research,
             model_calls: ModelCallCounter::default(),
             has_leg_start: false,
@@ -57,6 +83,7 @@ impl Default for SolveViewProjection {
             has_orphan_before_start: false,
             antigravity_init_builtin_count: None,
             ask_before_running: false,
+            budget_overrides: Map::new(),
             sympy_code_sources: BTreeMap::new(),
             supplied_records: Vec::new(),
         }
@@ -70,6 +97,7 @@ impl SessionProjection for SolveViewProjection {
 
     fn apply(&mut self, ev: &Event) {
         self.solve.apply(ev);
+        self.discussion.apply(ev);
         self.model_calls.apply_event(ev);
 
         match ev.kind.as_str() {
@@ -130,6 +158,8 @@ impl SessionProjection for SolveViewProjection {
                 self.record_sympy_tool_request(ev);
             }
             event_kinds::SOLVE_SETUP => {
+                self.budget_overrides =
+                    budget_overrides(&ev.payload["budgets"], u32::MAX).unwrap_or_default();
                 self.ask_before_running = ev
                     .payload
                     .get("ask_before_running")

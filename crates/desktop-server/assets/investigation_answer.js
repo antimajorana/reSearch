@@ -47,14 +47,23 @@ function renderRowBody(parent, row, openCite) {
     parent.append(el('p', 'investigation-meta', row.error || 'Stopped before the answer was written. Ask again below.'));
     return;
   }
+  if (!row?.text?.trim()) {
+    parent.append(el('p', 'investigation-meta', 'No answer was saved. You can ask again below.'));
+    return;
+  }
   const body = el('div', 'investigation-answer-body rich-prose');
   renderRichBlock(body, String(row?.text || ''));
   linkLineCitations(body, row?.cites, openCite);
   parent.append(body);
-  parent.append(el('p', 'investigation-answer-note investigation-meta', 'Written by the model. Check the cited lines.'));
+  const note = !row.cites?.length
+    ? 'No traceable line citations. Check this answer against the paper.'
+    : row.cites.some(cite => !cite.read)
+      ? 'Some cited lines were not confirmed as read. Open the citations to check them.'
+      : 'Written by the model. Check the cited lines.';
+  parent.append(el('p', 'investigation-answer-note investigation-meta', note));
 }
 
-export function createAnswerCard(host, { onFindMainResults, onOpenConversation, openCite } = {}) {
+export function createAnswerCard(host, { onFindMainResults, onOpenConversation, openCite, onDraft } = {}) {
   let signature = '';
   let earlierOpen = false;
   let pendingMap = false;
@@ -95,6 +104,16 @@ export function createAnswerCard(host, { onFindMainResults, onOpenConversation, 
     renderRowBody(host, newest, openCite);
 
     const actions = el('div', 'investigation-actions');
+    const retry = !newest?.text?.trim() || NON_ANSWER_STATUSES.has(newest?.status);
+    if (onDraft && newest?.question && !running && newest.status !== 'running') {
+      const needsLines = !newest.cites?.length || newest.cites.some(cite => !cite.read);
+      const ask = el('button', 'pill-btn sm', retry ? 'Edit and retry' : needsLines ? 'Find supporting lines' : 'Explain the steps');
+      ask.type = 'button';
+      ask.addEventListener('click', () => onDraft(retry ? newest.question : needsLines
+        ? `Locate and read the passages relevant to this question. Cite the exact lines for each claim, and say which parts the paper leaves open.\n\n${newest.question}`
+        : `Walk me through the key steps for this question. Explain each assumption and distinguish the paper’s argument from your own reasoning.\n\n${newest.question}`));
+      actions.append(ask);
+    }
     if (!hasMap) {
       const mapBtn = el('button', 'pill-btn sm primary', 'Find main results');
       mapBtn.type = 'button';

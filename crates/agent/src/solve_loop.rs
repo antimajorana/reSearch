@@ -17,7 +17,7 @@ use crate::interaction::{ask_user_tool_spec, inject_pending_steers, HumanChannel
 use crate::runner::{
     record_content_blocks, tool_defs_json, validate_turn, Audit, EventSink, SessionOutcome,
 };
-use crate::solve_prompts::build_solve_system_prompt;
+use crate::solve_prompts::GuidedSolveTurn;
 use crate::transport::{
     CancelToken, ContentBlock, Message, ModelRequest, Role, StopReason, ToolSpec, Transport,
     TransportErrorKind,
@@ -57,6 +57,8 @@ const AUTO_CHECKPOINT_PERCENT: usize = 60;
 /// Clean host-handled extension seam for future Solve packages (`S14` `review_steps` &
 /// finish verifier pass, `S20` `compute_blind`) without modifying the frozen `solve/1` registry.
 pub trait SolveHostHooks: Send + Sync {
+    fn guided_turn(&self) -> Option<&GuidedSolveTurn> { None }
+
     fn extra_tool_specs(&self) -> Vec<ToolSpec> {
         Vec::new()
     }
@@ -166,7 +168,9 @@ pub fn run_solve_loop(
         return Err(format!("Solve session `{session}` has already started; use `resume_solve_loop`"));
     }
 
-    let first_user_text = if cfg.prompt.trim().is_empty() {
+    let first_user_text = if let Some(turn) = cfg.guided() {
+        turn.message.clone()
+    } else if cfg.prompt.trim().is_empty() {
         let stmt = setup.statement.trim();
         if stmt.is_empty() {
             "Solve the problem stated in the instructions.".to_string()
@@ -194,7 +198,7 @@ pub fn run_solve_loop(
     if let Some(p) = &prepared_lessons {
         prompt_extra.push(p.prompt_section.as_str());
     }
-    let system_prompt = build_solve_system_prompt(&setup, &prompt_extra);
+    let system_prompt = cfg.solve_instructions(&setup, &prompt_extra);
     let first_user_text_sha256 = ledger::sha256_hex(first_user_text.as_bytes());
     let mut audit = Audit {
         ledger,
@@ -215,7 +219,7 @@ pub fn run_solve_loop(
             "prompt": cfg.prompt,
             "first_user_text_sha256": first_user_text_sha256,
             "system_prompt": system_prompt,
-            "max_turns": setup.budgets.max_model_calls_per_leg,
+            "max_turns": cfg.max_leg_turns(&setup),
             "max_tokens": cfg.max_tokens,
             "max_tokens_sent": crate::transport::sends_output_cap(info.provider),
             "policy_version": router.policy().version.as_str(),
@@ -225,7 +229,8 @@ pub fn run_solve_loop(
             "run_id": run_id,
             "caller": SOLVE_CALLER,
             "leg": 1,
-            "tool_defs": tool_defs_json(&defs),
+            "tool_defs": if cfg.guided().is_some() { vec![] } else { tool_defs_json(&defs) },
+            "guided_action": cfg.guided().map(|g| g.action),
         }),
     )?;
     let supplied_lessons_section = if let Some(prepared) = prepared_lessons {
@@ -310,7 +315,8 @@ pub fn resume_solve_loop(
     let next_turn = latest_turn(&existing).saturating_add(1);
     let (loaded_brief, existing_sha) =
         preview_or_load_brief(ledger, &state, &existing, audit.last_seq, cfg.brief_budget_chars);
-    let preview_msg = compose_resume_user_msg(loaded_brief.clone(), &cfg.prompt);
+    let preview_msg = cfg.guided().map_or_else(
+        || compose_resume_user_msg(loaded_brief.clone(), &cfg.prompt), |g| g.message.clone());
     let mut resume_messages = vec![Message {
         role: Role::User,
         content: vec![ContentBlock::Text { text: preview_msg }],
@@ -344,11 +350,9 @@ pub fn resume_solve_loop(
         }
         None => Arc::new(SolveGate::new(Arc::clone(&cfg.env), run_start_seq, resume_ev.seq)),
     };
-    let user_msg = compose_resume_user_msg(brief, &cfg.prompt);
-    resume_messages = vec![Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text { text: user_msg }],
-    }];
+    if cfg.guided().is_none() {
+        resume_messages[0].content = vec![ContentBlock::Text { text: compose_resume_user_msg(brief, &cfg.prompt) }];
+    }
     let ctx = LegContext {
         leg: next_leg,
         leg_start_seq: resume_ev.seq,
@@ -380,7 +384,7 @@ fn run_solve_legs(
     if let Some(sec) = ctx.supplied_lessons_section.as_deref() {
         extra_refs.push(sec);
     }
-    let system_prompt = build_solve_system_prompt(setup, &extra_refs);
+    let system_prompt = cfg.solve_instructions(setup, &extra_refs);
     let mut tool_specs: Vec<ToolSpec> = router
         .registry()
         .defs()
@@ -397,6 +401,7 @@ fn run_solve_legs(
     if let Some(hooks) = cfg.hooks {
         tool_specs.extend(hooks.extra_tool_specs());
     }
+    if cfg.guided().is_some() { tool_specs.clear(); }
 
     let info = transport.info();
     let mut total_turns = ctx.total_turns_before;
@@ -424,7 +429,7 @@ fn run_solve_legs(
         }
 
         let estimated = estimate_prompt_chars(&system_prompt, &ctx.messages, &tool_specs);
-        if cfg.context_window_chars > 0
+        if cfg.guided().is_none() && cfg.context_window_chars > 0
             && estimated.saturating_mul(100) >= cfg.context_window_chars.saturating_mul(AUTO_CHECKPOINT_PERCENT)
         {
             let events = audit.ledger.read_session(audit.session).map_err(|e| e.to_string())?;
@@ -522,6 +527,12 @@ fn run_solve_legs(
                 "raw_blob": resp_blob,
             }),
         )?;
+        if cfg.guided().is_some() {
+            if let Some(trigger) = crate::solve_prompts::invalid_guided_reply(&resp) {
+                audit.emit("model.error", json!({ "message": trigger.message, "turn": turn, "kind": "guided_reply" }))?;
+                return pause_solve(audit, ctx.leg, turn, total_turns, trigger, cfg.brief_budget_chars);
+            }
+        }
         record_content_blocks(audit, &resp.content)?;
 
         if resp.stop_reason == StopReason::Refusal {

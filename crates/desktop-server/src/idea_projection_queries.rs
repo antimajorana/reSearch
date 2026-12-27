@@ -133,6 +133,10 @@ impl IdeaProjection {
             == Some(ExploreStageState::Finished)
             && triage_seq.is_some_and(|ts| ts > self.latest_cands_seq_non_app);
         if !search_ready && !triage_done {
+            if self.offline {
+                return super::has_library_results(&self.domain_events, self.latest_statement_seq)
+                    .then_some(IdeaStage::Triage);
+            }
             return Some(IdeaStage::Search);
         }
         if !triage_done {

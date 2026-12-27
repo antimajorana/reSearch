@@ -24,6 +24,16 @@ pub const IDEA_SEARCH: &str = "idea_search";
 /// Frozen tool id for fetching papers on the reading list (`explore.md` 5.2; wired in X9).
 pub const IDEA_FETCH_PAPERS: &str = "idea_fetch_papers";
 
+/// The session's library-only setting also applies to tools invoked during chat.
+pub fn is_session_offline(events: &[ledger::Event]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.kind == "idea.started")
+        .and_then(|e| e.payload.get("offline").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 /// Maximum queries permitted in a single `idea_search` batch (`explore.md` 5.2).
 pub const MAX_IDEA_SEARCH_QUERIES: usize = 24;
 /// Maximum character length of a single search query string (`explore.md` 5.2).

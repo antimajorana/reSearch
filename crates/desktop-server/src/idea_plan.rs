@@ -4,7 +4,6 @@
 
 use crate::idea::{
     latest_statement_seq, IdeaStage, EVENT_IDEA_BRIEF, EVENT_IDEA_SEARCH_PLANNED,
-    EVENT_IDEA_STARTED,
 };
 use crate::idea_exchanges::emit_stage;
 use crate::idea_view;
@@ -21,14 +20,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use tools::EVENT_SCHEMA_VERSION;
 
-pub(crate) fn is_session_offline(events: &[Event]) -> bool {
-    events
-        .iter()
-        .rev()
-        .find(|e| e.kind == EVENT_IDEA_STARTED)
-        .and_then(|e| e.payload.get("offline").and_then(Value::as_bool))
-        .unwrap_or(false)
-}
+pub(crate) use research_tools::idea_tools::is_session_offline;
 
 pub(crate) fn next_search_round(events: &[Event]) -> u64 {
     events

@@ -306,6 +306,7 @@ fn parse_one_cite_part(part: &str) -> Option<(usize, usize)> {
             let left = &rest[..pos];
             let sep_len = rest[pos..].chars().next()?.len_utf8();
             let right = &rest[pos + sep_len..];
+            let right = right.strip_prefix('L').unwrap_or(right);
             if left.is_empty()
                 || right.is_empty()
                 || !left.bytes().all(|b| b.is_ascii_digit())

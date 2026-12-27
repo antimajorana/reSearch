@@ -129,6 +129,7 @@ test('answer card escapes HTML in question and body and renders \\(x\\) as one .
       seq: 3,
       question: `What does ${payload} mean?`,
       status: 'answered',
+      cites: [{ start: 12, end: 12, read: true }],
       text: `Value \\(x\\) with ${payload} [L12].`,
     },
   ], { hasMap: false, running: false });

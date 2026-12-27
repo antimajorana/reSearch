@@ -326,7 +326,7 @@ fn idea_fetch_papers_resolves_eprint_then_pdf_caches_paper_text_and_enforces_bud
     ledger2
         .append_new_session(
             sid2,
-            &[("idea.started", 1, &json!({ "preset": "standard", "budget": { "max_papers": 6 } }))],
+            &[("idea.started", 1, &json!({ "preset": "standard", "offline": true, "budget": { "max_papers": 6 } }))],
         )
         .unwrap();
     let mut reg2 = Registry::new();
@@ -339,13 +339,15 @@ fn idea_fetch_papers_resolves_eprint_then_pdf_caches_paper_text_and_enforces_bud
         .try_call(
             "host:idea:s-fetch-cached",
             IDEA_FETCH_PAPERS,
-            &json!({ "keys": ["arxiv:2501.10002"] }),
+            &json!({ "keys": ["arxiv:2501.10002", "arxiv:2501.10004"] }),
         )
         .unwrap();
     let CallOutcome::Ok(val2) = out2 else { panic!("expected Ok, got {out2:?}") };
     assert_eq!(val2["papers"][0]["origin"], "library");
     assert_eq!(val2["papers"][0]["pdf_text_cached"], true);
-    assert_eq!(mock.hits.load(Ordering::Acquire), hits_before, "cached paper must make 0 network hits");
+    assert_eq!(val2["papers"][1]["status"], "unavailable");
+    assert_eq!(val2["unavailable"], 1);
+    assert_eq!(mock.hits.load(Ordering::Acquire), hits_before, "library-only reads must make 0 network hits");
 }
 
 #[test]

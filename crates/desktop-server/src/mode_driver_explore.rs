@@ -25,6 +25,11 @@ pub static EXPLORE_DRIVER: ExploreModeDriver = ExploreModeDriver;
 
 const EXPLORE_ASSETS: &[AssetEntry] = &[
     AssetEntry {
+        path: "/assets/idea_conversation.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/idea_conversation.js"),
+    },
+    AssetEntry {
         path: "/assets/api_idea.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/api_idea.js"),

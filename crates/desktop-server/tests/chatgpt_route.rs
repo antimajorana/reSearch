@@ -461,6 +461,8 @@ fn solve_first_turn_on_chatgpt_responses_route_with_not_selected_solver_and_empt
     let (_, view) = call_api("GET", &format!("/api/sessions/{sid}/solve/view"), Value::Null);
     assert!(view["run_state"]["model_calls_used"].as_u64().unwrap_or(0) >= 1, "{view}");
     assert_ne!(view["run_state"]["state"], json!("interrupted"), "{view}");
+    assert_eq!(view["solver_replies"][0]["text"], "The integral evaluates to 1/3.");
+    assert!(view["done"].is_null(), "plain replies must not imply a checked final");
 
     let resp_req = mock.requests().into_iter().find(|r| r.path == "/v1/responses").expect("/v1/responses request");
     let wire: Value = serde_json::from_str(&resp_req.body).unwrap();

@@ -196,7 +196,16 @@ fn solve_setup_validation_given_steps_graph_view_and_d15_revision_staleness() {
     create_solve_session(port, &tok, "s-solve-rev");
 
     // Validation rejections return 400.
+    let mut setup: Value = serde_json::from_slice(&sample_setup_body("Euclidean signature, hbar = c = 1")).unwrap();
+    setup["budgets"] = json!({
+        "max_model_calls": 36, "max_wall_minutes": 10, "max_model_calls_per_leg": 16,
+        "max_review_loops": 2, "max_gate_bounces": 2, "pilot_max_model_calls": 5,
+        "max_debug_depth": 3, "review_count": 2
+    });
+    let mut over_limit = setup.clone();
+    over_limit["budgets"]["pilot_max_model_calls"] = json!(37);
     for bad_body in [
+        over_limit,
         json!({
             "statement": "x".repeat(MAX_STATEMENT_CHARS + 1),
             "task_kind": "calculate",
@@ -238,11 +247,12 @@ fn solve_setup_validation_given_steps_graph_view_and_d15_revision_staleness() {
         "POST",
         "/api/sessions/s-solve-rev/solve/setup",
         &auth,
-        &sample_setup_body("Euclidean signature, hbar = c = 1"),
+        &serde_json::to_vec(&setup).unwrap(),
     );
     assert_eq!(st, 200, "{}", String::from_utf8_lossy(&raw));
     let res: Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(res["setup"]["revision"], 1);
+    assert_eq!(res["setup"]["budgets"], setup["budgets"]);
     let rev1_math_sha = res["setup"]["math_sha256"].as_str().unwrap().to_string();
     let given_ids = res["given_entry_ids"].as_array().unwrap();
     assert_eq!(given_ids.len(), 3, "conventions + symbols + 1 assumption -> 3 Given steps");
@@ -253,6 +263,7 @@ fn solve_setup_validation_given_steps_graph_view_and_d15_revision_staleness() {
     let sess: Value = serde_json::from_slice(&sess_raw).unwrap();
     assert_eq!(sess["mode"], "solve");
     assert_eq!(sess["solve"]["setup"]["revision"], 1);
+    assert_eq!(sess["solve"]["setup"]["budgets"], setup["budgets"]);
 
     let (st, _, view_raw) = raw_http(port, "GET", "/api/sessions/s-solve-rev/solve/view", &auth, b"");
     assert_eq!(st, 200);

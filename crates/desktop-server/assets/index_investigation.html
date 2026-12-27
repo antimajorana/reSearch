@@ -9,12 +9,9 @@
         <div class="investigation-inner">
           <form id="investigation-setup" class="investigation-setup">
             <h2>Investigate a paper</h2>
-            <p>Add one paper and ask about it. Answers cite line numbers in the paper.</p>
-            <label for="investigation-question">Your question <span>(optional)</span></label>
-            <textarea id="investigation-question" class="text-input" rows="2" placeholder="e.g. Help me understand section V.D.4"></textarea>
             <label for="investigation-file">Primary paper</label>
             <input id="investigation-file" type="file" accept=".tex,.pdf,.md,.txt,.zip,.tgz,.gz" aria-describedby="investigation-formats">
-            <small id="investigation-formats">PDF, TeX, Markdown, plain text or a TeX archive. Up to 10 MiB.</small>
+            <small id="investigation-formats">Choose or drop a PDF, TeX file, TeX archive, Markdown or text file up to 10 MiB.</small>
             <div id="investigation-existing-wrap" hidden>
               <label for="investigation-existing">Or choose a paper already in this session</label>
               <select id="investigation-existing" class="compact-select"></select>
@@ -25,8 +22,14 @@
               <div><label>First page <input id="investigation-page-start" type="number" min="1" step="1" class="text-input"></label>
               <label>Last page <input id="investigation-page-end" type="number" min="1" step="1" class="text-input"></label></div>
             </fieldset>
+            <label for="investigation-question">Your question <span>(optional)</span></label>
+            <textarea id="investigation-question" class="text-input" rows="2" placeholder="Which assumptions does the main result depend on?" aria-describedby="investigation-question-help"></textarea>
+            <small id="investigation-question-help">Leave this blank to see the paper’s structure. Ask a question for an answer with line citations.</small>
             <div id="investigation-model-slot" class="investigation-model-slot"></div>
-            <button type="submit" class="pill-btn primary">Find main results</button>
+            <div class="investigation-actions">
+              <button type="submit" class="pill-btn primary">Find main results</button>
+              <button type="button" class="pill-btn" id="investigation-connect">Connect model</button>
+            </div>
           </form>
           <button id="investigation-original" type="button" class="pill-btn sm" hidden>Open original PDF</button>
           <div id="investigation-status" role="status" hidden></div>

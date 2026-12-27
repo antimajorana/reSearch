@@ -198,8 +198,8 @@ export function createThreeStepModelPicker(hostOrEls, opts = {}) {
       providerSelect.value = '';
       providerSelect.disabled = locked || !includeActions;
     } else {
-      if (emptyProvider && !current) {
-        providerSelect.append(makeOpt(doc, 'Not selected', '', true));
+      if (emptyProvider) {
+        providerSelect.append(makeOpt(doc, 'Not selected', '', !current));
       }
       for (const { group } of groups) {
         const label = group.short_label || group.label || group.id;

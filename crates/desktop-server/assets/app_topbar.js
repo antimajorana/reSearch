@@ -427,7 +427,21 @@ export function runRenameSessionAction({ api, sess, titleEl, bumpTitleRevision, 
   });
 }
 
-export function wireSecondaryShellControls({ el, state, setDrawerOpen, onSearch, onRename, onArchive, onDelete, onRevokeGrants }) {
+export function closeSessionPopovers(el) {
+  closeTopbarSessionMenu(el.topbarSessionMenu);
+  const conventions = document.getElementById('conventions-popover');
+  if (conventions) conventions.hidden = true;
+}
+
+export function wireSecondaryShellControls({ el, state, setDrawerOpen, onHome, onSearch, onRename, onArchive, onDelete, onRevokeGrants }) {
+  const goHome = () => {
+    if (window.innerWidth <= 780) setDrawerOpen('rail', false);
+    setDrawerOpen('canvas', false);
+    onHome?.();
+    el.sessionTitle?.focus();
+  };
+  document.getElementById('research-home')?.addEventListener('click', goHome);
+  document.getElementById('topbar-home')?.addEventListener('click', goHome);
   el.railToggle?.addEventListener('click', () => {
     const open = el.shell.getAttribute('data-rail-open') === 'false';
     setDrawerOpen('rail', open);

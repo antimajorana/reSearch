@@ -291,6 +291,14 @@ pub(crate) fn fetch_and_ingest_one_paper(
         );
     }
 
+    if crate::idea_tools::is_session_offline(session_events) {
+        return Ok(failed_record(
+            key,
+            "unavailable",
+            "No local full text. Attach the PDF to read it in this library-only session.",
+        ));
+    }
+
     // 3. Enforce F3 fetch budget before any external arXiv request (Rule P3).
     if let Err(reason) = check_fetch_budget_since(session_events, packet_seq, max_papers) {
         return Ok(stopped_at_cap_record(key, &reason));

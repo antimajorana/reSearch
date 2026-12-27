@@ -7,6 +7,7 @@ use crate::session_lifecycle::{is_turn_running, reserve_turn};
 use crate::session_mode::session_mode;
 use crate::session_view::SseEventSink;
 use crate::solve_runtime::build_solve_router;
+use crate::solve_projection::SolveDiscussion;
 use crate::state::DesktopState;
 use crate::turn_control::ApiTurnGuard;
 use agent::{
@@ -140,12 +141,14 @@ pub(crate) fn run_desktop_solve_turn(
     let transport = state.build_transport(provider, &model)?;
     let bundle = build_solve_router(Arc::clone(state), Arc::clone(&env), session_id)?;
     let mut sink = SseEventSink::new(Arc::clone(&state.sse), session_id).with_model_title(false);
-    let hooks = crate::solve_host_hooks::DesktopSolveHostHooks::new(
+    let mut hooks = crate::solve_host_hooks::DesktopSolveHostHooks::new(
         Arc::clone(state),
         Arc::clone(&env),
         req.clone(),
         solver_fallback,
     );
+    let setup = solve_state.setup.as_ref().ok_or("Save your problem before starting.")?;
+    hooks.guidance = SolveDiscussion::prepare_turn(&existing, setup, req, prompt)?;
     let cfg = SolveLoopConfig {
         model_requested,
         model,
@@ -157,7 +160,11 @@ pub(crate) fn run_desktop_solve_turn(
         run_id: None,
         context_window_chars: DEFAULT_SOLVE_CONTEXT_WINDOW_CHARS,
         brief_budget_chars: DEFAULT_SOLVE_BRIEF_BUDGET_CHARS,
-        extra_prompt_sections: Vec::new(),
+        extra_prompt_sections: if bundle.worker_runtime.is_none() && hooks.guidance.is_none() {
+            vec![agent::solve_prompts::SOLVE_NO_COMPUTE.to_owned()]
+        } else {
+            Vec::new()
+        },
         env,
         solve_gate: Some(bundle.gate),
         canonicalizer: bundle
@@ -261,9 +268,7 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         return Err(bad("`solve/continue` is only available for Solve sessions"));
     }
     let solve_state = SolveState::from_events(&events);
-    if solve_state.setup.is_none() {
-        return Err(bad("Solve session requires setup before continuing"));
-    }
+    let setup = solve_state.setup.as_ref().ok_or_else(|| bad("Solve session requires setup before continuing"))?;
     // No route (in-core or CLI) may open a leg at an exhausted run budget; a leg-cap pause may.
     if let Some((used, max)) = exhausted_run_budget(&events) {
         return Err((409, run_budget_exhausted_message(used, max)));
@@ -282,14 +287,16 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         }
     }
 
+    let prompt = build_continue_prompt(&correct_entry_id, note);
+    let guided = SolveDiscussion::prepare_turn(&events, setup, &req, &prompt).map_err(bad)?.is_some();
     let meta = state.load_meta(session_id);
     if let Some((kind, cli_model)) =
         resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref())
     {
+        if guided { return Err(bad("Choose ChatGPT or an API solver to work together.")); }
         if is_turn_running(state, session_id) {
             return Err((409, format!("a turn is already running for `{session_id}`")));
         }
-        let prompt = build_continue_prompt(&correct_entry_id, note);
         if !prompt.is_empty() {
             let mut note_payload = json!({ "text": prompt, "source": "solve_continue" });
             if let Some(cid) = &correct_entry_id {
@@ -315,6 +322,8 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         drop(ledger);
         let turn_prompt = if prompt.is_empty() {
             "Continue Solve derivation.".to_string()
+        } else if req_obj.get("follow_up").and_then(Value::as_bool) == Some(true) {
+            crate::solve_projection::SolveDiscussion::cli_follow_up(&events, prompt)
         } else {
             prompt
         };
@@ -346,7 +355,6 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         }
     }
 
-    let prompt = build_continue_prompt(&correct_entry_id, note);
     if !prompt.is_empty() {
         let mut note_payload = json!({ "text": prompt, "source": "solve_continue" });
         if let Some(cid) = &correct_entry_id {

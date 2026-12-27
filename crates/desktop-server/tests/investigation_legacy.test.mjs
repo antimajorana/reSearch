@@ -190,6 +190,8 @@ test('V9 mountLegacyPanel renders unplaced tray, overview/conventions/history, f
     corrections: [{ seq: 20, raw_node_id: 'ghost', text: 'Session-level note.' }],
   };
 
+  assert.equal(relabelOldSessionButtons(globalThis.document, { has_legacy: true, answers: legacyPayload.answers }), 0);
+  assert.equal(submitBtn.textContent, 'Find main results');
   mountLegacyPanel(shellHost, legacyPayload, { root: globalThis.document });
   const text = shellHost.textContent;
   assert.ok(text.includes(LEGACY_UNPLACED_TITLE));

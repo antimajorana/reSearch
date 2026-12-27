@@ -37,7 +37,7 @@ export const SHARPENED_IDEA_TITLE = 'Sharpened idea';
 export const TRIAGE_BASIS_LABEL = 'from abstract';
 
 export const EMPTY_STATE_MESSAGES = Object.freeze({
-  offline_library_only: 'Offline: showing library matches only; nothing was searched',
+  offline_library_only: 'Only your local library is searched. External paper searches are off.',
   all_services_failed: 'All services failed: no result is shown',
   zero_candidates: 'Zero candidates: try fewer or broader terms',
 });
@@ -154,6 +154,8 @@ export function ideaReducer(state, action) {
       return {
         ...state,
         sessionId: action.sessionId ?? state.sessionId,
+        pendingApprovals: action.pendingApprovals ??
+          (action.sessionId && action.sessionId !== state.sessionId ? [] : state.pendingApprovals),
         view: action.view || null,
         error: null,
         notice: null,
@@ -221,11 +223,13 @@ export function ideaReducer(state, action) {
       }
       if (action.kind === 'approval_requested' && payload.call_id) {
         const prev = Array.isArray(state.pendingApprovals) ? state.pendingApprovals : [];
+        if (prev.some(p => p.call_id === payload.call_id && p.digest === payload.digest)) return state;
         const rest = prev.filter((p) => p.call_id !== payload.call_id);
         return { ...state, pendingApprovals: [...rest, payload] };
       }
       if (action.kind === 'approval_resolved' && payload.call_id) {
         const prev = Array.isArray(state.pendingApprovals) ? state.pendingApprovals : [];
+        if (!prev.some(p => p.call_id === payload.call_id)) return state;
         return { ...state, pendingApprovals: prev.filter((p) => p.call_id !== payload.call_id) };
       }
       if (action.kind === 'idea.search_planned' && Array.isArray(payload.queries)) {

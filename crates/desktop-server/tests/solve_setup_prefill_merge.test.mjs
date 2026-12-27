@@ -13,8 +13,32 @@ import {
   markSymbolEdited,
   markSymbolRemoved,
   prefillTaskKindOverride,
+  snapshotSolveDraft,
   switchTaskKind,
 } from '../assets/solve_state.js';
+
+test('Solve drafts keep editable values separate from the saved revision, grants and model availability', () => {
+  const setup = { revision: 3, task_kind: 'calculate', statement: 'Saved problem' };
+  const saved = applySolveViewToState(createInitialSolveState(), {
+    setup, approval_grants: { grants: [{ id: 'old' }] }, model_connected: true,
+  });
+  assert.equal(snapshotSolveDraft(saved), null);
+  const editing = { ...saved, phase: 'revising', statement: 'Draft problem' };
+  editing.budgets.max_model_calls = 36;
+  const draft = snapshotSolveDraft(editing);
+  editing.budgets.max_model_calls = 10;
+  assert.equal(draft.revision, 3);
+  assert.equal(draft.fields.setup, undefined);
+  assert.equal(draft.fields.approvalGrants, undefined);
+  const restored = applySolveViewToState(createInitialSolveState({ draft }), {
+    setup, approval_grants: { grants: [] }, model_connected: false,
+  });
+  assert.equal(restored.statement, 'Draft problem');
+  assert.equal(restored.setup.statement, 'Saved problem');
+  assert.equal(restored.budgets.max_model_calls, 36);
+  assert.deepEqual(restored.approvalGrants.grants, []);
+  assert.equal(restored.modelConnected, false);
+});
 
 function makeFocusDom() {
   let doc = null;
@@ -114,6 +138,45 @@ function makeFocusDom() {
   globalThis.document = doc;
   return { doc, makeEl: (tag = 'div') => makeNode(tag), restore() { globalThis.document = prevDoc; } };
 }
+
+test('Run uses only the latest prefill and never starts a superseded or unmounted draft', async () => {
+  const dom = makeFocusDom();
+  try {
+    const requests = [], saves = [];
+    const host = dom.makeEl();
+    const view = createSolveSetupView(host, {
+      debounceMs: 10000,
+      onPrefill: body => new Promise(resolve => requests.push({ body, resolve })),
+      onSubmitSetup: async body => { saves.push(body); return { setup: body }; },
+    });
+    const edit = text => {
+      const input = host.querySelector('[data-testid="solve-statement-input"]');
+      input.value = text;
+      input.dispatch('input');
+    };
+    edit('Find y');
+    const first = view.submitSetup();
+    edit('Find x');
+    requests[0].resolve({ prefill: { symbols: [{ name: 'y', assumptions: ['real'] }] } });
+    await first;
+    assert.equal(saves.length, 0);
+    const prefill = view.triggerPrefill();
+    const second = view.submitSetup();
+    assert.equal(requests.length, 2, 'Run should join the pending prefill');
+    assert.equal(requests[1].body.statement, 'Find x');
+    requests[1].resolve({ prefill: { symbols: [{ name: 'x', assumptions: ['real'] }] } });
+    await Promise.all([prefill, second]);
+    assert.equal(saves.length, 1);
+    assert.deepEqual(saves[0].symbols, [{ name: 'x', assumptions: ['real'] }]);
+    host.querySelector('[data-action="edit-setup"]').dispatch('click');
+    edit('Find z');
+    const third = view.submitSetup();
+    view.destroy();
+    requests[2].resolve({ prefill: { symbols: [{ name: 'z' }] } });
+    await third;
+    assert.equal(saves.length, 1);
+  } finally { dom.restore(); }
+});
 
 test('prefill merges symbols without overwriting edited, added, blank, or deleted symbols', () => {
   let st = createInitialSolveState();

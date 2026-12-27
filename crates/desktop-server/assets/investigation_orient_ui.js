@@ -94,7 +94,7 @@ function formatRejectionCause(latest) {
   return joined;
 }
 
-export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh, onModelChange }) {
+export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh, onModelChange, questionFirst = false }) {
   const isConnected = () => Boolean(hooks?.isModelConnected?.());
   const latest = findLatestOrientTask(mv);
   const running = isOrientTaskRunning(latest);
@@ -121,7 +121,7 @@ export function mountOrientControls({ toolbar, statusHost, orientBtn, apiMod, se
   const maybeAutoOrient = () => {
     const connected = isConnected();
     if (orientBtn) orientBtn.disabled = !connected || running;
-    if (!mv?.orient_auto_start || !connected || st?.orientAutoStarted) return;
+    if (questionFirst || !mv?.orient_auto_start || !connected || st?.orientAutoStarted) return;
     if ((mv.tasks || []).some((t) => t.task === 'orient')) return;
     if (st) st.orientAutoStarted = true;
     startOrient(true);

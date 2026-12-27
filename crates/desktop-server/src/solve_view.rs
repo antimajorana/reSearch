@@ -433,8 +433,12 @@ pub fn build_solve_view_from_projection(
     let setup_json = match &state.setup {
         Some(s) => {
             let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+            if let Some(budgets) = v["budgets"].as_object_mut() {
+                budgets.extend(proj.budget_overrides.clone());
+            }
             if let Some(obj) = v.as_object_mut() {
                 obj.insert("ask_before_running".into(), json!(proj.ask_before_running));
+                if proj.discussion.work_together { obj.insert("work_together".into(), json!(true)); }
             }
             v
         }
@@ -457,6 +461,8 @@ pub fn build_solve_view_from_projection(
 
     let mut out = json!({
         "setup": setup_json,
+        "solver_replies": proj.discussion.replies,
+        "guidance": proj.discussion.guidance_view(),
         "locked_target": state.locked_target,
         "run_state": build_run_state_json(proj, running, pending_count, live_done.as_ref()),
         "steps": steps,

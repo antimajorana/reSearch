@@ -17,7 +17,7 @@ export const SOLVE_PROVIDERS_HINT =
   'Solver and Verifier can each use any signed-in provider (including Claude Code and Antigravity), API keys, ChatGPT, or Ollama.';
 // `00-overview.md` 5.1: works with zero model connected.
 export const NO_MODEL_BANNER =
-  'No model connected. Setup, prefill, and re-running checks of earlier sessions work without a model.';
+  'You can save a problem and rerun past checks offline. Connect a model to solve it.';
 // Owner clarification 2026-11-26 (`00-overview.md` 2.10, S2 `solve_badge.rs`).
 export const TIER_VERIFIED_WORD = 'Verified';
 export const TIER_NUMERIC_WORD = 'Numerically checked';

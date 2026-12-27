@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 pub const NO_MODEL_NOTICE: &str =
     "Search and library work without a model. Sharpening, reading and mapping need one.";
 pub const EMPTY_OFFLINE_MESSAGE: &str =
-    "Offline: showing library matches only; nothing was searched";
+    "Only your local library is searched. External paper searches are off.";
 pub const EMPTY_ALL_FAILED_MESSAGE: &str = "All services failed: no result is shown";
 pub const EMPTY_ZERO_CANDIDATES_MESSAGE: &str =
     "Zero candidates: try fewer or broader terms";
@@ -75,6 +75,12 @@ pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
     let budget = proj.budget_snapshot(running);
     let next = proj.next_stage();
     let applied = proj.applied_answers();
+    let sharpen_notes = stage_records.iter()
+        .find(|rec| rec.stage == IdeaStage::Sharpen && rec.stored_state == Some(ExploreStageState::Failed))
+        .and_then(|rec| rec.request_id.as_deref())
+        .and_then(|id| proj.domain_events.iter().rev()
+            .find(|ev| ev.kind == "idea.sharpen_notes" && ev.payload["request_id"] == id))
+        .and_then(|ev| ev.payload["text"].as_str());
 
     let mut candidates = annotate_candidate_views(proj.latest_candidates.clone(), &proj.paper_statuses);
     crate::idea_view_map::annotate_origin_citations(&mut candidates, &proj.domain_events);
@@ -243,6 +249,7 @@ pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
         "empty_state": empty_state,
         "brief": applied.sharpened_idea,
         "sharpened_idea": applied.sharpened_idea,
+        "sharpen_notes": sharpen_notes,
         "question_answers": applied.question_answers,
         "reading_list_override": if budget.max_papers == 0 { Value::Null } else { json!(applied.reading_list_override) },
         "pause_before_reading": applied.pause_before_reading,

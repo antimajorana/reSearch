@@ -314,6 +314,26 @@ fn finish_maps_without_catalog_returns_ok() {
 }
 
 #[test]
+fn supplied_question_lines_support_both_citation_formats_and_blank_replies_fail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = test_state(tmp.path());
+    let (ledger, paper) = seed_investigation_with_paper(&state);
+    let mut req = json!({"investigation_source_id": paper.source_id, "investigation_scope": "question"});
+    prepare(&state, SID, &mut req, "Where is the equation?", PaperRoute::InCore).unwrap();
+    assert!(req["_paper_context"].as_str().unwrap().contains("3\tEquation (1) holds."));
+    finish(&state, SID, &req, Ok("See [L2-L3] and [L1–2].".into())).unwrap();
+    let mut req = json!({});
+    prepare(&state, SID, &mut req, "Can you explain it?", PaperRoute::InCore).unwrap();
+    assert!(finish(&state, SID, &req, Ok("  ".into())).unwrap_err().contains("no answer"));
+    let events = ledger.read_session(SID).unwrap();
+    let answers: Vec<_> = events.iter().filter(|e| e.kind == "investigation.answer").collect();
+    assert_eq!(answers[0].payload["cites"], json!([
+        {"start": 2, "end": 3, "read": true}, {"start": 1, "end": 2, "read": true}
+    ]));
+    assert_eq!(answers[1].payload["status"], "failed");
+}
+
+#[test]
 fn finish_question_answered_failed_stopped_never_changes_outcome() {
     let tmp = tempfile::tempdir().unwrap();
     let state = test_state(tmp.path());

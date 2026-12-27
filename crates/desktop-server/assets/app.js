@@ -1,12 +1,12 @@
 // Main entry controller: wires left rail, session lifecycle, live SSE stream,
 // composer actions, Projects handoff, and resizable Canvas tabs.
 import * as api from '/assets/api.js';
-import { showInvestigationSession } from '/assets/investigation.js';
+import { discardInvestigationDraft, startInvestigation, showInvestigationSession } from '/assets/investigation.js';
 import { fileNewSession, initFolders, isFolderFiltered, openFolderDialog, sessionFolderName, sessionsInFolder } from '/assets/session_folders.js';
 import { renderMathTextInto, resetMathMacros } from '/assets/math.js';
 import { attachAnswerTrace } from '/assets/claim_trace.js';
 import { appendUserMessage, confirmOptimisticUserMessage, initStream, refreshEmptyHeroIfVisible, removeOptimisticUserMessage, renderSessionStream, resetLiveTurnState, setStreamStatus } from '/assets/stream.js';
-import { discardComposerDraft, initComposer, setComposerBusy, setComposerLoading, setComposerPrompt, setComposerRoute, setComposerSession, setComposerVisible, submitComposerPrompt } from '/assets/composer.js';
+import { discardComposerDraft, initComposer, reuseComposerPrompt, setComposerBusy, setComposerLoading, setComposerPrompt, setComposerRoute, setComposerSession, setComposerVisible, submitComposerPrompt } from '/assets/composer.js';
 import { applySession, getModelChoice, loadModels, noModelReason, rememberForSession } from '/assets/model_picker.js';
 import { openConnect } from '/assets/connect.js';
 import { applySessionEffort, rememberEffortForSession } from '/assets/effort_picker.js';
@@ -22,7 +22,7 @@ import { renderCheckpointCard } from '/assets/hitl.js';
 import { applySessionTelemetry, finishLivePipeline, getWorkbenchSnapshot, initWorkbench, refreshConventionsState, setDrawerOpen, startLivePipeline, updateCanvasTabCounts } from '/assets/workbench.js';
 import { initSessionRail, railHasRunning, reconcileRunning, renderSessionGrantsPill, renderSessionRailList, showToast, updateWorkspaceBadges } from '/assets/session_rail.js';
 import {
-  activateCanvasTab, applyTheme, checkHealth, closeTopbarSessionMenu, isCanvasAllowedForMode,
+  activateCanvasTab, applyTheme, checkHealth, closeSessionPopovers, isCanvasAllowedForMode,
   isExplicitWorkspace, isPipelineAllowedForMode, markExplicitWorkspace, normalizeSessionMode,
   renderMissingLaunchTokenError, restoreTheme, runRenameSessionAction, syncModeChrome,
   syncTopbarSessionMenu, topbarMenuEls, wireCanvasTabs, wireModeStageEvents, wirePostMessageBridge,
@@ -87,7 +87,7 @@ async function boot() {
   renderSessionList();
   initAuxPanels(runtimeCtx());
   initStream({
-    onPromptPick: (prompt) => setComposerPrompt(prompt, true),
+    onPromptPick: prompt => reuseComposerPrompt(prompt, { example: true }),
     onNotify: showToast,
     onInspectStep: inspectStepInCanvas,
     onOpenLineCite: (sid, src, s, e) => openPaperLineCite(sid, src, s, e, openSessionSource, showToast),
@@ -97,6 +97,7 @@ async function boot() {
     }),
     onRecoveryAction: (action, ctx) => {
       const prompt = buildRecoveryPrompt(action, ctx);
+      if (action === 'check') return reuseComposerPrompt(prompt);
       if (action === 'explain' && isCanvasAllowedForMode(state.activeSessionMode)) { activateCanvasTab('tab-sidetalk', canvasTabOpts()); askInExplain(prompt); }
       else submitComposerPrompt(prompt);
     },
@@ -187,6 +188,7 @@ function wireShellControls() {
       navigationRevision += 1;
       sessionSelection += 1;
       closeProjects();
+      if (window.innerWidth <= 780) setDrawerOpen('rail', false);
       closeSse();
       state.activeSessionId = null;
       applyModeChrome('explore');
@@ -224,6 +226,7 @@ function wireShellControls() {
       getSessionTitle: (id) => state.sessions.find((s) => s.id === id)?.title || '',
       getActiveSessionId: () => state.activeSessionId,
       getActiveSessionMode: () => state.activeSessionMode,
+      investigatePaper: startInvestigation,
       setRunning: (id, running) => { // F22: Solve legs report run state; re-arm the rail poll for the Run badge.
         if (reconcileRunning(state.sessions, id, running)) { renderSessionList(); clearTimeout(railRunPoll); railRunPoll = railHasRunning(state.sessions) ? setTimeout(refreshSessionList, 5000) : null; }
       },
@@ -236,6 +239,7 @@ function wireShellControls() {
     try { await createAndSelectSession(); } finally { el.newBtn.disabled = false; }
   });
   wireSecondaryShellControls({
+    onHome: () => { closeProjects(); resetToBlankState(); },
     el, state, setDrawerOpen: (drawer, open) => { if (drawer === 'canvas') canvasManuallySet = true; setDrawerOpen(drawer, open); },
     onSearch: renderSessionList,
     onRename: () => {
@@ -324,7 +328,7 @@ function resetToBlankState() {
   finishLivePipeline();
   applySessionTelemetry(null, false);
   refreshConventionsState();
-  closeSessionPopovers();
+  closeSessionPopovers(el);
   applySession(null, null);
   applySessionEffort(null, null);
   setComposerRoute(null);
@@ -351,6 +355,8 @@ async function handleDeleteSession(sess) {
       if (next && !projectsVisible()) await selectSession(next.id);
       else resetToBlankState();
     }
+    discardInvestigationDraft(sess.id);
+    globalThis.__reSearchModeStages?.discardDraft?.(sess.id);
   } catch (err) {
     showToast(`Delete failed: ${err.message}`);
   }
@@ -379,12 +385,6 @@ async function ensureActiveSession() {
 
 function projectsVisible() { return document.getElementById('project-overview')?.hidden === false; }
 
-function closeSessionPopovers() {
-  closeTopbarSessionMenu(el.topbarSessionMenu);
-  const conventions = document.getElementById('conventions-popover');
-  if (conventions) conventions.hidden = true;
-}
-
 async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
   if (!id) return;
   navigationRevision += 1;
@@ -397,7 +397,7 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
   if (changed) {
     resetMathMacros();
     showInvestigationSession(id, null);
-    closeSessionPopovers();
+    closeSessionPopovers(el);
     resetLiveTurnState();
     const selected = state.sessions.find((s) => s.id === id);
     applyModeChrome(selected?.mode);

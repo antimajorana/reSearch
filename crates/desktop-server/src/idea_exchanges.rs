@@ -461,7 +461,12 @@ where
             Ok(SharpenRunResult::Cancelled)
         }
         Err(err) => {
-            let msg = err.to_string();
+            let msg = match &err {
+                ExchangeError::ValidationExhausted { last_faults, .. }
+                    if last_faults.iter().any(|f| f.contains("did not call required recorder")) =>
+                    "The model did not save a search plan. Discuss the idea in Conversation or retry Sharpen with a model that supports tools.".into(),
+                _ => err.to_string(),
+            };
             emit_stage(
                 ledger,
                 session_id,

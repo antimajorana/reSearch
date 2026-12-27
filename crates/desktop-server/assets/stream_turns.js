@@ -83,7 +83,24 @@ export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigatio
 
   const hero = makeEl('div', 'empty-hero');
   hero.appendChild(makeEl('h2', '', 'Start a research question'));
-  hero.appendChild(makeEl('p', '', 'Choose an example to edit or write your own question below.'));
+  hero.appendChild(makeEl('p', '', 'Write your question below or choose a task.'));
+
+  const tasks = makeEl('div', 'hero-tasks');
+  const addShortcut = (className, label, onClick) => {
+    const btn = makeEl('button', className);
+    btn.type = 'button';
+    btn.appendChild(document.createTextNode(label));
+    const arrow = makeEl('span', '', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    btn.appendChild(arrow);
+    btn.addEventListener('click', onClick);
+    tasks.appendChild(btn);
+  };
+  addShortcut('project-shortcut investigation-shortcut', 'Investigate a paper', () => onOpenInvestigation?.());
+  addShortcut('project-shortcut', 'Explore an idea', () => document.getElementById('new-explore-btn')?.click());
+  addShortcut('project-shortcut', 'Solve a problem', () => document.getElementById('new-solve-btn')?.click());
+  addShortcut('project-shortcut', 'Open a research project', () => onOpenProjects?.());
+  hero.appendChild(tasks);
 
   if (connectionsKnown && !hasProvider) {
     const callout = makeEl('div', 'provider-callout');
@@ -107,7 +124,10 @@ export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigatio
     dialog.showModal();
     renderMathInContainer(dialog);
   });
-  hero.appendChild(exampleBtn);
+  const examples = makeEl('div', 'hero-examples');
+  examples.appendChild(makeEl('h3', '', 'Example questions'));
+  examples.appendChild(exampleBtn);
+  hero.appendChild(examples);
 
   const grid = makeEl('div', 'starter-grid');
   grid.setAttribute('aria-label', 'Example research questions');
@@ -125,19 +145,6 @@ export function buildEmptyHero({ getSetupInfo, onOpenConnect, onOpenInvestigatio
     grid.appendChild(btn);
   }
   hero.appendChild(grid);
-
-  const addShortcut = (className, label, onClick) => {
-    const btn = makeEl('button', className);
-    btn.type = 'button';
-    btn.appendChild(document.createTextNode(`${label} `));
-    const arrow = makeEl('span', '', '→');
-    arrow.setAttribute('aria-hidden', 'true');
-    btn.appendChild(arrow);
-    btn.addEventListener('click', onClick);
-    hero.appendChild(btn);
-  };
-  addShortcut('project-shortcut investigation-shortcut', 'Investigate a paper', () => onOpenInvestigation?.());
-  addShortcut('project-shortcut', 'Open a research project', () => onOpenProjects?.());
 
   return hero;
 }

@@ -158,6 +158,7 @@ export function createInvestigationV3Controller(deps = {}) {
     const orientStatusHost = el('div', 'inv-v7-orient-runbar');
     stopModelWatch = mountOrientControls({
       toolbar, statusHost: orientStatusHost, orientBtn, apiMod, sessionId, mv, st, hooks, onRefresh: refreshMv,
+      questionFirst: Boolean(sessionData?.investigation?.answers?.length),
       onModelChange: (connected) => {
         if (activeSessionId !== sessionId || host.hidden || !st.mapview) return;
         st.contextDrawer?.setModelConnected?.(connected);

@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt;
 
+#[path = "exchange_recorder.rs"]
+mod recorder;
+
 /// Explore exchange audit event kind (`00-overview.md` 3.2 row 17 & 8.2 decision 11;
 /// matches `research_tools::run_budget::IDEA_EXCHANGE_EVENT`).
 pub const IDEA_EXCHANGE_EVENT: &str = "idea.exchange";
@@ -221,6 +224,7 @@ where
     }];
     let mut audit = Vec::with_capacity(max_attempts);
     let mut last_faults = Vec::new();
+    let mut previous_notes = None;
 
     for attempt in 1..=max_attempts {
         if cancel.is_some_and(CancelToken::is_cancelled) {
@@ -244,10 +248,12 @@ where
             max_tokens: spec.max_tokens.max(256),
             reasoning_effort: spec.reasoning_effort.clone(),
         };
-        let prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| ExchangeError::Transport {
+        let mut prepared = crate::admission::admit_and_prepare(transport, &req).map_err(|e| ExchangeError::Transport {
             attempts: attempt - 1,
             message: e.to_string(),
         })?;
+        recorder::require_tool(transport.info().provider, &mut prepared.body)
+            .map_err(|message| ExchangeError::Transport { attempts: attempt - 1, message })?;
         let request_blob = ledger
             .put_blob(&prepared.body)
             .map_err(|e| ExchangeError::Ledger(e.to_string()))?;
@@ -341,6 +347,8 @@ where
         }
 
         if tool_uses.is_empty() {
+            let notes = recorder::sharpen_notes(spec, &resp);
+            let repeated = notes.is_some() && notes == previous_notes;
             let faults = vec![format!(
                 "response did not call required recorder `{}`; call `{}` with valid JSON arguments",
                 spec.tool.name, spec.tool.name
@@ -361,6 +369,15 @@ where
             )?;
             audit.push(rec);
             last_faults = faults.clone();
+            if attempt == max_attempts || repeated {
+                if let Some(text) = notes {
+                    ledger.append(session, "idea.sharpen_notes", EXCHANGE_SCHEMA_VERSION,
+                        &json!({"request_id": spec.run_id, "text": text}))
+                        .map_err(|e| ExchangeError::Ledger(e.to_string()))?;
+                    return Err(ExchangeError::ValidationExhausted { attempts: attempt, last_faults });
+                }
+            }
+            previous_notes = notes;
             if attempt < max_attempts {
                 push_assistant_content(&mut messages, resp.content);
                 messages.push(Message {
@@ -373,6 +390,7 @@ where
             continue;
         }
 
+        previous_notes = None;
         if tool_uses.len() > 1 {
             let faults = vec![format!(
                 "expected exactly one call to `{}`, received {}",

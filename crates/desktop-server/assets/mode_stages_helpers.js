@@ -2,6 +2,27 @@
 import * as api from './api.js';
 import { normalizeProviderGroups } from './model_catalog_client.js';
 
+import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
+
+export function dismissProjectsOverlay(getEl) {
+  const projEl = getEl('project-overview');
+  if (projEl && !projEl.hidden) {
+    const toggle = getEl('projects-open-btn');
+    if (toggle && toggle.getAttribute?.('aria-expanded') === 'true') toggle.click?.();
+    if (!projEl.hidden) projEl.hidden = true;
+  }
+  getEl('app-shell')?.removeAttribute?.('data-project-overview');
+}
+
+export function maybeRestoreHomeExplore(getEl, activeId) {
+  const homeCard = getEl('home-explore-card');
+  if (!homeCard) return;
+  if (activeId) { homeCard.hidden = true; return; }
+  let enabled = false;
+  try { enabled = typeof localStorage !== 'undefined' && localStorage?.getItem(EXPLORE_VISIBILITY_STORAGE_KEY) === '1'; } catch { enabled = false; }
+  homeCard.hidden = !(enabled && (homeCard.children?.length || 0) > 0);
+}
+
 export function ensureIdeaStylesheet() {
   if (typeof document === 'undefined' || !document.head || typeof document.querySelector !== 'function') return;
   if (document.querySelector('link[href="/assets/idea.css"]')) return;

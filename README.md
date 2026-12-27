@@ -21,12 +21,32 @@ The **Verified** review mode asks a verifier to examine the reasoning in a fresh
 
 ## Bring your own research
 
+Click the **reSearch** logo to return to the start page. If you switch tasks before submitting, choose **Explore** to resume an idea or reopen the same **Solve** or **Investigate** session in the sidebar. The open window keeps unsent drafts, including any paper selected for upload. Reloading or closing the window clears these drafts.
+
 | When you want to… | Where to start |
 | --- | --- |
-| Understand a paper | Choose **New investigation** and add the paper. Enter a question for a direct Answer card with checked `[Lstart–end]` line links, or leave the question blank to map its What, Why and How summary and main results, request **Conventions** on demand, and use **Develop this result** to trace supporting evidence. |
+| Understand a paper | Choose **Investigate a paper**. Paste an arXiv ID or DOI and click **Open**, or choose a file. For a searchable PDF or TeX file, leave the question blank and click **Find main results** to see the structure without a model. With a model connected, enter a question before uploading for an answer with line citations. |
+| Find related work | Choose **Explore an idea**. Describe the idea, add any paper IDs you already know, and review the proposed searches. Select **Offline** to search only your library. |
+| Work through a calculation or proof | Choose **Solve a problem** and enter the statement. Set the total model call limit. Select **Ask before running** to save the setup and review it before starting a run. |
 | Derive a field equation | Choose **Check a derivation**. Set the metric signature and units in **Research options → Conventions** so the agent uses your notation. |
 | Check a citation against a paper | Use **Attach** to add the paper to your message, then **Send**. Open **Canvas → Sources** to search the ingested text and read the cited lines in context. |
 | Carry a result into the next session | Open **Projects** to keep findings, open questions, and a bibliography together. Use **Experiments** to compare approaches or **Validation** to record a reference value and tolerances before running a calculation. |
+
+To work through a problem together, open **Solve**, enter your problem and enable **Work together**. Use ChatGPT or an API model. Choose **Compare approaches** to see possible routes. Select one or write your own, add a constraint such as “Use only elementary estimates”, and choose **Take first step**.
+
+The app stops after one response. Use **Explain**, **Check my work** or **Recap** to stay on the same step. To challenge a deduction, choose **Revise step** and describe the gap. The original remains in **Earlier exchanges**. Choose **Other approaches** to reconsider the method or **Take next step** to advance. You can reopen the session from the sidebar. The panel shows up to 64 exchanges, and each request includes the starting direction, recent exchanges and selected excerpts from earlier work. Restate any crucial detail if the model loses track.
+
+Guided responses are proposals from one solver. The app runs no automatic tools or independent checks on them. To return to automatic Solve, clear **Work together** in **Edit setup** and save the revision.
+
+In automatic **Solve**, use **Ask a follow-up** to question a step or request another method. **Check the answer** drafts a question for the current solver. Edit it and click **Ask solver** to send it using the remaining model call budget. The panel shows up to five recent replies. A **Solver response** is the model’s explanation. Look at the result sheet and individual steps to see what the app actually checked.
+
+In **Investigate**, asking a question supplies a short, numbered excerpt from the selected paper when available. Click a line citation to open the source. A confirmed range means the model received those lines. Check whether they actually support the claim. Use **Find supporting lines** to draft a follow-up when the answer lacks traceable evidence. Choose **Orient paper** separately for a broader overview.
+
+In **Explore**, choose **Conversation** to test an assumption, look for a counterexample, or work through a small example. **Sharpen** prepares a structured plan. If the model returns only notes, you can discuss them or retry the stage. **Offline** limits literature searches and full-text lookups to the local library. Sending a question or running Sharpen still contacts the selected model.
+
+When Explore asks for approval, review the queries or paper IDs in either tab. Choose **Approve once** to allow just that request, or **Decline** to skip it. **Approve for session**, when available, also permits later lookups in that session.
+
+In **Research**, a completed review that finds errors can trigger a revision. If the verifier returns an incomplete review, the answer stays visible as an unverified draft. **Draft a follow-up check** puts a question in the composer for you to edit before sending.
 
 See the in-app **Settings → User Guide** for more workflows. For command-line use, model providers, approvals, and development commands, see the [reference](docs/reference.md). The [threat model](THREAT-MODEL.md) describes how reSearch handles local files and isolates Python calculations on Windows.
 

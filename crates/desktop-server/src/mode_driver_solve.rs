@@ -40,6 +40,11 @@ const SOLVE_ASSETS: &[AssetEntry] = &[
         bytes: include_bytes!("../assets/solve_state.js"),
     },
     AssetEntry {
+        path: "/assets/solve_prefill.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_prefill.js"),
+    },
+    AssetEntry {
         path: "/assets/solve_setup.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/solve_setup.js"),
@@ -58,6 +63,21 @@ const SOLVE_ASSETS: &[AssetEntry] = &[
         path: "/assets/solve_steps.js",
         content_type: "application/javascript; charset=utf-8",
         bytes: include_bytes!("../assets/solve_steps.js"),
+    },
+    AssetEntry {
+        path: "/assets/solve_guidance.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_guidance.js"),
+    },
+    AssetEntry {
+        path: "/assets/solve_discussion.js",
+        content_type: "application/javascript; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_discussion.js"),
+    },
+    AssetEntry {
+        path: "/assets/solve_discussion.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: include_bytes!("../assets/solve_discussion.css"),
     },
     AssetEntry {
         path: "/assets/solve_result_sheet.js",
@@ -164,6 +184,9 @@ impl ModeDriver for SolveModeDriver {
         if SolveState::from_events(pre_events).setup.is_none() {
             return Err(bad("Solve session requires setup before running a turn"));
         }
+        if crate::solve_projection::SolveDiscussion::enabled(pre_events) {
+            return Err(bad("Use the Work together panel in Solve to direct the next step."));
+        }
         if let Some((used, max)) = research_tools::solve_gates::exhausted_run_budget(pre_events) {
             return Err((409, research_tools::solve_gates::run_budget_exhausted_message(used, max)));
         }
@@ -250,7 +273,7 @@ impl ModeDriver for SolveModeDriver {
     }
 
     fn build_cli_prompt(&self, ctx: &CliPromptRequest<'_>) -> CliPromptBuild {
-        let prompt = build_solve_cli_prompt(
+        let mut prompt = build_solve_cli_prompt(
             ctx.existing,
             ctx.ledger,
             ctx.eff_msg,
@@ -258,6 +281,9 @@ impl ModeDriver for SolveModeDriver {
             ctx.project_context,
             ctx.needs_title,
         );
+        if !ctx.has_python || !cfg!(windows) {
+            prompt.push_str(agent::solve_prompts::SOLVE_NO_COMPUTE);
+        }
         CliPromptBuild {
             prompt,
             replayed: false,
@@ -397,6 +423,7 @@ pub fn build_solve_cli_prompt(
          plus optional `\"depends_on\"` and `\"claims\"`; `solve_finish` requires `{\"final_entry_id\",\"summary_markdown\"}`. \
          Call `solve_finish` when done.\n",
     );
+    out.push_str(agent::solve_prompts::SOLVE_EXPLANATION);
     if needs_title {
         out.push_str("Use `set_session_title` once with a concise title in the user's language.\n");
     }

@@ -158,13 +158,15 @@ export function setComposerPrompt(text, focusInput = true) {
   if (focusInput) inputEl.focus();
 }
 
-export function reuseComposerPrompt(text) {
+export function reuseComposerPrompt(text, { example = false } = {}) {
   if (!inputEl || !text) return;
-  if (inputEl.value.trim() && inputEl.value.trim() !== text.trim()) {
+  const uneditedExample = example && activeDraft.example === inputEl.value;
+  if (!uneditedExample && inputEl.value.trim() && inputEl.value.trim() !== text.trim()) {
     inputEl.focus();
-    notify('Your current draft is still in the composer.');
+    notify(example ? 'Clear your draft to try an example.' : 'Your current draft is still in the composer.');
     return;
   }
+  if (example) activeDraft.example = text;
   setComposerPrompt(text);
 }
 

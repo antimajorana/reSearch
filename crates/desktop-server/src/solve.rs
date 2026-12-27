@@ -290,6 +290,14 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
         agent::validate_pinned_conventions(input.conventions.trim()).map_err(bad)?;
     }
     let explicit_premises = handoff_seed::parse_explicit_cited_premises(body)?;
+    let raw = parse_json_body(body)?;
+    let together = match raw.get("work_together") {
+        None => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad("work_together must be a boolean"))?),
+    };
+    let overrides = crate::solve_projection::budget_overrides(
+        &raw["budgets"], input.budgets.max_model_calls,
+    ).map_err(bad)?;
 
     let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
     let ledger = state.open_ledger().map_err(internal)?;
@@ -301,10 +309,18 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     let folded = SolveState::from_events(&existing);
     let prev_rev = folded.setup.as_ref().map(|s| s.revision).unwrap_or(0);
     let setup = validate_and_build_setup(&input, prev_rev).map_err(bad)?;
+    let together = together.unwrap_or_else(|| crate::solve_projection::SolveDiscussion::enabled(&existing));
+    if together && crate::cli_turn::CliRouteKind::from_provider(&setup.roles.solver.provider).is_some() {
+        return Err(bad("Work together needs ChatGPT or an API model. Choose one as the solver, or use Run for a CLI model."));
+    }
 
     let mut setup_payload = serde_json::to_value(&setup).map_err(|e| internal(e.to_string()))?;
+    if let Some(budgets) = setup_payload["budgets"].as_object_mut() {
+        budgets.extend(overrides);
+    }
     if let Some(obj) = setup_payload.as_object_mut() {
         obj.insert("ask_before_running".into(), json!(input.ask_before_running));
+        if together { obj.insert("work_together".into(), json!(true)); }
     }
     ledger
         .append_with_hash(session_id, event_kinds::SOLVE_SETUP, 1, &setup_payload)
@@ -326,18 +342,12 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     let updated_events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     drop(_guard);
 
-    if let Ok(raw_val) = serde_json::from_slice::<Value>(body) {
-        if let Some(effort_val) = raw_val.get("reasoning_effort") {
-            let next = if effort_val.is_null() {
-                None
-            } else {
-                agent::normalize_reasoning_effort(effort_val.as_str())
-            };
-            if let Some(mut meta) = state.load_meta(session_id) {
-                if meta.reasoning_effort != next {
-                    meta.reasoning_effort = next;
-                    let _ = state.save_meta(&meta);
-                }
+    if let Some(effort_val) = raw.get("reasoning_effort") {
+        let next = agent::normalize_reasoning_effort(effort_val.as_str());
+        if let Some(mut meta) = state.load_meta(session_id) {
+            if meta.reasoning_effort != next {
+                meta.reasoning_effort = next;
+                let _ = state.save_meta(&meta);
             }
         }
     }
@@ -355,7 +365,7 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
         json!({
             "ok": true,
             "title": title,
-            "setup": setup,
+            "setup": setup_payload,
             "locked_target": locked_target,
             "ask_before_running": input.ask_before_running,
             "given_entry_ids": given_entry_ids,

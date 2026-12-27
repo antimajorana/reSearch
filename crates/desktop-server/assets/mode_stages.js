@@ -3,7 +3,7 @@
 // zero `innerHTML` writes; race-guarded by syncSeq.
 import * as api from './api.js';
 import {
-  detectModelConnected,
+  detectModelConnected, dismissProjectsOverlay, maybeRestoreHomeExplore,
   ensureIdeaStylesheet,
   fileAndRefreshSession,
   mapPendingApprovalGrants,
@@ -19,7 +19,6 @@ import {
 import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
 import { renderIdeaSetupCard } from './idea_setup.js';
-import { EXPLORE_VISIBILITY_STORAGE_KEY } from './idea_state.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
 import {
   SOLVE_ARTIFACTS_TAB,
@@ -27,6 +26,7 @@ import {
   renderSolveArtifacts,
 } from './solve_artifacts.js';
 import { createSolveSetupView } from './solve_setup.js';
+import { snapshotSolveDraft } from './solve_state.js';
 import {
   defaultFetchJson,
   renderSessionTitleSafe, syncSessionTitleInUi,
@@ -46,6 +46,9 @@ export function createModeStagesController(deps = {}) {
     ? deps.fetchJson
     : (method, path, body) => defaultFetchJson(apiMod, method, path, body);
   const modeBySession = new Map();
+  const solveDrafts = new Map(), followUpDrafts = new Map(), guidanceDrafts = new Map();
+  const conversationDrafts = new Map();
+  let exploreDraft = null, exploreSetup = null;
   const solveTabs = new Map();
   registerSolveTab(solveTabs, SOLVE_ARTIFACTS_TAB);
   registerSolveTab(solveTabs, SOLVE_TRANSCRIBE_TAB);
@@ -79,20 +82,24 @@ export function createModeStagesController(deps = {}) {
     if (typeof el.replaceChildren === 'function') el.replaceChildren();
   }
 
-  function maybeRestoreHomeExplore(activeId) {
-    const homeCard = getEl('home-explore-card');
-    if (!homeCard) return;
-    if (activeId) { homeCard.hidden = true; return; }
-    let enabled = false;
-    try { enabled = typeof localStorage !== 'undefined' && localStorage?.getItem(EXPLORE_VISIBILITY_STORAGE_KEY) === '1'; } catch { enabled = false; }
-    homeCard.hidden = !(enabled && (homeCard.children?.length || 0) > 0);
-  }
-
   const resolveGrant = (sessionId, grant, approved) =>
     resolveStageGrant({ sessionId, grant, approved, customFetch, apiMod, fetchJson });
   const resolveConnectedModels = () => resolveStageConnectedModels(deps, { customFetch, apiMod });
 
-  function destroySolveWidgets() {
+  function leaveStage() {
+    if (activeSolveView && mountedSessionId) {
+      const draft = snapshotSolveDraft(activeSolveView.getState());
+      if (draft) solveDrafts.set(mountedSessionId, draft);
+      activeSolveView.destroy();
+    }
+    activeSolveView = null;
+    if (exploreSetup) {
+      exploreDraft = exploreSetup.getDraft();
+      exploreSetup.destroy();
+      exploreSetup = null;
+    }
+    activeExploreCtrl?.destroy?.();
+    activeExploreCtrl = null;
     if (solvePollTimer) { clearTimeout(solvePollTimer); solvePollTimer = null; }
     if (activeModelsCleanup) { try { activeModelsCleanup(); } finally { activeModelsCleanup = null; } }
     if (activeSolveWorkspace) { try { activeSolveWorkspace.destroy(); } finally { activeSolveWorkspace = null; } }
@@ -101,28 +108,23 @@ export function createModeStagesController(deps = {}) {
   }
 
   function resetStages(nextSessionId = null, nextMode = null) {
+    leaveStage();
     mountedSessionId = nextSessionId;
     mountedMode = nextMode;
-    activeSolveView = null;
-    activeExploreCtrl?.destroy?.();
-    activeExploreCtrl = null;
-    destroySolveWidgets();
     setShellStageAttr(null);
     clearStage(getEl('solve-session-stage'));
     clearStage(getEl('explore-session-stage'));
-    maybeRestoreHomeExplore(nextSessionId);
+    maybeRestoreHomeExplore(getEl, nextSessionId);
   }
 
   function mountSolveStage(sessionId, seq) {
     const promise = (async () => {
       const solveHost = getEl('solve-session-stage');
       if (!solveHost) return null;
-      destroySolveWidgets();
-      activeExploreCtrl?.destroy?.();
+      leaveStage();
       clearStage(getEl('explore-session-stage'));
       const homeCard = getEl('home-explore-card');
       if (homeCard) homeCard.hidden = true;
-      activeExploreCtrl = null;
       setShellStageAttr('solve');
       solveHost.hidden = false;
 
@@ -144,7 +146,7 @@ export function createModeStagesController(deps = {}) {
           }
           if (activeSolveWorkspace) {
             currentView = { ...(currentView || {}), connected_models: connectedModels };
-            activeSolveWorkspace.update(currentView);
+            activeSolveWorkspace.setConnectedModels(connectedModels);
           }
         }
         return list;
@@ -266,24 +268,28 @@ export function createModeStagesController(deps = {}) {
       });
 
       const handoffSeed = !viewData?.setup ? solveInitialFromHandoff(handoffs) : null;
+      const draft = solveDrafts.get(sessionId);
+      solveDrafts.delete(sessionId);
       const view = createSolveSetupView(setupSlot, {
         initial: {
           modelConnected: connectedModels.length > 0 || detectModelConnected(deps),
           connectedModels, modelsLoaded,
           ...(handoffSeed || {}),
+          draft: draft?.revision === (viewData?.setup?.revision ?? null) ? draft : null,
         },
         onPrefill: (body) => (seq === syncSeq ? fetchJson('POST', `/api/sessions/${encSid}/solve/prefill`, body) : Promise.resolve(null)),
         onSubmitSetup: async (body) => {
           showStageBanner('');
           const hadSetup = Boolean(currentView?.setup);
+          const canRun = view.getState().modelConnected;
           const res = await fetchJson('POST', `/api/sessions/${encSid}/solve/setup`, body);
-          if (res?.title) syncSessionTitleInUi(getEl('active-session-title'), sessionId, res.title);
+          if (res?.title && seq === syncSeq) syncSessionTitleInUi(getEl('active-session-title'), sessionId, res.title);
           if (res?.view || res?.artifacts) applyUpdatedView(res.view || res, { updateSetup: false });
           const hasModel = Boolean(
             connectedModels.length > 0 || body?.roles?.solver?.provider
             || res?.view?.model_connected || currentView?.model_connected || detectModelConnected(deps),
           );
-          if (!hadSetup && !body?.ask_before_running && seq === syncSeq && hasModel) {
+          if (canRun && !hadSetup && !body?.ask_before_running && seq === syncSeq && hasModel) {
             try {
               const contBody = body?.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {};
               const cont = await postAndRefresh(`/api/sessions/${encSid}/solve/continue`, contBody);
@@ -318,7 +324,7 @@ export function createModeStagesController(deps = {}) {
           });
           if (activeSolveWorkspace) {
             currentView = { ...(currentView || {}), connected_models: connectedModels };
-            activeSolveWorkspace.update(currentView);
+            activeSolveWorkspace.setConnectedModels(connectedModels);
           }
         };
         doc.addEventListener('research:models-updated', onModelsUpdated);
@@ -348,7 +354,7 @@ export function createModeStagesController(deps = {}) {
       const katexImpl = deps.katex ?? (typeof globalThis !== 'undefined' ? (globalThis.window?.katex ?? globalThis.katex ?? null) : null);
       activeSolveWorkspace = createSolveWorkspace(workspaceSlot, currentView, {
         document: doc,
-        sessionId,
+        sessionId, followUpDrafts, guidanceDrafts,
         token: resolveAuthToken(apiMod),
         getToken: artifactOpts.getToken,
         fetch: artifactOpts.fetchFn,
@@ -410,17 +416,15 @@ export function createModeStagesController(deps = {}) {
     const exploreHost = getEl('explore-session-stage');
     if (!exploreHost) return null;
     ensureIdeaStylesheet();
-    destroySolveWidgets();
+    leaveStage();
     clearStage(getEl('solve-session-stage'));
     const homeCard = getEl('home-explore-card');
     if (homeCard) homeCard.hidden = true;
-    activeSolveView = null;
     setShellStageAttr('explore');
     exploreHost.hidden = false;
 
-    activeExploreCtrl?.destroy?.();
-    activeExploreCtrl = null;
     const ctrl = createExploreSessionController(exploreHost, {
+      conversationDrafts,
       hasModel: detectModelConnected(deps),
       ...(initialModelChoice ? { modelChoice: initialModelChoice } : {}),
       ...(deps.exploreDeps || {}),
@@ -485,20 +489,10 @@ export function createModeStagesController(deps = {}) {
     return null;
   }
 
-  function dismissProjectsOverlay() {
-    const projEl = getEl('project-overview');
-    if (projEl && !projEl.hidden) {
-      const toggle = getEl('projects-open-btn');
-      if (toggle && toggle.getAttribute?.('aria-expanded') === 'true') toggle.click?.();
-      if (!projEl.hidden) projEl.hidden = true;
-    }
-    getEl('app-shell')?.removeAttribute?.('data-project-overview');
-  }
-
   async function openNewSolveSession(createOpts = {}) {
     if (creatingSolve) return null;
     creatingSolve = true;
-    dismissProjectsOverlay();
+    dismissProjectsOverlay(getEl);
     const nav = typeof globalThis !== 'undefined' ? globalThis.__reSearchNav : null;
     const nav0 = nav?.claim?.(), seq0 = ++syncSeq, prevId = desiredSessionId;
     try {
@@ -528,15 +522,13 @@ export function createModeStagesController(deps = {}) {
   function openNewExploreSetup(opts = {}) {
     const exploreHost = getEl('explore-session-stage');
     if (!exploreHost) return null;
-    dismissProjectsOverlay();
+    dismissProjectsOverlay(getEl);
+    if (exploreSetup) { getEl('idea-setup-text')?.focus?.(); return exploreSetup; }
+    leaveStage();
     syncSeq += 1;
     desiredSessionId = null;
     mountedSessionId = null;
     mountedMode = 'explore-setup';
-    destroySolveWidgets();
-    activeSolveView = null;
-    activeExploreCtrl?.destroy?.();
-    activeExploreCtrl = null;
     clearStage(getEl('solve-session-stage'));
     const homeCard = getEl('home-explore-card');
     if (homeCard) homeCard.hidden = true;
@@ -545,16 +537,19 @@ export function createModeStagesController(deps = {}) {
     const shell = getEl('app-shell');
     if (shell && typeof shell.setAttribute === 'function') shell.setAttribute('data-session-mode', 'explore');
     exploreHost.hidden = false;
-    const onFocusInvestigate = () => {
-      const target = getEl('investigation-v4-entry-input') || getEl('new-investigation-btn');
-      if (target && typeof target.focus === 'function') target.focus();
-    };
-    return renderIdeaSetupCard(exploreHost, {
+    const form = renderIdeaSetupCard(exploreHost, {
       hasModel: detectModelConnected(deps),
-      onFocusInvestigate,
+      draft: exploreDraft,
+      onInvestigate: (id) => globalThis.__reSearchSessionRail?.investigatePaper?.(id),
       ...opts,
-      onCreated: (res) => openExploreCreated(res),
+      onCreated: (res) => {
+        if (form !== exploreSetup) return fileAndRefreshSession(globalThis.__reSearchSessionRail, res?.id);
+        return openExploreCreated(res);
+      },
     });
+    exploreSetup = form;
+    getEl('idea-setup-text')?.focus?.();
+    return form;
   }
 
   async function openExploreCreated(res) {
@@ -585,6 +580,12 @@ export function createModeStagesController(deps = {}) {
 
   return {
     syncFromRail, openNewSolveSession, openNewExploreSetup, openExploreCreated,
+    discardDraft(id) {
+      conversationDrafts.delete(id);
+      solveDrafts.delete(id);
+      followUpDrafts.delete(id); guidanceDrafts.delete(id);
+      if (mountedSessionId === id && activeSolveView) { activeSolveView.destroy(); activeSolveView = null; }
+    },
     getActiveMode: () => mountedMode, getActiveSessionId: () => mountedSessionId,
     getSolveView: () => activeSolveView, getSolveWorkspace: () => activeSolveWorkspace,
     getExploreController: () => activeExploreCtrl,

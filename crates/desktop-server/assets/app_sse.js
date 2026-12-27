@@ -77,7 +77,7 @@ export function initAuxPanels(ctx) {
       await ctx.refreshSessionList();
       if (navigation === ctx.getNavigationRevision()) await ctx.selectSession(id, { focus: true });
     },
-    useQuestion: (question) => setComposerPrompt(question, true),
+    useQuestion: (question) => reuseComposerPrompt(question),
     requestOptions: () => {
       const choice = getModelChoice();
       if (choice) return getComposerOptions(choice);
@@ -193,6 +193,11 @@ export function checkpointOpts(ctx, id) {
 export function showPendingApproval(d) {
   setComposerBusy(true);
   setStreamStatus('Awaiting Approval', 'warn');
+  const explore = globalThis.__reSearchModeStages?.getExploreController?.();
+  if (d?.session && explore?.getState?.()?.sessionId === d.session) {
+    explore.handleSseEvent('approval_requested', d);
+    return;
+  }
   const card = renderApprovalCard(d);
   if (card && d.caller === 'user:canvas') {
     if (window.innerWidth <= 1120) setDrawerOpen('canvas', false);
@@ -355,6 +360,8 @@ export function connectSessionSse(ctx, id) {
     },
     approval_resolved: async (d) => {
       if (!isAct() || !d || d.auto_approved) return;
+      const explore = globalThis.__reSearchModeStages?.getExploreController?.();
+      if (explore?.getState?.()?.sessionId === id) explore.handleSseEvent('approval_resolved', d);
       resolveApprovalCard(d.call_id, d.approved, Boolean(d.approve_for_session));
       const waiting = d.pending_approvals ? 'Awaiting Approval' : d.pending_checkpoints ? 'Awaiting Input' : '';
       const running = d.running !== false;

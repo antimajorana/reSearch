@@ -203,7 +203,7 @@ pub fn build_idea_router(
     });
     let noop_sympy: Arc<dyn ToolHandler> =
         Arc::new(|_: &CallCtx<'_>, _: &Value| Err("sympy_eval is not registered on explore/1".into()));
-    let policy = register_profile(
+    let mut policy = register_profile(
         &profile,
         &mut registry,
         Arc::clone(&env),
@@ -252,6 +252,19 @@ pub fn build_idea_router(
         ),
     );
     let ledger = state.open_ledger()?;
+    // Keep the frozen tool inventory for resume, but refuse remote searches
+    // before asking for approval, including when automatic approvals are on.
+    let events = ledger.read_session(session).map_err(|e| e.to_string())?;
+    if crate::idea_plan::is_session_offline(&events) {
+        policy.rules.push(policy::Rule {
+            id: "explore-library-only".into(),
+            caller: policy::Match::Any,
+            tool: policy::Match::Exact(research_tools::idea_tools::IDEA_SEARCH.into()),
+            effect: None,
+            tool_def_hash: None,
+            decision: policy::Decision::Deny,
+        });
+    }
     let approver = Arc::new(
         UiApprover::new(state, "explore host".into(), false).with_session_network_grant(true),
     );

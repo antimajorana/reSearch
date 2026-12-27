@@ -263,7 +263,10 @@ impl SolveGate {
         if let Some(staged) = self.staged {
             return Some(staged);
         }
-        let b = latest_setup_budgets_json(events)?;
+        // Human-directed turns have no automatic pilot. G4 still enforces the full run and leg budgets.
+        let setup = events.iter().rev().find(|e| e.kind == event_kinds::SOLVE_SETUP)?;
+        if setup.payload["work_together"] == true { return None; }
+        let b = setup.payload.get("budgets")?;
         (b.get("pilot_max_model_calls").is_some() || b.get("max_debug_depth").is_some()).then(|| {
             let budgets = state.setup.as_ref().map(|s| s.budgets).unwrap_or_default();
             StagedSolveBudget::from_setup_events(events, budgets)

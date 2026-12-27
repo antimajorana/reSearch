@@ -116,7 +116,7 @@ export function setupCardSig(state) {
     state.connectedModels || [], state.solver || null, state.verifier || null, state.solverEffort || '', state.verifierEffort || '',
     Boolean(state.sameModel), state.sameModelWarning || null, Boolean(state.acceptSameModel),
     state.approvalGrants?.pre_turn_approver_supported !== false, state.approvalGrants?.grants || [],
-    Boolean(state.autoApproveTools), Boolean(state.askBeforeRunning), state.error || '',
+    Boolean(state.autoApproveTools), Boolean(state.askBeforeRunning), Boolean(state.workTogether), state.error || '',
   ]);
 }
 
@@ -145,6 +145,21 @@ export function formatRecheckSummary(res) {
   const changed = results.filter((r) => r?.changed === true || r?.matched === false).length;
   const head = `Re-ran ${n} check${n === 1 ? '' : 's'}`;
   return changed === 0 ? `${head}: all matched recorded results.` : `${head}: ${changed} changed from recorded results.`;
+}
+
+// Preserve editable fields while switching sessions. Permissions, results, model
+// availability and the saved setup always come from the current server response.
+const DRAFT_FIELDS = [
+  'phase', 'statement', 'taskKind', 'target', 'symbols', 'conventions', 'dimensions', 'assumptions',
+  'done', 'allowNumericTarget', 'acceptSameModel', 'everyStepVerified', 'budgets', 'review',
+  'solver', 'verifier', 'solverEffort', 'verifierEffort', 'solverTouched', 'verifierTouched',
+  'askBeforeRunning', 'workTogether', 'userOwned', 'prefillBase', 'removedSymbols', 'editedSymbols', 'doneEnabledById',
+];
+
+export function snapshotSolveDraft(state) {
+  if (!state || state.phase === 'collapsed') return null;
+  const fields = Object.fromEntries(DRAFT_FIELDS.map(key => [key, state[key]]));
+  return { revision: state.setup?.revision ?? null, fields: structuredClone(fields) };
 }
 
 export function createInitialSolveState(initial = {}) {
@@ -203,6 +218,7 @@ export function createInitialSolveState(initial = {}) {
     proveNotice: taskKind === 'prove' ? PROVE_PROSE_NOTICE : null,
     budgets, review,
     askBeforeRunning: Boolean(initial.askBeforeRunning),
+    workTogether: Boolean(initial.workTogether ?? initial.setup?.work_together),
     toolbox: initial.toolbox || { available: false, line: 'Toolbox: checking…' },
     approvalGrants: initial.approvalGrants || { pre_turn_approver_supported: false, grants: [] },
     autoApproveTools,
@@ -222,6 +238,12 @@ export function createInitialSolveState(initial = {}) {
     userOwned, removedSymbols: [], editedSymbols: [], doneEnabledById, error: '', recheckNotice: '',
   };
   state.prefillBase = snapshotPrefillBase(state);
+  if (initial.draft) {
+    Object.assign(state, initial.draft.fields);
+    state.proveNotice = state.taskKind === 'prove' ? PROVE_PROSE_NOTICE : null;
+    state.sameModel = isSameModelSelection(state.solver, state.verifier, connectedModels);
+    state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
+  }
   return state;
 }
 
@@ -370,6 +392,7 @@ export function applySolveViewToState(state, view) {
     receipts: Array.isArray(view.receipts) ? view.receipts : state.receipts,
     artifacts: Array.isArray(view.artifacts) ? view.artifacts : state.artifacts,
     doneResult: view.done !== undefined ? view.done : state.doneResult,
+    hasSolverReply: view.solver_replies?.length > 0,
     plan: view.plan !== undefined ? view.plan : state.plan,
     runState: view.run_state || state.runState,
     toolbox: view.toolbox || state.toolbox,
@@ -414,6 +437,7 @@ export function applySolveViewToState(state, view) {
     next.budgets = setup.budgets ? { ...defaultBudgetsForKind(next.taskKind), ...setup.budgets } : next.budgets;
     next.review = setup.review || next.review || defaultReviewForKind(next.taskKind);
     next.askBeforeRunning = Boolean(setup.ask_before_running);
+    next.workTogether = Boolean(setup.work_together);
     next.allowNumericTarget = next.done.some(
       (c) => (c.id === 'final_result_tier' || c.id === 'closure_checked') && c.params?.tier === 'checked_numerically',
     );
@@ -482,6 +506,7 @@ export function buildSetupSubmission(state) {
     budgets: { ...defaultBudgetsForKind(state.taskKind), ...(state.budgets || {}) },
     review: state.review || defaultReviewForKind(state.taskKind), tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
+    work_together: Boolean(state.workTogether),
     reasoning_effort: state.solverEffort || null,
   };
 }
@@ -542,4 +567,20 @@ export function buildLocalGivenPreviewSteps(payload) {
   if (payload.symbols?.length) pushGiven('Symbol assumptions', payload.symbols.map((s) => `${s.name}: ${s.assumptions.join(', ')}`).join('; '));
   for (const a of payload.assumptions || []) pushGiven(`Assumption (${a.id})`, a.text);
   return out;
+}
+
+export function isGivenSetupStep(s) {
+  if (!s || s.superseded_by) return false;
+  const origin = String(s.origin || '').trim().toLowerCase();
+  if (origin === 'setup' || origin === 'given' || origin === 'user' || origin === 'handoff' || origin === 'inherited') return true;
+  if (origin === 'solver' || origin === 'worker') return false;
+  return s.badge?.own === 'given' || s.badge?.label === 'Given';
+}
+
+export function isCitedReferenceStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  if (step.entry_type === 'reference_lookup' && step.source_ref) return true;
+  const own = String(step.badge?.own || '').trim().toLowerCase();
+  const label = String(step.badge?.label || '').trim().toLowerCase();
+  return own === 'cited' || label === 'found' || label === 'cited';
 }

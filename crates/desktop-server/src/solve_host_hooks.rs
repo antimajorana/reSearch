@@ -29,6 +29,7 @@ use std::sync::Arc;
 use tools::Approver;
 
 pub(crate) struct DesktopSolveHostHooks {
+    pub(crate) guidance: Option<agent::solve_prompts::GuidedSolveTurn>,
     state: Arc<DesktopState>,
     env: Arc<ResearchEnv>,
     req: Value,
@@ -45,6 +46,7 @@ impl DesktopSolveHostHooks {
         solver_fallback: RoleModel,
     ) -> Self {
         Self {
+            guidance: None,
             state,
             env,
             req,
@@ -230,6 +232,10 @@ impl DesktopSolveHostHooks {
 }
 
 impl SolveHostHooks for DesktopSolveHostHooks {
+    fn guided_turn(&self) -> Option<&agent::solve_prompts::GuidedSolveTurn> {
+        self.guidance.as_ref()
+    }
+
     fn extra_tool_specs(&self) -> Vec<ToolSpec> {
         vec![review_steps_tool_spec(), compute_blind_tool_spec()]
     }

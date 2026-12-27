@@ -242,6 +242,30 @@ test('N10: renderIdeaSetupCard seeds initialModel and falls back to stored choic
   }
 });
 
+test('Restoring an Explore draft only reselects approved queries that are still in the local preview', async () => {
+  const dom = makeDom();
+  try {
+    const host = dom.makeEl('div');
+    let queries = [{ provider: 'arxiv', q: 'spin chain' }, { provider: 'arxiv', q: 'area law' }];
+    const opts = { providers: [], previewFn: async () => ({ first_queries: queries }) };
+    const form = renderIdeaSetupCard(host, opts);
+    host.querySelector('#idea-setup-text').value = 'Area laws in spin chains';
+    await form.runPreviewNow();
+    const checkbox = host.querySelector('[data-preview-section="first-queries"]').querySelector('input');
+    checkbox.checked = false;
+    checkbox.dispatch('change');
+    const draft = form.getDraft();
+    form.destroy();
+    queries = [...queries, { provider: 'arxiv', q: 'new suggestion' }];
+    const restored = renderIdeaSetupCard(host, { ...opts, draft });
+    await Promise.resolve();
+    assert.deepEqual(restored.getState().selectedQueries, [queries[1]]);
+    restored.destroy();
+  } finally {
+    dom.restore();
+  }
+});
+
 test('N10: empty Explore picker shows "Not selected" placeholder ("") instead of pre-selecting claude-cli', () => {
   const dom = makeDom();
   try {

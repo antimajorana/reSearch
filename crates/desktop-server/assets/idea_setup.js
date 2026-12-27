@@ -88,15 +88,18 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   const createFn = typeof opts.createFn === 'function' ? opts.createFn : createExploreSession;
   const debounceMs = Number.isFinite(Number(opts.debounceMs)) ? Number(opts.debounceMs) : 220;
 
-  let selectedPreset = 'standard';
-  let offline = false;
+  const draft = opts.draft;
+  let selectedPreset = draft?.preset || 'standard';
+  let offline = Boolean(draft?.offline);
+  let submitted = false, disposed = false;
+  let restoreQueries = draft?.queries;
   let busy = false;
   let previewTimer = null;
   let previewSeq = 0;
   let lastPreview = null;
   let lastPreviewKey = null;
   let checkedQueries = new Set();
-  const initialModel = resolveInitialModel(opts);
+  const initialModel = draft?.model ?? resolveInitialModel(opts);
   let selectedModel = {
     provider: initialModel.provider || '',
     model: initialModel.model || '',
@@ -110,19 +113,17 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   const head = el('div', 'idea-card-head');
   head.append(
     el('h2', 'idea-card-title', 'Explore an idea'),
-    el('span', 'idea-card-meta', 'TeX allowed · local preview uses zero network'),
+    el('span', 'idea-card-meta', 'Preview search queries locally before sending them.'),
   );
   card.append(head);
 
-  if (!opts.hasModel) {
-    const notice = el('div', 'idea-banner idea-banner--notice');
-    notice.setAttribute('data-idea-banner', 'no-model');
-    notice.append(
-      createBadge({ text: 'No model', icon: 'info', tone: 'info' }),
-      el('span', '', NO_MODEL_NOTICE),
-    );
-    card.append(notice);
-  }
+  const notice = el('div', 'idea-banner idea-banner--notice');
+  notice.setAttribute('data-idea-banner', 'no-model');
+  const connect = el('button', 'pill-btn sm', 'Connect model');
+  connect.type = 'button';
+  connect.addEventListener('click', () => document.getElementById('settings-btn')?.click());
+  notice.append(el('span', '', NO_MODEL_NOTICE), connect);
+  card.append(notice);
 
   const form = el('form', 'idea-field-group');
   form.setAttribute('novalidate', '');
@@ -132,6 +133,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   textLabel.setAttribute('for', 'idea-setup-text');
   const textarea = el('textarea', 'idea-textarea');
   textarea.id = 'idea-setup-text';
+  textarea.value = draft?.text || '';
   textarea.rows = 4;
   textarea.placeholder =
     'Describe your physics or math idea, expected scaling, or conjecture (TeX allowed)...';
@@ -140,12 +142,24 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   const shortcutHint = el('span', '', 'Ctrl+Enter to submit');
   charRow.append(charCountEl, shortcutHint);
   textGroup.append(textLabel, textarea, charRow);
+  const paperHint = el('div', 'idea-banner idea-banner--notice');
+  paperHint.setAttribute('role', 'status');
+  const investigate = el('button', 'pill-btn sm', 'Investigate this paper');
+  investigate.type = 'button';
+  investigate.addEventListener('click', async () => {
+    investigate.disabled = true;
+    try { await opts.onInvestigate?.(textarea.value.trim()); }
+    finally { investigate.disabled = false; }
+  });
+  paperHint.append(el('span', '', 'To search around this paper, put its ID below and describe your idea here.'), investigate);
+  textGroup.append(paperHint);
 
   const seedGroup = el('div', 'idea-field-group');
   const seedLabel = el('label', 'idea-field-label', 'Papers you already know (optional)');
   seedLabel.setAttribute('for', 'idea-setup-seeds');
   const seedInput = el('input', 'text-input');
   seedInput.id = 'idea-setup-seeds';
+  seedInput.value = draft?.seeds || '';
   seedInput.type = 'text';
   seedInput.placeholder = 'arXiv IDs or DOIs, e.g. 2405.01234, 10.1103/...';
   seedGroup.append(seedLabel, seedInput);
@@ -155,7 +169,6 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   presetGroup.setAttribute('role', 'group');
   presetGroup.setAttribute('aria-label', 'Explore preset');
   const presetButtons = new Map();
-
   for (const preset of IDEA_PRESETS) {
     const btn = el('button', 'idea-preset-btn');
     btn.type = 'button';
@@ -167,7 +180,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
       el(
         'span',
         'idea-preset-price',
-        `${preset.max_queries}q · ${preset.max_papers}p · at most ${preset.max_model_calls} calls`,
+        `${preset.max_queries} queries · ${preset.max_papers} papers · up to ${preset.max_model_calls} calls`,
       ),
     );
     btn.addEventListener('click', () => {
@@ -239,7 +252,9 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   submitBtn.id = 'idea-setup-submit';
   submitBtn.type = 'submit';
   submitBtn.disabled = true;
-  actionRow.append(el('span', 'idea-card-meta', 'First queries run only as shown above.'), submitBtn);
+  const actionHint = el('span', 'idea-card-meta');
+  actionHint.setAttribute('role', 'status');
+  actionRow.append(actionHint, submitBtn);
 
   form.append(textGroup, seedGroup, controlsRow, modelGroup, previewBox, statusEl, actionRow);
   card.append(form);
@@ -252,13 +267,8 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   }
 
   function setStatus(msg) {
-    if (!msg) {
-      statusEl.hidden = true;
-      statusEl.textContent = '';
-    } else {
-      statusEl.hidden = false;
-      statusEl.textContent = String(msg);
-    }
+    statusEl.hidden = !msg;
+    statusEl.textContent = String(msg || '');
   }
 
   function selectedQueryPayload() {
@@ -280,11 +290,17 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
     const previewReady = isPreviewCurrent(snap);
     const hasInvalidSeeds = previewReady && Array.isArray(lastPreview?.invalid_seeds) && lastPreview.invalid_seeds.length > 0;
     const hasQueries = offline || selectedQueryPayload().length > 0;
+    const paperOnly = isBarePaperIdentifier(snap.trimmed);
+    paperHint.hidden = !paperOnly || !opts.onInvestigate;
+    actionHint.textContent = !len ? 'Describe your idea to start.' : paperOnly ? 'Enter an idea or open the paper in Investigate.'
+      : len > MAX_IDEA_CHARS ? 'Shorten your idea to fit the limit.' : hasInvalidSeeds ? 'Check the paper identifiers.'
+      : offline ? 'Only your local library will be searched. Sharpen and Conversation still use your selected model.' : !previewReady ? 'Waiting for a query preview.'
+      : !hasQueries ? 'Select at least one query or use your library only.' : 'Only the selected queries will run.';
     submitBtn.disabled =
       busy ||
       len === 0 ||
       len > MAX_IDEA_CHARS ||
-      isBarePaperIdentifier(snap.trimmed) ||
+      paperOnly ||
       hasInvalidSeeds ||
       (!offline && !previewReady) ||
       !hasQueries;
@@ -410,11 +426,9 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
       if (seq !== previewSeq) return null;
       lastPreview = data;
       lastPreviewKey = snap.key;
-      checkedQueries = new Set(
-        (Array.isArray(data?.first_queries) ? data.first_queries : []).map(
-          (q) => `${q.provider}::${q.q}`,
-        ),
-      );
+      const keys = Array.isArray(data?.first_queries) ? data.first_queries.map(q => `${q.provider}::${q.q}`) : [];
+      checkedQueries = new Set(restoreQueries ? keys.filter(key => restoreQueries.has(key)) : keys);
+      restoreQueries = null;
       if (data?.focus_investigate && typeof opts.onFocusInvestigate === 'function') {
         opts.onFocusInvestigate(snap.trimmed);
       }
@@ -433,6 +447,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   }
 
   function schedulePreview() {
+    restoreQueries = null;
     const snap = currentInputSnapshot();
     if (snap.key !== lastPreviewKey) {
       invalidatePreview();
@@ -456,7 +471,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
 
   async function submitExplore(ev) {
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
-    if (busy) return null;
+    if (busy || disposed) return null;
     if (previewTimer) {
       clearTimeout(previewTimer);
       previewTimer = null;
@@ -477,7 +492,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
     }
     // Re-check after awaiting preview (Rule P4: never submit stale or zero online queries).
     const afterSnap = currentInputSnapshot();
-    if (!offline && !isPreviewCurrent(afterSnap)) {
+    if (disposed || busy || afterSnap.key !== snap.key || (!offline && !isPreviewCurrent(afterSnap))) {
       updateSubmitState();
       return null;
     }
@@ -511,6 +526,7 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
             }
           : {}),
       });
+      submitted = true;
       if (typeof opts.onCreated === 'function') opts.onCreated(res);
       return res;
     } catch (err) {
@@ -540,6 +556,8 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   });
 
   function destroy() {
+    disposed = true;
+    previewSeq += 1;
     if (previewTimer) {
       clearTimeout(previewTimer);
       previewTimer = null;
@@ -551,11 +569,16 @@ export function renderIdeaSetupCard(containerEl, opts = {}) {
   }
 
   updateSubmitState();
+  if (textarea.value.trim()) void runPreviewNow();
   return {
     element: card,
     runPreviewNow,
     submitExplore,
     destroy,
+    getDraft: () => submitted || !(textarea.value || seedInput.value || offline || selectedPreset !== 'standard') ? null : {
+      text: textarea.value, seeds: seedInput.value, preset: selectedPreset, offline, model: { ...selectedModel },
+      queries: isPreviewCurrent(currentInputSnapshot()) ? new Set(checkedQueries) : restoreQueries,
+    },
     getState: () => ({
       text: textarea.value,
       preset: selectedPreset,

@@ -454,7 +454,12 @@ pub fn next_stage(events: &[Event]) -> Option<IdeaStage> {
         .unwrap_or(0);
     let triage_done = stage_of(IdeaStage::Triage).and_then(|r| r.stored_state) == Some(ExploreStageState::Finished)
         && latest_kind_seq(EVENT_IDEA_TRIAGE).is_some_and(|ts| ts > latest_cands_seq);
-    if !search_ready && !triage_done { return Some(IdeaStage::Search); }
+    if !search_ready && !triage_done {
+        if is_offline_session(events) {
+            return crate::idea_projection::has_library_results(events, rev_seq).then_some(IdeaStage::Triage);
+        }
+        return Some(IdeaStage::Search);
+    }
     if !triage_done { return Some(IdeaStage::Triage); }
     if budget.max_papers > 0 && stage_of(IdeaStage::Read).and_then(|r| r.stored_state) != Some(ExploreStageState::Finished) {
         return Some(IdeaStage::Read);
@@ -495,6 +500,8 @@ pub fn validate_recorder_stage(events: &[Event], recorder: IdeaRecorder) -> Resu
                 r.stored_state == Some(ExploreStageState::Finished)
                     && (is_offline_session(events) || r.updated_seq.unwrap_or(0) > brief_seq)
             });
+            let search_ok = search_ok || (state_of(IdeaStage::Search).is_none() && is_offline_session(events)
+                && crate::idea_projection::has_library_results(events, rev_seq));
             state_of(IdeaStage::Sharpen) == Some(ExploreStageState::Finished)
                 && brief_seq > 0 && search_ok && has_in_rev(EVENT_IDEA_CANDIDATES)
         }
