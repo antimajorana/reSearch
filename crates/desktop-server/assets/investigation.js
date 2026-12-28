@@ -78,12 +78,14 @@ export function initInvestigation(options) {
     onDraft: callbacks.useQuestion,
     onFindMainResults: findMainResultsFromAnswer,
     onOpenConversation: () => selectView('chat'),
-    openCite: (start, end) => {
-      const source = primarySource();
-      const path = source?.primary_path || source?.files?.[0];
+    openCite: (start, end, pinned) => {
+      const source = pinned || primarySource();
+      const path = source?.path || source?.primary_path || source?.files?.[0];
       if (source?.source_id && path) {
         const clampedEnd = Math.min(end, start + 512);
-        callbacks.openSource(sessionId, { source_id: source.source_id, path, start_line: start, end_line: clampedEnd });
+        const anchor = { source_id: source.source_id, path, start_line: start, end_line: clampedEnd };
+        if (source.file_sha256) anchor.file_sha256 = source.file_sha256;
+        callbacks.openSource(sessionId, anchor);
         if (clampedEnd < end) {
           showStatus(`Showing lines ${start}–${clampedEnd} of ${start}–${end} (513-line viewer limit).`);
         }

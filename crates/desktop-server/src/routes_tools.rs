@@ -562,3 +562,6 @@ fn parse_json_upload_files(body: &[u8]) -> Result<Vec<UploadedFile>, (u16, Strin
     let _ = SandboxRoot::Sources;
     Ok(out)
 }
+
+#[path = "research_status.rs"]
+pub(crate) mod research_status;

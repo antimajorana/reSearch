@@ -384,7 +384,6 @@ async function ensureActiveSession() {
 }
 
 function projectsVisible() { return document.getElementById('project-overview')?.hidden === false; }
-
 async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
   if (!id) return;
   navigationRevision += 1;
@@ -402,6 +401,7 @@ async function selectSession(id, { focus = false, adoptDraft = false } = {}) {
     const selected = state.sessions.find((s) => s.id === id);
     applyModeChrome(selected?.mode);
     setActiveTitle(selected?.title || id);
+    syncTopbarSessionMenu({ ...topbarMenuEls(el), skipTitle: true }, selected || { id });
     syncProjectMembership(selected?.project_id);
     renderSessionStream(id, { messages: [] });
     syncWorkspaceIndicators('');

@@ -50,8 +50,8 @@ pub(super) fn emit_brief_resume(
         cfg.prompt.trim()
     };
     let mut payload = json!({
-        "route": "api",
-        "provenance": "in-core loop, full provenance",
+        "route": if info.provider == "antigravity" { "antigravity" } else { "api" },
+        "provenance": if info.provider == "antigravity" { "guided CLI, partial provenance" } else { "in-core loop, full provenance" },
         "provider": info.provider,
         "endpoint": info.endpoint,
         "api_key_env": info.api_key_env,

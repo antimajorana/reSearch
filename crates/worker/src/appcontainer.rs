@@ -3,7 +3,7 @@
 use crate::sandbox::{Contained, Containment, Sandbox, WorkerLaunch};
 use crate::stage::{
     ensure_staged_runtime, grant_icacls_inside, is_same_or_inside, is_strictly_inside, lexical_same_or_inside,
-    lexical_strictly_inside, strip_verbatim, StagedRuntime,
+    lexical_strictly_inside, log_timing, strip_verbatim, timing_start, StagedRuntime,
 };
 use crate::win::{encode_wide_z, sid_to_string, spawn_extended};
 use std::collections::BTreeMap;
@@ -12,6 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -208,7 +209,10 @@ fn validate_session_subdir(path: &Path, session_dir: &Path, work_dir: &Path, lab
 /// Zero-capability Windows AppContainer sandbox with fingerprinted runtime staging
 /// and per-session `scratch`/`pycache` ACLs.
 pub struct AppContainerSandbox {
-    staged: StagedRuntime,
+    staged: Mutex<Option<StagedRuntime>>,
+    data_dir: PathBuf,
+    source_python: PathBuf,
+    worker_script: PathBuf,
     profile: AppContainerProfile,
     scratch: PathBuf,
     pycache: PathBuf,
@@ -233,6 +237,22 @@ impl AppContainerSandbox {
         scratch: PathBuf,
         pycache: PathBuf,
     ) -> io::Result<Self> {
+        let sandbox = Self::new_lazy(data_dir, session, source_python, worker_script, scratch, pycache)?;
+        sandbox.staged()?;
+        Ok(sandbox)
+    }
+
+    /// Set up the same restricted profile but defer copying the runtime until
+    /// the first approved Python operation needs it.
+    pub fn new_lazy(
+        data_dir: PathBuf,
+        session: &str,
+        source_python: PathBuf,
+        worker_script: PathBuf,
+        scratch: PathBuf,
+        pycache: PathBuf,
+    ) -> io::Result<Self> {
+        let start = timing_start();
         if session.is_empty()
             || session.contains(['/', '\\', '\0'])
             || matches!(session, "." | "..")
@@ -268,19 +288,24 @@ impl AppContainerSandbox {
             ));
         }
 
-        let staged = ensure_staged_runtime(&data_dir, &source_python, &worker_script)?;
         let worker_lock = session_dir.join(".worker.lock");
-        fs::write(&worker_lock, std::process::id().to_string())?;
         let profile = AppContainerProfile::create(session)?;
         let sid_grant = format!("*{}:(OI)(CI)M", profile.sid_str());
         grant_icacls_inside(&data_dir, &scratch, &sid_grant)?;
         grant_icacls_inside(&data_dir, &pycache, &sid_grant)?;
 
+        let scratch = strip_verbatim(&fs::canonicalize(&scratch)?);
+        let pycache = strip_verbatim(&fs::canonicalize(&pycache)?);
+        fs::write(&worker_lock, std::process::id().to_string())?;
+        log_timing("session_profile_and_acl", start);
         Ok(Self {
-            staged,
+            staged: Mutex::new(None),
+            data_dir,
+            source_python,
+            worker_script,
             profile,
-            scratch: strip_verbatim(&fs::canonicalize(&scratch)?),
-            pycache: strip_verbatim(&fs::canonicalize(&pycache)?),
+            scratch,
+            pycache,
             worker_lock,
         })
     }
@@ -289,8 +314,14 @@ impl AppContainerSandbox {
         self.profile.sid_str()
     }
 
-    pub fn staged(&self) -> &StagedRuntime {
-        &self.staged
+    pub fn staged(&self) -> io::Result<StagedRuntime> {
+        let mut staged = self.staged.lock().map_err(|_| io::Error::other("runtime staging lock poisoned"))?;
+        if let Some(runtime) = staged.as_ref() {
+            return Ok(runtime.clone());
+        }
+        let runtime = ensure_staged_runtime(&self.data_dir, &self.source_python, &self.worker_script)?;
+        *staged = Some(runtime.clone());
+        Ok(runtime)
     }
 }
 
@@ -311,8 +342,9 @@ impl Sandbox for AppContainerSandbox {
                 "worker launch args must contain `-u` and script path",
             ));
         }
-        launch.exe = self.staged.python_exe.clone();
-        launch.args[1] = strip_verbatim(&self.staged.worker_script).to_string_lossy().into_owned();
+        let staged = self.staged()?;
+        launch.exe = staged.python_exe;
+        launch.args[1] = strip_verbatim(&staged.worker_script).to_string_lossy().into_owned();
         launch.cwd = strip_verbatim(&self.scratch);
 
         let system_root = std::env::var("SystemRoot")
@@ -330,7 +362,7 @@ impl Sandbox for AppContainerSandbox {
         env.insert("TMP".into(), p(self.scratch.join("tmp")));
         env.insert("MPLCONFIGDIR".into(), p(self.scratch.join("mpl")));
         env.insert("PYTHONPYCACHEPREFIX".into(), p(self.pycache.clone()));
-        env.insert("PYTHONPATH".into(), p(self.staged.site_dir.clone()));
+        env.insert("PYTHONPATH".into(), p(staged.site_dir));
         env.insert("PYTHONNOUSERSITE".into(), "1".into());
         env.insert("PYTHONIOENCODING".into(), "utf-8".into());
         // Cap OpenBLAS/OpenMP worker pools so multi-core startup does not commit ~410 MiB inside Job-capped AppContainers.

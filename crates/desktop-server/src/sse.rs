@@ -15,11 +15,7 @@ const POLL_STEP: Duration = Duration::from_millis(250);
 /// A single Server-Sent Events frame or control signal.
 #[derive(Debug, Clone)]
 pub enum SseFrame {
-    Event {
-        id: u64,
-        kind: String,
-        data: String,
-    },
+    Event { id: u64, kind: String, data: String },
     Shutdown,
 }
 
@@ -79,11 +75,11 @@ impl SseHub {
     pub fn subscribe(&self, session_id: &str) -> (u64, Receiver<SseFrame>) {
         let sub_id = self.next_sub_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        if self.shutdown.load(Ordering::Acquire) {
-            let _ = tx.send(SseFrame::Shutdown);
-            return (sub_id, rx);
-        }
         if let Ok(mut map) = self.subs.lock() {
+            if self.shutdown.load(Ordering::Acquire) {
+                let _ = tx.send(SseFrame::Shutdown);
+                return (sub_id, rx);
+            }
             map.entry(session_id.to_string())
                 .or_default()
                 .push(Subscriber { sub_id, tx });
@@ -105,15 +101,16 @@ impl SseHub {
 
     /// Broadcasts an SSE event with JSON payload `data` to subscribers of `session_id`.
     pub fn emit(&self, session_id: &str, kind: &str, data: Value) {
-        let id = self.next_event_id.fetch_add(1, Ordering::Relaxed);
         let serialized = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+        let Ok(mut map) = self.subs.lock() else {
+            return;
+        };
+        // Allocate IDs in delivery order even when multiple producers emit concurrently.
+        let id = self.next_event_id.fetch_add(1, Ordering::Relaxed);
         let frame = SseFrame::Event {
             id,
             kind: kind.to_string(),
             data: serialized,
-        };
-        let Ok(mut map) = self.subs.lock() else {
-            return;
         };
         if let Some(list) = map.get_mut(session_id) {
             list.retain(|s| s.tx.send(frame.clone()).is_ok());
@@ -190,4 +187,35 @@ pub fn stream_session_sse(
     }
 
     hub.unsubscribe(session_id, sub_id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn concurrent_publishers_deliver_strictly_increasing_ids() {
+        let hub = SseHub::new();
+        let (_, events) = hub.subscribe("test");
+        std::thread::scope(|scope| {
+            for size in [1, 200_000, 32, 1_000] {
+                let hub = &hub;
+                scope.spawn(move || {
+                    let data = json!({ "text": "a".repeat(size) });
+                    for _ in 0..10 {
+                        hub.emit("test", "text_delta", data.clone());
+                    }
+                });
+            }
+        });
+        let ids: Vec<_> = events
+            .try_iter()
+            .map(|frame| match frame {
+                SseFrame::Event { id, .. } => id,
+                _ => panic!("unexpected event"),
+            })
+            .collect();
+        assert_eq!(ids, (1..=40).collect::<Vec<_>>());
+    }
 }

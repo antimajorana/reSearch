@@ -15,7 +15,7 @@ use cli_route::testkit::FakeCli;
 #[cfg(windows)]
 use cli_support::e2e_helpers::{
     assert_parity_with_baseline, solver_mcp_plan, toy_setup_body, verifier_mcp_plan,
-    wait_solve_finished, OpenAiToyServer,
+    wait_solve_finished, wait_solve_leg, OpenAiToyServer,
 };
 #[cfg(windows)]
 use cli_support::mcp_driver::{resolve_math_runtime, resolve_real_core_exe, McpCliHandle};
@@ -74,6 +74,7 @@ fn run_solve_route(
     solver: (&str, &str),
     verifier: (&str, &str),
     same_model_tier: bool,
+    ledger: &Ledger,
 ) -> (String, Value) {
     let (st_c, created) = post_json(
         port,
@@ -94,7 +95,7 @@ fn run_solve_route(
 
     let (st_go, go_res) = post_json(port, tok, &format!("/api/sessions/{sid}/solve/continue"), &json!({}));
     assert_eq!(st_go, 202, "{title}: {go_res}");
-    let view = wait_solve_finished(port, tok, &sid);
+    let view = wait_solve_finished(port, tok, &sid, ledger);
     (sid, view)
 }
 
@@ -241,6 +242,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("openai", "gpt-4.1"),
         ("openai", "gpt-5.4"),
         false,
+        &ledger,
     );
     assert_parity_with_baseline("incore-baseline", &baseline, &baseline, "model_agreed", "Model agreed");
 
@@ -252,6 +254,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("claude-cli", "claude-sonnet-4-6"),
         ("claude-cli", "claude-haiku-4-5"),
         false,
+        &ledger,
     );
     assert_parity_with_baseline("claude-diff", &view_cc_diff, &baseline, "model_agreed", "Model agreed");
     let evs_cc = ledger.read_session(&sid_cc_diff).unwrap();
@@ -274,6 +277,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("claude-cli", "claude-sonnet-4-6"),
         ("claude-cli", "claude-sonnet-4-6"),
         true,
+        &ledger,
     );
     assert_parity_with_baseline("claude-same", &view_cc_same, &baseline, "model_agreed_same_model", "Model agreed (same model)");
     let evs_cc_same = ledger.read_session(&sid_cc_same).unwrap();
@@ -287,6 +291,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("antigravity", "gemini-3.8-flash-medium"),
         ("antigravity", "claude-opus-5-5-medium"),
         false,
+        &ledger,
     );
     assert_parity_with_baseline("agy-diff", &view_agy_diff, &baseline, "model_agreed", "Model agreed");
     let agy_vrf_mcp: Value = serde_json::from_str(&agy_cli.read("verifier_mcp_copy.json").unwrap()).unwrap();
@@ -311,6 +316,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("claude-cli", "claude-sonnet-4-6"),
         ("antigravity", "gemini-3.8-flash-medium"),
         false,
+        &ledger,
     );
     assert_parity_with_baseline("cross-cli", &view_cross_cli, &baseline, "model_agreed", "Model agreed");
     assert!(ledger.read_session(&sid_cross_cli).unwrap().iter().any(|e| e.kind == event_kinds::PROOF_VERIFICATION && e.payload["independence"] == "different_provider"));
@@ -323,6 +329,7 @@ fn solve_cli_e2e_parity_across_claude_antigravity_cross_and_incore_routes() {
         ("openai", "gpt-4.1"),
         ("claude-cli", "claude-haiku-4-5"),
         false,
+        &ledger,
     );
     assert_parity_with_baseline("incore+cli", &view_incore_cli, &baseline, "model_agreed", "Model agreed");
     assert!(ledger.read_session(&sid_incore_cli).unwrap().iter().any(|e| e.kind == event_kinds::PROOF_VERIFICATION && e.payload["independence"] == "different_provider"));
@@ -392,16 +399,7 @@ fn cli_wp1_trivial_check_rejected_and_verifier_mcp_refuses_trivial_citation() {
     assert_eq!(st_go, 202);
 
     let ledger = Ledger::open(&data).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while std::time::Instant::now() < deadline {
-        let (_, view_cur) = get_json(port, &tok, &format!("/api/sessions/{sid}/solve/view"));
-        let running = view_cur["run_state"]["running"].as_bool().unwrap_or(true);
-        if !running && ledger.read_session(&sid).unwrap().iter().any(|e| e.kind == event_kinds::SOLVE_CHECK) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let all_evs = ledger.read_session(&sid).unwrap();
+    let (_, all_evs) = wait_solve_leg(port, &tok, &sid, &ledger);
     let chk_ev = all_evs.iter().find(|e| e.kind == event_kinds::SOLVE_CHECK).unwrap_or_else(|| {
         panic!(
             "solve.check missing; events={:#?}; solver_trace={:?}; argv={:?}; stdin={:?}",

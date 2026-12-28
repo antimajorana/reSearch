@@ -437,6 +437,16 @@ jobs:
             throw
           }
 
+      - name: Verify upgrade from v0.5.1 and installed browser coverage
+        if: github.ref_type == 'branch' && startsWith(github.ref_name, 'release/windows-')
+        timeout-minutes: 20
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+          PYTHONUTF8: '1'
+        run: |
+          $installer = Join-Path $env:INSTALLER_OUT $env:INSTALLER_NAME
+          ./packaging/windows/candidate-validation.ps1 -Installer $installer -Version $env:RELEASE_VERSION
+
       - name: Trim Cargo release cache bloat before save
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |

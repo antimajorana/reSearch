@@ -6,7 +6,6 @@ use crate::routes_session::{bad, internal, not_found, parse_json_body, ApiResult
 use crate::session_lifecycle::{is_turn_running, reserve_turn};
 use crate::session_mode::session_mode;
 use crate::session_view::SseEventSink;
-use crate::solve_runtime::build_solve_router;
 use crate::solve_projection::SolveDiscussion;
 use crate::state::DesktopState;
 use crate::turn_control::ApiTurnGuard;
@@ -108,6 +107,40 @@ fn resolve_solve_solver_model(
     Ok((pk, model.clone(), model))
 }
 
+#[path = "guided_agy.rs"]
+mod guided_agy;
+
+// Work together always uses the explicit setup roles. No request parameter,
+// automatic agent choice or session route may silently change the recipient.
+fn guided_transport(
+    state: &Arc<DesktopState>, setup: &research_tools::solve_model::SolveSetup, req: &Value,
+) -> Result<(Box<dyn agent::Transport>, String, String, String), String> {
+    let review = req["guided_action"] == "review";
+    let role = if review { &setup.roles.verifier } else { &setup.roles.solver };
+    let requested = role.model.trim().to_owned();
+    if requested.is_empty() { return Err("Choose a model in Edit setup before working together.".into()); }
+    let provider = role.provider.trim().to_ascii_lowercase();
+    let (transport, model): (Box<dyn agent::Transport>, _) = if provider == "antigravity" {
+        let model = crate::antigravity::resolve_model_for_effort(Some(state), &requested, None);
+        if review && setup.roles.solver.provider == provider {
+            let primary = crate::antigravity::resolve_model_for_effort(Some(state), &setup.roles.solver.model, None);
+            if agy_family(&primary) == agy_family(&model) {
+                return Err("Select another Antigravity model family for a second opinion.".into());
+            }
+        }
+        (Box::new(guided_agy::GuidedAgy::connect(state, &model)?), model)
+    } else {
+        let pk = agent::ProviderKind::parse(&provider)?;
+        let model = pk.resolve_model(&requested);
+        (state.build_transport(pk, &model)?, model)
+    };
+    Ok((transport, provider, requested, model))
+}
+
+fn agy_family(model: &str) -> &str {
+    crate::model_catalog_rules::split_effort_suffix(model).map_or(model, |(base, _)| base)
+}
+
 pub(crate) fn run_desktop_solve_turn(
     state: &Arc<DesktopState>,
     session_id: &str,
@@ -125,14 +158,15 @@ pub(crate) fn run_desktop_solve_turn(
     let ui = state.load_ui_settings();
     let (reasoning_effort, subagent) =
         crate::subagents::resolve_turn_options(state, session_id, req, meta.clone());
-    let (provider, model_requested, model) = resolve_solve_solver_model(
-        state,
-        subagent.as_ref(),
-        req,
-        solve_state.setup.as_ref(),
-        meta.as_ref(),
-        &ui,
-    )?;
+    let guidance = SolveDiscussion::prepare_turn(&existing, &solve_state, req, prompt)?;
+    let (transport, provider, model_requested, model) = if guidance.is_some() {
+        guided_transport(state, solve_state.setup.as_ref().ok_or("Save setup first.")?, req)?
+    } else {
+        let (pk, requested, model) = resolve_solve_solver_model(
+            state, subagent.as_ref(), req, solve_state.setup.as_ref(), meta.as_ref(), &ui,
+        )?;
+        (state.build_transport(pk, &model)?, pk.cli_name().to_owned(), requested, model)
+    };
     let max_tokens = match req.get("max_tokens") {
         None | Some(Value::Null) => DEFAULT_MAX_TOKENS,
         Some(v) => v
@@ -143,11 +177,10 @@ pub(crate) fn run_desktop_solve_turn(
     let model = agent::admit_turn_limits_and_model(&model, 1, max_tokens)?;
     let env = Arc::new(state.research_env_for_session(session_id)?);
     let solver_fallback = research_tools::solve_model::RoleModel {
-        provider: provider.cli_name().to_string(),
+        provider,
         model: model.clone(),
     };
-    let transport = state.build_transport(provider, &model)?;
-    let bundle = build_solve_router(Arc::clone(state), Arc::clone(&env), session_id)?;
+    let bundle = crate::solve_runtime::solve_router_for_turn(Arc::clone(state), Arc::clone(&env), session_id, guidance.is_some())?;
     let mut sink = SseEventSink::new(Arc::clone(&state.sse), session_id).with_model_title(false);
     let mut hooks = crate::solve_host_hooks::DesktopSolveHostHooks::new(
         Arc::clone(state),
@@ -155,7 +188,7 @@ pub(crate) fn run_desktop_solve_turn(
         req.clone(),
         solver_fallback,
     );
-    hooks.guidance = SolveDiscussion::prepare_turn(&existing, &solve_state, req, prompt)?;
+    hooks.guidance = guidance;
     let cfg = SolveLoopConfig {
         model_requested,
         model,
@@ -300,9 +333,8 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     let guided = SolveDiscussion::prepare_turn(&events, &solve_state, &req, &prompt).map_err(bad)?.is_some();
     let meta = state.load_meta(session_id);
     if let Some((kind, cli_model)) =
-        resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref())
+        resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref()).filter(|_| !guided)
     {
-        if guided { return Err(bad("Choose ChatGPT or an API solver to work together.")); }
         if is_turn_running(state, session_id) {
             return Err((409, format!("a turn is already running for `{session_id}`")));
         }
@@ -344,22 +376,20 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
         )?;
         return Ok((202, json!({ "ok": true, "accepted": true, "session": session_id })));
     }
-    let ui = state.load_ui_settings();
-    let (provider, _, model) = resolve_solve_solver_model(
-        state,
-        None,
-        &req,
-        solve_state.setup.as_ref(),
-        meta.as_ref(),
-        &ui,
-    )
-    .map_err(bad)?;
-    let _ = state.build_transport(provider, &model).map_err(bad)?;
+    if guided {
+        guided_transport(state, solve_state.setup.as_ref().ok_or_else(||bad("Save setup first."))?, &req).map_err(bad)?;
+    } else {
+        let ui = state.load_ui_settings();
+        let (provider, _, model) = resolve_solve_solver_model(
+            state, None, &req, solve_state.setup.as_ref(), meta.as_ref(), &ui,
+        ).map_err(bad)?;
+        state.build_transport(provider, &model).map_err(bad)?;
+    }
 
     let activity = reserve_turn(state, session_id)?;
     // A branch switch or a setup revision could have won the reservation
     // between admission and starting the worker. Check before writing the note.
-    if guided {
+    {
         let now = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
         if now.last().map(|e| e.seq) != events.last().map(|e| e.seq) {
             return Err((409, "The session changed. Reopen it before sending.".into()));

@@ -556,3 +556,15 @@ export function waitForSessionEvents(source, timeoutMs = 5000) {
     source.addEventListener('error', onError);
   });
 }
+
+export function getResearchStatus(id) {
+  return rawJson('GET', '/api/sessions/' + encodeURIComponent(id) + '/research-status');
+}
+
+export function saveResearchStatus(id, payload) {
+  return rawJson('POST', '/api/sessions/' + encodeURIComponent(id) + '/research-status', payload);
+}
+
+export function getSolveHistory(id, payload) {
+  return rawJson('POST', '/api/sessions/' + encodeURIComponent(id) + '/solve/history', payload);
+}

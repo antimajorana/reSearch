@@ -1,5 +1,35 @@
 // Each action is a draft until the researcher explicitly submits it.
+import { getSolveHistory } from './api.js';
 import { createNotebook } from './solve_notebook.js';
+
+import { createResearchStatus } from './solve_research_status.js';
+
+const modelKey = (name = '') => name.toLowerCase().replace(/-(low|medium|high|xhigh|max)$/, '');
+function available(models, role) {
+  if (!models?.length || !role?.provider) return true;
+  return models.some(m => m.provider === role.provider && (m.model === role.model || m.baseId === role.model
+    || Object.values(m.effortModels || {}).includes(role.model)));
+}
+export function prepareGuidedModels(state) {
+  state.guidedIssue = '';
+  if (!state.workTogether) return '';
+  const usable = state.connectedModels.filter(m => m.provider !== 'claude-cli' && m.route !== 'claude-cli');
+  const preferred = usable.find(m => m.default) || usable[0];
+  if (!state.solverTouched && (!state.solver?.model || state.solver.provider === 'claude-cli') && preferred) {
+    state.solver = { provider: preferred.provider, model: preferred.model };
+  }
+  if (!state.verifierTouched && (state.verifier?.provider === 'claude-cli' || !available(usable, state.verifier))) {
+    state.verifier = { provider: '', model: '' };
+  }
+  if ([state.solver, state.verifier].some(m => m?.provider === 'claude-cli')) {
+    state.guidedIssue = 'Claude Code supports automatic Solve only. Clear Work together or select Antigravity, ChatGPT or an API model. Clear any Claude Code reviewer.';
+  } else if (state.connectedModels.length && !usable.length) {
+    state.guidedIssue = 'Claude Code supports automatic Solve only. Clear Work together or connect an Antigravity, ChatGPT or API solver.';
+  } else if (state.modelConnected && (!state.solver?.model || !available(state.connectedModels, state.solver))) {
+    state.guidedIssue = 'Select a connected Antigravity, ChatGPT or API solver to compare approaches.';
+  }
+  return state.guidedIssue;
+}
 
 const ACTIONS = {
   challenge: ['Challenge me', 'Ask a critical question', 'Describe your argument or leave blank to challenge the current proposal…'],
@@ -70,9 +100,28 @@ export function createGuidance(opts, { node, response, rich }) {
   send.type = 'submit';
   send.setAttribute('data-testid', 'solve-steer-send');
   row.append(hint, connect, send);
-  form.append(label, routes, actions, input, row);
-  const notebook = createNotebook(opts, { node, rich }, value => { saving = value; sync(); });
-  element.append(top, direction, notebook.element, transcript, failure, form);
+  const size = node('select', 'compact-select');
+  size.setAttribute('aria-label', 'Step size');
+  for (const [value, name] of [['normal', 'One deduction'], ['small', 'Smaller step'], ['large', 'Larger step']]) {
+    const option = node('option', '', name);
+    option.value = value;
+    size.append(option);
+  }
+  size.value = 'normal';
+  size.addEventListener('change', save);
+  form.append(label, routes, actions, size, input, row);
+  function continueFrom(item) {
+    if (busy || saving || running) return;
+    const prefix = 'Continue from accepted note #' + item.id + '. Check its assumptions first.';
+    if (!input.value.startsWith(prefix)) input.value = prefix + (input.value ? '\n' + input.value : '');
+    action = 'step';
+    save();
+    input.scrollIntoView?.({ block: 'nearest' });
+    input.focus?.();
+  }
+  const notebook = createNotebook(opts, { node, rich, continueFrom }, value => { saving = value; sync(); });
+  const researchStatus = createResearchStatus(opts, { node });
+  element.append(top, direction, notebook.element, transcript, failure, form, researchStatus.element);
 
   const drafts = opts.guidanceDrafts || new Map();
   const id = opts.sessionId;
@@ -80,6 +129,7 @@ export function createGuidance(opts, { node, response, rich }) {
   function article(reply, title) {
     return notebook.decorate(response(reply, title), reply);
   }
+  let oversize = false;
   let action, inserted = '', busy = false, blocked = false, running = false;
   let first = true, choosing = false, lastSeq = 0, signature, problem, lastFailure;
   const buttons = new Map();
@@ -100,8 +150,10 @@ export function createGuidance(opts, { node, response, rich }) {
   function sync() {
     const locked = busy || saving || blocked;
     notebook.lock(busy || saving || running);
+    size.hidden = action !== 'step';
+    size.disabled = locked;
     const reviewing = action === 'review';
-    hint.textContent = reviewing && !blocked ? reviewer
+    hint.textContent = reviewing && oversize ? 'This step exceeds 16,000 characters. Ask for a shorter revision before review.' : reviewing && !blocked ? reviewer
       ? 'Send this step, its context, given steps and active notes to ' + reviewer + ' for one opinion.'
       : 'Choose a different second model in Edit setup first.' : regularHint;
     const needChoice = choosing && action === 'step';
@@ -120,19 +172,19 @@ export function createGuidance(opts, { node, response, rich }) {
       : action === 'revise' ? 'What should change in this step?' : 'Your direction';
     input.placeholder = needChoice ? 'Choose a suggestion above or describe how you want to start…' : ACTIONS[action][2];
     input.readOnly = busy || running || saving;
-    send.disabled = locked || (reviewing && !reviewer) || ((needChoice || action === 'revise') && !input.value.trim());
+    send.disabled = locked || (reviewing && (!reviewer || oversize)) || ((needChoice || action === 'revise') && !input.value.trim());
     send.textContent = busy || running ? 'Working…' : needChoice ? 'Take first step' : ACTIONS[action][1];
   }
   function save() {
     const byBranch = drafts.get(id) || new Map();
-    byBranch.set(branch, { problem, action, text: input.value, inserted });
+    byBranch.set(branch, { problem, action, text: input.value, inserted, size: size.value });
     drafts.set(id, byBranch);
     sync();
   }
   input.addEventListener('input', save);
 
   function renderTranscript(replies, info) {
-    const sig = JSON.stringify([replies, info.direction, info.approaches_seq, info.steps_before_window]);
+    const sig = JSON.stringify([replies, info.direction, info.approaches_seq, info.steps_before_window, info.setup_seq, info.notebook?.version]);
     if (signature === sig) return;
     signature = sig;
     direction.hidden = !info.direction;
@@ -148,11 +200,35 @@ export function createGuidance(opts, { node, response, rich }) {
       return { reply, title: heading(reply, step) };
     });
     const latest = turns.pop();
-    if (turns.length) {
+    const older = info.notebook?.archived || 0;
+    if (turns.length || older) {
       const history = node('details', 'solve-response-history');
-      history.append(node('summary', 'solve-step-caret-summary', 'Earlier exchanges (' + turns.length + ')'));
+      history.append(node('summary', 'solve-step-caret-summary', 'Earlier exchanges (' + (turns.length + older) + ')'));
       const fill = () => {
         if (history.open && history.children.length === 1) {
+          if (older) {
+            let before;
+            const archive = node('div', 'solve-book-stack');
+            const load = node('button', 'pill-btn sm', 'Load older exchanges (' + older + ')');
+            load.type = 'button';
+            const notice = node('span', 'solve-muted', 'Older turns are saved locally. Only excerpts and active notes go to the model.');
+            history.append(notice, load, archive);
+            load.addEventListener('click', async () => {
+              if (load.disabled || signature !== sig) return;
+              load.disabled = true;
+              try {
+                const page = await getSolveHistory(id, { ...guard, before, reply_to: info.last_seq });
+                if (signature !== sig) return;
+                before = page.replies[0]?.seq;
+                const entries = page.replies.map(r => article(r, ['step', 'revise'].includes(r.guided_action)
+                  ? (r.guided_action === 'revise' ? 'Revised step' : 'Proposed step') : heading(r)));
+                archive.prepend(...entries);
+                load.hidden = !page.remaining;
+                load.textContent = 'Load older exchanges (' + page.remaining + ')';
+              } catch (e) { notice.textContent = e.message; }
+              finally { load.disabled = false; }
+            });
+          }
           for (const turn of turns) history.append(article(turn.reply, turn.title));
         }
       };
@@ -166,7 +242,9 @@ export function createGuidance(opts, { node, response, rich }) {
       const alreadyShown = reply.guided_action === 'step' && reply.question === info.direction;
       transcript.append(article(alreadyShown ? { ...reply, question: '' } : reply, title));
     }
-    const comparison = replies.find(r => r.seq === info.approaches_seq);
+    if (oversize) transcript.append(node('p', 'solve-muted',
+      'The full step is saved here. Only its beginning and end fit in the next request. Paste a section to discuss it, or request a shorter revision.'));
+    const comparison = replies.find(r => r.seq === info.approaches_seq) || info.old_comparison;
     if (!choosing || !comparison) return;
     approachTitles(comparison.text).forEach((title, i) => {
       const button = node('button', 'pill-btn sm', (i + 1) + '. ' + title);
@@ -187,16 +265,19 @@ export function createGuidance(opts, { node, response, rich }) {
     first = info.approaches_seq == null;
     choosing = !first && !info.step_count;
     running = Boolean(run.running || ['running', 'waiting'].includes(run.state));
-    const connected = Boolean(view.model_connected || view.connected_models?.length);
+    const connected = Boolean(view.model_connected || view.connected_models?.length) && available(view.connected_models, view.setup.roles?.solver);
     const remaining = run.model_calls_max == null ? null : Number(run.model_calls_max) - Number(run.model_calls_used || 0);
     const exhausted = remaining != null && remaining <= 0;
     branch = info.notebook?.active ?? 0;
     guard = info.notebook ? { book_version: info.notebook.version, branch_id: branch, setup_seq: info.setup_seq } : {};
+    researchStatus.update(view);
     notebook.update(view, { ...guard, reply_to: info.last_seq || 0 });
     const roles = view.setup.roles || {};
-    const author = replies.find(r => r.seq === info.notebook?.step_seq)?.model;
+    oversize = Boolean(info.notebook?.oversize);
+    const author = info.notebook?.author || replies.find(r => r.seq === info.notebook?.step_seq)?.model;
     const second = roles.verifier?.model?.trim();
-    reviewer = second && roles.verifier?.provider && ![author, roles.solver?.model]
+    const sameFamily = roles.verifier?.provider === 'antigravity' && [roles.solver?.model, author].some(name => name && modelKey(name) === modelKey(second));
+    reviewer = second && roles.verifier?.provider && !sameFamily && available(view.connected_models, roles.verifier) && ![author, roles.solver?.model]
       .some(m => m?.toLowerCase() === second.toLowerCase()) ? roles.verifier.provider + ' / ' + second : '';
     const key = JSON.stringify([branch, view.setup.statement, view.setup.task_kind, view.setup.target, view.setup.math_sha256, view.setup.sources]);
     if (key !== problem) {
@@ -205,6 +286,7 @@ export function createGuidance(opts, { node, response, rich }) {
       const restore = draft?.problem === key;
       action = restore ? draft.action : first ? 'approaches' : 'step';
       input.value = restore ? draft.text : '';
+      size.value = restore ? draft.size || 'normal' : 'normal';
       inserted = restore ? draft.inserted : '';
     }
     if (lastSeq !== (info.last_seq || 0) && !input.value) action = first ? 'approaches' : 'step';
@@ -214,7 +296,7 @@ export function createGuidance(opts, { node, response, rich }) {
     status.textContent = running ? 'Working on this turn…' : first ? 'Compare methods'
       : choosing ? 'Choose a direction' : 'Your turn · Step ' + info.step_count;
     regularHint = exhausted ? 'Raise the model call limit in Edit setup to continue.'
-      : !connected ? 'Connect a ChatGPT or API model to continue.'
+      : !connected ? 'Connect the selected solver or change it in Edit setup.'
       : 'One reply, then a pause.' + (remaining == null ? '' : ' ' + remaining + ' calls left.');
     // On retry the worker can be running before the session.resume event is
     // visible. The preceding failure is stale until this turn settles.
@@ -238,7 +320,7 @@ export function createGuidance(opts, { node, response, rich }) {
     busy = true;
     sync();
     try {
-      const result = await opts.onContinue({ ...guard, note: input.value.trim(), guided_action: action, reply_to: lastSeq });
+      const result = await opts.onContinue({ ...guard, ...(action === 'step' && size.value !== 'normal' ? { step_size: size.value } : {}), note: input.value.trim(), guided_action: action, reply_to: lastSeq });
       if (result?.ok === false) throw new Error(result.error || 'Could not start this turn.');
       if (running || !result?.view?.guidance?.failure) {
         input.value = inserted = '';

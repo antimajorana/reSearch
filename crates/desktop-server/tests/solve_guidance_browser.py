@@ -206,6 +206,8 @@ def check_solve_guidance(browser, binary, capture=None):
             panel.get_by_role("button", name="Save note").click()
             expect(panel.locator(".solve-book-card")).to_contain_text("Bound M")
             panel.get_by_role("button", name="Check algebra").click()
+            # This polynomial has no bearing on the accepted compactness bound.
+            panel.get_by_label("Link to exchange", exact=False).uncheck()
             panel.get_by_label("Polynomial equality").fill("(x+1)^2=x^2+1")
             panel.get_by_role("button", name="Check and save").click()
             expect(panel.locator(".solve-book-card")).to_contain_text("disagree at")
@@ -225,6 +227,7 @@ def check_solve_guidance(browser, binary, capture=None):
             review = fake.requests[10][1]
             assert review["model"] == "gpt-4.1-mini"
             assert "Bound M is finite" in all_user_text(review)
+            assert "Not an identity" in all_user_text(review)
             assert "step_to_review" in all_user_text(review)
             assert "private evaluation marker" not in json.dumps(review)
             # Changing branches keeps the human draft and isolates new notes.
@@ -255,6 +258,14 @@ def check_solve_guidance(browser, binary, capture=None):
             expect(panel.get_by_role("button", name="Notebook (2)")).to_be_visible()
             assert view()["guidance"]["notebook"]["active"] == 0
             assert view()["run_state"]["model_calls_used"] == 12
+            panel.get_by_role("button", name="Check algebra").click()
+            panel.get_by_label("Polynomial equality").fill("x^2>0")
+            panel.get_by_label("Test values").fill("x=0")
+            panel.get_by_label("Assumptions for this check").fill("All real x")
+            panel.get_by_role("button", name="Check and save").click()
+            expect(panel.locator(".solve-book")).to_contain_text("Fails at x=0")
+            expect(panel.get_by_role("button", name="Notebook (3) · 1 to review")).to_be_visible()
+            assert view()["guidance"]["notebook"]["items"][0]["stale"]
             assert len(fake.requests) == 12
             page.get_by_role("button", name="Edit setup").click()
             page.get_by_test_id("solve-work-together").uncheck()

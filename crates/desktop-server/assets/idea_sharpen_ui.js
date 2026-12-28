@@ -33,6 +33,14 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
   const answersMap = { ...(sharpened.answers || {}), ...(opts.answers || {}) };
   const onSave = typeof opts.onSave === 'function' ? opts.onSave : null;
   const onPlan = typeof opts.onPlan === 'function' ? opts.onPlan : null;
+  const drafts = opts.drafts;
+  let fieldNumber = 0;
+  function remember(input, key, event = 'input') {
+    input.setAttribute('data-sharpen-input', String(fieldNumber++));
+    if (!drafts) return;
+    if (drafts.has(key)) input.value = drafts.get(key);
+    input.addEventListener(event, () => drafts.set(key, input.value));
+  }
 
   const section = el('section', 'idea-setup-card');
   section.setAttribute('data-idea-section', 'sharpened-idea');
@@ -50,6 +58,7 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
   restateInput.value = String(sharpened.restatement || '');
   restateInput.setAttribute('aria-label', 'Restatement');
   restateInput.setAttribute('data-sharpen-field', 'restatement');
+  remember(restateInput, 'restatement');
   section.append(el('span', 'idea-field-label', 'Restatement (model)'), restateInput);
 
   const assumptions = Array.isArray(sharpened.assumptions) ? sharpened.assumptions : [];
@@ -105,11 +114,13 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
       const card = el('div', 'idea-preview-box');
       card.setAttribute('data-perspective-id', p.id);
       card.append(el('strong', '', `${p.id} · ${formatPerspectiveKind(p.kind)}: ${p.question}`));
-      for (const q of p.queries) {
+      for (const [index, q] of p.queries.entries()) {
         const qRow = el('div', 'idea-query-chip');
         const qInput = el('input', 'text-input');
         qInput.type = 'text';
         qInput.value = q.q;
+        remember(qInput, JSON.stringify(['query', p.id, q.provider, index]));
+        q.q = qInput.value;
         const provLabel = formatProviderName(q.provider);
         qInput.setAttribute('aria-label', `${p.id} ${provLabel} query`);
         qInput.addEventListener('input', () => { q.q = qInput.value; });
@@ -141,6 +152,8 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
         sel.append(o);
       }
       sel.value = selected;
+      remember(sel, JSON.stringify(['answer', qid]), 'change');
+      currentAnswers[qid] = sel.value;
       sel.addEventListener('change', () => { currentAnswers[qid] = sel.value; });
       qRow.append(el('span', '', String(q.question || '')), sel);
       qWrap.append(qRow);

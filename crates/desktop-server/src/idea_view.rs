@@ -249,6 +249,7 @@ pub fn view_from_projection(proj: &IdeaProjection, running: bool) -> Value {
         "empty_state": empty_state,
         "brief": applied.sharpened_idea,
         "sharpened_idea": applied.sharpened_idea,
+        "sharpened_seq": proj.latest_brief_seq,
         "sharpen_notes": sharpen_notes,
         "question_answers": applied.question_answers,
         "reading_list_override": if budget.max_papers == 0 { Value::Null } else { json!(applied.reading_list_override) },

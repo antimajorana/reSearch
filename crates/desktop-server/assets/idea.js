@@ -243,6 +243,7 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   // 5b. "Sharpened idea" card (NEVER the word "brief" on screen — `00-overview.md` 3.2 row 18).
   if (sharpened) {
     const sharpenedCard = renderSharpenedIdeaCard(sharpened, {
+      drafts: callbacks.sharpenDrafts,
       answers: view.question_answers, onSave: callbacks.onSaveAnswer, onPlan: view.offline ? null : callbacks.onPlan,
     });
     if (sharpenedCard) shell.append(sharpenedCard);
@@ -309,6 +310,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
   let selectedMapNodeLabel = null;
   let handoffsView = null;
   let activeAttachHelper = null;
+  const edits = new Map();
   const chat = createExploreConversation(deps, {
     render, onEvent: handleSseEvent, reload: loadSession, fetchSession,
     modelPayload: () => ({ ...modelPayload(), ...(selectedMapNodeId ? { node_id: selectedMapNodeId } : {}) }),
@@ -357,7 +359,13 @@ export function createExploreSessionController(hostEl, deps = {}) {
   }
 
   function render() {
-    const input = hostEl?.querySelector?.('.idea-chat-input');
+    const key = JSON.stringify([state.sessionId, state.view?.statement?.rev, state.view?.sharpened_seq]);
+    if (!edits.has(key)) edits.set(key, new Map());
+    const drafts = edits.get(key);
+    const active = document.activeElement?.getAttribute?.('data-sharpen-input');
+    const selector = active != null && /^\d+$/.test(active)
+      ? '[data-sharpen-input="' + active + '"]' : '.idea-chat-input';
+    const input = hostEl?.querySelector?.(selector);
     const caret = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
     renderExploreSession(hostEl, state, {
       ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
@@ -382,7 +390,18 @@ export function createExploreSessionController(hostEl, deps = {}) {
       },
       onFilterChange: (patch) => dispatch({ type: 'SET_FILTER', patch }, { candidatesOnly: true }),
       onStop: () => void invokeOp('stop'), onContinue: () => void handleContinueClick(), onRetry: () => void handleRetryClick(),
-      onSaveAnswer: (payload) => void invokeOp('answer', payload), onPlan: () => void invokeOp('plan', {}),
+      sharpenDrafts: drafts,
+      onSaveAnswer: async (payload) => {
+        const saved = new Map(drafts);
+        const response = await invokeOp('answer', payload);
+        if (!response?.idea || !payload.restatement) return;
+        // A refresh, a failed save or more typing during the request must
+        // never replace the researcher's unfinished edit with model text.
+        for (const [id, value] of saved) {
+          if (drafts.get(id) === value) drafts.delete(id);
+        }
+      },
+      onPlan: () => void invokeOp('plan', {}),
       onRetryService: (provider) => void invokeOp('search', { provider }), onNote: (payload) => void invokeOp('note', payload),
       onRemap: (payload) => void invokeOp('map', payload || {}), initialSelectedNodeId: selectedMapNodeId, selectedNodeLabel: selectedMapNodeLabel,
       onSelectNode: (node) => { selectedMapNodeId = node?.id || null; selectedMapNodeLabel = node?.label || null; deps.onSelectNode?.(node); },
@@ -405,7 +424,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
       },
     });
     if (caret) {
-      const field = hostEl.querySelector('.idea-chat-input');
+      const field = hostEl.querySelector(selector);
       field?.focus?.({ preventScroll: true });
       field?.setSelectionRange?.(...caret);
     }
@@ -509,6 +528,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
 
   function destroy() {
     loadSeq += 1;
+    edits.clear();
     chat.destroy();
     activeExplorePickers.get(hostEl)?.destroy?.();
     activeExplorePickers.delete(hostEl);

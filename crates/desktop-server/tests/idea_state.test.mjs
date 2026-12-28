@@ -485,6 +485,49 @@ test('createExploreSessionController preserves filter focus, guards loadSession 
   }
 });
 
+test('A late Explore refresh preserves edited fields until saved, scoped to this session and revision', async () => {
+  const dom = makeFakeDom();
+  try {
+    const host = dom.makeEl('div');
+    let saved;
+    const view = sampleIdeaView({ sharpened_seq: 42, sharpened_idea: {
+      restatement: 'A tentative direction', perspectives: [
+        { id: 'p-1', question: 'Does the claim hold?', queries: [{ provider: 'arxiv', q: 'spin' }] },
+      ],
+    } });
+    const ctrl = createExploreSessionController(host, {
+      postIdeaOp: async (_, op, payload) => {
+        assert.equal(op, 'answer');
+        saved = payload;
+        return { idea: { ...view, sharpened_idea: { ...view.sharpened_idea, ...payload } } };
+      },
+    });
+    ctrl.setSessionView('s-1', view);
+    const restatement = () => host.querySelector('[data-sharpen-field="restatement"]');
+    const query = () => host.querySelector('[data-sharpen-input="1"]');
+    restatement().value = 'Limit this to spin chains.';
+    restatement().dispatch('input');
+    query().value = 'nearest-neighbour spin chains';
+    query().dispatch('input');
+    ctrl.setSessionView('s-1', structuredClone(view));
+    assert.equal(restatement().value, 'Limit this to spin chains.');
+    assert.equal(query().value, 'nearest-neighbour spin chains');
+    ctrl.setSessionView('s-2', view);
+    assert.equal(restatement().value, 'A tentative direction');
+    ctrl.setSessionView('s-1', { ...view, sharpened_seq: 91 });
+    assert.equal(query().value, 'spin');
+    ctrl.setSessionView('s-1', view);
+    host.querySelector('[data-action="save-sharpen-edits"]').dispatch('click');
+    assert.equal(saved.restatement, 'Limit this to spin chains.');
+    assert.equal(saved.perspectives[0].queries[0].q, 'nearest-neighbour spin chains');
+    restatement().value = 'New edit while saving';
+    restatement().dispatch('input');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(restatement().value, 'New edit while saving');
+    ctrl.destroy();
+  } finally { dom.restore(); }
+});
+
 test('XSS payloads inject zero elements, assets.rs registers X4, and idea.css uses valid tokens', () => {
   const dom = makeFakeDom();
   try {

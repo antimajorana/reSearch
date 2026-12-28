@@ -151,7 +151,7 @@ fn build_worker(data_dir: &std::path::Path, session: &str, python: String, scrip
     let pycache =
         PathBuf::from(env("CORE_PYCACHE").ok_or("CORE_PYCACHE must be set when CORE_PYTHON is configured")?);
     let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
+        AppContainerSandbox::new_lazy(
             data_dir.to_path_buf(),
             session,
             PathBuf::from(&python),

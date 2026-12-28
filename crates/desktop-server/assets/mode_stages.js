@@ -292,14 +292,14 @@ export function createModeStagesController(deps = {}) {
             try {
               const contBody = body?.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {};
               const cont = await postAndRefresh(`/api/sessions/${encSid}/solve/continue`, contBody);
-              if (currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
+              if (!body?.work_together && currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
                 showStageBanner(currentView.cli_review.notice, 'warn');
               }
               return { ...(res && typeof res === 'object' ? res : {}), view: cont?.view || currentView, started: true };
             } catch (err) {
               showStageBanner(err?.message || 'Setup saved, but automatic Solve run could not start.');
             }
-          } else if (currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
+          } else if (!body?.work_together && currentView?.cli_review?.on_cli_route && currentView?.cli_review?.notice) {
             showStageBanner(currentView.cli_review.notice, 'warn');
           }
           return res;

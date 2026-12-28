@@ -155,7 +155,7 @@ fn build_solver_worker(state: &DesktopState, session: &str) -> Result<Option<Wor
     let scratch = sdir.join("scratch");
     let pycache = sdir.join("pycache");
     let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
+        AppContainerSandbox::new_lazy(
             state.cfg.data_dir.clone(),
             session,
             python.clone(),
@@ -192,7 +192,7 @@ fn build_check_worker(state: &DesktopState, session: &str) -> Result<Option<Work
     let scratch = sdir.join("check_scratch");
     let pycache = sdir.join("check_pycache");
     let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
+        AppContainerSandbox::new_lazy(
             state.cfg.data_dir.clone(),
             session,
             python.clone(),
@@ -276,8 +276,17 @@ pub(crate) fn build_solve_router(
     env: Arc<ResearchEnv>,
     session: &str,
 ) -> Result<SolveRouterBundle, String> {
+    solve_router_for_turn(state, env, session, false)
+}
+
+pub(crate) fn solve_router_for_turn(
+    state: Arc<DesktopState>,
+    env: Arc<ResearchEnv>,
+    session: &str,
+    guided: bool,
+) -> Result<SolveRouterBundle, String> {
     let profile = lookup_profile(PROFILE_SOLVE_V1).map_err(|e| e.to_string())?;
-    let worker = build_solver_worker(&state, session)?;
+    let worker = if guided { None } else { build_solver_worker(&state, session)? };
     let solver_epoch_handle = worker.as_ref().map(Worker::epoch_handle);
     let contained = worker.as_ref().is_some_and(|w| w.containment().is_contained());
     let containment = match &worker {
@@ -313,7 +322,7 @@ pub(crate) fn build_solve_router(
         Ok(result)
     });
 
-    let check_worker = build_check_worker(&state, session)?;
+    let check_worker = if guided { None } else { build_check_worker(&state, session)? };
     let check_epoch: Arc<dyn WorkerEpoch> = Arc::new(EpochAdapter {
         epoch: check_worker.as_ref().map(Worker::epoch_handle),
         contained: check_worker.as_ref().is_some_and(|w| w.containment().is_contained()),

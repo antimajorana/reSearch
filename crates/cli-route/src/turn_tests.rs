@@ -484,3 +484,33 @@ fn n1_n2_n4_turn_aborts_on_missing_core_tool_unconfined_builtin_and_claude_resul
     assert!(abort_ev.payload["reason"].as_str().unwrap().contains("Failed to authenticate"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn repeated_intermediate_agy_tool_frames_remain_referenced_on_interruption_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = "tool-frames";
+    let rec = Recorder {ledger: Ledger::open(dir.path()).unwrap(),session: session.into()};
+    let mut sink = NoopSink;
+    let version = VersionInfo{raw:"simulated".into(),detected:"1".into(),tested:"1".into()};
+    let lines = [
+        json!({"event":"init","init":{"permission_mode":"request-review","tools":["mcp_core_test"]}}),
+        json!({"event":"step_update","step_update":{"step_index":1,"step_type":"tool","tool_name":"mcp_core_test","state":"RUNNING"}}),
+        json!({"event":"step_update","step_update":{"step_index":1,"step_type":"tool","tool_name":"mcp_core_test","state":"RUNNING","progress":1}}),
+    ].map(|v|v.to_string()).join("\n");
+    for i in 0..3 {
+        rec.emit_into(&mut sink,if i==0 {"session.start"} else {"session.resume"},json!({}),None).unwrap();
+        let mut reader=Cursor::new(lines.as_bytes());
+        let mut proc=StubProc{code:Some(1),killed:false,stop_on_wait:None};
+        let report=drive_turn_stream(&crate::antigravity::Antigravity::new(),&rec,&mut sink,&version,
+            &["mcp_core_test".into()],false,&StopHandle::new(),&mut reader,&mut proc).unwrap();
+        assert!(matches!(report.end,TurnEnd::Aborted(_)));
+    }
+    drop(rec);
+    let db=Ledger::open(dir.path()).unwrap();
+    let report=db.verify_all().unwrap();
+    assert_eq!(report.unreferenced_blobs,0);
+    assert_eq!(report.blobs_verified,3);
+    let (events,blobs)=db.backup_session(session).unwrap();
+    assert_eq!(blobs.len(),3);
+    assert_eq!(events.iter().filter(|e|e.kind=="cli.frame").count(),3);
+}

@@ -150,7 +150,7 @@ export function formatRecheckSummary(res) {
 // Preserve editable fields while switching sessions. Permissions, results, model
 // availability and the saved setup always come from the current server response.
 const DRAFT_FIELDS = [
-  'phase', 'statement', 'taskKind', 'target', 'symbols', 'conventions', 'dimensions', 'assumptions',
+  'phase', 'editRevision', 'statement', 'taskKind', 'target', 'symbols', 'conventions', 'dimensions', 'assumptions',
   'done', 'allowNumericTarget', 'acceptSameModel', 'everyStepVerified', 'budgets', 'review',
   'solver', 'verifier', 'solverEffort', 'verifierEffort', 'solverTouched', 'verifierTouched',
   'askBeforeRunning', 'workTogether', 'userOwned', 'prefillBase', 'removedSymbols', 'editedSymbols', 'doneEnabledById',
@@ -507,6 +507,7 @@ export function buildSetupSubmission(state) {
     review: state.review || defaultReviewForKind(state.taskKind), tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
     work_together: Boolean(state.workTogether),
+    expected_revision: state.phase === 'revising' ? (state.editRevision ?? state.setup?.revision ?? 0) : (state.setup?.revision || 0),
     reasoning_effort: state.solverEffort || null,
   };
 }

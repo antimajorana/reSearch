@@ -164,6 +164,8 @@ def check_problem_solving_modes(browser, binary):
             with page.expect_response("**/idea/answer") as saved:
                 stage.locator('[data-action="save-sharpen-edits"]').click()
             assert saved.value.status == 200
+            assert saved.value.request.post_data_json["restatement"] == "Limit this to spin chains."
+            assert saved.value.json()["idea"]["sharpened_idea"]["restatement"] == "Limit this to spin chains."
             stage.locator('[data-explore-view="conversation"]').click()
             expect(field).to_have_value("Focus on nearest-neighbour couplings.")
             send.click()

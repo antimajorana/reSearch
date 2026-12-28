@@ -42,7 +42,7 @@ fn build_desktop_worker(state: &DesktopState, session: &str) -> Result<Option<Wo
     let scratch = sdir.join("scratch");
     let pycache = sdir.join("pycache");
     let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
+        AppContainerSandbox::new_lazy(
             state.cfg.data_dir.clone(),
             session,
             python.clone(),

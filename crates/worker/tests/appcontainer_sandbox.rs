@@ -353,8 +353,8 @@ fn control_vs_contained_probes() {
     )
     .unwrap();
     let alpha_sid = alpha_sb.profile_sid().to_string();
-    let staged_py = alpha_sb.staged().root.join("py");
-    let staged_site = alpha_sb.staged().site_dir.clone();
+    let staged_py = alpha_sb.staged().unwrap().root.join("py");
+    let staged_site = alpha_sb.staged().unwrap().site_dir.clone();
 
     // Pad low handle slots in the parent so `high_pipe`'s inheritable handle value sits well above
     // fresh CPython's ~60 startup handles, and keep `extra_pipe` open across both spawns for the
@@ -448,11 +448,10 @@ fn contained_check_worker_loads_staged_modules_and_reports_its_role() {
     let (scratch, pycache) = fixture.prepare_session("s-check-worker");
     let python = PathBuf::from(python);
     let script = repo_root().join("python/worker.py");
-    let sandbox = AppContainerSandbox::new(
+    let sandbox = AppContainerSandbox::new_lazy(
         fixture.data_dir.clone(), "s-check-worker", python.clone(), script.clone(),
         scratch.clone(), pycache.clone(),
     ).unwrap();
-    assert!(sandbox.staged().root.join("checks/srepr_safe.py").is_file());
     let config = WorkerConfig {
         python,
         script,
@@ -462,11 +461,18 @@ fn contained_check_worker_loads_staged_modules_and_reports_its_role() {
         job_memory_limit_bytes: None,
     };
     let mut worker = Worker::new_with_role(config, Box::new(sandbox), WorkerRole::Check);
+    let runtime = fixture.data_dir.join("runtime");
+    assert!(matches!(worker.evaluate("1 + 1", Duration::from_secs(5)), Err(WorkerError::Protocol(_))));
+    assert!(!runtime.exists(), "an unstarted check worker must not stage Python");
+
     let handles = BTreeMap::from([
         ("lhs".into(), "Integer(2)".into()),
         ("rhs".into(), "Integer(2)".into()),
     ]);
     let (receipt, _) = worker.run_check("symbolic_zero_smoke", &handles, json!({}), Duration::from_secs(30), None).unwrap();
+    assert!(fs::read_dir(runtime).unwrap().any(|entry| {
+        entry.unwrap().path().join("checks/srepr_safe.py").is_file()
+    }));
     assert_eq!(worker.negotiated_protocol(), Some(2));
     assert_eq!(worker.hello().unwrap()["role"], "check");
     assert_eq!(receipt["process"], "check");

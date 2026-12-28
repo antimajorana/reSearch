@@ -87,7 +87,7 @@ pub fn read_map_node(
 
     let (_, events) = ledger
         .read_verified_session(session)
-        .map_err(|_| "The session ledger or a recorded artifact could not be verified.")?;
+        .map_err(|_| "Could not verify the session ledger or the digest of a recorded artifact.")?;
     let (skeleton_seq, _, skeleton) = load_pinned_skeleton(ledger, &events, source_id, None)?;
     let receipt = find_source_receipt(&events, source_id, skeleton.source_seq)
         .ok_or_else(|| format!("Source `{source_id}` has no source.ingested receipt in this session."))?;

@@ -213,7 +213,7 @@ pub fn normalize_reasoning_effort(raw: Option<&str>) -> Option<String> {
 /// output-token cap. The ChatGPT-plan Responses route omits `max_output_tokens`
 /// because that endpoint rejects it.
 pub fn sends_output_cap(provider: &str) -> bool {
-    provider != ProviderKind::ChatGpt.wire_id()
+    provider != ProviderKind::ChatGpt.wire_id() && provider != "antigravity"
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

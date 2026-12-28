@@ -4,11 +4,17 @@ from playwright.sync_api import expect
 
 from h5_support import (
     FakeLlmServer, all_user_text, anthropic_text, api_json,
-    assert_no_runtime_errors, open_h5_install, open_h5_page,
+    assert_no_runtime_errors, has_bundled_worker, open_h5_install, open_h5_page,
 )
 
 
 def check_solve_discussion(browser, binary):
+    _check_solve_discussion(browser, binary, worker_available=False)
+    if has_bundled_worker(binary):
+        _check_solve_discussion(browser, binary, worker_available=True)
+
+
+def _check_solve_discussion(browser, binary, *, worker_available):
     statement = r"Compute $\int_0^1 x^2\,dx$ and explain the method."
     answer = r"The power rule gives $x^3/3+C$. Evaluating at the bounds yields $1/3$."
     question = "Why does the constant disappear?"
@@ -29,7 +35,9 @@ def check_solve_discussion(browser, binary):
 
     fake = FakeLlmServer(reply)
     try:
-        with open_h5_install(binary, api_base=fake.base_url) as install:
+        with open_h5_install(
+            binary, api_base=fake.base_url, worker_unavailable=not worker_available,
+        ) as install:
             ctx, page = open_h5_page(browser, install, width=1280, height=820)
             page.locator("#new-solve-btn").click()
             # Run immediately after paste. This must use the current symbols even
@@ -49,7 +57,10 @@ def check_solve_discussion(browser, binary):
             expect(page.get_by_test_id("solve-result-sheet")).to_have_count(0)
             assert statement in all_user_text(fake.requests[0][1])
             assert "self-contained worked solution" in str(fake.requests[0][1]["system"])
-            assert "sandboxed Python worker is unavailable" in str(fake.requests[0][1]["system"])
+            system = str(fake.requests[0][1]["system"])
+            assert ("sandboxed Python worker is unavailable" in system) == (not worker_available)
+            if worker_available:
+                assert any(tool["name"] == "sympy_eval" for tool in fake.requests[0][1]["tools"])
 
             draft = page.get_by_test_id("solve-follow-up")
             ask = page.get_by_test_id("solve-ask")

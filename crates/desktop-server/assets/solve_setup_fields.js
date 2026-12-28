@@ -473,9 +473,9 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
     createThreeStepModelPicker(pickerHost, {
       testIdPrefix: prefix,
       allowEmpty: true,
-      allowCli,
+      allowCli: true,
       modelValueMode: 'key',
-      providers: state.connectedModels,
+      providers: allowCli ? state.connectedModels : state.connectedModels.filter(m => ![m.provider, m.route].includes("claude-cli")),
       loading: !state.modelsLoaded,
       value: { provider: current?.provider || '', model: current?.model || '', effort: currentEffort || '' },
       providerAriaLabel: `${label} provider`,
@@ -502,7 +502,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
   }));
   card.append(modelSec);
 
-  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. Requests include your given steps and active notes. A second model reviews a step only on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
+  const hint = el('p', 'solve-models-hint', state.workTogether ? (state.guidedIssue || 'Choose Antigravity, ChatGPT or an API model. Given steps and active notes go to the selected model. Second opinions are optional. Claude Code requires automatic Solve.') : SOLVE_PROVIDERS_HINT);
   modelSec.hidden = hint.hidden = state.modelsLoaded && !state.modelConnected
     && !state.connectedModels.length && !state.solver?.model && !state.verifier?.model;
   hint.setAttribute('data-testid', 'solve-models-provider-hint');

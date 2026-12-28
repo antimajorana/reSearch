@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import json
+import os
 import re
 import socket
 import threading
@@ -21,6 +23,7 @@ from h5_support import (
     api_json,
     assert_no_runtime_errors,
     drop_sse_once_and_reconnect,
+    has_bundled_worker,
     open_h5_install,
     open_h5_page,
 )
@@ -159,17 +162,11 @@ def _assert_monotonic_cursors(frames: list[dict[str, Any]], fetches: list[dict[s
         assert nxt >= prev, f"{context}: reconciled session seq regressed {prev} -> {nxt}"
 
 
-def _wait_sse_ready(page: Page, expected_conns: int = 1) -> None:
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        ok = page.evaluate(
-            "(n) => window.__h5Probe.sseConns.length >= n && window.__h5Probe.sseConns.some(c => c.opens >= 1)",
-            expected_conns,
-        )
-        if ok:
-            return
-        time.sleep(0.05)
-    raise AssertionError("timed out waiting for initial SSE EventSource open")
+def _wait_sse_ready(page: Page) -> None:
+    page.wait_for_function(
+        "() => window.__h5Probe.sseConns.at(-1)?.opens >= 1",
+        timeout=10000,
+    )
 
 
 def _reset_probe_baseline(page: Page) -> None:
@@ -423,10 +420,91 @@ def _check_solve_reconnect(page: Page, ctx: Any) -> None:
     _assert_monotonic_cursors(probe["sseFrames"], probe["reconcileFetches"], "solve")
 
 
+def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
+    title = "Validate packaged Python"
+    created = api_json(page, "POST", "/api/sessions", {"title": title, "mode": "research"})
+    assert created["status"] == 200
+    sid = created["data"]["id"]
+    _select_session_by_title(page, title)
+    _wait_sse_ready(page)
+    page.locator("#composer-provider").select_option("anthropic")
+    page.locator("#composer-model").select_option("claude-haiku-4-5")
+    page.locator("#composer-input").fill(title)
+    page.locator("#composer-send").click()
+    card, call_id = _wait_stream_approval(page)
+    assert not (data_dir / "runtime").exists(), "Python started staging before approval"
+    # The disposable UI slot and the tool router intentionally use different
+    # call IDs. Their common digest binds this decision to the ledger request.
+    before = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
+    pending, = before["pending_approvals"]
+    assert pending["call_id"] == call_id and pending["tool_id"] == "sympy_eval"
+    digest = pending["digest"]
+    request, = [e["payload"] for e in before["events"] if e["kind"] == "approval.requested"
+                and e["payload"]["digest"] == digest]
+    tool_call_id = request["call_id"]
+    assert any(e["kind"] == "tool.request" and e["payload"]["tool"] == "sympy_eval" and
+               e["payload"]["call_id"] == tool_call_id for e in before["events"])
+
+    with page.expect_response("**/approvals/*", timeout=12000) as decision:
+        card.get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$")).click()
+    assert decision.value.status == 200 and decision.value.request.post_data_json["approved"] is True
+    assert decision.value.request.post_data_json["digest"] == digest
+    # Staging and the sandbox handshake begin after approval. Inspect the
+    # actual calculation before asserting that the final reply is displayed.
+    deadline = time.monotonic() + 150
+    while True:
+        session = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
+        events = session["events"]
+        result = next((e["payload"] for e in events
+                       if e["kind"] == "tool.result" and e["payload"]["call_id"] == tool_call_id), None)
+        if result is not None:
+            break
+        assert session["running"] and time.monotonic() < deadline, (
+            "Missing calculation result", [e["kind"] for e in events],
+            len(session["pending_approvals"]), len(session["pending_checkpoints"]),
+        )
+        time.sleep(0.25)
+    assert any(e["kind"] == "approval.granted" and e["payload"]["digest"] == digest and
+               e["payload"]["call_id"] == tool_call_id for e in events)
+    assert result["ok"] and result["worker_execution"]["epoch"] > 0, result
+    assert json.loads(result["result"]["inline"])["value"] == "5", result
+    assert not session["pending_approvals"] and not session["pending_checkpoints"], (
+        "Unexpected follow-up request", [e["kind"] for e in events],
+        [p["tool_id"] for p in session["pending_approvals"]], len(session["pending_checkpoints"]),
+    )
+    _wait_turn_done(page, sid, "Packaged calculation complete.")
+    completed = api_json(page, "GET", f"/api/sessions/{sid}")["data"]["events"]
+    assert any(e["kind"] == "proof.entry" and e["payload"]["entry_type"] == "result" and
+               e["payload"]["tool_call_ref"] == tool_call_id for e in completed)
+    assert not any(e["kind"] in {"guardrail.blocked", "session.abort"} for e in completed)
+    expect(page.locator("#message-stream .msg-row.assistant").last).to_contain_text(
+        "Packaged calculation complete.", timeout=12000,
+    )
+    print("Approved sandbox calculation returned 5 and the final reply rendered.")
+
+
 def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
     def _mock_handler(_path: str, body: dict[str, Any], seq: int) -> dict[str, Any]:
         prompt = all_user_text(body)
         tcount = anthropic_tool_count(body)
+        if "Validate packaged Python" in prompt:
+            if tcount == 0:
+                return anthropic_tools(
+                    "claude-haiku-4-5", [("tu_h5_python", "sympy_eval", {"code": "2 + 3"})], f"m_{seq}",
+                )
+            if tcount == 1:
+                # The research calculation gate requires a specific interpretation.
+                # Use the reference returned by the real sandboxed worker.
+                block, = [b for m in body["messages"] if isinstance(m.get("content"), list)
+                          for b in m["content"] if b.get("type") == "tool_result"]
+                calculation = json.loads(block["content"])
+                assert calculation["value"] == "5", calculation
+                return anthropic_tools("claude-haiku-4-5", [("tu_h5_interpret", "ledger_append", {
+                    "entry_type": "result", "summary": "The sum is five.",
+                    "details": "The evaluated expression 2 + 3 returned 5.",
+                    "tool_call_ref": calculation["tool_call_ref"],
+                })], f"m_{seq}")
+            return anthropic_text("claude-haiku-4-5", "Packaged calculation complete.", f"m_{seq}")
         if "Research mode" in prompt:
             if tcount == 0:
                 return anthropic_tools("claude-haiku-4-5", [("tu_h5_research", "fs_write", {"path": "h5_r.txt", "content": "ok"})], f"m_{seq}")
@@ -455,7 +533,10 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
 
     llm = FakeLlmServer(_mock_handler)
     try:
-        with open_h5_install(binary, api_base=llm.base_url) as install:
+        packaged = has_bundled_worker(binary)
+        source_python = os.environ.get("RE_SEARCH_PYTHON") if os.name == "nt" and not packaged else None
+        python = Path(source_python) if source_python else None
+        with open_h5_install(binary, api_base=llm.base_url, test_python=python) as install:
             proxy = _SseDropProxy(install.port)
             install.url = install.url.replace(f":{install.port}", f":{proxy.port}")
             try:
@@ -473,6 +554,11 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
                     _check_investigate_reconnect(page, ctx)
                     _check_explore_reconnect(page, ctx)
                     _check_solve_reconnect(page, ctx)
+                    assert not (install.data_dir / "runtime").exists(), (
+                        "non-Python approval scenarios must not stage the math worker"
+                    )
+                    if packaged or python:
+                        _check_packaged_calculation(page, install.data_dir)
                     print(f"H5(a) observed console_errors={install.console_errors!r}")
                     assert_no_runtime_errors(install, allow_offline_drop=False)
                 finally:

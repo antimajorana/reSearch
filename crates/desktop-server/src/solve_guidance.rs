@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 /// When the visible history rolls over, retain the current method, the
 /// researcher's initial choice and the numbering of the remaining steps.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct EarlierProgress {
     comparison: Option<SolveReply>,
     pub(super) last_step: Option<SolveReply>,
@@ -40,7 +40,7 @@ impl EarlierProgress {
     }
 }
 
-const STEP_LIMIT: usize = 16_000;
+pub(super) const STEP_LIMIT: usize = 16_000;
 
 // Keep the conclusion as well as the hypotheses when compressing older work.
 fn excerpt(text: &str, limit: usize) -> String {
@@ -141,6 +141,7 @@ impl SolveDiscussion {
         }
         json!({
             "notebook": self.notebook_view(),
+            "old_comparison": self.last_comparison().filter(|r| self.chosen_direction().is_none() && self.book.archive.contains(&r.seq)) ,
             "setup_seq": self.setup_seq,
             "approaches_seq": self.last_comparison().map(|r| r.seq),
             "step_count": self.earlier_steps() + self.current_steps().count(),
@@ -226,13 +227,16 @@ impl SolveDiscussion {
             if name.is_empty() || verifier.provider.trim().is_empty() {
                 return Err("Select a second model in Edit setup first.".into());
             }
-            let provider = agent::ProviderKind::parse(&verifier.provider)?;
-            let chosen = provider.resolve_model(name);
+            let provider = verifier.provider.trim();
+            let chosen = if provider == "antigravity" { name.to_owned() } else { agent::ProviderKind::parse(provider)?.resolve_model(name) };
             let author = step
                 .model
                 .as_deref()
                 .ok_or("The author of this step is unknown. Use Check my work instead.")?;
-            if chosen.eq_ignore_ascii_case(author)
+            let family = |name: &str| crate::model_catalog_rules::split_effort_suffix(name)
+                .map_or(name, |(base, _)| base).to_ascii_lowercase();
+            if (provider == "antigravity" && family(name) == family(author))
+                || chosen.eq_ignore_ascii_case(author)
                 || name.eq_ignore_ascii_case(author)
                 || name.eq_ignore_ascii_case(setup.roles.solver.model.trim())
             {
@@ -289,6 +293,7 @@ impl SolveDiscussion {
             "conventions": setup.conventions, "assumptions": setup.assumptions,
             "symbols": setup.symbols, "dimensions": setup.dimensions,
             "given_steps": given_steps(state),
+            "literature": crate::routes_tools::research_status::guided_context(events),
         });
         // Give a reviewer the step and its premises, without earlier review verdicts.
         let history = if action == "review" {
@@ -321,9 +326,16 @@ impl SolveDiscussion {
                 "recent_exchanges": turns.into_iter().map(context).collect::<Vec<_>>(),
             })
         };
+        let pace = match (action, req.get("step_size").map(|v| v.as_str().unwrap_or(""))) {
+            ("step", Some("small")) => "Small step. Isolate one inference and unpack the supporting algebra.",
+            ("step", Some("large")) => "Larger step. Group routine manipulations supporting one coherent deduction. Pause at the next choice.",
+            ("step", None | Some("normal")) => "One coherent deduction with its justification.",
+            (_, None) => "",
+            _ => return Err("Choose small, normal or large for a step only.".into()),
+        };
         let message = format!(
             "Problem and assumptions\n{problem}\n\nQuoted work so far (tentative)\n{history}\n\n\
-             Requested action: {action}\nUser direction for this turn\n{}",
+             Requested action: {action}\n{pace}\nUser direction for this turn\n{}",
             note.trim()
         );
         Ok(Some(GuidedSolveTurn { action, message }))

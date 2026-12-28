@@ -120,7 +120,7 @@ pub fn agy_status(state: &DesktopState) -> AgyStatus {
             connected: false,
             found: true,
             status: format!("Antigravity CLI is installed but its last turn could not sign in: {err}"),
-            how_to: Some("Run `agy` in a terminal and sign in again.".to_string()),
+            how_to: Some("Run `agy` in a terminal, sign in again and refresh Connections.".to_string()),
             version: Some(v),
             exe: Some(exe),
         };
@@ -154,6 +154,26 @@ fn run_version(exe: &std::path::Path) -> Result<String, String> {
     } else {
         Ok(v)
     }
+}
+
+/// An expired login is persisted across restarts. On explicit refresh only,
+/// let the official CLI enumerate its models before allowing a user retry.
+/// A version string alone says nothing about whether login has recovered.
+pub(crate) fn retry_discovery(state: &DesktopState) {
+    let Some(previous) = state.agy_auth_error.lock().ok().and_then(|g| g.clone()) else { return };
+    let env = |name: &str| state.env_var(name);
+    if agy::check_env_auth(&env).is_err() { return; }
+    let Ok(exe) = Antigravity::new().locate(state.cfg.agy_exe.as_deref(), &env) else { return };
+    if !exe.is_file() || agy::list_models(&exe, agy::MODELS_TIMEOUT).is_err() { return; }
+    if let Ok(mut slot) = state.agy_auth_error.lock() {
+        if slot.as_ref() != Some(&previous) { return; }
+        *slot = None;
+    }
+    if let Ok(mut cache) = state.agy_models.lock() {
+        cache.0 = cache.0.wrapping_add(1);
+        cache.1 = None;
+    }
+    state.persist_cli_auth_errors();
 }
 
 /// The Connect panel entry.
