@@ -96,9 +96,15 @@ export function createResearchStatus(opts, { node }) {
       option(String(item.seq), item.title || item.path)));
     if (state.sources.some(item => String(item.seq) === previousSource)) source.value = previousSource;
     records.replaceChildren();
-    for (const { assessment, checked_at_ms } of state.records) {
+    const included = state.included_count ?? 0;
+    if (state.records.length > included) {
+      records.append(node('p', '', 'The next guided turn includes ' + included + ' of these ' +
+        state.records.length + ' assessments. Shorten long passages or record essential assumptions in your notebook.'));
+    }
+    for (const [index, { assessment, checked_at_ms }] of state.records.entries()) {
       const row = node('details', '');
-      row.append(node('summary', '', assessment.status + ' · ' + assessment.claim),
+      const label = index < included ? '' : 'Outside model context · ';
+      row.append(node('summary', '', label + assessment.status + ' · ' + assessment.claim),
         node('p', '', assessment.scope), node('p', 'solve-muted', assessment.qualifier),
         node('p', 'solve-muted', 'Recorded ' + new Date(checked_at_ms).toISOString()));
       for (const item of assessment.searches) row.append(node('p', '', item.provider + ' · ' + item.query));
@@ -183,7 +189,8 @@ export function createResearchStatus(opts, { node }) {
     void run(async () => {
       if (!state) return;
       await saveResearchStatus(opts.sessionId, {
-        setup_seq: state.setup_seq, branch_id: state.branch_id, claim: claim.value.trim(),
+        setup_seq: state.setup_seq, branch_id: state.branch_id, assessment_seq: state.records[0]?.seq ?? 0,
+        claim: claim.value.trim(),
         scope: scope.value.trim(), status: status.value, searches: [...selected], passage: anchor(),
       });
       if (start !== generation) return;

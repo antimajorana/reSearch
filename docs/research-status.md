@@ -10,6 +10,8 @@ You can record an established theorem, a result established under additional ass
 
 If you cannot search a service, only have partial coverage, or find no results, record those limits and leave novelty unverified. If a later check changes your assessment, save an updated assessment using the same claim text. The original remains in the session ledger. Searches and source files can be attached explicitly from any branch of this Solve session. Saved assessments belong to the setup and branch where you recorded them.
 
+The panel lists the latest assessment for up to 20 distinct claims. A guided request includes up to six of the most recent assessments within a shared 15,000-byte limit. A long record and the records after it can fall outside that budget. Keep quoted passages concise and restate essential assumptions in the notebook.
+
 ## Investigate a paper reference
 
 Use the numbered lines from the selected source or a reference such as “Theorem 2.1”, “Section 3”, or “Appendix A”. Explicit line ranges take precedence. Numbered results resolve against the paper's structure, with nearby context or identifiable dependencies supplied when space and the selected pages permit. Automatic numbered citations refer to the current primary reading file. If a reference is ambiguous, falls in a separate TeX input file, or is missing from the text extraction, ask about a narrower verified passage.

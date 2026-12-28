@@ -433,10 +433,22 @@ def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
     page.locator("#composer-send").click()
     card, call_id = _wait_stream_approval(page)
     assert not (data_dir / "runtime").exists(), "Python started staging before approval"
+    # The disposable UI slot and the tool router intentionally use different
+    # call IDs. Their common digest binds this decision to the ledger request.
+    before = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
+    pending, = before["pending_approvals"]
+    assert pending["call_id"] == call_id and pending["tool_id"] == "sympy_eval"
+    digest = pending["digest"]
+    request, = [e["payload"] for e in before["events"] if e["kind"] == "approval.requested"
+                and e["payload"]["digest"] == digest]
+    tool_call_id = request["call_id"]
+    assert any(e["kind"] == "tool.request" and e["payload"]["tool"] == "sympy_eval" and
+               e["payload"]["call_id"] == tool_call_id for e in before["events"])
 
     with page.expect_response("**/approvals/*", timeout=12000) as decision:
         card.get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$")).click()
     assert decision.value.status == 200 and decision.value.request.post_data_json["approved"] is True
+    assert decision.value.request.post_data_json["digest"] == digest
     # Staging and the sandbox handshake begin after approval. Inspect the
     # actual calculation before asserting that the final reply is displayed.
     deadline = time.monotonic() + 150
@@ -444,7 +456,7 @@ def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
         session = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
         events = session["events"]
         result = next((e["payload"] for e in events
-                       if e["kind"] == "tool.result" and e["payload"]["call_id"] == call_id), None)
+                       if e["kind"] == "tool.result" and e["payload"]["call_id"] == tool_call_id), None)
         if result is not None:
             break
         assert session["running"] and time.monotonic() < deadline, (
@@ -452,10 +464,19 @@ def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
             len(session["pending_approvals"]), len(session["pending_checkpoints"]),
         )
         time.sleep(0.25)
+    assert any(e["kind"] == "approval.granted" and e["payload"]["digest"] == digest and
+               e["payload"]["call_id"] == tool_call_id for e in events)
     assert result["ok"] and result["worker_execution"]["epoch"] > 0, result
     assert json.loads(result["result"]["inline"])["value"] == "5", result
-    assert not session["pending_approvals"] and not session["pending_checkpoints"]
+    assert not session["pending_approvals"] and not session["pending_checkpoints"], (
+        "Unexpected follow-up request", [e["kind"] for e in events],
+        [p["tool_id"] for p in session["pending_approvals"]], len(session["pending_checkpoints"]),
+    )
     _wait_turn_done(page, sid, "Packaged calculation complete.")
+    completed = api_json(page, "GET", f"/api/sessions/{sid}")["data"]["events"]
+    assert any(e["kind"] == "proof.entry" and e["payload"]["entry_type"] == "result" and
+               e["payload"]["tool_call_ref"] == tool_call_id for e in completed)
+    assert not any(e["kind"] in {"guardrail.blocked", "session.abort"} for e in completed)
     expect(page.locator("#message-stream .msg-row.assistant").last).to_contain_text(
         "Packaged calculation complete.", timeout=12000,
     )
@@ -471,6 +492,18 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
                 return anthropic_tools(
                     "claude-haiku-4-5", [("tu_h5_python", "sympy_eval", {"code": "2 + 3"})], f"m_{seq}",
                 )
+            if tcount == 1:
+                # The research calculation gate requires a specific interpretation.
+                # Use the reference returned by the real sandboxed worker.
+                block, = [b for m in body["messages"] if isinstance(m.get("content"), list)
+                          for b in m["content"] if b.get("type") == "tool_result"]
+                calculation = json.loads(block["content"])
+                assert calculation["value"] == "5", calculation
+                return anthropic_tools("claude-haiku-4-5", [("tu_h5_interpret", "ledger_append", {
+                    "entry_type": "result", "summary": "The sum is five.",
+                    "details": "The evaluated expression 2 + 3 returned 5.",
+                    "tool_call_ref": calculation["tool_call_ref"],
+                })], f"m_{seq}")
             return anthropic_text("claude-haiku-4-5", "Packaged calculation complete.", f"m_{seq}")
         if "Research mode" in prompt:
             if tcount == 0:

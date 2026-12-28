@@ -18,7 +18,10 @@ test('research status uses an explicit search and saves branch-local receipts', 
       payload = { count: 0 };
     } else if (request.method === 'POST') payload = { seq: 12 };
     else payload = {
-      setup_seq: 4, branch_id: 7, records: [], sources: [],
+      setup_seq: 4, branch_id: 7, included_count: 0, sources: [],
+      records: [{ seq: 10, checked_at_ms: 0, assessment: {
+        status: 'Conjecture', claim: 'Older result', searches: [], scope: 'Limited', qualifier: 'Review',
+      } }],
       statuses: ['Preliminary search, inconclusive'],
       searches: checked ? [{ seq: 11, provider: 'arxiv', query: 'alternative formulation', count: 0, fetched_at_ms: 0 }] : [],
     };
@@ -39,6 +42,7 @@ test('research status uses an explicit search and saves branch-local receipts', 
     search.dispatch('submit');
     await flush();
     assert.match(panel.element.textContent, /Novelty remains unverified/);
+    assert.match(panel.element.textContent, /Outside model context/);
     const attach = panel.element.querySelector('details').querySelector('input');
     attach.checked = true;
     attach.dispatch('change');
@@ -52,6 +56,7 @@ test('research status uses an explicit search and saves branch-local receipts', 
     await flush();
     const saved = calls.find(call => call.method === 'POST' && call.path.endsWith('/research-status'));
     assert.equal(saved.payload.branch_id, 7);
+    assert.equal(saved.payload.assessment_seq, 10);
     assert.deepEqual(saved.payload.searches, [11]);
     assert.equal(saved.payload.passage, null);
   } finally {

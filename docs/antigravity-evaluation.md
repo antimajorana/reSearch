@@ -9,7 +9,7 @@ In the app, select **Solve**, turn on **Work together**, load a built-in benchma
 Install Python 3.12 and Playwright's bundled headless Chromium. Use an existing PowerShell policy that permits local scripts, or use the Python command below.
 
 ```powershell
-py -3.12 -m pip install playwright==1.51.0
+py -3.12 -m pip install playwright==1.65.3
 py -3.12 -m playwright install chromium --only-shell
 
 .\scripts\evaluation\run_windows.ps1 -Binary 'C:\path\to\re-search.exe' -Agy 'C:\path\to\agy.exe' -Output "$env:TEMP\research-live.json"

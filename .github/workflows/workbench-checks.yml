@@ -320,7 +320,7 @@ jobs:
           python crates/desktop-server/tests/workbench_browser.py --shard ${{ matrix.shard }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Exercise all four native routes with the scripted CLI
-        if: matrix.shard == '2/2'
+        if: "!cancelled() && matrix.shard == '2/2'"
         run: |
           cargo build --locked -p mcp-server --bin core
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

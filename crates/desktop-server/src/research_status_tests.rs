@@ -55,12 +55,52 @@ fn navier_stokes_endpoint_criterion_requires_matching_evidence() {
     let mut events = events;
     events.push(event(4, EVENT, checked));
     let context = guided_context(&events);
+    assert!(assessment(&req, &events, (1, 0), |_| unreachable!())
+        .unwrap_err()
+        .contains("another view"));
+    req["assessment_seq"] = json!(4);
+    assert!(assessment(&req, &events, (1, 0), |_| Ok(checked_fixture_passage())).is_ok());
     assert!(context.contains("Established under additional assumptions"));
     assert!(context.contains("10.1070/RM2003v058n02ABEH000609"));
     assert!(context.contains("endpoint L∞"));
     assert!(records(&events, (1, 5)).is_empty());
     assert!(records(&events, (5, 0)).is_empty());
     assert!(guided_context(&[]).contains("say novelty or open status is unverified"));
+}
+
+fn checked_fixture_passage() -> Value {
+    json!({"start":12, "end":13, "excerpt":"Endpoint regularity, with conditions."})
+}
+
+#[test]
+fn omitted_assessments_are_identified_without_clipping_the_source() {
+    let mut events = vec![event(
+        1,
+        "solve.setup",
+        json!({"work_together":true, "statement":"Test"}),
+    )];
+    for seq in 2..=8 {
+        events.push(event(
+            seq,
+            EVENT,
+            json!({"setup_seq":1,"branch_id":0,"claim":format!("claim {seq}")}),
+        ));
+    }
+    let context = guided_context(&events);
+    assert_eq!(included(&records(&events, (1, 0))).len(), 6);
+    assert!(
+        context.contains("omitted records")
+            && context.contains("claim 8")
+            && !context.contains("claim 2")
+    );
+    events.push(event(
+        9,
+        EVENT,
+        json!({"setup_seq":1,"branch_id":0,"claim":"large","excerpt":"λ".repeat(7600)}),
+    ));
+    assert!(included(&records(&events, (1, 0))).is_empty());
+    let context = guided_context(&events);
+    assert!(context.contains("omitted records") && !context.contains('λ'));
 }
 
 #[test]
