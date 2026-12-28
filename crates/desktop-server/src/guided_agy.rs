@@ -108,6 +108,7 @@ fn io(e: std::io::Error) -> TransportError {
 struct Stream {
     vendor: Antigravity,
     ready: bool,
+    actual_model: Option<String>,
     text: Option<String>,
     result: Option<Value>,
 }
@@ -121,6 +122,11 @@ impl Stream {
                 return Err(invalid("Duplicate Antigravity handshake."));
             }
             self.vendor.check_handshake(line, &[]).map_err(invalid)?;
+            self.actual_model = agy::body(line, "init")["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             self.ready = true;
             return Ok(());
         }
@@ -160,6 +166,13 @@ impl Stream {
         Ok(())
     }
     fn finish(self, model: &str, version: &str) -> Result<ModelResponse, TransportError> {
+        if self
+            .actual_model
+            .as_deref()
+            .is_some_and(|id| !id.eq_ignore_ascii_case(model))
+        {
+            return Err(invalid("The Antigravity CLI reported a different model. Refresh the catalog and retry with the intended model."));
+        }
         let result = self.result.ok_or_else(|| {
             invalid("Antigravity exited without a complete result. Retry this turn.")
         })?;
@@ -348,6 +361,20 @@ mod tests {
     }
     fn result() -> Value {
         json!({"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"output_tokens":5}}})
+    }
+    #[test]
+    fn a_model_substitution_cannot_be_recorded_as_a_second_opinion() {
+        let mut s = Stream::default();
+        let mut start = init();
+        start["init"]["model"] = json!("original");
+        s.accept(&start).unwrap();
+        s.accept(&result()).unwrap();
+        assert!(s
+            .finish("reviewer", "simulated")
+            .err()
+            .unwrap()
+            .message
+            .contains("different model"));
     }
     #[test]
     fn only_a_complete_single_text_response_can_be_accepted() {

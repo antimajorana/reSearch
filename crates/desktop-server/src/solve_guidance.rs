@@ -233,7 +233,10 @@ impl SolveDiscussion {
                 .model
                 .as_deref()
                 .ok_or("The author of this step is unknown. Use Check my work instead.")?;
-            if chosen.eq_ignore_ascii_case(author)
+            let family = |name: &str| crate::model_catalog_rules::split_effort_suffix(name)
+                .map_or(name, |(base, _)| base).to_ascii_lowercase();
+            if (provider == "antigravity" && family(name) == family(author))
+                || chosen.eq_ignore_ascii_case(author)
                 || name.eq_ignore_ascii_case(author)
                 || name.eq_ignore_ascii_case(setup.roles.solver.model.trim())
             {

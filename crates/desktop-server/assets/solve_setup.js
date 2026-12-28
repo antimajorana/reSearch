@@ -239,6 +239,7 @@ export function createSolveSetupView(host, options = {}) {
     editBtn.type = 'button';
     editBtn.setAttribute('data-action', 'edit-setup');
     editBtn.addEventListener('click', () => {
+      state.editRevision = state.setup?.revision || 0;
       state.phase = 'revising';
       optionsManualOpen = null;
       lastAutoExpand = false;
@@ -492,7 +493,7 @@ export function createSolveSetupView(host, options = {}) {
       const cancelBtn = el('button', 'pill-btn', 'Cancel');
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-action', 'cancel-revision');
-      cancelBtn.addEventListener('click', () => { prefill.cancel(); state.phase = 'collapsed'; render(); });
+      cancelBtn.addEventListener('click', () => { prefill.cancel(); state.phase = 'collapsed'; state = applySolveViewToState(state, { setup: state.setup }); render(); });
       actions.append(cancelBtn);
     }
     const runBtn = el('button', 'pill-btn primary solve-run-btn', runLabel());

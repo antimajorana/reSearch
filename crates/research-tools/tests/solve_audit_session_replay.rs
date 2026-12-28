@@ -70,6 +70,13 @@ fn replay_session_has_valid_ledger_hash_chain_and_content_hashes() {
 
     let tmp = TempDir::new().expect("temp dir");
     let ledger = Ledger::open(tmp.path()).expect("open ledger");
+    // Companion SymPy srepr bytes for the immutable expression digests in
+    // this fixture. A complete restore must now verify each of these objects.
+    let hashes: std::collections::BTreeSet<_> = include_str!("fixtures/toy_self_compare_reroot.srepr.txt")
+        .lines().map(|s| ledger.put_blob(s.as_bytes()).expect("store expression")).collect();
+    let expected: std::collections::BTreeSet<_> = events.iter().filter(|e| e.kind == "solve.expr")
+        .map(|e| e.payload["srepr_blob"].as_str().unwrap().to_string()).collect();
+    assert_eq!(hashes, expected);
     let mut sessions = BTreeMap::new();
     sessions.insert(TOY_SESSION_ID.to_string(), events.clone());
     ledger

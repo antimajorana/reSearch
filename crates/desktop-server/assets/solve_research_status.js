@@ -1,7 +1,7 @@
 import { getResearchStatus, readSourceFile, saveResearchStatus, searchLiterature } from './api.js';
 
 export function createResearchStatus(opts, { node }) {
-  const element = node('details', 'solve-book');
+  const element = node('details', 'solve-literature');
   const message = node('p', 'solve-muted');
   message.setAttribute('role', 'status');
   const searchForm = node('form', 'solve-follow-up');

@@ -272,10 +272,10 @@ fn legacy_route_enforces_auth_set_r_shapes_fallback_and_pure_v2() {
         .filter_map(|e| e.payload["blob"].as_str().map(str::to_string))
         .collect();
     assert_eq!(skel_blobs.len(), 1);
-    // Note: Ledger::verify_all counts top-level `investigation.skeleton.blob` outside its
-    // `raw_blob`/`tool.*` allowlist (`ledger/src/verify.rs:280-306`), so exactly those distinct
-    // skeleton blobs account for `unreferenced_blobs` while zero tamper errors occur.
-    assert_eq!(ledger.verify_all().unwrap().unreferenced_blobs, skel_blobs.len() as u64);
+    // A skeleton is a referenced artifact, even if duplicate across sessions.
+    let (_, objects) = ledger.backup_session(sid_r2).unwrap();
+    assert!(skel_blobs.iter().all(|hash| objects.contains(hash)));
+    assert_eq!(ledger.verify_all().unwrap().unreferenced_blobs, 0);
 }
 
 #[test]

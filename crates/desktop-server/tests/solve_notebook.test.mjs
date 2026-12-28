@@ -190,3 +190,49 @@ test('Continuing from an accepted result only prepares an editable step with exp
     assert.ok(el('[data-testid="solve-steer-send"]').disabled);
   } finally { dom.restore(); }
 });
+
+test('A benchmark with only Antigravity connected selects the native solver and captures the setup revision', async () => {
+  const dom = makeStageDom();
+  try {
+    const host = document.createElement('div');
+    const sent = [];
+    const solver = { provider: 'antigravity', model: 'gemini-4-neon-medium' };
+    const view = createSolveSetupView(host, {
+      initial: { modelConnected: true, connectedModels: [{ ...solver, default: true }] },
+      onSubmitSetup: async payload => {
+        sent.push(payload);
+        return { setup: { ...payload, revision: 1 } };
+      },
+    });
+    const picker = host.querySelector('.solve-benchmarks');
+    picker.querySelector('select').value = '0';
+    picker.querySelector('button').dispatch('click');
+    const run = host.querySelector('[data-testid="solve-run-btn"]');
+    assert.equal(run.textContent, 'Compare approaches');
+    assert.equal(run.disabled, false);
+    await view.submitSetup();
+    assert.equal(sent[0].work_together, true);
+    assert.deepEqual(sent[0].roles.solver, solver);
+    host.querySelector('[data-action="edit-setup"]').dispatch('click');
+    view.applyView({ setup: { ...sent[0], revision: 2 } });
+    await view.submitSetup();
+    assert.equal(sent[1].expected_revision, 1);
+    view.destroy();
+  } finally { dom.restore(); }
+});
+
+test('Claude Code alone gives a preflight explanation before comparing a benchmark', () => {
+  const dom = makeStageDom();
+  try {
+    const host = document.createElement('div');
+    const view = createSolveSetupView(host, { initial: {
+      modelConnected: true, connectedModels: [{ provider: 'claude-cli', model: 'sonnet' }],
+    } });
+    const picker = host.querySelector('.solve-benchmarks');
+    picker.querySelector('select').value = '0';
+    picker.querySelector('button').dispatch('click');
+    assert.ok(host.querySelector('[data-testid="solve-run-btn"]').disabled);
+    assert.match(host.querySelector('[data-testid="solve-models-provider-hint"]').textContent, /automatic Solve/);
+    view.destroy();
+  } finally { dom.restore(); }
+});

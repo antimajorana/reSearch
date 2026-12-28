@@ -319,6 +319,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python crates/desktop-server/tests/workbench_browser.py --shard ${{ matrix.shard }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise native guided UI with the scripted CLI
+        if: matrix.shard == '2/2'
+        run: python -B scripts/evaluation/scripted_windows.py target/debug/re-search.exe
       - name: Trim Cargo cache bloat before save
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |

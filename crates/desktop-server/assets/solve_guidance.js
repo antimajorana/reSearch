@@ -15,7 +15,7 @@ export function prepareGuidedModels(state) {
   if (!state.workTogether) return '';
   const usable = state.connectedModels.filter(m => m.provider !== 'claude-cli' && m.route !== 'claude-cli');
   const preferred = usable.find(m => m.default) || usable[0];
-  if (!state.solverTouched && !state.solver?.model && preferred) {
+  if (!state.solverTouched && (!state.solver?.model || state.solver.provider === 'claude-cli') && preferred) {
     state.solver = { provider: preferred.provider, model: preferred.model };
   }
   if (!state.verifierTouched && (state.verifier?.provider === 'claude-cli' || !available(usable, state.verifier))) {
@@ -23,6 +23,8 @@ export function prepareGuidedModels(state) {
   }
   if ([state.solver, state.verifier].some(m => m?.provider === 'claude-cli')) {
     state.guidedIssue = 'Claude Code supports automatic Solve only. Clear Work together or select Antigravity, ChatGPT or an API model. Clear any Claude Code reviewer.';
+  } else if (state.connectedModels.length && !usable.length) {
+    state.guidedIssue = 'Claude Code supports automatic Solve only. Clear Work together or connect an Antigravity, ChatGPT or API solver.';
   } else if (state.modelConnected && (!state.solver?.model || !available(state.connectedModels, state.solver))) {
     state.guidedIssue = 'Select a connected Antigravity, ChatGPT or API solver to compare approaches.';
   }

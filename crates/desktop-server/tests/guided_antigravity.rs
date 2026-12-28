@@ -77,7 +77,14 @@ fn native_guidance_uses_exactly_one_process_per_turn_and_no_tools() {
     {
         let text = format!("Saved proposal {i}");
         h.fake.script(&[
-            agy_init(&["call_mcp_tool".to_string()], "request-review"),
+            agy_init(&["call_mcp_tool".to_string()], "request-review").replace(
+                "fake-model-a",
+                if *action == "review" {
+                    "fake-model-b"
+                } else {
+                    "fake-model-a"
+                },
+            ),
             agy_result("SUCCESS", &text),
         ]);
         send(&h, &sid, action, note);
@@ -157,4 +164,34 @@ fn interrupts_stalled_process_rejects_unexpected_tools_and_allows_explicit_retry
     let v = wait(&h, &sid);
     assert_eq!(v["solver_replies"].as_array().unwrap().len(), 1);
     assert_eq!(v["run_state"]["model_calls_used"], 3);
+}
+
+#[test]
+fn cli_login_failure_can_recover_after_explicit_catalog_refresh() {
+    let (h, sid) = session(9);
+    let mut sse = h.sse(&sid);
+    h.fake.script(&[
+        agy_init(&[], "request-review"),
+        json!({"event":"result","result":{"status":"ERROR","error":"sign-in expired"}}).to_string(),
+    ]);
+    send(&h, &sid, "approaches", "");
+    let _ = sse.wait_turn_end(Duration::from_secs(30));
+    assert!(wait(&h, &sid)["guidance"]["failure"].is_string());
+    let connected = |url: &str| {
+        let (_, v) = h.get(url);
+        v["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "antigravity")
+            .unwrap()["connected"]
+            == true
+    };
+    assert!(!connected("/api/connections"));
+    h.fake.write(
+        "models.txt",
+        include_str!("../../cli-route/fixtures/agy_models_1_5_13.txt"),
+    );
+    assert!(connected("/api/connections?refresh=1"));
+    assert_eq!(wait(&h, &sid)["run_state"]["model_calls_used"], 1);
 }

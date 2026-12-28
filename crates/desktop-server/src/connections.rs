@@ -427,6 +427,7 @@ fn api_entry(state: &DesktopState, store: &ProviderKeyStore, p: ProviderKind, re
 pub fn handle_connections(state: &DesktopState, query: &HashMap<String, String>) -> ApiResult {
     let refresh = query.get("refresh").is_some_and(|v| v == "1" || v == "true");
     if refresh {
+        crate::antigravity::retry_discovery(state);
         if let Ok(mut cache) = state.claude_auth_cache.lock() {
             *cache = None;
         }

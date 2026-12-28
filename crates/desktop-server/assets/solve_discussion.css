@@ -62,31 +62,31 @@ details.solve-given-list > summary { cursor: pointer; }
 @media (max-width: 640px) {
   .solve-responses:not(:empty), .solve-follow-up { padding: 12px; }
 }
-.solve-book:not([hidden]) {
+:is(.solve-book,.solve-literature):not([hidden]) {
   display: grid; padding: 10px 20px; border-block: 1px solid var(--border-subtle);
   background: var(--bg-surface); font-size: 13px; line-height: 1.5;
 }
-.solve-book-stack, .solve-book-card { display: grid; gap: 10px; min-width: 0; }
-.solve-book-stack:empty, .solve-book .solve-muted:empty { display: none; }
-.solve-book > :not(:first-child):not(:empty) { margin-top: 10px; }
+.solve-book-stack:not([hidden]), .solve-book-card { display: grid; gap: 10px; min-width: 0; }
+.solve-book-stack:empty:not([hidden]), :is(.solve-book,.solve-literature) .solve-muted:empty { display: none; }
+:is(.solve-book,.solve-literature) > :not(:first-child):not(:empty) { margin-top: 10px; }
 .solve-book-card {
   padding: 12px; border-radius: 10px; border: 1px solid var(--border-subtle);
   background: var(--bg-elevated); overflow-wrap: anywhere;
 }
-.solve-book .rich-prose { min-width: 0; overflow-x: auto; }
-.solve-book p { margin: 0; }
-.solve-book-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+:is(.solve-book,.solve-literature) .rich-prose { min-width: 0; overflow-x: auto; }
+:is(.solve-book,.solve-literature) p { margin: 0; }
+.solve-book-row:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .solve-response > .solve-book-row { margin-top: 14px; font-size: 12px; }
 .solve-book-row button { white-space: normal; height: auto; min-height: 30px; overflow-wrap: anywhere; max-width: 100%; }
-.solve-book [aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+:is(.solve-book,.solve-literature) [aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
 .solve-book-comparison { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%),1fr)); }
 .solve-book-comparison > * { align-content: start; }
 .solve-book-rating { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .solve-book-rating > span { flex: 1 1 200px; }
-.solve-book :is(select,input), .solve-benchmarks select { max-width: 100%; min-width: 0; box-sizing: border-box; }
-.solve-book select, .solve-benchmarks select { width: auto; }
+:is(.solve-book,.solve-literature) :is(select,input), .solve-benchmarks select { max-width: 100%; min-width: 0; box-sizing: border-box; }
+:is(.solve-book,.solve-literature) select, .solve-benchmarks select { width: auto; }
 .solve-book-stack > button { justify-self: start; }
-.solve-benchmarks, .solve-book summary { font-size: 13px; }
-.solve-benchmarks summary, .solve-book summary { cursor: pointer; color: var(--accent); }
+.solve-benchmarks, :is(.solve-book,.solve-literature) summary { font-size: 13px; }
+.solve-benchmarks summary, :is(.solve-book,.solve-literature) summary { cursor: pointer; color: var(--accent); }
 .solve-benchmarks .solve-book-row { margin: 10px 0; }
-@media (max-width: 640px) { .solve-book:not([hidden]) { padding: 10px 12px; } }
+@media (max-width: 640px) { :is(.solve-book,.solve-literature):not([hidden]) { padding: 10px 12px; } }

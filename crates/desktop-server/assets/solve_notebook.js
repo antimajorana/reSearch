@@ -203,19 +203,25 @@ export function createNotebook(opts, { node, rich, continueFrom }, setBusy) {
     const draft = equations.get(book.active) || {};
     const links = dependencies(draft);
     const at = editor?.at ?? draft.at ?? book.step_seq ?? guard.reply_to;
-    const values = () => ({ at, text: input.value, point: point.value, assumptions: assumptions.value, depends_on: links.ids() });
+    const link = node('input');
+    link.type = 'checkbox';
+    link.checked = editor?.at != null || draft.linked !== false;
+    const label = node('label', 'solve-book-row');
+    label.hidden = !at;
+    label.append(link, node('span', '', 'Link to exchange #' + at + ' and flag its results if this check fails'));
+    const values = () => ({ at: link.checked ? at : 0, text: input.value, point: point.value, assumptions: assumptions.value, depends_on: links.ids() });
     input.value = draft.text || '';
     point.value = draft.point || '';
     assumptions.value = draft.assumptions || '';
-    for (const f of [input, point, assumptions, links.choices]) f.addEventListener('input', () => equations.set(book.active, values()));
-    body.append(node('strong', '', 'Check algebra locally' + (at ? ' · Exchange #' + at : '')),
+    for (const f of [input, point, assumptions, links.choices, link]) f.addEventListener('input', () => equations.set(book.active, { ...values(), at, linked: link.checked }));
+    body.append(node('strong', '', 'Check algebra locally'),
       node('span', 'solve-muted', 'Check a polynomial equality, or test =, <, ≤, >, ≥ at one point. Use single letters, explicit * and powers 1–16. Without a point, divide only by nonzero constants.'),
-      input, point, assumptions, links.choices,
+      input, point, assumptions, label, links.choices,
       row(button('Check and save', () => save({ op: 'algebra', ...values() }), true),
         node('span', 'solve-muted', 'Try zero, equality, boundary or degenerate cases. You decide if the point is admissible.')));
     for (const item of [...book.items].reverse().filter(i => i.kind === 'calculation')) {
       const card = node('div', 'solve-book-card');
-      card.append(node('strong', '', 'Exchange #' + item.at), node('code', '', item.text));
+      card.append(node('strong', '', item.at ? 'Exchange #' + item.at : 'Separate calculation'), node('code', '', item.text));
       evidence(card, item);
       body.append(card);
     }
