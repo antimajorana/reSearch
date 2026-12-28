@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import socket
 import threading
@@ -433,18 +434,32 @@ def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
     card, call_id = _wait_stream_approval(page)
     assert not (data_dir / "runtime").exists(), "Python started staging before approval"
 
-    card.get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$")).click()
-    # This wait covers staging and the sandbox handshake, which begin after approval.
-    expect(page.locator("#message-stream .msg-row.assistant").last).to_contain_text(
-        "Packaged calculation complete.", timeout=150000,
-    )
-    session = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
-    result = next(
-        e["payload"] for e in session["events"]
-        if e["kind"] == "tool.result" and e["payload"]["call_id"] == call_id
-    )
+    with page.expect_response("**/approvals/*", timeout=12000) as decision:
+        card.get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$")).click()
+    assert decision.value.status == 200 and decision.value.request.post_data_json["approved"] is True
+    # Staging and the sandbox handshake begin after approval. Inspect the
+    # actual calculation before asserting that the final reply is displayed.
+    deadline = time.monotonic() + 150
+    while True:
+        session = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
+        events = session["events"]
+        result = next((e["payload"] for e in events
+                       if e["kind"] == "tool.result" and e["payload"]["call_id"] == call_id), None)
+        if result is not None:
+            break
+        assert session["running"] and time.monotonic() < deadline, (
+            "Missing calculation result", [e["kind"] for e in events],
+            len(session["pending_approvals"]), len(session["pending_checkpoints"]),
+        )
+        time.sleep(0.25)
     assert result["ok"] and result["worker_execution"]["epoch"] > 0, result
     assert json.loads(result["result"]["inline"])["value"] == "5", result
+    assert not session["pending_approvals"] and not session["pending_checkpoints"]
+    _wait_turn_done(page, sid, "Packaged calculation complete.")
+    expect(page.locator("#message-stream .msg-row.assistant").last).to_contain_text(
+        "Packaged calculation complete.", timeout=12000,
+    )
+    print("Approved sandbox calculation returned 5 and the final reply rendered.")
 
 
 def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
@@ -485,7 +500,10 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
 
     llm = FakeLlmServer(_mock_handler)
     try:
-        with open_h5_install(binary, api_base=llm.base_url) as install:
+        packaged = has_bundled_worker(binary)
+        source_python = os.environ.get("RE_SEARCH_PYTHON") if os.name == "nt" and not packaged else None
+        python = Path(source_python) if source_python else None
+        with open_h5_install(binary, api_base=llm.base_url, test_python=python) as install:
             proxy = _SseDropProxy(install.port)
             install.url = install.url.replace(f":{install.port}", f":{proxy.port}")
             try:
@@ -506,7 +524,7 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
                     assert not (install.data_dir / "runtime").exists(), (
                         "non-Python approval scenarios must not stage the math worker"
                     )
-                    if has_bundled_worker(binary):
+                    if packaged or python:
                         _check_packaged_calculation(page, install.data_dir)
                     print(f"H5(a) observed console_errors={install.console_errors!r}")
                     assert_no_runtime_errors(install, allow_offline_drop=False)

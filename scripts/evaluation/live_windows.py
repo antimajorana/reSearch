@@ -192,10 +192,17 @@ class NativeApp:
             starts = [ev for ev in recent if ev["kind"] in START_EVENTS]
             for ev in starts:
                 payload = ev["payload"]
+                # The shared guided transport records model. The external CLI loop
+                # records model_requested and the vendor's actual model in cli.init.
+                models = [payload[k] for k in ("model", "model_requested") if k in payload]
                 must(payload.get("provider") == PROVIDER and payload.get("route") == PROVIDER
-                     and payload.get("model") == expected_model
+                     and models and all(m == expected_model for m in models)
                      and not payload.get("env_auth_vars_allowed"),
                      "Unexpected provider, model or authentication override.", RouteError)
+            for ev in recent:
+                if ev["kind"] == "cli.init":
+                    must(ev["payload"].get("model") == expected_model,
+                         "The vendor handshake reported an unexpected model.", RouteError)
             if state["pending_approvals"] or state["pending_checkpoints"]:
                 self.stop(path)
                 raise CaseError("Turn requested permission or a checkpoint. Stopped through the app.")

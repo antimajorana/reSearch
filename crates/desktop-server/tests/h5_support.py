@@ -222,6 +222,7 @@ def has_bundled_worker(binary: Path) -> bool:
 @contextmanager
 def open_h5_install(
     binary: Path, api_base: str | None = None, *, worker_unavailable: bool = False,
+    test_python: Path | None = None,
 ) -> Iterator[H5Install]:
     with tempfile.TemporaryDirectory(prefix="research-h5-") as tmp:
         root = Path(tmp)
@@ -243,6 +244,9 @@ def open_h5_install(
         env = os.environ.copy()
         env.pop("RE_SEARCH_PYTHON", None)
         env.pop("RESEARCH_CORE_PYTHON", None)
+        if test_python is not None:
+            assert not worker_unavailable and test_python.is_file()
+            env["RE_SEARCH_PYTHON"] = str(test_python)
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", env=env,
