@@ -348,6 +348,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  stage-comparison:
+    name: Compare packaged runtime staging with v0.5.1
+    if: github.head_ref == 'feature/research-collaboration-0.6.0' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      RE_SEARCH_STAGE_SAMPLES: '3'
+      RE_SEARCH_WORKER_TIMINGS: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 2de5b4ea9c01b2c281898dccfa954f04537f8d08
+          path: baseline
+          persist-credentials: false
+      - name: Prepare common interpreter
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'staging-comparison'
+          python packaging/windows/stage_runtime.py --output $runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RE_SEARCH_PYTHON=$(Join-Path $runtime 'python.exe')" >> $env:GITHUB_ENV
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set $env:RUST_VERSION
+      - name: Measure both versions on one runner
+        run: |
+          Copy-Item 'crates/worker/tests/runtime_staging.rs' 'baseline/crates/worker/tests/runtime_staging.rs'
+          foreach ($tree in @('baseline', '.')) {
+            Write-Output "stage_comparison tree=$tree"
+            cargo test --manifest-path "$tree/Cargo.toml" --locked -p worker --test runtime_staging -- --nocapture
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
   windows:
     name: Research workflows on Windows
     runs-on: ubuntu-24.04
