@@ -15,44 +15,83 @@ impl PreparedScope {
         // Keep the excerpt budget for the paper body. TeX packages and macros
         // remain available through the normal reader if specifically needed.
         let body_start = if path.to_ascii_lowercase().ends_with(".tex") {
-            lines.iter().position(|line| line.trim_start().starts_with(r"\begin{document}"))
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(r"\begin{document}"))
                 .map_or(1, |index| index + 1)
         } else {
             1
         };
         let sections = match &self.resolution {
             ScopeResolution::Resolved { ranges, .. } => ranges.clone(),
+            ScopeResolution::Unresolved { .. } if self.explicit => {
+                return (String::new(), Vec::new())
+            }
             ScopeResolution::Unresolved { .. } => vec![[1, lines.len()]],
         };
         let mut spans = Vec::new();
-        for [start, end] in sections {
+        for (is_context, [start, end]) in sections
+            .into_iter()
+            .map(|range| (false, range))
+            .chain(self.nearby.iter().copied().map(|range| (true, range)))
+        {
             if pages == (None, None) {
-                spans.push([start.max(body_start), end.min(lines.len())]);
+                spans.push((
+                    is_context,
+                    [
+                        start.max(if self.explicit && !is_context {
+                            1
+                        } else {
+                            body_start
+                        }),
+                        end.min(lines.len()),
+                    ],
+                ));
                 continue;
             }
             // No verified page map means no automatic excerpt for a page-limited question.
             for &(page, first, last) in &self.page_lines {
-                if pages.0.is_some_and(|p| page < p as usize) || pages.1.is_some_and(|p| page > p as usize) {
+                if pages.0.is_some_and(|p| page < p as usize)
+                    || pages.1.is_some_and(|p| page > p as usize)
+                {
                     continue;
                 }
                 let a = start.max(first).max(1);
                 let b = end.min(last).min(lines.len());
                 if a <= b {
-                    spans.push([a, b]);
+                    spans.push((is_context, [a, b]));
                 }
             }
         }
         let mut quoted = String::new();
         let mut supplied = Vec::new();
-        for [start, end] in spans.into_iter().filter(|[a, b]| a <= b) {
+        for (is_context, [start, end]) in spans.into_iter().filter(|(_, [a, b])| a <= b) {
+            if is_context && supplied.is_empty() {
+                break;
+            }
             let remaining = BUDGET.saturating_sub(quoted.chars().count());
             if remaining < 300 {
                 break;
             }
-            let start = passage_start(&lines, start, end, &self.question, remaining);
+            let start = if self.explicit {
+                start
+            } else {
+                passage_start(&lines, start, end, &self.question, remaining)
+            };
+            let heading = if is_context {
+                "Related context"
+            } else {
+                "Paper excerpt"
+            };
             let Some((block, delivered)) = render_quoted_block(
-                "Paper excerpt", &self.source_id, path, &self.file_sha256,
-                &lines, start, end, remaining,
+                heading,
+                &self.source_id,
+                path,
+                &self.file_sha256,
+                &lines,
+                start,
+                end,
+                remaining,
             ) else {
                 continue;
             };
@@ -82,8 +121,24 @@ fn passage_start(lines: &[&str], start: usize, end: usize, question: &str, budge
             continue;
         }
         let word = word.to_lowercase();
-        if !matches!(word.as_str(), "and" | "are" | "the" | "which" | "what" | "how" | "why" | "this"
-            | "for" | "from" | "with" | "does" | "that" | "paper" | "explain") && !terms.contains(&word)
+        if !matches!(
+            word.as_str(),
+            "and"
+                | "are"
+                | "the"
+                | "which"
+                | "what"
+                | "how"
+                | "why"
+                | "this"
+                | "for"
+                | "from"
+                | "with"
+                | "does"
+                | "that"
+                | "paper"
+                | "explain"
+        ) && !terms.contains(&word)
         {
             terms.push(word);
         }
@@ -125,8 +180,12 @@ mod tests {
             verified_text: "unselected\nallowed\nunselected".into(),
             file_sha256: "a".repeat(64),
             page_lines: vec![(1, 1, 1), (2, 2, 2), (3, 3, 3)],
+            explicit: false,
+            nearby: Vec::new(),
             outline_prompt: None,
-            resolution: ScopeResolution::Unresolved { reason: String::new() },
+            resolution: ScopeResolution::Unresolved {
+                reason: String::new(),
+            },
             outline_style: "weak".into(),
             outline_weak: true,
             section_count: 0,
@@ -146,6 +205,67 @@ mod tests {
         assert_eq!((ranges[0].start_line, ranges[0].end_line), (2, 2));
         scope.page_lines.clear();
         assert!(scope.question_evidence("test.txt", pages).1.is_empty());
+    }
+
+    #[test]
+    fn exact_request_displaces_a_high_scoring_semantic_match() {
+        let mut scope = paper();
+        scope.verified_text = format!(
+            "{}statement and assumptions\n{}",
+            "spectral gap\n".repeat(371),
+            "unrelated\n".repeat(300)
+        );
+        scope.question = "Explain spectral gap on lines 372–379".into();
+        scope.resolution = super::super::question_refs::line_scope(&scope.question, 672).unwrap();
+        scope.explicit = true;
+        let (text, ranges) = scope.question_evidence("test.tex", (None, None));
+        assert!(text.contains("372\tstatement and assumptions"));
+        assert!(!text.contains("spectral gap"));
+        assert_eq!((ranges[0].start_line, ranges[0].end_line), (372, 379));
+        assert!(scope
+            .question_evidence("test.tex", (Some(2), Some(2)))
+            .1
+            .is_empty());
+    }
+
+    #[test]
+    fn resolves_numbered_theorem_from_real_pdf_bytes_and_limits_pages() {
+        use research_tools::pdf_pages::{extract_pdf_pages, PdfExtractOptions};
+        use research_tools::skeleton::{build_pdf_skeleton, PdfSkeletonInput};
+        let raw = include_bytes!("../../../tests/fixtures/eval/p5/p5_08_pdf_multipage_text.pdf");
+        let pdf = extract_pdf_pages(raw, &PdfExtractOptions::default()).unwrap();
+        let path = "paper/paper.pdf.extracted.txt";
+        let skeleton = build_pdf_skeleton(&PdfSkeletonInput {
+            source_id: "paper".into(),
+            source_seq: 1,
+            paper_key: research_tools::paper_key::PaperKey::from_file_bytes(raw),
+            version: None,
+            primary_path: path.into(),
+            text: pdf.text.clone(),
+            page_map: pdf.page_map.clone(),
+            extractor_id: Some(pdf.extractor_id),
+            files_sha256: None,
+            extra_quality_notes: Vec::new(),
+        })
+        .skeleton;
+        let mut scope = paper();
+        scope.verified_text = pdf.text;
+        scope.page_lines = pdf.page_map.page_lines();
+        scope.question = "What does Theorem 2.1 assert?".into();
+        let locators = super::super::question_refs::statement_locators(&scope.question);
+        let (resolved, context) =
+            super::super::question_refs::statement_scope(&locators, Some(&skeleton), path);
+        scope.resolution = resolved.unwrap();
+        scope.nearby = context;
+        scope.explicit = true;
+        let (text, ranges) = scope.question_evidence(path, (Some(2), Some(2)));
+        assert!(text.contains("Uniform coercive estimate"));
+        assert!(!text.contains("Definition 1.1"));
+        assert_eq!(pdf.page_map.page_of(ranges[0].start_line), Some(2));
+        assert!(scope
+            .question_evidence(path, (Some(1), Some(1)))
+            .1
+            .is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // Centre-stage Solve setup card & first screen (package S5b; `solve.md` 2, 3, D2, D4, D5, D15, D20, D21;
 // `00-overview.md` 5.1, 8.3 #9). Zero modal dialogs; works with zero model connected; zero `innerHTML` writes.
 
+import { prepareGuidedModels } from './solve_guidance.js';
 import { benchmarkChooser } from './solve_benchmarks.js';
 import { createApprovalCard } from './approval_card.js';
 import { createSolvePrefill } from './solve_prefill.js';
@@ -147,7 +148,6 @@ export function createSolveSetupView(host, options = {}) {
   let benchmarkPanel = null;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
-
   function updateSameModelFlags() {
     if (!state.verifierTouched) { // F18: re-derive an untouched verifier whenever the solver changes.
       const picked = defaultVerifierFor(state.solver, state.connectedModels, state.verifierPreferred);
@@ -156,7 +156,6 @@ export function createSolveSetupView(host, options = {}) {
     state.sameModel = isSameModelSelection(state.solver, state.verifier, state.connectedModels);
     state.sameModelWarning = state.sameModel ? SAME_MODEL_WARNING : null;
   }
-
   function applyPrefill(resp) {
     const nextInherited = resolveInheritedPremises(resp, state.inheritedPremises);
     state = applyPrefillToState(state, resp);
@@ -190,6 +189,7 @@ export function createSolveSetupView(host, options = {}) {
         return null;
       }
     }
+    if (prepareGuidedModels(state)) { render(); return null; }
     const payload = buildSetupSubmission(state);
     if (!payload.statement) {
       state.error = 'Enter a problem statement before running.';
@@ -227,7 +227,6 @@ export function createSolveSetupView(host, options = {}) {
       render();
     }
   }
-
   function renderCollapsed() {
     const bar = el('div', 'solve-collapsed-bar');
     bar.setAttribute('data-testid', 'solve-collapsed-bar');
@@ -323,12 +322,10 @@ export function createSolveSetupView(host, options = {}) {
     }
     root.append(givenWrap);
   }
-
   function runLabel() {
     if (state.phase === 'revising') return 'Save revision';
     return state.askBeforeRunning || !state.modelConnected ? 'Save setup' : state.workTogether ? 'Compare approaches' : 'Run';
   }
-
   function renderSetupCard() {
     const card = el('div', 'solve-setup-card');
     card.setAttribute('data-testid', 'solve-setup-card');
@@ -405,9 +402,11 @@ export function createSolveSetupView(host, options = {}) {
     }));
     else if (state.workTogether) card.append(el('span', 'solve-muted', 'Changing the problem or its mathematical assumptions starts a new notebook. Model and budget edits keep your branches.'));
     renderInheritedPremisesSection(card, state.inheritedPremises);
+    prepareGuidedModels(state);
     const modelsHost = el('div', 'solve-models-host');
     modelsHost.style.display = 'contents';
     const renderModels = () => {
+      if (activeRunBtn) activeRunBtn.disabled = submitting || Boolean(prepareGuidedModels(state));
       lastPickerSig = JSON.stringify(getPickerSettings());
       keepFocus(modelsHost, () => {
         modelsHost.replaceChildren();
@@ -498,7 +497,7 @@ export function createSolveSetupView(host, options = {}) {
     }
     const runBtn = el('button', 'pill-btn primary solve-run-btn', runLabel());
     runBtn.type = 'button';
-    runBtn.disabled = submitting;
+    runBtn.disabled = submitting || Boolean(state.guidedIssue);
     runBtn.setAttribute('data-testid', 'solve-run-btn');
     runBtn.addEventListener('click', () => { submitSetup(); });
     activeRunBtn = runBtn;
@@ -534,7 +533,6 @@ export function createSolveSetupView(host, options = {}) {
     if (top) root.prepend(noModelBanner); else root.append(noModelBanner);
     return true;
   }
-
   function render() {
     lastPickerSig = JSON.stringify(getPickerSettings());
     if (state.phase !== 'setup') benchmarkPanel = null;

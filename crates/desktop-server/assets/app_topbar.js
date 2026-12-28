@@ -224,6 +224,8 @@ export function renderTopbarSessionTitle(titleEl, rawTitle, opts = {}) {
   return renderRichInline(titleEl, text, opts);
 }
 
+const menuSessions = new WeakMap();
+
 export function syncTopbarSessionMenu(els, sess) {
   const { menuEl, triggerEl, titleRenameBtn, archiveBtn, deleteBtn, titleEl, renderOpts, skipTitle } = els || {};
   const headerEl = titleEl || (typeof document !== 'undefined'
@@ -236,6 +238,7 @@ export function syncTopbarSessionMenu(els, sess) {
   if (!sess) {
     if (menuEl) {
       menuEl.hidden = true;
+      menuSessions.delete(menuEl);
       closeTopbarSessionMenu(menuEl, triggerEl);
     }
     if (titleRenameBtn) titleRenameBtn.hidden = true;
@@ -245,7 +248,10 @@ export function syncTopbarSessionMenu(els, sess) {
   }
   if (menuEl) {
     menuEl.hidden = false;
-    closeTopbarSessionMenu(menuEl, triggerEl);
+    if (menuSessions.get(menuEl) !== sess.id) {
+      menuSessions.set(menuEl, sess.id);
+      closeTopbarSessionMenu(menuEl, triggerEl);
+    }
   }
   if (titleRenameBtn) {
     titleRenameBtn.hidden = false;

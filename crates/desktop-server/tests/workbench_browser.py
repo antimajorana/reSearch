@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 from zipfile import ZipFile
 
 JOURNEY_NAMES: tuple[str, ...] = (
@@ -148,15 +149,27 @@ def check_workbench(browser, binary, width, height):
             files.select_option("field.tex")
             expect(manuscript).to_have_value(r"\section{Revised boundary conditions}")
             page.evaluate("async () => (await import('/assets/api.js')).updateProviderSettings({auto_approve_tools:false})")
-            page.locator("#latex-save-btn").click()
-            decision = page.locator(".approval-card").get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$"))
-            expect(decision).to_be_in_viewport(timeout=20000)
-            decision.click()
-            expect(page.locator("#stream-status-pill")).to_have_text("Ready")
-            if canvas_toggle.get_attribute("aria-expanded") != "true":
-                canvas_toggle.click()
-            expect(page.locator("#latex-save-btn")).to_be_enabled()
-            assert (workspace / "field.tex").read_text(encoding="utf-8") == r"\section{Revised boundary conditions}"
+            save_btn = page.locator("#latex-save-btn")
+            for sample, content in enumerate((
+                r"\section{Revised boundary conditions}",
+                r"\section{Revised boundary conditions, final}",
+            ), start=1):
+                manuscript.fill(content)
+                started = time.perf_counter()
+                save_btn.click()
+                decision = page.locator(".approval-card").get_by_role(
+                    "button", name=re.compile(r"^Approve (Once|& Run)$"),
+                )
+                expect(decision).to_be_in_viewport(timeout=20000)
+                approval_ms = (time.perf_counter() - started) * 1000
+                print(f"manuscript_approval width={width} sample={sample} wait_ms={approval_ms:.2f}", flush=True)
+                decision.click()
+                expect(page.locator("#stream-status-pill")).to_have_text("Ready")
+                if canvas_toggle.get_attribute("aria-expanded") != "true":
+                    canvas_toggle.click()
+                expect(save_btn).to_be_enabled()
+                assert (workspace / "field.tex").read_text(encoding="utf-8") == content
+            assert not (root / "data" / "runtime").exists(), "saving a manuscript must not stage Python"
             with page.expect_download() as exported:
                 page.get_by_role("button", name="Reproducible ZIP").click()
             with ZipFile(exported.value.path()) as bundle:

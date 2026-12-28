@@ -246,6 +246,10 @@ pub(crate) fn dispatch_api(
         ("POST", ["api", "sessions", id, "lean", "check"]) => {
             write_api_res(&mut stream, handle_lean_check(state, id, &req.body));
         }
+        ("GET" | "POST", ["api", "sessions", id, "research-status"]) => {
+            let body = (method == "POST").then_some(req.body.as_slice());
+            write_api_res(&mut stream, crate::routes_tools::research_status::handle(state, id, body));
+        }
         ("POST", ["api", "sessions", id, "literature"]) => {
             write_api_res(&mut stream, handle_literature(state, id, &req.body));
         }

@@ -286,6 +286,21 @@ impl Ledger {
             referenced.insert(h.to_string());
             verified += 1;
         }
+        // These are also content-addressed objects, including on ledgers
+        // written before this verifier learned about their individual slots.
+        // Never follow arbitrary user/model fields merely named "blob".
+        let extra = match kind {
+            "solve.expr" => Some("srepr_blob"),
+            "solve.artifact" | "investigation.skeleton" => Some("blob"),
+            _ => None,
+        };
+        if let Some(slot) = extra {
+            if let Some(digest) = parsed[slot].as_str().filter(|h| !h.is_empty()) {
+                self.verify_blob_ref(session, seq, slot, digest, None)?;
+                referenced.insert(digest.to_owned());
+                verified += 1;
+            }
+        }
         let slots: &[&str] = match kind {
             "tool.request" => &["args"],
             "tool.result" => &["result", "error"],

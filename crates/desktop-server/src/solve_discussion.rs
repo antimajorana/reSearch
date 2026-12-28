@@ -11,7 +11,7 @@ mod notebook;
 
 /// Visible solver text only. Tool inputs, reasoning and checkpoint briefs are
 /// intentionally separate from the user's questions and the solver's replies.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SolveReply {
     pub seq: u64,
     pub question: String,
@@ -187,6 +187,7 @@ impl SolveDiscussion {
         let limit = if self.work_together { 64 } else { 5 };
         while self.replies.len() >= limit {
             if let Some(reply) = self.replies.pop_front() {
+                self.book.archive.push(reply.seq);
                 self.past.remember(reply);
             }
         }

@@ -41,7 +41,7 @@ impl Poly {
     }
 
     fn divide(mut self, by: Self) -> Checked<Self> {
-        if by.terms.is_empty() { return Err("Division by zero is undefined."); }
+        if by.terms.is_empty() { return Err(ZERO); }
         if by.terms.keys().any(|k| !k.is_empty()) {
             return Err("Only division by nonzero constants is supported. Preserve domain restrictions separately.");
         }
@@ -91,6 +91,7 @@ struct Parser<'a> {
     rest: &'a [u8],
     work: usize,
     variables: BTreeSet<u8>,
+    point: Option<BTreeMap<u8, i128>>,
 }
 
 impl Parser<'_> {
@@ -149,7 +150,10 @@ impl Parser<'_> {
             c if c.is_ascii_alphabetic() => {
                 self.rest = &self.rest[1..];
                 self.variables.insert(c);
-                Poly::atom(vec![c], 1)
+                match &self.point {
+                    Some(values) => Poly::atom(vec![], *values.get(&c).ok_or("Give a value for every variable.")?),
+                    None => Poly::atom(vec![c], 1),
+                }
             }
             b'0'..=b'9' => Poly::atom(vec![], self.number()?),
             _ => return Err(SYNTAX),
@@ -165,24 +169,89 @@ impl Parser<'_> {
     }
 }
 
-/// A nonzero residual disproves a polynomial identity, even when the small
-/// integer samples happen to agree. No implication about the entire proof.
-pub(super) fn check(input: &str) -> Checked<String> {
+const ZERO: &str = "Division by zero is undefined.";
+
+fn unwrapped(side: &str) -> String {
+    let compact: String = side.split_ascii_whitespace().collect();
+    let mut t = compact.as_str();
+    while t.starts_with('(') && t.ends_with(')') {
+        let mut depth = 0;
+        let inside = &t[1..t.len()-1];
+        if inside.bytes().any(|c| {
+            depth += i32::from(c == b'(') - i32::from(c == b')');
+            depth < 0
+        }) { break; }
+        t = inside;
+    }
+    t.to_owned()
+}
+
+fn assignments(values: &str) -> Checked<BTreeMap<u8, i128>> {
+    let mut out = BTreeMap::new();
+    const HELP: &str = "Use one integer per letter, for example x=0, y=-1.";
+    if values.len() > 256 { return Err(HELP); }
+    for pair in values.split(',') {
+        let (key, value) = pair.split_once('=').ok_or(HELP)?;
+        let [key] = key.trim().as_bytes() else { return Err(HELP) };
+        let number = value.trim().parse::<i64>().map_err(|_| HELP)?;
+        if !key.is_ascii_alphabetic() || out.insert(*key, i128::from(number)).is_some() {
+            return Err(HELP);
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn evaluate(input: &str, values: &str) -> Checked<(&'static str, String)> {
+    let input = input.replace('≤', "<=").replace('≥', ">=");
     if !input.is_ascii() || input.len() > 512 { return Err(SYNTAX); }
-    let mut parser = Parser { rest: input.as_bytes(), work: 24000, variables: BTreeSet::new() };
-    let left = parser.expr(0)?;
-    if !parser.eat(b'=') { return Err("Enter a single equality with = and explicit multiplication (*)."); }
-    let delta = left.plus(parser.expr(0)?, -1)?;
-    if parser.peek().is_some() { return Err(SYNTAX); }
+    let point = if values.is_empty() { None } else { Some(assignments(values)?) };
+    let mut parser = Parser { rest: input.as_bytes(), work: 24000, variables: BTreeSet::new(), point };
+    let mut read = || -> Checked<(Poly, &'static str)> {
+        let left = parser.expr(0)?;
+        parser.peek();
+        let left_str = &input[..input.len()-parser.rest.len()];
+        let op = ["<=",">=","<",">","="].into_iter()
+            .find(|op| parser.rest.starts_with(op.as_bytes()))
+            .ok_or("Enter a single comparison with =, <, <=, > or >=.")?;
+        if parser.point.is_none() && op != "=" {
+            return Err("Supply test values to check an inequality at one point.");
+        }
+        parser.rest = &parser.rest[op.len()..];
+        if unwrapped(left_str) == unwrapped(&input[input.len()-parser.rest.len()..]) {
+            return Err("Both sides are the same. Compare independently derived expressions.");
+        }
+        let delta = left.plus(parser.expr(0)?, -1)?;
+        if parser.peek().is_some() { return Err(SYNTAX); }
+        Ok((delta, op))
+    };
+    let (delta, op) = match read() {
+        Err(ZERO) if !values.is_empty() => return Ok(("undefined", format!("Undefined at {values}. Check the denominator and domain."))),
+        result => result?,
+    };
+    if let Some(point) = parser.point {
+        if point.len() != parser.variables.len() { return Err("Remove values for unused variables."); }
+        let n = delta.terms.get(&Vec::new()).copied().unwrap_or_default();
+        let sign = n.signum()*delta.den.signum();
+        let holds = match op { "<" => sign < 0, "<=" => sign <= 0, ">" => sign > 0, ">=" => sign >= 0, _ => sign == 0 };
+        let diff = format!("Left minus right = {n}/({}).", delta.den);
+        return Ok(if holds {
+            ("sample", format!("Holds at {values} only as a point check. {diff} No general proof."))
+        } else {
+            ("counterexample", format!("Fails at {values}. {diff} Counterexample if this point satisfies the assumptions."))
+        });
+    }
     if delta.terms.is_empty() {
-        return Ok("Identity holds. Every coefficient of the difference is zero.".into());
+        return Ok(("identity", "Identity holds. Every coefficient of the difference is zero.".into()));
     }
     let mut note = "Not an identity. The expanded polynomials differ.".to_string();
     if let Some(point) = delta.witness(&parser.variables).filter(|s| !s.is_empty()) {
         note.push_str(&format!(" They disagree at {point}."));
     }
-    Ok(note)
+    Ok(("different", note))
 }
+
+#[cfg(test)]
+fn check(input: &str) -> Checked<String> { evaluate(input, "").map(|(_, note)| note) }
 
 #[cfg(test)]
 mod tests {
@@ -202,6 +271,20 @@ mod tests {
         for s in ["", "f(x)=x", "x^0=1", "x=y=z", "x/x=1", "1/0=9", "2x=x", "x^2^3=x", "1=1;",
                   "x=1.0", "x==x", "x^-1=2", "999999999999999999^16=1", "(a+b+c+d+e+f)^16=0"] {
             assert!(check(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn distinguishes_saturation_counterexamples_and_samples() {
+        let statement = "2*n^2/((n+1)*(n+2))*w+(3*n+2)/((n+1)*(n+2))*d < 2*w+3/(n+2)*d";
+        let point = "n=3, w=0, d=0";
+        assert_eq!(evaluate(statement,point).unwrap().0,"counterexample");
+        assert_eq!(evaluate(&statement.replace('<',"≤"),point).unwrap().0,"sample");
+        assert_eq!(evaluate("1/x<0","x=-2").unwrap().0,"sample");
+        assert_eq!(evaluate("1/x<0","x=0").unwrap().0,"undefined");
+        assert_eq!(evaluate("-x^2>=0","x=-1").unwrap().0,"counterexample");
+        for (expr,point) in [("((x))=x",""),("x=y","x=3"),("x>0",""),("x<1","x=0,x=1"),("x<1","x=0,z=3")] {
+            assert!(evaluate(expr,point).is_err());
         }
     }
 }

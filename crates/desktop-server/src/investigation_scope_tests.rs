@@ -548,7 +548,7 @@ fn review3_consistency_front_matter_clipped_to_selected_pages() {
         "expected front_matter=None when page 1 is excluded: {:?}",
         clipped.resolution
     );
-    let q_suffix = clipped.question_instructions_suffix();
+    let q_suffix = clipped.question_instructions_suffix((Some(2), Some(3)));
     let m_suffix = clipped.mapping_instructions_suffix();
     assert!(!q_suffix.contains("front matter lines 1-"), "{q_suffix}");
     assert!(!m_suffix.contains("front matter lines 1-"), "{m_suffix}");

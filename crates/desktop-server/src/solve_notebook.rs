@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 
 #[path = "solve_algebra.rs"]
 mod algebra;
+#[path = "solve_history.rs"]
+mod history;
 
 pub(super) const EVENT: &str = "solve.notebook";
 const FULL: &str = "Notebook full. Shorten or remove an entry before adding more.";
@@ -20,6 +22,7 @@ pub(super) struct Branch {
     name: String,
     parent: Option<u64>,
     fork_at: Option<u64>,
+    pub(super) archive: Vec<u64>,
     items: Vec<Value>,
     evaluation: Option<Value>,
 }
@@ -64,6 +67,12 @@ impl Branch {
 }
 
 impl SolveDiscussion {
+    pub(crate) fn research_status_scope(events: &[Event]) -> Option<(u64,u64)> {
+        let mut d = Self::default();
+        for ev in events { d.apply(ev); }
+        d.work_together.then_some((d.setup_seq, d.book.id))
+    }
+
     pub(super) fn notebook_view(&self) -> Value {
         let mut branches = vec![self.book.summary(&self.replies, &self.past)];
         for s in self.shelves.values() {
@@ -73,6 +82,9 @@ impl SolveDiscussion {
             "version": self.book_version, "active": self.book.id, "branches":branches,
             "items":self.book.items, "evaluation":self.book.evaluation,
             "step_seq":self.last_step().map(|r| r.seq),
+            "author":self.last_step().and_then(|r| r.model.as_deref()),
+            "oversize":self.last_step().is_some_and(|r| r.text.chars().count() > super::guidance::STEP_LIMIT),
+            "archived":self.book.archive.len(),
         })
     }
 
@@ -104,6 +116,9 @@ impl SolveDiscussion {
                 let mut old = Self::default();
                 for event in events.iter().take_while(|e| e.seq <= at) { old.apply(event); }
                 command["history"] = json!(old.book.items);
+                if d.book.archive.contains(&at) {
+                    command["restored"] = history::restore(events, at)?;
+                }
             }
         }
         Ok(command)
@@ -127,7 +142,7 @@ impl SolveDiscussion {
         let mut event = match op {
             "fork" => {
                 if self.shelves.len() >= 11 { return Err("This problem already has 12 branches.".into()); }
-                if !reply.is_some_and(|r| r.guided_action.is_some()) {
+                if !self.book.archive.contains(&at) && !reply.is_some_and(|r| r.guided_action.is_some()) {
                     return Err("Choose a saved exchange to branch from.".into());
                 }
                 let name = text(req, "name", 64)?;
@@ -144,20 +159,34 @@ impl SolveDiscussion {
                     return Err("Run a new calculation to change an exact check.".into());
                 }
                 if id == 0 && self.book.items.len() >= MAX_ITEMS { return Err(FULL.into()); }
-                if at != 0 && reply.is_none() && item.is_none() && at != head
+                if at != 0 && !self.book.archive.contains(&at) && reply.is_none() && item.is_none() && at != head
                     && self.last_step().is_none_or(|step| step.seq != at) { return Err(STALE.into()); }
                 let anchor = item.and_then(|v| v["replacement"].as_u64().or_else(|| v["at"].as_u64())).unwrap_or(at);
                 let mut value = if op == "algebra" {
                     let expression = text(req, "text", 512)?;
-                    let outcome = algebra::check(expression)?;
-                    json!({"kind":"calculation", "text":expression, "outcome":outcome})
+                    let point = req["point"].as_str().unwrap_or("").trim();
+                    let assumptions = req["assumptions"].as_str().unwrap_or("").trim();
+                    if assumptions.chars().count() > 400 { return Err("Limit conditions to 400 characters.".into()); }
+                    let (status, outcome) = algebra::evaluate(expression, point)?;
+                    json!({"kind":"calculation", "text":expression, "outcome":outcome,
+                          "point":point,"status":status,"assumptions":assumptions})
                 } else {
                     let kind = match req["kind"].as_str() {
-                        Some(k @ ("assumption" | "result" | "failed" | "open" | "resolved")) => k,
+                        Some(k @ ("assumption" | "result" | "failed" | "open" | "resolved" | "rejected" | "deferred" | "conjecture")) => k,
                         _ => return Err("Choose a note category.".into()),
                     };
                     json!({"kind":kind, "text":text(req, "text", 1200)?})
                 };
+                let deps = req.get("depends_on").or_else(|| item.and_then(|v| v.get("depends_on")));
+                if let Some(deps) = deps {
+                    let list = deps.as_array().ok_or(STALE)?;
+                    if list.len() > MAX_ITEMS || list.iter().any(|dep| {
+                        !dep.is_u64() || (id != 0 && dep.as_u64() >= Some(id)) ||
+                        !self.book.items.iter().any(|v| v["id"] == *dep && v["stale"] != true
+                            && matches!(v["kind"].as_str(),Some("assumption" | "result" | "calculation")))
+                    }) { return Err("Link only earlier, current notebook entries.".into()); }
+                    value["depends_on"] = deps.clone();
+                }
                 let count = self.book.items.iter().filter(|v| v["id"] != id)
                     .map(|v| v["text"].as_str().unwrap_or("").chars().count()).sum::<usize>();
                 if count + value["text"].as_str().unwrap_or("").chars().count() > MAX_CHARS {
@@ -186,11 +215,29 @@ impl SolveDiscussion {
 
     pub(super) fn invalidate_step_notes(&mut self, replacement: u64) {
         if let Some(seq) = self.last_step().map(|r| r.seq) {
-            for item in &mut self.book.items {
-                if (item["at"] == seq || item["replacement"] == seq) && item["kind"] == "result" {
-                    item["stale"] = json!(true);
-                    item["replacement"] = json!(replacement);
-                }
+            self.invalidate_claims(seq, Some(replacement));
+        }
+    }
+
+    fn invalidate_claims(&mut self, seq: u64, replacement: Option<u64>) {
+        let mut affected = vec![];
+        for item in &mut self.book.items {
+            if (item["at"] == seq || item["replacement"] == seq)
+                && (item["kind"] == "result" || (replacement.is_some() && item["kind"] == "calculation")) {
+                item["stale"] = json!(true);
+                if let Some(next) = replacement { item["replacement"] = json!(next); }
+                affected.push(item["id"].clone());
+            }
+        }
+        self.invalidate_dependents(affected);
+    }
+
+    fn invalidate_dependents(&mut self, mut affected: Vec<Value>) {
+        // Links always point to earlier entries, and editing never reorders them.
+        for item in &mut self.book.items {
+            if item["depends_on"].as_array().is_some_and(|deps| deps.iter().any(|d| affected.contains(d))) {
+                item["stale"] = json!(true);
+                affected.push(item["id"].clone());
             }
         }
     }
@@ -216,21 +263,35 @@ impl SolveDiscussion {
                 if !entry.is_object() { return; }
                 entry["id"] = json!(if id == 0 { ev.seq } else { id });
                 entry["updated"] = json!(ev.seq);
+                if id != 0 { self.invalidate_dependents(vec![json!(id)]); }
+                if entry["kind"] == "rejected" || matches!(entry["status"].as_str(),Some("different" | "counterexample" | "undefined")) {
+                    if let Some(at) = entry["at"].as_u64() { self.invalidate_claims(at, None); }
+                }
                 if id == 0 { self.book.items.push(entry); }
                 else if let Some(row) = self.book.items.iter_mut().find(|v| v["id"] == id) { *row = entry; }
             }
-            "remove" => self.book.items.retain(|v| v["id"] != id),
+            "remove" => {
+                self.invalidate_dependents(vec![json!(id)]);
+                self.book.items.retain(|v| v["id"] != id);
+            }
             "evaluate" => self.book.evaluation = Some(p["assessment"].clone()),
             "fork" => {
                 let Some(at) = p["at"].as_u64() else { return };
-                if !self.replies.iter().any(|r| r.seq == at) { return; }
+                let restored = serde_json::from_value::<(EarlierProgress, SolveReply)>(p["restored"].clone()).ok();
+                if restored.is_none() && !self.replies.iter().any(|r| r.seq == at) { return; }
                 let prior = self.take_branch();
-                self.replies = prior.replies.iter().filter(|r| r.seq <= at).cloned().collect();
-                self.past = prior.past.clone();
+                if let Some((past, reply)) = restored {
+                    self.replies.push_back(reply);
+                    self.past = past;
+                } else {
+                    self.replies = prior.replies.iter().filter(|r| r.seq <= at).cloned().collect();
+                    self.past = prior.past.clone();
+                }
                 self.book = Branch {
                     id: ev.seq, parent: Some(prior.branch.id), fork_at: Some(at),
                     name: p["name"].as_str().unwrap_or("Alternative").into(),
                     items: p["history"].as_array().cloned().unwrap_or_else(|| prior.branch.items.clone()),
+                    archive: prior.branch.archive.iter().copied().filter(|&id| id < at).collect(),
                     evaluation: None,
                 };
                 self.shelves.insert(prior.branch.id, prior);
@@ -413,5 +474,56 @@ mod tests {
         assert_eq!(d.last_step().unwrap().seq, at);
         append(&mut log, "solve.setup", json!({"statement":"different","work_together":true}));
         assert!(replay(&log).book.items.is_empty());
+    }
+
+    #[test]
+    fn a_failed_check_or_changed_premise_demotes_the_dependency_chain_only_here() {
+        let mut log = session();
+        let step = turn(&mut log,"step","lower bound");
+        let a = write(&mut log,json!({"op":"save","kind":"assumption","text":"domain"}));
+        let b = write(&mut log,json!({"op":"save","kind":"result","text":"claim","depends_on":[a]}));
+        turn(&mut log,"step","apply the bound");
+        let c = write(&mut log,json!({"op":"save","kind":"result","text":"corollary","depends_on":[b]}));
+        let edit = json!({"op":"save","id":a,"kind":"assumption","text":"changed","depends_on":[c]});
+        assert!(SolveDiscussion::notebook_command(&log,&command(&log,edit)).is_err());
+        write(&mut log,json!({"op":"fork","name":"zero"}));
+        write(&mut log,json!({"op":"algebra","at":step,"text":"x>0","point":"x=0","status":"identity"}));
+        let d = replay(&log);
+        assert!(d.book.items[1..3].iter().all(|v| v["stale"] == true));
+        assert_eq!(d.book.items[3]["status"],"counterexample");
+        assert!(!d.notebook_context().to_string().contains("corollary"));
+        write(&mut log,json!({"op":"switch","id":0}));
+        assert!(replay(&log).notebook_context().to_string().contains("corollary"));
+        write(&mut log,json!({"op":"remove","id":a}));
+        assert!(replay(&log).book.items.iter().all(|v| v["stale"] == true));
+    }
+
+    #[test]
+    fn read_and_fork_after_two_hundred_exchanges_preserves_exact_text() {
+        let mut log = session();
+        let long = "λ".repeat(22000);
+        let at = turn(&mut log,"step",&long);
+        for i in 0..210 { turn(&mut log,"explain",&format!("clarification {i}")); }
+        let mut req = command(&log,json!({}));
+        let stale = req.clone();
+        let mut pages = vec![];
+        loop {
+            let page = SolveDiscussion::archive_page(&log,&req).unwrap();
+            let turns = page["replies"].as_array().unwrap();
+            assert!(turns.len() <= 10);
+            req["before"] = turns[0]["seq"].clone();
+            pages.extend(turns.iter().cloned());
+            if page["remaining"] == 0 { break; }
+        }
+        assert_eq!(pages.len(),148);
+        assert!(pages.iter().any(|r| r["seq"] == at && r["text"] == long));
+        write(&mut log,json!({"op":"fork","name":"rewind","at":at}));
+        let d = replay(&log);
+        assert_eq!(d.guidance_view()["step_count"],1);
+        assert_eq!(d.last_step().unwrap().text,long);
+        assert!(SolveDiscussion::archive_page(&log,&stale).is_err());
+        assert_eq!(d.book.archive.len(),1);
+        write(&mut log,json!({"op":"switch","id":0}));
+        assert_eq!(replay(&log).book.archive.len(),148);
     }
 }

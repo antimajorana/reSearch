@@ -2,10 +2,11 @@ import { cases, assessmentPanel } from './solve_benchmarks.js';
 
 const kinds = {
   assumption: 'Assumption', result: 'Accepted result', failed: 'Failed approach',
+  rejected: 'Rejected', deferred: 'Deferred', conjecture: 'Conjecture',
   open: 'Open question', resolved: 'Resolved question',
 };
 
-export function createNotebook(opts, { node, rich }, setBusy) {
+export function createNotebook(opts, { node, rich, continueFrom }, setBusy) {
   const element = node('div', 'solve-book');
   element.hidden = true;
   const tabs = node('div', 'solve-book-row');
@@ -74,6 +75,30 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     r.append(...children);
     return r;
   }
+  function dependencies(entry) {
+    const choices = node('details', 'solve-book-stack');
+    choices.append(node('summary', 'solve-step-caret-summary', 'Which earlier notes does this depend on?'));
+    const controls = [];
+    for (const item of book.items) {
+      if (item.stale || entry.id && item.id >= entry.id ||
+        !['assumption', 'result', 'calculation'].includes(item.kind)) continue;
+      const label = node('label', 'solve-book-row');
+      const check = node('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(entry.depends_on?.includes(item.id));
+      label.append(check, node('span', '', '#' + item.id + ' · ' + item.text));
+      choices.append(label);
+      controls.push([item.id, check]);
+    }
+    choices.hidden = controls.length === 0;
+    return { choices, ids: () => controls.filter(([, c]) => c.checked).map(([id]) => id) };
+  }
+  function evidence(card, item) {
+    if (item.assumptions) card.append(node('span', '', 'Assuming ' + item.assumptions));
+    if (item.depends_on?.length) card.append(node('span', 'solve-muted', 'Uses notes #' + item.depends_on.join(', #')));
+    if (item.stale) card.append(node('strong', '', 'Needs review · A linked step or premise changed or failed a check. Excluded from model context.'));
+    if (item.outcome) card.append(node('span', '', item.outcome));
+  }
   function notes() {
     const draft = noteDrafts.get(book.active);
     const entry = editor?.id ? editor : { ...draft, ...editor };
@@ -88,31 +113,35 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     const input = field('textarea', 'Notebook entry', 1200, 'Write a claim, assumption, dead end or question…');
     input.value = entry.text || '';
     const at = entry.replacement ?? entry.at ?? book.step_seq ?? guard.reply_to;
+    const links = dependencies(entry);
     const keep = () => {
-      if (!entry.id) noteDrafts.set(book.active, { at, kind: kind.value, text: input.value });
+      if (!entry.id) noteDrafts.set(book.active, { at, depends_on: links.ids(), kind: kind.value, text: input.value });
     };
     input.addEventListener('input', keep);
     kind.addEventListener('change', keep);
+    links.choices.addEventListener('change', keep);
     const actions = row(kind, node('span', 'solve-muted', at ? 'Linked to #' + at : 'For this problem'));
     const controls = row(button(entry.id ? 'Save changes' : 'Save note', () =>
-      save({ op: 'save', id: entry.id || 0, at, kind: kind.value, text: input.value }), true));
+      save({ op: 'save', id: entry.id || 0, at, depends_on: links.ids(), kind: kind.value, text: input.value }), true));
     if (editor || draft) controls.append(button('Cancel', () => {
       if (!entry.id) noteDrafts.delete(book.active);
       open('notes');
     }));
-    body.append(node('span', 'solve-muted', 'You decide what to accept. Active notes and exact checks go to the model on the next turn.'),
-      actions, input, controls);
+    body.append(node('span', 'solve-muted', 'Acceptance records your decision. It does not prove a claim. Active notes and checks go to the model on the next turn.'),
+      actions, input, links.choices, controls);
     if (!book.items.length) return;
     for (const item of [...book.items].reverse()) {
       const card = node('div', 'solve-book-card');
-      const type = kinds[item.kind] || 'Exact algebra';
-      card.append(node('strong', '', type + (item.at ? ' · #' + item.at : '')));
-      if (item.stale) card.append(node('span', 'solve-muted', 'Step revised. Edit and confirm this result before it is used again.'));
+      const type = kinds[item.kind] || 'Local calculation';
+      card.append(node('strong', '', type + ' · Note #' + item.id + (item.at ? ' · Exchange #' + item.at : '')));
       card.append(item.kind === 'calculation' ? node('code', '', item.text) : rich('', item.text));
-      if (item.outcome) card.append(node('span', '', item.outcome));
+      evidence(card, item);
       const tools = row();
       if (item.kind !== 'calculation') {
         tools.append(button(item.stale ? 'Review result' : 'Edit', () => open('notes', item, true)));
+        if (item.kind === 'result' && !item.stale) {
+          tools.append(button('Continue from result', () => continueFrom(item)));
+        }
         if (['open', 'resolved'].includes(item.kind)) {
           const closing = item.kind === 'open';
           tools.append(button(closing ? 'Resolve' : 'Reopen', () =>
@@ -169,16 +198,25 @@ export function createNotebook(opts, { node, rich }, setBusy) {
   }
   function algebra() {
     const input = field('input', 'Polynomial equality', 512, '(x+y)^2 = x^2 + 2*x*y + y^2');
-    input.value = equations.get(book.active) || '';
-    input.addEventListener('input', () => equations.set(book.active, input.value));
-    body.append(node('strong', '', 'Check a polynomial identity locally'),
-      node('span', 'solve-muted', 'Use single letters, integer or fractional coefficients, explicit * and powers 1–16. Divide only by nonzero constants. This checks only the equality you enter.'),
-      input, row(button('Check and save', () => save({
-        op: 'algebra', at: editor?.at ?? book.step_seq ?? guard.reply_to, text: input.value,
-      }), true), node('span', 'solve-muted', 'Saved checks are included on future turns.')));
+    const point = field('input', 'Test values', 256, 'Optional test point, e.g. x=0, y=-1');
+    const assumptions = field('input', 'Assumptions for this check', 400, 'Domain and conditions for this claim');
+    const draft = equations.get(book.active) || {};
+    const links = dependencies(draft);
+    const at = editor?.at ?? draft.at ?? book.step_seq ?? guard.reply_to;
+    const values = () => ({ at, text: input.value, point: point.value, assumptions: assumptions.value, depends_on: links.ids() });
+    input.value = draft.text || '';
+    point.value = draft.point || '';
+    assumptions.value = draft.assumptions || '';
+    for (const f of [input, point, assumptions, links.choices]) f.addEventListener('input', () => equations.set(book.active, values()));
+    body.append(node('strong', '', 'Check algebra locally' + (at ? ' · Exchange #' + at : '')),
+      node('span', 'solve-muted', 'Check a polynomial equality, or test =, <, ≤, >, ≥ at one point. Use single letters, explicit * and powers 1–16. Without a point, divide only by nonzero constants.'),
+      input, point, assumptions, links.choices,
+      row(button('Check and save', () => save({ op: 'algebra', ...values() }), true),
+        node('span', 'solve-muted', 'Try zero, equality, boundary or degenerate cases. You decide if the point is admissible.')));
     for (const item of [...book.items].reverse().filter(i => i.kind === 'calculation')) {
       const card = node('div', 'solve-book-card');
-      card.append(node('code', '', item.text), node('strong', '', item.outcome));
+      card.append(node('strong', '', 'Exchange #' + item.at), node('code', '', item.text));
+      evidence(card, item);
       body.append(card);
     }
   }
@@ -227,8 +265,14 @@ export function createNotebook(opts, { node, rich }, setBusy) {
   }
   function decorate(article, reply) {
     if (book && !reply.refusal && reply.guided_action) {
+      const linked = book.items.filter(i => i.at === reply.seq);
+      const statuses = linked.map(i => i.stale ? 'Needs review' : i.outcome || kinds[i.kind]);
+      if (reply.guided_action === 'review') statuses.unshift('Model opinion · No proof status');
+      if (['step', 'revise'].includes(reply.guided_action)) statuses.unshift('Proposed');
+      if (statuses.length) article.append(node('div', 'solve-muted', [...new Set(statuses)].join(' · ')));
       article.append(row(node('span', 'solve-muted', '#' + reply.seq + (reply.model ? ' · ' + reply.model : '')),
         button('Add note', () => open('notes', { at: reply.seq }, true)),
+        button('Check formula', () => open('algebra', { at: reply.seq }, true)),
         button('Branch here', () => open('branches', { at: reply.seq }, true))));
     }
     return article;

@@ -98,9 +98,15 @@ pub fn view_from_projection(proj: &DesktopInvestigationProjection, running: bool
                     "text": Value::Null,
                     "error": Value::Null,
                     "cites": [],
+                    "scope": event.payload["scope"],
                 });
                 answer_positions.insert(event.seq, answers.len());
                 answers.push(row);
+            }
+            "investigation.scope" => {
+                if let Some(&index) = event.payload["request_seq"].as_u64().and_then(|seq| answer_positions.get(&seq)) {
+                    answers[index]["scope"] = event.payload.clone();
+                }
             }
             "investigation.answer" => {
                 if let Some(&index) = event.payload["request_seq"]
@@ -111,6 +117,7 @@ pub fn view_from_projection(proj: &DesktopInvestigationProjection, running: bool
                     row["status"] = event.payload["status"].clone();
                     row["text"] = event.payload["text"].clone();
                     row["error"] = event.payload["error"].clone();
+                    row["source"] = event.payload["source"].clone();
                     row["cites"] = event
                         .payload
                         .get("cites")

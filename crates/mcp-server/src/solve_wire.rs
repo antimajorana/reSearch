@@ -269,7 +269,7 @@ pub fn build_check_worker(
         .filter(|p| p.starts_with(&sdir))
         .unwrap_or_else(|| sdir.join("pycache"));
     let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
+        AppContainerSandbox::new_lazy(
             data_dir.to_path_buf(),
             &check_sid,
             PathBuf::from(python),

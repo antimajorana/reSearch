@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -214,14 +215,24 @@ class H5Install:
     console_errors: list[str] = field(default_factory=list)
 
 
+def has_bundled_worker(binary: Path) -> bool:
+    return os.name == "nt" and (binary.parent / "runtime" / "python.exe").is_file()
+
+
 @contextmanager
-def open_h5_install(binary: Path, api_base: str | None = None) -> Iterator[H5Install]:
+def open_h5_install(
+    binary: Path, api_base: str | None = None, *, worker_unavailable: bool = False,
+) -> Iterator[H5Install]:
     with tempfile.TemporaryDirectory(prefix="research-h5-") as tmp:
         root = Path(tmp)
         data_dir, workspace = root / "data", root / "workspace"
         data_dir.mkdir(parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
         nonexistent = root / "missing-cli-binary"
+        if worker_unavailable and has_bundled_worker(binary):
+            # Isolate the executable from its side-by-side runtime without
+            # modifying the installed executable or runtime.
+            binary = Path(shutil.copy2(binary, root / binary.name))
         cmd = [
             str(binary), "ui",
             "--data-dir", str(data_dir), "--workspace", str(workspace),
@@ -231,6 +242,7 @@ def open_h5_install(binary: Path, api_base: str | None = None) -> Iterator[H5Ins
         ]
         env = os.environ.copy()
         env.pop("RE_SEARCH_PYTHON", None)
+        env.pop("RESEARCH_CORE_PYTHON", None)
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", env=env,

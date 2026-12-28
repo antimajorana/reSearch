@@ -381,6 +381,7 @@ pub(crate) fn answer_cites_with_bytes(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn answer_cites_with_bytes_and_sha(
     ledger: Option<&Ledger>,
@@ -401,7 +402,10 @@ pub(crate) fn answer_cites_with_bytes_and_sha(
         source_bytes,
         total_lines,
     );
-    let max_lines = total_lines.or(observed_total);
+    build_cites(answer_text, total_lines.or(observed_total), &received)
+}
+
+fn build_cites(answer_text: &str, max_lines: Option<usize>, received: &[(usize, usize)]) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut cites = Vec::new();
     for (start, end) in parse_line_citations(answer_text) {
@@ -442,7 +446,7 @@ pub(crate) fn answer_cites(
     )
 }
 
-fn verified_source_info(
+pub(crate) fn verified_source_info(
     state: &DesktopState,
     session: &str,
     primary_path: &str,
@@ -486,48 +490,59 @@ fn verified_source_info(
     (total, Some(bytes))
 }
 
+#[cfg(test)]
 pub(crate) fn answer_cites_for_session(
-    state: &DesktopState,
-    ledger: &Ledger,
-    session: &str,
-    events: &[Event],
-    request_seq: u64,
-    answer_text: &str,
+    state: &DesktopState, ledger: &Ledger, session: &str, events: &[Event],
+    request_seq: u64, text: &str,
 ) -> Vec<Value> {
-    let Some(paper_ev) = events
-        .iter()
-        .rev()
-        .find(|e| e.kind == "investigation.paper")
-    else {
-        return Vec::new();
+    answer_source_for_session(state, ledger, session, events, request_seq, text).0
+}
+
+pub(crate) fn answer_source_for_session(
+    state: &DesktopState, ledger: &Ledger, session: &str, events: &[Event],
+    request_seq: u64, answer_text: &str,
+) -> (Vec<Value>, Value) {
+    let request = events.iter().find(|e| e.seq == request_seq && e.kind == "investigation.question_requested");
+    let paper = events.iter().rev().find(|e| e.seq <= request_seq && e.kind == "investigation.paper");
+    let Some(source_id) = request.and_then(|e| e.payload["source_id"].as_str())
+        .or_else(|| paper.and_then(|e| e.payload["source_id"].as_str())) else {
+        return (Vec::new(), Value::Null);
     };
-    let Some(source_id) = paper_ev.payload["source_id"].as_str() else {
-        return Vec::new();
+    let Some(source) = events.iter().rev().find(|e| e.seq <= request_seq
+        && e.kind == "source.ingested" && e.payload["source_id"].as_str() == Some(source_id)) else {
+        return (Vec::new(), Value::Null);
     };
-    let Some(source_ev) = events
-        .iter()
-        .find(|e| e.kind == "source.ingested" && e.payload["source_id"].as_str() == Some(source_id))
-    else {
-        return Vec::new();
+    let Some(path) = source.payload["primary_path"].as_str() else {
+        return (Vec::new(), Value::Null);
     };
-    let Some(primary_path) = source_ev.payload["primary_path"].as_str() else {
-        return Vec::new();
-    };
-    let expected_sha = source_ev.payload["files_sha256"]
-        .get(primary_path)
-        .and_then(Value::as_str);
-    let (total_lines, source_bytes) =
-        verified_source_info(state, session, primary_path, expected_sha);
-    answer_cites_with_bytes_and_sha(
-        Some(ledger),
-        events,
-        request_seq,
-        primary_path,
-        expected_sha,
-        total_lines,
-        source_bytes.as_deref(),
-        answer_text,
-    )
+    let sha = source.payload["files_sha256"][path].as_str();
+    let (total, bytes) = verified_source_info(state, session, path, sha);
+    let (received, observed) = collect_received_ranges_with_sha(
+        Some(ledger), events, request_seq, path, sha, bytes.as_deref(), total,
+    );
+    let (first, last) = request.map_or((None, None), |e| (
+        e.payload["page_start"].as_u64(), e.payload["page_end"].as_u64()
+    ));
+    let limit_pages = first.is_some() || last.is_some();
+    let allowed = limit_pages.then(|| {
+        let map = research_tools::pdf::verified_page_lines(&source.payload, || {
+            let hash = source.payload["raw_blob"].as_str().ok_or("Missing original PDF")?;
+            ledger.get_blob(hash).map_err(|error| error.to_string())
+        }).unwrap_or_default();
+        merge_ranges(map.into_iter().filter(|&(page, _, _)| {
+            first.is_none_or(|bound| page as u64 >= bound)
+                && last.is_none_or(|bound| page as u64 <= bound)
+        }).map(|(_, start, end)| (start, end)).collect())
+    });
+    let cites = build_cites(answer_text, total.or(observed), &received);
+    (cites, json!({
+        "source_id": source_id,
+        "path": path,
+        "file_sha256": sha,
+        "extraction_available": total.is_some(),
+        "received": received,
+        "allowed_page_ranges": allowed,
+    }))
 }
 
 #[cfg(test)]

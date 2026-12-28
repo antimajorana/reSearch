@@ -1,0 +1,17 @@
+# Check the research status of a claim
+
+In Solve, enable **Work together** and open **Research status** when a proposed claim depends on what the literature has established. Ordinary derivation steps do not trigger literature searches.
+
+1. State the question precisely, including the setting and assumptions. Search the existing arXiv, Crossref, INSPIRE-HEP or Semantic Scholar integration for alternate formulations, notation, earlier names, and stronger or special-case results. Check both preprints and published papers, including corrections and withdrawals. The Sources tab can also run searches and save available source text.
+2. Open relevant papers in Sources and compare their assumptions and conclusions with the proposed claim. In **Research status**, select any relevant search receipts, including searches that returned no matches. Select a saved source and enter the numbered lines that bear directly on the claim. **Read passage** opens the extraction with surrounding lines.
+3. Record what you searched, the scope you checked, dates or versions that matter, differences in hypotheses, and any gaps. Choose your assessment, then save. The session records its date, the selected search receipts, and the quoted passage with its source path and checksum. The current guided Solve setup and branch receive the saved evidence on subsequent turns.
+
+You can record an established theorem, a result established under additional assumptions, a known counterexample, a conjecture, an open problem supported by literature, a newly proposed question, a direction whose novelty is unverified, or an inconclusive preliminary search. An established result, counterexample, or open-problem assessment requires a saved passage. An open-problem assessment also requires a search receipt with results. Check that the passage addresses the same question and reflects the state of the literature as of your check. A search result is a lead. The assessment records your interpretation of the passage and its scope.
+
+If you cannot search a service, only have partial coverage, or find no results, record those limits and leave novelty unverified. If a later check changes your assessment, save an updated assessment using the same claim text. The original remains in the session ledger. Searches and source files can be attached explicitly from any branch of this Solve session. Saved assessments belong to the setup and branch where you recorded them.
+
+## Investigate a paper reference
+
+Use the numbered lines from the selected source or a reference such as “Theorem 2.1”, “Section 3”, or “Appendix A”. Explicit line ranges take precedence. Numbered results resolve against the paper's structure, with nearby context or identifiable dependencies supplied when space and the selected pages permit. Automatic numbered citations refer to the current primary reading file. If a reference is ambiguous, falls in a separate TeX input file, or is missing from the text extraction, ask about a narrower verified passage.
+
+Expand **Source lines sent to the model** below an answer to see the recorded line ranges. Click a range or citation to open the corresponding source. A valid citation may point to a passage the model did not receive. A passage the model received may still fail to support its interpretation. For PDF questions limited to selected pages, the answer card identifies citations outside the selected page scope when the page map is available. Use **Correct interpretation** to put a correction in a follow-up question and preserve the original answer.

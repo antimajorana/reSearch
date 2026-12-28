@@ -194,3 +194,24 @@ test('answer card shows running placeholder, stopped copy, failed error text, an
   assert.match(earlier[0].textContent, /Old Q2/);
   assert.match(earlier[1].textContent, /Old Q1/);
 });
+
+test('the answer shows recorded lines and opens its pinned version after switching sources', async t => {
+  const { createAnswerCard } = await loadAnswerCard(t);
+  const host = createElement('section');
+  const opened = [];
+  const card = createAnswerCard(host, { openCite: (...args) => opened.push(args) });
+  const source = {
+    source_id: 'paper-v1', path: 'paper-v1/source.tex', file_sha256: 'a'.repeat(64),
+    extraction_available: true, received: [[372, 379]], allowed_page_ranges: [[370, 380]],
+  };
+  card.update([{ seq: 1, status: 'answered', text: 'Claim [L400].', source,
+    scope: { status: 'resolved', label: 'Lines 372–379' },
+    cites: [{ start: 400, end: 400, read: false }],
+  }], { hasMap: true, sourceId: 'paper-v2' });
+  assert.match(host.textContent, /Source lines sent to the model/);
+  assert.match(host.textContent, /outside the selected PDF pages/);
+  const evidence = host.querySelector('details').querySelector('button');
+  assert.equal(evidence.className, 'pill-btn sm');
+  await evidence.click();
+  assert.deepEqual(opened, [[372, 379, source]]);
+});

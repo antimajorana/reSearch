@@ -323,6 +323,39 @@ test('topbar ⋯ session menu groups Archive & Delete with single rename control
   assert.equal(archiveBtn.textContent, 'Restore chat');
 });
 
+test('opening the session actions before a delayed refresh preserves the menu and focus', async (t) => {
+  const previous = globalThis.document;
+  const { doc, makeEl } = makeFakeDom();
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = previous; });
+
+  const menuEl = makeEl('details');
+  const triggerEl = makeEl('summary');
+  const archiveBtn = makeEl('button');
+  menuEl.append(triggerEl, archiveBtn);
+  const els = { menuEl, triggerEl, archiveBtn, skipTitle: true };
+  initTopbarSessionMenu(els);
+
+  syncTopbarSessionMenu(els, { id: 'previous' });
+  menuEl.open = true;
+  syncTopbarSessionMenu(els, { id: 'selected' });
+  assert.equal(menuEl.open, false);
+
+  let finishRefresh;
+  const refreshed = new Promise((resolve) => { finishRefresh = resolve; })
+    .then((session) => syncTopbarSessionMenu(els, session));
+  menuEl.open = true;
+  menuEl.dispatch('toggle');
+  archiveBtn.focus();
+
+  finishRefresh({ id: 'selected', archived: true });
+  await refreshed;
+  assert.equal(archiveBtn.textContent, 'Restore chat');
+  assert.equal(menuEl.open, true);
+  assert.equal(triggerEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(doc.activeElement, archiveBtn);
+});
+
 test('#session-grants-pill hidden when 0 grants and #session-folder-filter hidden when 0 folders', async (t) => {
   const rail = await importSessionRail();
   const prevDoc = globalThis.document;

@@ -194,7 +194,7 @@ impl Worker {
     #[cfg(windows)]
     fn spawn(&mut self) -> Result<(), WorkerError> {
         use sandbox::WorkerLaunch;
-        use stage::strip_verbatim;
+        use stage::{log_timing, strip_verbatim, timing_start};
         use std::collections::BTreeMap;
         use std::io::{BufRead, BufReader};
         use std::sync::mpsc;
@@ -244,7 +244,10 @@ impl Worker {
             inherit_handles: vec![to_child.their_handle_value(), from_child.their_handle_value()],
             job_memory_limit_bytes: Some(self.config.effective_job_memory_limit_bytes()),
         };
+        let phase = timing_start();
         let proc = self.sandbox.spawn_worker(launch).map_err(err)?;
+        log_timing("worker_launch_including_staging", phase);
+        let phase = timing_start();
         self.spawn_count += 1;
         let my_epoch = self.spawn_count;
         // Publish before spawning the reader thread so an early exit cannot lose its clear.
@@ -271,6 +274,7 @@ impl Worker {
         match running.responses.recv_timeout(self.config.startup_timeout) {
             Ok(line) => match serde_json::from_str::<Value>(&line) {
                 Ok(v) if protocol::validate_hello(&v, self.role).is_ok() => {
+                    log_timing("worker_hello", phase);
                     running.hello = v;
                     self.running = Some(running);
                     Ok(())
@@ -313,7 +317,11 @@ impl Worker {
             self.kill();
             return Err(WorkerError::Protocol(format!("could not send the request: {e}")));
         }
+        #[cfg(windows)]
+        let phase = stage::timing_start();
         let answer = running.responses.recv_timeout(timeout);
+        #[cfg(windows)]
+        stage::log_timing("worker_response_wait", phase);
         match answer {
             Ok(text) => match serde_json::from_str::<Value>(&text) {
                 Ok(v) if v["id"] == json!(id) => Ok(v),

@@ -2,18 +2,20 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
+const STAGE_VERSION: &str = "stage-v6";
 const STAGE_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
-const STALE_LOCK_AGE: Duration = Duration::from_secs(15 * 60);
 const ALLOWED_PACKAGES: &[&str] = &[
     "sympy",
     "mpmath",
@@ -165,13 +167,6 @@ pub fn grant_icacls_inside(data_dir: &Path, target: &Path, grant_spec: &str) -> 
     Ok(())
 }
 
-struct LockGuard(PathBuf);
-impl Drop for LockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 struct TempDirGuard(Option<PathBuf>);
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
@@ -181,46 +176,34 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn is_stage_lock_stale(lock_path: &Path) -> bool {
-    let age = fs::metadata(lock_path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .unwrap_or(Duration::ZERO);
-    let pid_opt = fs::read_to_string(lock_path)
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok());
-    match pid_opt {
-        Some(pid) if !crate::win::process_is_gone(pid, 0) => false,
-        Some(_) => age >= Duration::from_secs(2),
-        None => age > STALE_LOCK_AGE,
+/// The OS releases the lock on process exit. Never unlink the lock file: another
+/// process could otherwise lock a newly created file while a holder still owns it.
+fn acquire_stage_lock(lock_path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path)?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < STAGE_LOCK_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(TryLockError::WouldBlock) => return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out waiting for staging lock {}", lock_path.display()),
+            )),
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
     }
 }
 
-fn acquire_stage_lock(lock_path: &Path) -> io::Result<LockGuard> {
-    let start = Instant::now();
-    loop {
-        match OpenOptions::new().write(true).create_new(true).open(lock_path) {
-            Ok(mut f) => {
-                let _ = writeln!(f, "{}", std::process::id());
-                let _ = f.flush();
-                return Ok(LockGuard(lock_path.to_path_buf()));
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if is_stage_lock_stale(lock_path) {
-                    let _ = fs::remove_file(lock_path);
-                    continue;
-                }
-                if start.elapsed() >= STAGE_LOCK_TIMEOUT {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("timed out waiting for staging lock {}", lock_path.display()),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => return Err(e),
-        }
+pub(crate) fn timing_start() -> Option<Instant> {
+    (std::env::var_os("RE_SEARCH_WORKER_TIMINGS").as_deref() == Some(std::ffi::OsStr::new("1")))
+        .then(Instant::now)
+}
+
+pub(crate) fn log_timing(phase: &str, start: Option<Instant>) {
+    if let Some(start) = start {
+        eprintln!("re-search worker timing phase={phase} elapsed_us={}", start.elapsed().as_micros());
     }
 }
 
@@ -284,7 +267,7 @@ fn compute_fingerprint(probe: &PythonProbe, source_python: &Path, scripts: &[(St
         h.update((s.len() as u64).to_le_bytes());
         h.update(s.as_bytes());
     };
-    update_field(&mut h, "stage-v5");
+    update_field(&mut h, STAGE_VERSION);
     update_field(&mut h, &probe.base.to_string_lossy());
     update_field(&mut h, &probe.ver);
     let canon_py = strip_verbatim(&fs::canonicalize(source_python)?);
@@ -316,14 +299,10 @@ fn matches_package_entry(name: &str) -> bool {
         || (low.ends_with(".dist-info") && ALLOWED_DIST_PREFIXES.iter().any(|p| low.starts_with(p)))
 }
 
-fn copy_file_with_mtime(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::copy(src, dst)?;
-    if let Ok(mtime) = fs::metadata(src).and_then(|m| m.modified()) {
-        if let Ok(f) = File::options().write(true).open(dst) {
-            let _ = f.set_modified(mtime);
-        }
-    }
-    Ok(())
+fn copy_runtime_file(src: &Path, dst: &Path) -> io::Result<()> {
+    // Windows' native CopyFile preserves the last-write timestamp. Reopening
+    // every destination to set it again adds needless work for large wheels.
+    fs::copy(src, dst).map(|_| ())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, skip_lib_site: bool, depth: usize) -> io::Result<()> {
@@ -337,10 +316,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path, skip_lib_site: bool, depth: usize)
         let name_low = name.to_string_lossy().to_ascii_lowercase();
         let src_path = entry.path();
         let dst_path = dst.join(&name);
-        let meta = match fs::metadata(&src_path) {
-            Ok(m) => m,
-            Err(_) if fs::symlink_metadata(&src_path).is_ok() => continue,
-            Err(e) => return Err(e),
+        // On Windows, DirEntry already has metadata for ordinary files.
+        let meta = entry.metadata()?;
+        let meta = if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            match fs::metadata(&src_path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            }
+        } else {
+            meta
         };
         if meta.is_dir() {
             if skip_lib_site && depth == 0 && matches!(name_low.as_str(), "envs" | "pkgs" | "conda-meta") {
@@ -351,7 +335,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, skip_lib_site: bool, depth: usize)
             }
             copy_dir_recursive(&src_path, &dst_path, skip_lib_site, depth + 1)?;
         } else if meta.is_file() {
-            copy_file_with_mtime(&src_path, &dst_path)?;
+            copy_runtime_file(&src_path, &dst_path)?;
         }
     }
     Ok(())
@@ -381,21 +365,31 @@ pub fn ensure_staged_runtime(data_dir: &Path, source_python: &Path, worker_scrip
     if !worker_script.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("worker script not found: {}", worker_script.display())));
     }
+    let total = timing_start();
+    let phase = timing_start();
     let probe = probe_source_python(source_python)?;
+    log_timing("source_probe", phase);
+    let phase = timing_start();
     let scripts = crate::protocol::collect_staged_scripts(worker_script)?;
     let fp = compute_fingerprint(&probe, source_python, &scripts)?;
+    log_timing("fingerprint", phase);
     let runtime_root = data_dir.join("runtime");
     let target = runtime_root.join(&fp);
     if let Some(staged) = staged_paths(&target, &scripts) {
+        log_timing("warm", total);
         return Ok(staged);
     }
 
     fs::create_dir_all(&runtime_root)?;
-    let _lock = acquire_stage_lock(&runtime_root.join(".stage.lock"))?;
+    let phase = timing_start();
+    let _lock = acquire_stage_lock(&runtime_root.join(format!(".{STAGE_VERSION}.lock")))?;
+    log_timing("stage_lock", phase);
     if let Some(staged) = staged_paths(&target, &scripts) {
+        log_timing("warm_after_lock", total);
         return Ok(staged);
     }
 
+    let phase = timing_start();
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_dir = runtime_root.join(format!(".tmp-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -405,6 +399,8 @@ pub fn ensure_staged_runtime(data_dir: &Path, source_python: &Path, worker_scrip
     if !tmp_dir.join("py").join("python.exe").is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "staged base_prefix does not contain python.exe"));
     }
+    log_timing("copy_base", phase);
+    let phase = timing_start();
     // A bundled Windows interpreter uses an isolated ._pth and ignores PYTHONPATH.
     // Keep the selected packages at its standard relative import location.
     let site_dst = tmp_dir.join("py").join("Lib").join("site-packages");
@@ -424,11 +420,13 @@ pub fn ensure_staged_runtime(data_dir: &Path, source_python: &Path, worker_scrip
             if fs::metadata(&src_entry)?.is_dir() {
                 copy_dir_recursive(&src_entry, &dst_entry, false, 0)?;
             } else {
-                copy_file_with_mtime(&src_entry, &dst_entry)?;
+                copy_runtime_file(&src_entry, &dst_entry)?;
             }
         }
     }
     crate::protocol::write_staged_scripts(&tmp_dir, &scripts)?;
+    log_timing("copy_packages_and_scripts", phase);
+    let phase = timing_start();
 
     if target.exists() {
         fs::remove_dir_all(&target)?;
@@ -443,7 +441,11 @@ pub fn ensure_staged_runtime(data_dir: &Path, source_python: &Path, worker_scrip
     fs::write(&ready_tmp, serde_json::to_vec(&meta).map_err(|e| io::Error::other(e.to_string()))?)?;
     fs::rename(&ready_tmp, target.join("ready.json"))?;
 
-    staged_paths(&target, &scripts).ok_or_else(|| io::Error::other("staged runtime missing expected files after staging"))
+    let staged = staged_paths(&target, &scripts)
+        .ok_or_else(|| io::Error::other("staged runtime missing expected files after staging"))?;
+    log_timing("publish_and_acl", phase);
+    log_timing("cold", total);
+    Ok(staged)
 }
 
 #[cfg(test)]
@@ -476,29 +478,31 @@ mod tests {
     }
 
     #[test]
-    fn stage_lock_reclaims_dead_pid_and_preserves_live_pid() {
+    fn stage_lock_excludes_other_handles_and_releases_on_drop() {
         let dir = std::env::temp_dir().join(format!("stage-lock-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let lock_path = dir.join(".stage.lock");
+        let lock_path = dir.join(format!(".{STAGE_VERSION}.lock"));
+        let first = acquire_stage_lock(&lock_path).unwrap();
+        let second = OpenOptions::new().read(true).write(true).open(&lock_path).unwrap();
+        assert!(matches!(second.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(first);
+        second.try_lock().unwrap();
+        drop(second);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
-        // Dead PID with 5s age -> reclaimed immediately without waiting 15 minutes.
-        fs::write(&lock_path, format!("{}\n", u32::MAX)).unwrap();
-        let past_5s = std::time::SystemTime::now() - Duration::from_secs(5);
-        File::options().write(true).open(&lock_path).unwrap().set_modified(past_5s).unwrap();
-        assert!(is_stage_lock_stale(&lock_path));
-        {
-            let _guard = acquire_stage_lock(&lock_path).unwrap();
-            let content = fs::read_to_string(&lock_path).unwrap();
-            assert_eq!(content.trim().parse::<u32>().unwrap(), std::process::id());
-
-            // Live PID even if > STALE_LOCK_AGE -> never stolen.
-            let past_20m = std::time::SystemTime::now() - (STALE_LOCK_AGE + Duration::from_secs(300));
-            File::options().write(true).open(&lock_path).unwrap().set_modified(past_20m).unwrap();
-            assert!(!is_stage_lock_stale(&lock_path));
-        }
-
-        let _ = fs::remove_dir_all(&dir);
+    #[test]
+    fn native_copy_preserves_python_cache_timestamp() {
+        let dir = std::env::temp_dir().join(format!("stage-mtime-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("source.py");
+        let dst = dir.join("staged.py");
+        let file = File::create(&src).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+        drop(file);
+        copy_runtime_file(&src, &dst).unwrap();
+        assert_eq!(fs::metadata(src).unwrap().modified().unwrap(), fs::metadata(dst).unwrap().modified().unwrap());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

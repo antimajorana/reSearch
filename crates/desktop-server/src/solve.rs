@@ -85,6 +85,13 @@ pub fn handle_solve(
     match (method, rest) {
         ("POST", ["prefill"]) => handle_prefill(state, session_id, body),
         ("POST", ["setup"]) => handle_setup(state, session_id, body),
+        ("POST", ["history"]) => {
+            let req = parse_json_body(body)?;
+            let ledger = state.open_ledger_readwrite().map_err(internal)?;
+            let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+            let page = crate::solve_projection::SolveDiscussion::archive_page(&events, &req).map_err(bad)?;
+            Ok((200, page))
+        }
         ("POST", ["notebook"]) => handle_notebook(state, session_id, body),
         ("POST", ["attach-source"]) => crate::solve_routes_ext::handle_attach_source(state, session_id, body),
         ("POST", ["ack"]) => crate::solve_routes_ext::handle_ack(state, session_id, body),
@@ -331,8 +338,18 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     let prev_rev = folded.setup.as_ref().map(|s| s.revision).unwrap_or(0);
     let setup = validate_and_build_setup(&input, prev_rev).map_err(bad)?;
     let together = together.unwrap_or_else(|| crate::solve_projection::SolveDiscussion::enabled(&existing));
-    if together && crate::cli_turn::CliRouteKind::from_provider(&setup.roles.solver.provider).is_some() {
-        return Err(bad("Work together needs ChatGPT or an API model. Choose one as the solver, or use Run for a CLI model."));
+    if let Some(expected) = raw.get("expected_revision") {
+        if expected.as_u64() != Some(u64::from(prev_rev)) {
+            return Err((409, "The setup changed in another tab. Reload it before editing.".into()));
+        }
+    }
+    if together {
+        for role in [&setup.roles.solver, &setup.roles.verifier] {
+            if matches!(crate::cli_turn::CliRouteKind::from_provider(&role.provider.to_ascii_lowercase()),
+                Some(crate::cli_turn::CliRouteKind::Claude)) {
+                return Err(bad("Use Antigravity, ChatGPT or an API model to work together. Clear Work together for Claude Code."));
+            }
+        }
     }
 
     let mut setup_payload = serde_json::to_value(&setup).map_err(|e| internal(e.to_string()))?;

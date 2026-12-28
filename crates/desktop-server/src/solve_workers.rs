@@ -278,7 +278,7 @@ impl DesktopIsolatedWorkerFactory {
         let scratch = base.join("scratch");
         let pycache = base.join("pycache");
         let sandbox: Box<dyn Sandbox> = Box::new(
-            AppContainerSandbox::new(
+            AppContainerSandbox::new_lazy(
                 self.state.cfg.data_dir.clone(),
                 &iso_key,
                 python.clone(),

@@ -4,6 +4,7 @@
 use crate::common::{
     raw_http, read_http_request, validate_provider_http_request, write_bad_request,
 };
+use ledger::{Event, Ledger};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::net::TcpListener;
@@ -334,32 +335,53 @@ fn openai_tool_reply(id: &str, call_id: &str, name: &str, args: &Value) -> Vec<u
     .unwrap()
 }
 
-pub fn wait_solve_finished(port: u16, tok: &str, sid: &str) -> Value {
+/// Wait for a newly started integration fixture to become idle after its leg.
+/// The idle allowance accommodates Windows runtime staging and the 90-second
+/// Python hello budget. Observed progress never extends the hard limit.
+/// A completed leg with a missing result fails immediately at the caller.
+pub fn wait_solve_leg(port: u16, tok: &str, sid: &str, ledger: &Ledger) -> (Value, Vec<Event>) {
     let auth = [("X-ReSearch-Token", tok)];
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let mut last = Value::Null;
-    while Instant::now() < deadline {
+    let start = Instant::now();
+    let mut last_progress = start;
+    let mut last_seq = 0;
+    let mut saw_running = false;
+    loop {
         let (st, _, raw) = raw_http(port, "GET", &format!("/api/sessions/{sid}/solve/view"), &auth, b"");
-        if st == 200 {
-            if let Ok(v) = serde_json::from_slice::<Value>(&raw) {
-                last = v.clone();
-                let running = v["run_state"]["running"].as_bool().unwrap_or(true);
-                let has_review = v["steps"].as_array().is_some_and(|steps| {
-                    steps.iter().any(|s| {
-                        let own = s["badge"]["own"].as_str().unwrap_or("");
-                        own == "model_agreed" || own == "model_agreed_same_model"
-                    })
-                });
-                if !running && v["done"].is_object() && has_review {
-                    return v;
-                }
-            }
+        assert_eq!(st, 200, "Solve view for {sid}: {}", String::from_utf8_lossy(&raw));
+        let view: Value = serde_json::from_slice(&raw).expect("parse Solve view");
+        let events = ledger.read_session(sid).expect("read Solve test ledger");
+        if let Some(event) = events.last().filter(|e| e.seq > last_seq) {
+            last_seq = event.seq;
+            last_progress = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let running = view["run_state"]["running"].as_bool().expect("Solve running status");
+        let terminal = events.iter().rev().find(|event| matches!(
+            event.kind.as_str(), "session.end" | "session.abort" | "solve.done" | "solve.paused"
+        ));
+        if !running && (saw_running || terminal.is_some()) {
+            eprintln!("Solve fixture {sid} reached idle in {:?}", start.elapsed());
+            return (view, events);
+        }
+        saw_running |= running;
+        assert!(
+            last_progress.elapsed() < Duration::from_secs(150)
+                && start.elapsed() < Duration::from_secs(300),
+            "Solve fixture {sid} stalled after {:?}; last event={:?}; run state={}",
+            start.elapsed(),
+            events.last().map(|event| (&event.kind, event.seq)),
+            view["run_state"],
+        );
+        std::thread::sleep(Duration::from_millis(100));
     }
-    let (_, _, raw_sess) = raw_http(port, "GET", &format!("/api/sessions/{sid}"), &auth, b"");
-    let sess_txt = String::from_utf8_lossy(&raw_sess);
-    panic!("timed out waiting for finished + reviewed solve view on {sid}; last={last}; session={sess_txt}");
+}
+
+pub fn wait_solve_finished(port: u16, tok: &str, sid: &str, ledger: &Ledger) -> Value {
+    let (view, events) = wait_solve_leg(port, tok, sid, ledger);
+    let has_review = view["steps"].as_array().is_some_and(|steps| {
+        steps.iter().any(|s| matches!(s["badge"]["own"].as_str(), Some("model_agreed" | "model_agreed_same_model")))
+    });
+    assert!(view["done"].is_object() && has_review, "Solve fixture {sid} ended without a reviewed result; events={events:?}; view={view}");
+    view
 }
 
 pub fn assert_parity_with_baseline(label: &str, view: &Value, baseline: &Value, expected_tier: &str, expected_badge: &str) {

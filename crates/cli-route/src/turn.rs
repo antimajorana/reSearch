@@ -405,7 +405,13 @@ fn drive_turn_stream<R: BufRead>(
             abort = Some(format!("`{kind}` event before a verified init handshake"));
         }
         // The offending line itself is still recorded (it is what the CLI printed).
-        for (kind, data) in vendor.map_line(&value) {
+        let mapped = vendor.map_line(&value);
+        // Some incremental tool updates deliberately produce no UI event. Keep
+        // their exact bytes reachable through the audit chain and backups too.
+        if mapped.is_empty() {
+            rec.emit_into(sink, "cli.frame", json!({"bytes":bytes.len()}), Some(&raw))?;
+        }
+        for (kind, data) in mapped {
             match kind.as_str() {
                 "model.text" => last_text = data["text"].as_str().unwrap_or("").to_string(),
                 "cli.core_tool_unavailable" if abort.is_none() => {

@@ -209,8 +209,8 @@ pub fn run_solve_loop(
     let start_ev = audit.emit(
         "session.start",
         json!({
-            "route": "api",
-            "provenance": "in-core loop, full provenance",
+            "route": if info.provider == "antigravity" { "antigravity" } else { "api" },
+            "provenance": if info.provider == "antigravity" { "guided CLI, partial provenance" } else { "in-core loop, full provenance" },
             "provider": info.provider,
             "endpoint": info.endpoint,
             "api_key_env": info.api_key_env,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 import socket
 import threading
@@ -21,6 +22,7 @@ from h5_support import (
     api_json,
     assert_no_runtime_errors,
     drop_sse_once_and_reconnect,
+    has_bundled_worker,
     open_h5_install,
     open_h5_page,
 )
@@ -159,17 +161,11 @@ def _assert_monotonic_cursors(frames: list[dict[str, Any]], fetches: list[dict[s
         assert nxt >= prev, f"{context}: reconciled session seq regressed {prev} -> {nxt}"
 
 
-def _wait_sse_ready(page: Page, expected_conns: int = 1) -> None:
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        ok = page.evaluate(
-            "(n) => window.__h5Probe.sseConns.length >= n && window.__h5Probe.sseConns.some(c => c.opens >= 1)",
-            expected_conns,
-        )
-        if ok:
-            return
-        time.sleep(0.05)
-    raise AssertionError("timed out waiting for initial SSE EventSource open")
+def _wait_sse_ready(page: Page) -> None:
+    page.wait_for_function(
+        "() => window.__h5Probe.sseConns.at(-1)?.opens >= 1",
+        timeout=10000,
+    )
 
 
 def _reset_probe_baseline(page: Page) -> None:
@@ -423,10 +419,44 @@ def _check_solve_reconnect(page: Page, ctx: Any) -> None:
     _assert_monotonic_cursors(probe["sseFrames"], probe["reconcileFetches"], "solve")
 
 
+def _check_packaged_calculation(page: Page, data_dir: Path) -> None:
+    title = "Validate packaged Python"
+    created = api_json(page, "POST", "/api/sessions", {"title": title, "mode": "research"})
+    assert created["status"] == 200
+    sid = created["data"]["id"]
+    _select_session_by_title(page, title)
+    _wait_sse_ready(page)
+    page.locator("#composer-provider").select_option("anthropic")
+    page.locator("#composer-model").select_option("claude-haiku-4-5")
+    page.locator("#composer-input").fill(title)
+    page.locator("#composer-send").click()
+    card, call_id = _wait_stream_approval(page)
+    assert not (data_dir / "runtime").exists(), "Python started staging before approval"
+
+    card.get_by_role("button", name=re.compile(r"^Approve (Once|& Run)$")).click()
+    # This wait covers staging and the sandbox handshake, which begin after approval.
+    expect(page.locator("#message-stream .msg-row.assistant").last).to_contain_text(
+        "Packaged calculation complete.", timeout=150000,
+    )
+    session = api_json(page, "GET", f"/api/sessions/{sid}")["data"]
+    result = next(
+        e["payload"] for e in session["events"]
+        if e["kind"] == "tool.result" and e["payload"]["call_id"] == call_id
+    )
+    assert result["ok"] and result["worker_execution"]["epoch"] > 0, result
+    assert json.loads(result["result"]["inline"])["value"] == "5", result
+
+
 def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
     def _mock_handler(_path: str, body: dict[str, Any], seq: int) -> dict[str, Any]:
         prompt = all_user_text(body)
         tcount = anthropic_tool_count(body)
+        if "Validate packaged Python" in prompt:
+            if tcount == 0:
+                return anthropic_tools(
+                    "claude-haiku-4-5", [("tu_h5_python", "sympy_eval", {"code": "2 + 3"})], f"m_{seq}",
+                )
+            return anthropic_text("claude-haiku-4-5", "Packaged calculation complete.", f"m_{seq}")
         if "Research mode" in prompt:
             if tcount == 0:
                 return anthropic_tools("claude-haiku-4-5", [("tu_h5_research", "fs_write", {"path": "h5_r.txt", "content": "ok"})], f"m_{seq}")
@@ -473,6 +503,11 @@ def check_h5_stream_reconnect(browser: Browser, binary: Path) -> None:
                     _check_investigate_reconnect(page, ctx)
                     _check_explore_reconnect(page, ctx)
                     _check_solve_reconnect(page, ctx)
+                    assert not (install.data_dir / "runtime").exists(), (
+                        "non-Python approval scenarios must not stage the math worker"
+                    )
+                    if has_bundled_worker(binary):
+                        _check_packaged_calculation(page, install.data_dir)
                     print(f"H5(a) observed console_errors={install.console_errors!r}")
                     assert_no_runtime_errors(install, allow_offline_drop=False)
                 finally:

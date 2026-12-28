@@ -507,6 +507,7 @@ export function buildSetupSubmission(state) {
     review: state.review || defaultReviewForKind(state.taskKind), tool_profile: 'solve/1',
     ask_before_running: Boolean(state.askBeforeRunning),
     work_together: Boolean(state.workTogether),
+    expected_revision: state.setup?.revision || 0,
     reasoning_effort: state.solverEffort || null,
   };
 }

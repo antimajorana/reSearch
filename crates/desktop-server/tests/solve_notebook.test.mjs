@@ -167,3 +167,26 @@ test('Reference experiments test four known results and two bounded open-problem
   assert.deepEqual(walks, [1, 4, 12, 36, 100, 284, 780, 2172, 5916]);
   assert.ok(fluid.every((v, i) => Math.abs(v - 2 ** (-i)) < 1e-10));
 });
+
+test('Continuing from an accepted result only prepares an editable step with explicit pacing', async () => {
+  const { dom, turns, panel, button, el } = fixture();
+  try {
+    const view = guided();
+    view.guidance.notebook.items = [{ id: 8, kind: 'result', text: 'Justified bound', at: 7 }];
+    panel.update(view);
+    button('Notebook (1)').dispatch('click');
+    button('Continue from result').dispatch('click');
+    assert.equal(turns.length, 0);
+    assert.match(el('[data-testid="solve-steer"]').value, /note #8/);
+    const pace = el('[aria-label="Step size"]');
+    pace.value = 'small';
+    pace.dispatch('change');
+    await el('form').dispatchAsync('submit');
+    assert.equal(turns[0].step_size, 'small');
+    assert.equal(turns[0].guided_action, 'step');
+    view.guidance.notebook.oversize = true;
+    panel.update(view);
+    button('Second opinion').dispatch('click');
+    assert.ok(el('[data-testid="solve-steer-send"]').disabled);
+  } finally { dom.restore(); }
+});
