@@ -81,6 +81,7 @@ try {
     & $browserPython -m pip install --disable-pip-version-check 'playwright==1.65.3'
     & $browserPython -m playwright install chromium --only-shell
     & $browserPython (Join-Path $repo 'crates\desktop-server\tests\workbench_browser.py') --binary $cli
+    & $browserPython -B (Join-Path $repo 'scripts\evaluation\scripted_windows.py') $cli
 
     $sessionId = (Get-Content -LiteralPath (Join-Path $upgradeRoot 'expected.json') -Raw | ConvertFrom-Json).session
     if ($sessionId -cnotmatch '^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$') { throw 'Unexpected fixture session identifier.' }

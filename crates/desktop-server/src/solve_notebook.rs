@@ -220,6 +220,8 @@ impl SolveDiscussion {
     }
 
     fn invalidate_claims(&mut self, seq: u64, replacement: Option<u64>) {
+        // Zero means "unlinked", not a shared exchange for unrelated notes.
+        if seq == 0 { return; }
         let mut affected = vec![];
         for item in &mut self.book.items {
             if (item["at"] == seq || item["replacement"] == seq)
@@ -474,6 +476,18 @@ mod tests {
         assert_eq!(d.last_step().unwrap().seq, at);
         append(&mut log, "solve.setup", json!({"statement":"different","work_together":true}));
         assert!(replay(&log).book.items.is_empty());
+    }
+
+    #[test]
+    fn standalone_failed_checks_do_not_invalidate_unrelated_problem_notes() {
+        let mut log = session();
+        let premise = write(&mut log, json!({"op":"save","at":0,"kind":"result","text":"base case"}));
+        write(&mut log, json!({"op":"save","kind":"result","text":"conclusion","depends_on":[premise]}));
+        write(&mut log, json!({"op":"algebra","at":0,"text":"x>0","point":"x=0"}));
+        let d = replay(&log);
+        assert_eq!(d.book.items[2]["status"],"counterexample");
+        assert!(d.book.items.iter().all(|v| v["stale"] != true));
+        assert!(d.notebook_context().to_string().contains("conclusion"));
     }
 
     #[test]

@@ -124,11 +124,23 @@ impl Poly {
     }
 }
 
+// Compare the parsed expressions before polynomial expansion or point
+// substitution. A postfix trace keeps grouping, ignores redundant parentheses
+// and unary plus, and distinguishes different variables at equal test values.
+#[derive(PartialEq)]
+enum Token {
+    Number(i128),
+    Variable(u8),
+    Operation(u8),
+    Negate,
+}
+
 struct Parser<'a> {
     rest: &'a [u8],
     work: usize,
     variables: BTreeSet<u8>,
     point: Option<BTreeMap<u8, i128>>,
+    trace: Vec<Token>,
 }
 
 impl Parser<'_> {
@@ -168,8 +180,10 @@ impl Parser<'_> {
         loop {
             if self.eat(b'+') {
                 p = p.plus(self.term(depth)?, 1)?;
+                self.trace.push(Token::Operation(b'+'));
             } else if self.eat(b'-') {
                 p = p.plus(self.term(depth)?, -1)?;
+                self.trace.push(Token::Operation(b'-'));
             } else {
                 return Ok(p);
             }
@@ -182,8 +196,10 @@ impl Parser<'_> {
             if self.eat(b'*') {
                 let other = self.factor(depth)?;
                 p = p.times(&other, &mut self.work)?;
+                self.trace.push(Token::Operation(b'*'));
             } else if self.eat(b'/') {
                 p = p.divide(self.factor(depth)?)?;
+                self.trace.push(Token::Operation(b'/'));
             } else {
                 return Ok(p);
             }
@@ -210,6 +226,7 @@ impl Parser<'_> {
             c if c.is_ascii_alphabetic() => {
                 self.rest = &self.rest[1..];
                 self.variables.insert(c);
+                self.trace.push(Token::Variable(c));
                 match &self.point {
                     Some(values) => Poly::atom(
                         vec![],
@@ -218,7 +235,11 @@ impl Parser<'_> {
                     None => Poly::atom(vec![c], 1),
                 }
             }
-            b'0'..=b'9' => Poly::atom(vec![], self.number()?),
+            b'0'..=b'9' => {
+                let n = self.number()?;
+                self.trace.push(Token::Number(n));
+                Poly::atom(vec![], n)
+            }
             _ => return Err(SYNTAX),
         };
         if self.eat(b'^') {
@@ -226,12 +247,17 @@ impl Parser<'_> {
             if !(1..=16).contains(&k) {
                 return Err("Use powers from 1 through 16.");
             }
+            if k != 1 {
+                self.trace.push(Token::Number(k));
+                self.trace.push(Token::Operation(b'^'));
+            }
             let base = p.clone();
             for _ in 1..k {
                 p = p.times(&base, &mut self.work)?;
             }
         }
         if neg {
+            self.trace.push(Token::Negate);
             for v in p.terms.values_mut() {
                 *v = v.checked_neg().ok_or(LARGE)?;
             }
@@ -241,23 +267,6 @@ impl Parser<'_> {
 }
 
 const ZERO: &str = "Division by zero is undefined.";
-
-fn unwrapped(side: &str) -> String {
-    let compact: String = side.split_ascii_whitespace().collect();
-    let mut t = compact.as_str();
-    while t.starts_with('(') && t.ends_with(')') {
-        let mut depth = 0;
-        let inside = &t[1..t.len() - 1];
-        if inside.bytes().any(|c| {
-            depth += i32::from(c == b'(') - i32::from(c == b')');
-            depth < 0
-        }) {
-            break;
-        }
-        t = inside;
-    }
-    t.to_owned()
-}
 
 fn assignments(values: &str) -> Checked<BTreeMap<u8, i128>> {
     let mut out = BTreeMap::new();
@@ -293,11 +302,12 @@ pub(super) fn evaluate(input: &str, values: &str) -> Checked<(&'static str, Stri
         work: 24000,
         variables: BTreeSet::new(),
         point,
+        trace: Vec::new(),
     };
     let mut read = || -> Checked<(Poly, &'static str)> {
         let left = parser.expr(0)?;
         parser.peek();
-        let left_str = &input[..input.len() - parser.rest.len()];
+        let left_trace = std::mem::take(&mut parser.trace);
         let op = ["<=", ">=", "<", ">", "="]
             .into_iter()
             .find(|op| parser.rest.starts_with(op.as_bytes()))
@@ -306,13 +316,14 @@ pub(super) fn evaluate(input: &str, values: &str) -> Checked<(&'static str, Stri
             return Err("Supply test values to check an inequality at one point.");
         }
         parser.rest = &parser.rest[op.len()..];
-        if unwrapped(left_str) == unwrapped(&input[input.len() - parser.rest.len()..]) {
-            return Err("Both sides are the same. Compare independently derived expressions.");
-        }
-        let delta = left.plus(parser.expr(0)?, -1)?;
+        let right = parser.expr(0)?;
         if parser.peek().is_some() {
             return Err(SYNTAX);
         }
+        if left_trace == parser.trace {
+            return Err("Both sides are the same. Compare independently derived expressions.");
+        }
+        let delta = left.plus(right, -1)?;
         Ok((delta, op))
     };
     let (delta, op) = match read() {
@@ -420,8 +431,12 @@ mod tests {
         assert_eq!(evaluate("1/x<0", "x=-2").unwrap().0, "sample");
         assert_eq!(evaluate("1/x<0", "x=0").unwrap().0, "undefined");
         assert_eq!(evaluate("-x^2>=0", "x=-1").unwrap().0, "counterexample");
+        assert_eq!(evaluate("x<=y", "x=2,y=2").unwrap().0, "sample");
+        assert_eq!(evaluate("x-(y-z)=x-y-z", "").unwrap().0, "different");
         for (expr, point) in [
             ("((x))=x", ""),
+            ("x+(y)=+x+y", ""),
+            ("(x+2)^1=x+02", "x=0"),
             ("x=y", "x=3"),
             ("x>0", ""),
             ("x<1", "x=0,x=1"),
