@@ -8,28 +8,17 @@ import { keepFocus } from './dom_focus.js';
 import { getPickerSettings } from './model_catalog_client.js';
 import { renderRichBlock, renderRichInline } from './rich_render.js';
 import {
-  checkboxRow, el, formatOptionsHint, hasPendingApprovalAttention,
-  renderChecklistSection,
-  renderConventionsSection,
-  renderDimensionsSection,
-  renderModelsSection,
-  renderSafeMathPreview,
-  renderSymbolsSection,
+  checkboxRow, el, formatOptionsHint, hasPendingApprovalAttention, renderChecklistSection,
+  renderConventionsSection, renderDimensionsSection, renderModelsSection, renderSafeMathPreview, renderSymbolsSection,
 } from './solve_setup_fields.js';
 import {
   ASK_BEFORE_RUNNING_LABEL, NO_MODEL_BANNER, PROVE_PROSE_NOTICE, SAME_MODEL_WARNING, TASK_KINDS,
-  applyPrefillToState,
-  applySolveViewToState,
-  buildLocalGivenPreviewSteps,
-  buildSetupSubmission,
-  createInitialSolveState,
-  defaultVerifierFor, formatRecheckSummary,
-  isCitedReferenceStep, isGivenSetupStep, isSameModelSelection,
-  prefillTaskKindOverride,
-  setupCardSig, setupCardSigWithoutModels,
-  summarizeCollapsedSetup,
-  switchTaskKind,
+  applyPrefillToState, applySolveViewToState, buildLocalGivenPreviewSteps, buildSetupSubmission,
+  createInitialSolveState, defaultVerifierFor, formatRecheckSummary, isCitedReferenceStep, isGivenSetupStep,
+  isSameModelSelection, prefillTaskKindOverride, setupCardSig, setupCardSigWithoutModels,
+  snapshotSolveDraft, summarizeCollapsedSetup, switchTaskKind,
 } from './solve_state.js';
+import { clearDraft, loadDraft, saveDraft } from './solve_state_roles.js';
 import { BORDER_SOLID, createBadge } from './ui_badge.js';
 
 export { renderSafeMathPreview };
@@ -127,8 +116,20 @@ function renderInheritedPremisesSection(card, inherited) {
 export function createSolveSetupView(host, options = {}) {
   if (!host) throw new Error('createSolveSetupView requires a host element');
 
-  let state = createInitialSolveState(options.initial || {}), givenOpen = false;
+  const draftName = options.sessionId ? `solve.${options.sessionId}` : null;
+  const rawDraft = options.initial?.draft === undefined && draftName ? loadDraft(draftName) : options.initial?.draft;
+  const initRev = options.initial?.setup?.revision ?? null;
+  const initDraft = rawDraft && typeof rawDraft === 'object' && rawDraft.fields && typeof rawDraft.fields === 'object' && rawDraft.revision === initRev ? rawDraft : null;
+  if (rawDraft && !initDraft && draftName) clearDraft(draftName);
+  let state = createInitialSolveState({ ...(options.initial || {}), draft: initDraft }), givenOpen = false, dirty = Boolean(initDraft);
   state.inheritedPremises = resolveInheritedPremises(options.initial, null);
+  const persistDraft = () => {
+    if (!draftName || state.phase === 'collapsed' || !dirty) return;
+    const snap = snapshotSolveDraft(state);
+    if (snap) saveDraft(draftName, snap);
+  };
+  const clearSavedDraft = () => { dirty = false; if (draftName) clearDraft(draftName); };
+  const markDirty = () => { dirty = true; persistDraft(); };
   const onPrefill = typeof options.onPrefill === 'function' ? options.onPrefill : null;
   const onSubmitSetup = typeof options.onSubmitSetup === 'function' ? options.onSubmitSetup : null;
   const onAllowGrant = typeof options.onAllowGrant === 'function' ? options.onAllowGrant : null;
@@ -143,10 +144,11 @@ export function createSolveSetupView(host, options = {}) {
 
   let approvalCardApi = null, activeRunBtn = null, submitting = false;
   let activeOptionsDetails = null, optionsManualOpen = null, lastRenderedOptionsOpen = false, lastAutoExpand = false;
-  let lastPickerSig = '', rechecking = false, modelsInPlace = null, noModelBanner = null;
-  let benchmarkPanel = null;
+  let lastPickerSig = '', rechecking = false, modelsInPlace = null, noModelBanner = null, benchmarkPanel = null;
   const root = el('section', 'solve-stage');
   root.setAttribute('data-component', 'solve-setup-stage');
+  root.addEventListener('input', () => { if (state.phase !== 'collapsed') markDirty(); });
+  root.addEventListener('change', () => { if (state.phase !== 'collapsed') markDirty(); });
 
   function updateSameModelFlags() {
     if (!state.verifierTouched) { // F18: re-derive an untouched verifier whenever the solver changes.
@@ -202,7 +204,7 @@ export function createSolveSetupView(host, options = {}) {
         setup: { ...payload, revision: (state.setup?.revision || 0) + 1 },
         steps: buildLocalGivenPreviewSteps(payload),
       });
-      state.phase = 'collapsed';
+      state.phase = 'collapsed'; clearSavedDraft();
       render();
       return payload;
     }
@@ -215,7 +217,7 @@ export function createSolveSetupView(host, options = {}) {
         steps: res?.steps || buildLocalGivenPreviewSteps(payload),
       };
       const nextInherited = resolveInheritedPremises(view, resolveInheritedPremises(res, state.inheritedPremises));
-      state.phase = 'collapsed';
+      state.phase = 'collapsed'; clearSavedDraft();
       state = applySolveViewToState(state, view);
       state.inheritedPremises = nextInherited;
       return res;
@@ -240,9 +242,7 @@ export function createSolveSetupView(host, options = {}) {
     editBtn.type = 'button';
     editBtn.setAttribute('data-action', 'edit-setup');
     editBtn.addEventListener('click', () => {
-      state.phase = 'revising';
-      optionsManualOpen = null;
-      lastAutoExpand = false;
+      state.phase = 'revising'; optionsManualOpen = null; lastAutoExpand = false; state.limitsOpen = null;
       render();
     });
     btns.append(editBtn);
@@ -348,7 +348,7 @@ export function createSolveSetupView(host, options = {}) {
       btn.setAttribute('data-kind', kind.id);
       btn.setAttribute('aria-pressed', state.taskKind === kind.id ? 'true' : 'false');
       btn.addEventListener('click', () => {
-        if (switchTaskKind(state, kind.id)) render();
+        if (switchTaskKind(state, kind.id)) { markDirty(); render(); }
       });
       kindBar.append(btn);
     }
@@ -378,19 +378,19 @@ export function createSolveSetupView(host, options = {}) {
     preview.setAttribute('data-testid', 'solve-katex-preview');
     renderSafeMathPreview(preview, state.statement, getKatex());
     stmtIn.addEventListener('input', (ev) => {
-      state.statement = ev.target.value;
+      state.statement = ev.target.value; markDirty();
       renderSafeMathPreview(preview, state.statement, getKatex());
       prefill.schedule(ev);
     });
     stmtIn.addEventListener('compositionend', (ev) => {
-      state.statement = ev.target.value;
+      state.statement = ev.target.value; markDirty();
       renderSafeMathPreview(preview, state.statement, getKatex());
       prefill.schedule();
     });
     stmtField.append(stmtIn, preview);
     card.append(stmtField);
     const together = checkboxRow('Work together', state.workTogether, 'solve-work-together', checked => {
-      state.workTogether = checked;
+      state.workTogether = checked; markDirty();
       render();
     });
     together.className += ' solve-together-option';
@@ -399,7 +399,7 @@ export function createSolveSetupView(host, options = {}) {
     if (state.phase !== 'revising') card.append(benchmarkPanel ??= benchmarkChooser(el, () => state.statement, task => {
       switchTaskKind(state, task.kind);
       state.workTogether = true;
-      state.statement = task.statement;
+      state.statement = task.statement; markDirty();
       render();
       prefill.schedule();
     }));
@@ -407,11 +407,12 @@ export function createSolveSetupView(host, options = {}) {
     renderInheritedPremisesSection(card, state.inheritedPremises);
     const modelsHost = el('div', 'solve-models-host');
     modelsHost.style.display = 'contents';
+    const renderDirty = () => { markDirty(); render(); };
     const renderModels = () => {
       lastPickerSig = JSON.stringify(getPickerSettings());
       keepFocus(modelsHost, () => {
         modelsHost.replaceChildren();
-        renderModelsSection(modelsHost, state, updateSameModelFlags, render, renderModels);
+        renderModelsSection(modelsHost, state, updateSameModelFlags, renderDirty, renderModels);
       });
     };
     card.append(modelsHost);
@@ -458,9 +459,9 @@ export function createSolveSetupView(host, options = {}) {
 
     const optionsBody = el('div', 'solve-options-body');
     renderConventionsSection(optionsBody, state);
-    renderSymbolsSection(optionsBody, state, render);
-    renderDimensionsSection(optionsBody, state, render);
-    if (!state.workTogether) renderChecklistSection(optionsBody, state, render);
+    renderSymbolsSection(optionsBody, state, renderDirty);
+    renderDimensionsSection(optionsBody, state, renderDirty);
+    if (!state.workTogether) renderChecklistSection(optionsBody, state, renderDirty);
 
     // Shared approval card (S5a, D5).
     const approvalHost = el('div', 'solve-approval-host');
@@ -484,7 +485,7 @@ export function createSolveSetupView(host, options = {}) {
     // D20 opt-in switch + Run button.
     const footer = el('div', 'solve-setup-footer');
     footer.append(checkboxRow(ASK_BEFORE_RUNNING_LABEL, state.askBeforeRunning, 'solve-ask-before-running', (c) => {
-      state.askBeforeRunning = c;
+      state.askBeforeRunning = c; markDirty();
       runBtn.textContent = runLabel();
     }));
 
@@ -493,7 +494,7 @@ export function createSolveSetupView(host, options = {}) {
       const cancelBtn = el('button', 'pill-btn', 'Cancel');
       cancelBtn.type = 'button';
       cancelBtn.setAttribute('data-action', 'cancel-revision');
-      cancelBtn.addEventListener('click', () => { prefill.cancel(); state.phase = 'collapsed'; render(); });
+      cancelBtn.addEventListener('click', () => { prefill.cancel(); state.phase = 'collapsed'; state.limitsOpen = null; clearSavedDraft(); render(); });
       actions.append(cancelBtn);
     }
     const runBtn = el('button', 'pill-btn primary solve-run-btn', runLabel());

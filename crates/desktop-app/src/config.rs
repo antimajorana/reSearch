@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub const CONFIG_FILE_NAME: &str = "re-search-app.json";
 
 pub const USAGE: &str = "usage: re-search-app [--data-dir DIR] [--workspace DIR] [--python EXE] \
-[--worker-script PY] [--port PORT] [--core-exe EXE] [--claude EXE] [--agy EXE]";
+[--worker-script PY] [--port PORT] [--core-exe EXE] [--claude EXE] [--agy EXE] [--codex EXE]";
 
 /// The flags the app understands.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub struct Flags {
     pub claude: Option<String>,
     /// `agy.exe` for the Antigravity route.
     pub agy: Option<String>,
+    /// `codex.exe` for the Codex CLI route.
+    pub codex: Option<String>,
 }
 
 /// Keys accepted in `re-search-app.json`. Relative paths are taken relative to the
@@ -42,6 +44,7 @@ pub struct FileConfig {
     pub core_exe: Option<String>,
     pub claude: Option<String>,
     pub agy: Option<String>,
+    pub codex: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub struct AppConfig {
     pub claude: Option<PathBuf>,
     /// `None`: the desktop server looks on `PATH` and in WinGet's folders.
     pub agy: Option<PathBuf>,
+    /// `None`: the desktop server looks on `PATH` for `codex`.
+    pub codex: Option<PathBuf>,
 }
 
 /// Parses `--name value` and `--name=value`. Unknown flags and positional arguments are errors.
@@ -82,6 +87,7 @@ pub fn parse_flags<I: IntoIterator<Item = String>>(args: I) -> Result<Flags, Str
             "core-exe" => &mut flags.core_exe,
             "claude" => &mut flags.claude,
             "agy" => &mut flags.agy,
+            "codex" => &mut flags.codex,
             "port" => {
                 let port = value
                     .trim()
@@ -202,6 +208,7 @@ pub fn resolve(
     let core_exe = exe_setting(&flags.core_exe, &["RE_SEARCH_CORE_EXE"], &file.core_exe);
     let claude = exe_setting(&flags.claude, &["RE_SEARCH_CLAUDE", "RESEARCH_CORE_CLAUDE"], &file.claude);
     let agy = exe_setting(&flags.agy, &["RE_SEARCH_AGY"], &file.agy);
+    let codex = exe_setting(&flags.codex, &["RE_SEARCH_CODEX"], &file.codex);
 
     Ok(AppConfig {
         data_dir: absolute(data_dir)?,
@@ -212,6 +219,7 @@ pub fn resolve(
         core_exe: core_exe.map(absolute).transpose()?,
         claude: claude.map(absolute).transpose()?,
         agy: agy.map(absolute).transpose()?,
+        codex: codex.map(absolute).transpose()?,
     })
 }
 

@@ -173,7 +173,7 @@ test('Composer keeps Project A paper and draft out of Project B and restores the
 
   draft.select('project-a-session');
   assert.equal(draft.input.value, 'Project A draft');
-  assert.match(draft.chips.children[0].innerHTML, /project-a-paper\.pdf/);
+  assert.match(draft.chips.children[0].children[0].textContent, /project-a-paper\.pdf/);
   await draft.submit();
   assert.deepEqual(sent[1], ['project-a-session', 'Project A draft']);
   assert.deepEqual(uploads[0], ['project-a-session', [{ name: 'project-a-paper.pdf', content_base64: 'AQ==' }]]);
@@ -240,7 +240,7 @@ test('A Send interrupted while reading a paper preserves its draft and never upl
   assert.deepEqual(uploads, []);
   assert.deepEqual(sent, []);
   assert.equal(draft.input.value, 'Draft A');
-  assert.match(draft.chips.children[0].innerHTML, /a\.pdf/);
+  assert.match(draft.chips.children[0].children[0].textContent, /a\.pdf/);
 });
 
 test('A paper receipt updates its originating draft while another draft can submit', async (t) => {
@@ -268,11 +268,11 @@ test('A paper receipt updates its originating draft while another draft can subm
   receipt.resolve({ ingested: [{ origin: 'a-success.pdf' }], failed: [{ index: 1, error: 'unreadable file' }] });
   await submitted;
   assert.deepEqual(sent, [['b', 'Draft B']]);
-  assert.match(draft.chips.children[0].innerHTML, /b-next\.pdf/);
+  assert.match(draft.chips.children[0].children[0].textContent, /b-next\.pdf/);
   draft.select('a');
   assert.equal(draft.input.value, 'Draft A');
   assert.equal(draft.chips.children.length, 1);
-  assert.match(draft.chips.children[0].innerHTML, /a-failed\.pdf/);
+  assert.match(draft.chips.children[0].children[0].textContent, /a-failed\.pdf/);
 });
 
 test('A failed Send restores only the originating draft after navigation', async (t) => {

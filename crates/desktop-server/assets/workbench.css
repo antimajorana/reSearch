@@ -14,8 +14,13 @@
 
 /* Left Rail Search, Filter Tabs & Archive/Delete Session Row Actions */
 .rail-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 0 12px 6px;
 }
+.rail-search-wrap #session-search { flex: 1 1 auto; min-width: 0; }
+.rail-search-wrap .rail-folders-btn { flex-shrink: 0; }
 
 .rail-filter-bar {
   padding: 0 12px 6px;
@@ -319,7 +324,7 @@
 }
 
 #conventions-popover {
-  max-height: 48dvh;
+  max-height: min(52vh, 360px);
   overflow-y: auto;
   pointer-events: auto;
   max-width: 820px;
@@ -553,3 +558,10 @@
 .claim-step-evidence > button { margin: 6px 0; }
 .assumption-impact > div { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin: 4px 0; }
 .assumption-impact .dag-dep-chip { height: auto; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.toast-stack { top: calc(var(--topbar-height, 52px) + 10px); right: 16px; }
+@media (min-width: 781px) {
+  #app-shell[data-rail-open="true"] .empty-hero .hero-tasks { opacity: 0.86; }
+  #app-shell[data-rail-open="true"] .empty-hero .hero-tasks button {
+    background: transparent; border-color: var(--border-subtle); box-shadow: none;
+  }
+}

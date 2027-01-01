@@ -26,7 +26,11 @@ use tools::{
     Approver, CallCtx, CallOutcome, Registry, Router, ToolHandler, WorkerEpoch,
 };
 #[cfg(windows)]
-use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox, WorkerConfig};
+use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox};
+#[cfg(unix)]
+use worker::unix_sandbox::build_default_unix_sandbox;
+#[cfg(any(windows, unix))]
+use worker::WorkerConfig;
 use worker::Worker;
 
 /// Env var carrying target step IDs (JSON array or comma-separated) for MCP Solve verifier runs.
@@ -77,7 +81,7 @@ pub fn parse_verifier_targets(raw: Option<&str>) -> Result<Vec<String>, String> 
     validate_target_batch(&ids)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub fn build_verifier_worker(
     data_dir: &Path,
     session: &str,
@@ -96,6 +100,7 @@ pub fn build_verifier_worker(
         .map(PathBuf::from)
         .filter(|p| p.starts_with(&sdir))
         .unwrap_or_else(|| sdir.join("pycache"));
+    #[cfg(windows)]
     let sandbox: Box<dyn Sandbox> = Box::new(
         AppContainerSandbox::new(
             data_dir.to_path_buf(),
@@ -107,6 +112,8 @@ pub fn build_verifier_worker(
         )
         .map_err(|e| format!("AppContainer verifier sandbox setup failed: {e}"))?,
     );
+    #[cfg(unix)]
+    let sandbox = build_default_unix_sandbox(scratch.clone(), pycache.clone());
     Ok(Some(Worker::new(
         WorkerConfig {
             python: PathBuf::from(python),
@@ -120,7 +127,7 @@ pub fn build_verifier_worker(
     )))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 pub fn build_verifier_worker(
     _data_dir: &Path,
     _session: &str,

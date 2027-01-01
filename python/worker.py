@@ -129,11 +129,13 @@ def open_pipes(argv):
         # Keep stray prints off the JSON-lines protocol channel.
         sys.stdout = sys.stderr
         return req_stream, resp_stream, role
-    import msvcrt
-
-    fd_in = msvcrt.open_osfhandle(req_h, os.O_RDONLY | os.O_BINARY)
-    fd_out = msvcrt.open_osfhandle(resp_h, os.O_BINARY)
-    return os.fdopen(fd_in, "rb"), os.fdopen(fd_out, "wb", buffering=0), role
+    if sys.platform == "win32":
+        import msvcrt
+        req_h = msvcrt.open_osfhandle(req_h, os.O_RDONLY | os.O_BINARY)
+        resp_h = msvcrt.open_osfhandle(resp_h, os.O_BINARY)
+    elif os.name == "posix":
+        sys.stdout = sys.stderr  # Keep stray prints off the protocol stream.
+    return os.fdopen(req_h, "rb"), os.fdopen(resp_h, "wb", buffering=0), role
 
 
 def clip(text):

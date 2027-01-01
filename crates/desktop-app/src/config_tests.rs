@@ -144,9 +144,13 @@ fn agy_follows_flag_env_file_order() {
     assert_eq!(resolve(&Flags::default(), &local, Some(&file), &exe_dir).unwrap().agy, Some(exe_dir.join("file-agy.exe")));
     assert_eq!(resolve(&Flags::default(), &local, None, &exe_dir).unwrap().agy, None);
 
-    std::fs::write(tmp.path().join(CONFIG_FILE_NAME), r#"{"agy":"agy.exe"}"#).unwrap();
+    std::fs::write(tmp.path().join(CONFIG_FILE_NAME), r#"{"agy":"agy.exe","codex":"codex.exe"}"#).unwrap();
     let loaded = load_file_config(tmp.path()).unwrap().unwrap();
     assert_eq!(loaded.agy.as_deref(), Some("agy.exe"));
+    assert_eq!(loaded.codex.as_deref(), Some("codex.exe"));
+    assert_eq!(parse_flags(args(&["--codex=C"])).unwrap().codex.as_deref(), Some("C"));
+    let codex_env = env_of(&[("LOCALAPPDATA", s("local")), ("RE_SEARCH_CODEX", s("env-codex.exe"))]);
+    assert_eq!(resolve(&Flags::default(), &codex_env, Some(&loaded), &exe_dir).unwrap().codex, Some(abs("env-codex.exe")));
 }
 
 #[test]
@@ -215,6 +219,7 @@ fn webview_folder_is_under_localappdata_and_never_in_sessions_or_workspace() {
         core_exe: None,
         claude: None,
         agy: None,
+        codex: None,
     };
     assert!(check_webview_dir(&wv, &base).is_ok(), "default layout is fine");
 

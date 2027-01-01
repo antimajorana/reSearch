@@ -26,7 +26,7 @@ fn provisional_cli_switch_clears_stale_default_model() {
         eval_timeout_s: 30,
         core_exe: None,
         claude_exe: None,
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };
@@ -73,7 +73,7 @@ fn connection_env_cannot_supply_claude_env_auth_opt_in_for_turns() {
         eval_timeout_s: 30,
         core_exe: None,
         claude_exe: None,
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: Some(BTreeMap::from([
             ("ANTHROPIC_API_KEY".to_string(), "sk-ant-dummy".to_string()),
             (cli_route::env_auth::ALLOW_ENV_AUTH_VAR.to_string(), "1".to_string()),
@@ -218,7 +218,7 @@ fn solve_core_env_propagates_profile_check_dirs_and_matches_antigravity_tool_ids
         eval_timeout_s: 30,
         core_exe: None,
         claude_exe: None,
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: None,
         chatgpt_test: None,
     };
@@ -318,7 +318,7 @@ fn wants_cli_route_allows_antigravity_directly_on_solve_session_and_check_sandbo
         eval_timeout_s: 30,
         core_exe: None,
         claude_exe: None,
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };
@@ -373,7 +373,7 @@ fn h2_pre_stopped_and_empty_cli_turns_write_zero_ledger_events() {
         eval_timeout_s: 30,
         core_exe: Some(fake_core),
         claude_exe: Some(fake_claude),
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };
@@ -442,7 +442,7 @@ fn cli_auth_error_detection_records_and_clears_per_route() {
         eval_timeout_s: 30,
         core_exe: None,
         claude_exe: None,
-        agy_exe: None,
+        agy_exe: None, codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };

@@ -128,3 +128,29 @@
   overflow-wrap: anywhere;
 }
 
+.library-pane-header {
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.library-pane-tabs { flex: 0 0 auto; }
+
+.library-pane-tabs .seg-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+}
+
+.library-pane-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.library-filter-form .library-filter-q {
+  flex: 1 1 220px;
+  min-width: 220px;
+}
+
+.library-sources-panel > .project-library-toolbar { justify-content: space-between; }
+.library-sources-heading, .library-sources-subtitle, .sources-subtitle { margin: 0; }
+.sources-subtitle { color: var(--ink-muted); font-size: 12px; }

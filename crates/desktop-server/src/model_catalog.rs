@@ -410,12 +410,14 @@ pub fn handle_models(state: &DesktopState, query: &HashMap<String, String>) -> A
     if claude_status(state).connected {
         groups.push(claude_group());
     }
-    // One thread per provider (including Antigravity and ChatGPT), so a slow provider does not hold up the others.
-    let (agy, chatgpt, fetched): (Option<Value>, Option<Value>, Vec<(ProviderKind, Option<Fetched>)>) =
+    // One thread per provider (including Antigravity, Codex, and ChatGPT), so a slow provider does not hold up the others.
+    type CatalogScopeResult = (Option<Value>, Option<Value>, Option<Value>, Vec<(ProviderKind, Option<Fetched>)>);
+    let (agy, codex, chatgpt, fetched): CatalogScopeResult =
         std::thread::scope(|s| {
             let store = &store;
             let ui = &ui;
             let agy_handle = s.spawn(move || crate::antigravity::model_group(state, refresh));
+            let codex_handle = s.spawn(move || crate::codex_cli::model_group(state));
             let cg_handle = s.spawn(move || chatgpt_group(state, store, ui, refresh, since));
             let handles: Vec<_> = API_PROVIDERS
                 .iter()
@@ -441,12 +443,16 @@ pub fn handle_models(state: &DesktopState, query: &HashMap<String, String>) -> A
                 })
                 .collect();
             let ag = agy_handle.join().ok().flatten();
+            let cx = codex_handle.join().ok().flatten();
             let cg = cg_handle.join().ok().flatten();
             let api = handles.into_iter().filter_map(|h| h.join().ok()).collect();
-            (ag, cg, api)
+            (ag, cx, cg, api)
         });
     // Only once found and with a clean environment.
     if let Some(g) = agy {
+        groups.push(g);
+    }
+    if let Some(g) = codex {
         groups.push(g);
     }
     if let Some(g) = chatgpt {

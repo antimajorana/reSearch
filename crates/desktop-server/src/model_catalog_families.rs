@@ -400,10 +400,8 @@ pub fn build_provider_catalog(
         .map(|g| parse_family_and_version(provider_id, &g.base_id, &g.raw_label))
         .collect();
 
-    let mut best_by_family: HashMap<
-        &str,
-        (usize, (bool, u32, u32, u32, bool, bool, bool, u32, i64, usize)),
-    > = HashMap::new();
+    type FamilyRank = (bool, u32, u32, u32, bool, bool, bool, u32, i64, usize);
+    let mut best_by_family: HashMap<&str, (usize, FamilyRank)> = HashMap::new();
     for (idx, (g, pf)) in groups.iter().zip(parsed.iter()).enumerate() {
         let rank = (
             pf.has_version,

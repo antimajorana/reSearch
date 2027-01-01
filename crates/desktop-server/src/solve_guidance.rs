@@ -226,8 +226,12 @@ impl SolveDiscussion {
             if name.is_empty() || verifier.provider.trim().is_empty() {
                 return Err("Select a second model in Edit setup first.".into());
             }
-            let provider = agent::ProviderKind::parse(&verifier.provider)?;
-            let chosen = provider.resolve_model(name);
+            let chosen = if crate::cli_turn::CliRouteKind::from_provider(&verifier.provider.trim().to_ascii_lowercase()).is_some() {
+                name.to_owned()
+            } else {
+                let provider = agent::ProviderKind::parse(&verifier.provider)?;
+                provider.resolve_model(name)
+            };
             let author = step
                 .model
                 .as_deref()
@@ -327,6 +331,29 @@ impl SolveDiscussion {
             note.trim()
         );
         Ok(Some(GuidedSolveTurn { action, message }))
+    }
+
+    pub(crate) fn apply_cli_guided_prompt(prompt: &mut String, req: Option<&Value>) {
+        let Some(ga) = req
+            .and_then(|r| r.get("guided_action"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        *prompt = prompt.replace(
+            "Call `solve_finish` when done.\n",
+            "Do not call `solve_finish` during a guided Work-together turn.\n",
+        );
+        let rule = match ga {
+            "approaches" | "recap" => "Guided turn rule: compare approaches or recap concisely without calling MCP tools.",
+            "review" => "Guided turn rule: read-only verification only. Do not call `step_record`, `solve_finish`, or `ledger_supersede`.",
+            _ => "Guided turn rule: advance one logical step, verify symbolic claims with `sympy_eval`/`step_record` when applicable, and stop without calling `solve_finish`.",
+        };
+        prompt.push_str("\n\n");
+        prompt.push_str(rule);
+        prompt.push('\n');
     }
 }
 

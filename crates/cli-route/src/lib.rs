@@ -9,8 +9,9 @@
 //!
 //! - [`recorder`]: ledger recorder, event sinks, session and tool-config guards;
 //! - [`vendor`]: the [`VendorCli`] trait for the vendor-specific parts, [`claude`] its
-//!   Claude Code implementation, [`antigravity`] the Antigravity CLI one (whose built-in
-//!   tools cannot be removed, only denied through the CLI's own settings);
+//!   Claude Code implementation, [`codex`] the OpenAI Codex CLI one, [`antigravity`] the
+//!   Antigravity CLI one (whose built-in tools cannot be removed, only denied through the
+//!   CLI's own settings);
 //! - [`turn`]: one turn (spawn in a kill-on-close job object, prompt on stdin, line loop,
 //!   handshake check, abort/stop, cleanup);
 //! - [`relay`]: the loopback approval listener's wire handling, with the decision taken
@@ -22,6 +23,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod claude_auth;
+pub mod codex;
 pub mod core_tools;
 pub mod env_auth;
 pub mod history;
@@ -33,6 +35,7 @@ pub mod vendor;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use codex::CodexCli;
 pub use recorder::{
     ndjson_line, remove_stale_tool_config, sweep_stale_tool_configs, EventSink, Recorder, SessionGuard, ToolConfigGuard,
     TOOL_CONFIG_FILE, TOOL_CONFIG_FILES,

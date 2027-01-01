@@ -82,20 +82,28 @@ impl SolveDiscussion {
     }
 
     pub(super) fn check_branch(&self, req: &Value) -> Result<(), String> {
-        if req.get("book_version").is_some() || self.book_version != 0 {
-            if req["book_version"].as_u64() != Some(self.book_version)
-                || req["branch_id"].as_u64() != Some(self.book.id)
-            {
-                return Err(STALE.into());
-            }
+        if (req.get("book_version").is_some() || self.book_version != 0)
+            && (req["book_version"].as_u64() != Some(self.book_version)
+                || req["branch_id"].as_u64() != Some(self.book.id))
+        {
+            return Err(STALE.into());
         }
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn notebook_command(events: &[Event], req: &Value) -> Result<Value, String> {
+        Self::notebook_command_with_worker(events, req, None)
+    }
+
+    pub(crate) fn notebook_command_with_worker(
+        events: &[Event],
+        req: &Value,
+        worker_factory: Option<&mut dyn FnMut() -> Option<worker::Worker>>,
+    ) -> Result<Value, String> {
         let mut d = Self::default();
         for event in events { d.apply(event); }
-        let mut command = d.validate_command(req)?;
+        let mut command = d.validate_command(req, worker_factory)?;
         // Restore the notebook exactly as it was at a historical fork, even
         // if entries have since been edited, removed, or superseded.
         if command["op"] == "fork" {
@@ -109,7 +117,11 @@ impl SolveDiscussion {
         Ok(command)
     }
 
-    fn validate_command(&self, req: &Value) -> Result<Value, String> {
+    fn validate_command(
+        &self,
+        req: &Value,
+        worker_factory: Option<&mut dyn FnMut() -> Option<worker::Worker>>,
+    ) -> Result<Value, String> {
         if !self.work_together { return Err("Enable Work together to use the notebook.".into()); }
         self.check_branch(req)?;
         let head = self.replies.back().map_or(0, |r| r.seq);
@@ -149,7 +161,17 @@ impl SolveDiscussion {
                 let anchor = item.and_then(|v| v["replacement"].as_u64().or_else(|| v["at"].as_u64())).unwrap_or(at);
                 let mut value = if op == "algebra" {
                     let expression = text(req, "text", 512)?;
-                    let outcome = algebra::check(expression)?;
+                    let outcome = match algebra::check(expression) {
+                        Ok(msg) => msg,
+                        Err(poly_err) => {
+                            let mut temp_worker = worker_factory.and_then(|f| f());
+                            if temp_worker.is_some() {
+                                algebra::check_identity_extended(expression, temp_worker.as_mut())?
+                            } else {
+                                return Err(poly_err.to_string());
+                            }
+                        }
+                    };
                     json!({"kind":"calculation", "text":expression, "outcome":outcome})
                 } else {
                     let kind = match req["kind"].as_str() {

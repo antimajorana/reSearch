@@ -264,6 +264,7 @@ fn mk_state(dir: &std::path::Path, endpoints: LiteratureEndpoints) -> DesktopSta
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(Default::default()),
         chatgpt_test: None,
     };
@@ -528,6 +529,7 @@ fn cited_http_route_requires_auth_and_dispatches_via_api_dispatch() {
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(Default::default()),
         chatgpt_test: None,
     };

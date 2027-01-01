@@ -12,7 +12,7 @@ const EFFORT_LABEL_TAIL_RE = /\s*(?:\((?:low|medium|high|extra\s*high|x-?high|ma
 const PARAM_SIZE_RE = /^\d+(?:\.\d+)?[bm]$/i;
 const DATE_TOKEN_RE = /^(?:19|20)\d{6}$/;
 const SHORT_DATE_RE = /^(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
-const CLI_PROVIDERS = new Set(['claude-cli', 'antigravity']);
+const CLI_PROVIDERS = new Set(['claude-cli', 'antigravity', 'codex-cli']);
 
 let store = { providers: [], pickerSettings: { show_older: false, enabled: {} }, loadedAt: 0, ttlMs: 10 * 60 * 1000 };
 const listeners = new Set();

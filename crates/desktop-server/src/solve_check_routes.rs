@@ -21,9 +21,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tools::{CallOutcome, Registry, Router, ToolHandler, WorkerEpoch};
-use worker::{EpochHandle, Worker};
-#[cfg(windows)]
-use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox, WorkerConfig, WorkerRole};
+use worker::{EpochHandle, Worker, WorkerRole};
 
 struct CheckEpochAdapter {
     epoch: Option<EpochHandle>,
@@ -59,8 +57,7 @@ impl CheckProcessRunner for DesktopCheckRunner {
             .map_err(|_| CheckExecError::Worker("check worker lock poisoned".into()))?;
         let Some(w) = guard.as_mut() else {
             return Err(CheckExecError::Worker(
-                "no contained Python check worker configured (`--python` + Windows AppContainer required)"
-                    .into(),
+                crate::solve_runtime::UNCONFIGURED_CHECK_WORKER_MSG.into(),
             ));
         };
         let (raw, ran_epoch) = match w.run_check(name, handles, params.clone(), timeout, required_epoch)
@@ -80,42 +77,14 @@ impl CheckProcessRunner for DesktopCheckRunner {
     }
 }
 
-#[cfg(windows)]
 fn build_desktop_check_worker(state: &DesktopState, session: &str) -> Result<Option<Worker>, String> {
-    let (Some(python), Some(script)) = (&state.cfg.python, &state.cfg.worker_script) else {
-        return Ok(None);
-    };
-    let sdir = state.cfg.data_dir.join("sessions").join(session);
-    let scratch = sdir.join("check_scratch");
-    let pycache = sdir.join("check_pycache");
-    let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
-            state.cfg.data_dir.clone(),
-            session,
-            python.clone(),
-            script.clone(),
-            scratch.clone(),
-            pycache.clone(),
-        )
-        .map_err(|e| format!("AppContainer check sandbox setup failed: {e}"))?,
-    );
-    Ok(Some(Worker::new_with_role(
-        WorkerConfig {
-            python: python.clone(),
-            script: script.clone(),
-            scratch,
-            pycache,
-            startup_timeout: Duration::from_secs(90),
-            job_memory_limit_bytes: None,
-        },
-        sandbox,
+    crate::solve_runtime::build_configured_worker(
+        state,
+        session,
+        "check_scratch",
+        "check_pycache",
         WorkerRole::Check,
-    )))
-}
-
-#[cfg(not(windows))]
-fn build_desktop_check_worker(_state: &DesktopState, _session: &str) -> Result<Option<Worker>, String> {
-    Ok(None)
+    )
 }
 
 fn build_check_router(

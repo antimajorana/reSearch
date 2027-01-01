@@ -25,6 +25,7 @@ use crate::state::{DesktopState, SessionMeta};
 use crate::turn_runner::SseEventSink;
 use cli_route::antigravity::Antigravity;
 use cli_route::claude::ClaudeCode;
+use cli_route::codex::CodexCli;
 use cli_route::core_tools::core_tool_set_for_profile;
 use cli_route::{run_turn, CoreLaunch, Recorder, SessionGuard, StopHandle, TurnEnd, TurnSpec, VendorCli};
 use research_tools::tool_profile::TOOL_PROFILE_FIELD;
@@ -82,6 +83,7 @@ pub(crate) fn run_cli_turn(
     let auth_env = |n: &str| {
         if n == cli_route::env_auth::ALLOW_ENV_AUTH_VAR
             || n == cli_route::antigravity::ALLOW_ENV_AUTH_VAR
+            || n == cli_route::codex::ALLOW_CODEX_ENV_AUTH_VAR
         {
             std::env::var_os(n)
         } else {
@@ -99,6 +101,11 @@ pub(crate) fn run_cli_turn(
                 let allowed = cli_route::antigravity::check_env_auth(&auth_env)?;
                 let opted = cli_route::env_auth::flag_set(cli_route::antigravity::ALLOW_ENV_AUTH_VAR, &auth_env);
                 (Box::new(Antigravity::new()), allowed, opted, state.cfg.agy_exe.as_deref())
+            }
+            CliRouteKind::Codex => {
+                let allowed = cli_route::codex::check_env_auth(&auth_env)?;
+                let opted = cli_route::env_auth::flag_set(cli_route::codex::ALLOW_CODEX_ENV_AUTH_VAR, &auth_env);
+                (Box::new(CodexCli), allowed, opted, state.cfg.codex_exe.as_deref())
             }
         };
     if stop.is_stopped() {
@@ -188,6 +195,7 @@ pub(crate) fn run_cli_turn(
     let work = sdir.join(match kind {
         CliRouteKind::Claude => "work",
         CliRouteKind::Antigravity => "agy",
+        CliRouteKind::Codex => "codex",
     });
     let (scratch, pycache) = (sdir.join("scratch"), sdir.join("pycache"));
     for d in [&work, &scratch, &pycache] {
@@ -266,6 +274,8 @@ pub(crate) fn run_cli_turn(
             "denied_permission_kinds": cli_route::antigravity::DENIED_KINDS,
             "fail_closed_on_builtin_execution": true,
         });
+    } else if kind == CliRouteKind::Codex {
+        start_fields["route_label"] = json!(crate::codex_cli::CODEX_LABEL);
     }
     if !allowed_env.is_empty() {
         start_fields["env_auth_vars_allowed"] = json!(allowed_env);
@@ -273,9 +283,18 @@ pub(crate) fn run_cli_turn(
     if req.get("solve_repair_continuation").and_then(Value::as_bool) == Some(true) {
         start_fields["repair_round"] = json!(true);
     }
+    if let Some(ga) = req
+        .get("guided_action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        start_fields["guided_action"] = json!(ga);
+    }
     let tool_config = match kind {
         CliRouteKind::Claude => sdir.join(cli_route::TOOL_CONFIG_FILE),
         CliRouteKind::Antigravity => work.join(cli_route::antigravity::TOOL_CONFIG_REL),
+        CliRouteKind::Codex => sdir.join("codex-mcp.toml"),
     };
     let spec = TurnSpec {
         session: session_id,
@@ -326,6 +345,7 @@ pub(crate) fn run_cli_turn(
         TurnEnd::Completed { init_verified: false, .. } => match kind {
             CliRouteKind::Claude => Err("Claude Code ended without a verified system/init event; turn aborted".to_string()),
             CliRouteKind::Antigravity => Err(format!("{cli} ended without a verified init event; turn aborted")),
+            CliRouteKind::Codex => Err(format!("{cli} ended without a verified handshake event; turn aborted")),
         },
         TurnEnd::Completed { exit_code, .. } => Err(format!("{cli} exited with code {exit_code:?}")),
         TurnEnd::Aborted(reason) => Err(format!("turn aborted: {reason}")),
@@ -351,7 +371,7 @@ pub fn is_cli_auth_error(reason: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// Update [`DesktopState::claude_auth_error`] or [`DesktopState::agy_auth_error`] from a CLI turn outcome.
+/// Update [`DesktopState::claude_auth_error`], [`DesktopState::agy_auth_error`], or [`DesktopState::codex_auth_error`] from a CLI turn outcome.
 pub fn record_cli_turn_auth(state: &DesktopState, kind: CliRouteKind, end: &TurnEnd) {
     if kind == CliRouteKind::Claude {
         if let Ok(mut cache) = state.claude_auth_cache.lock() {
@@ -361,6 +381,7 @@ pub fn record_cli_turn_auth(state: &DesktopState, kind: CliRouteKind, end: &Turn
     let slot = match kind {
         CliRouteKind::Claude => &state.claude_auth_error,
         CliRouteKind::Antigravity => &state.agy_auth_error,
+        CliRouteKind::Codex => &state.codex_auth_error,
     };
     let mut changed = false;
     match end {
@@ -388,14 +409,32 @@ pub fn sweep_session_tool_config(state: &DesktopState, session_id: &str) {
     let live = state.active_turns.lock().map(|a| a.contains(session_id)).unwrap_or(true);
     if let Ok(dir) = state.session_dir(session_id) {
         cli_route::remove_stale_tool_config(&dir, live);
+        if !live {
+            let codex_cfg = dir.join("codex-mcp.toml");
+            if codex_cfg.is_file() {
+                let _ = std::fs::remove_file(codex_cfg);
+            }
+        }
     }
 }
 
 /// [`sweep_session_tool_config`] for every session, at server start.
 pub fn sweep_all_tool_configs(state: &DesktopState) -> usize {
-    cli_route::sweep_stale_tool_configs(&state.cfg.data_dir, &|id| {
+    let mut removed = cli_route::sweep_stale_tool_configs(&state.cfg.data_dir, &|id| {
         state.active_turns.lock().map(|a| a.contains(id)).unwrap_or(true)
-    })
+    });
+    if let Ok(rd) = std::fs::read_dir(state.cfg.data_dir.join("sessions")) {
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            let id = name.to_string_lossy();
+            let live = state.active_turns.lock().map(|a| a.contains(id.as_ref())).unwrap_or(true);
+            let codex_cfg = entry.path().join("codex-mcp.toml");
+            if !live && codex_cfg.is_file() && std::fs::remove_file(codex_cfg).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
 }
 
 /// `POST /api/sessions/{id}/stop`: delegates to [`crate::turn_control::handle_stop_turn`].

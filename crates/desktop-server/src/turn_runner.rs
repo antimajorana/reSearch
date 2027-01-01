@@ -258,8 +258,8 @@ pub(crate) fn run_autonomous_desktop_turn(
         &ui,
     )?;
 
-    let max_turns = parse_positive_limit(&req, "max_turns", DEFAULT_MAX_TURNS)?;
-    let max_tokens = parse_positive_limit(&req, "max_tokens", DEFAULT_MAX_TOKENS)?;
+    let max_turns = parse_positive_limit(req, "max_turns", DEFAULT_MAX_TURNS)?;
+    let max_tokens = parse_positive_limit(req, "max_tokens", DEFAULT_MAX_TOKENS)?;
     let model = agent::admit_turn_inputs(&model, max_turns, max_tokens, prompt)?;
     if cancel.is_cancelled() {
         return Err("stopped by user".into());

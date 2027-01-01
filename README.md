@@ -6,8 +6,8 @@ reSearch is an AI research workbench for mathematics and theoretical physics. As
 
 ## Get started
 
-1. Run the installer and open **reSearch** from the Start menu. Setup includes Python, SymPy, NumPy, and mpmath. The desktop window uses Microsoft Edge WebView2. The installer is unsigned.
-2. Choose **Connect model** to run an AI session. For example, connect Gemini with an API key or select a local model served by Ollama. You can also open **Projects** and organize papers and notes before connecting a model.
+1. Run the installer and open **reSearch** from the Start menu. Setup includes Python, SymPy, NumPy, and mpmath. The desktop window uses Microsoft Edge WebView2. The installer is unsigned (code signing still requires a Windows certificate).
+2. Choose **Connect model** to run an AI session. For example, connect Gemini with an API key, sign in with ChatGPT, use Claude Code / Codex CLI / Antigravity, or select a local model served by Ollama. You can also open **Projects** and organize papers and notes before connecting a model.
 
 ## Your first calculation
 
@@ -17,29 +17,29 @@ How quickly does the sum of the first $N$ inverse squares approach $\pi^2/6$? Th
 2. Open **Canvas → Proof DAG** and select the numerical check. Check the reported errors against 0.03077, 0.01550, and 0.00778. Each doubling roughly halves the error. You can see why by comparing the omitted tail with the integral of $1/x^2$ from $N$ to infinity, which gives the upper bound $1/N$.
 3. Open **Canvas → LaTeX → Reproducible ZIP** to share the calculation. The archive includes the report, bibliography, recorded computation, and replay instructions.
 
-The **Verified** review mode asks a verifier to examine the reasoning in a fresh context. Choose **Trace a claim** beneath an answer to inspect the evidence for one statement or request an individual review. Select an assumption in the proof graph to see its downstream conclusions. **Check record integrity** checks the saved events and files. With Lean 4 installed, ask the Lean worker to type-check a precise statement. For a proof using Physlib, attach a Lean workspace with the library already built.
+The **Verified** review mode asks a verifier to examine the reasoning in a fresh context. Choose **Trace a claim** beneath an answer to inspect the evidence for one statement or request an individual review. Select an assumption in the proof graph to see its downstream conclusions. **Check record integrity** checks saved events and files, including `solve.swarm` branch blobs from parallel exploration (`explore_approaches`). With Lean 4 installed, `lean_verify` type-checks a statement and audits dependencies with `#print axioms`. For a proof using Physlib, attach a Lean workspace with the library already built. Installed external CAS engines (SageMath, PARI/GP, Cadabra2, FORM, Julia, Maxima) are detected in **Settings → Advanced** for approval-gated `external_cas_eval`, alongside outbound stdio MCP servers (`mcp_servers.json`).
 
 ## Bring your own research
 
-Click the **reSearch** logo to return to the start page. If you switch tasks before submitting, choose **Explore** to resume an idea or reopen the same **Solve** or **Investigate** session in the sidebar. The open window keeps unsent drafts, including any paper selected for upload. Reloading or closing the window clears these drafts.
+Click the **reSearch** logo to return to the start page. If you switch tasks before submitting, choose **Explore** to resume an idea or reopen the same **Solve** or **Investigate** session in the sidebar. The workbench persists unsent text drafts across reloads in `localStorage` (up to 16 KiB per draft, cleared on discard or send, and degrading safely if storage is unavailable); staged file uploads clear on reload or close.
 
 | When you want to… | Where to start |
 | --- | --- |
 | Understand a paper | Choose **Investigate a paper**. Paste an arXiv ID or DOI and click **Open**, or choose a file. For a searchable PDF or TeX file, leave the question blank and click **Find main results** to see the structure without a model. With a model connected, enter a question before uploading for an answer with line citations. |
 | Find related work | Choose **Explore an idea**. Describe the idea, add any paper IDs you already know, and review the proposed searches. Select **Offline** to search only your library. |
-| Work through a calculation or proof | Choose **Solve a problem** and enter the statement. Set the total model call limit. Select **Ask before running** to save the setup and review it before starting a run. |
+| Work through a calculation or proof | Choose **Solve a problem** and enter the statement. Set the total model call limit under **Limits & review**. Select **Ask before running** to save the setup and review it before starting a run. |
 | Derive a field equation | Choose **Check a derivation**. Set the metric signature and units in **Research options → Conventions** so the agent uses your notation. |
 | Check a citation against a paper | Use **Attach** to add the paper to your message, then **Send**. Open **Canvas → Sources** to search the ingested text and read the cited lines in context. |
-| Carry a result into the next session | Open **Projects** to keep findings, open questions, and a bibliography together. Use **Experiments** to compare approaches or **Validation** to record a reference value and tolerances before running a calculation. |
+| Carry a result into the next session | Open **Projects** to keep findings, open questions, a bibliography, and consolidated cross-session project memory together. Use **Experiments** to compare approaches or **Validation** to record a reference value and tolerances before running a calculation. |
 
-To work through a problem together, open **Solve**, enter your problem and enable **Work together**. Use ChatGPT or an API model. Choose **Compare approaches** to see possible routes. Select one or write your own, add a constraint such as “Use only elementary estimates”, and choose **Take first step**.
+To work through a problem together, open **Solve**, enter your problem and enable **Work together**. Use Claude Code, Codex CLI, Antigravity, ChatGPT, or an API model—guided turns run with full `solve/1` tool fusion and CLI parity. Choose **Compare approaches** to see possible routes. Select one or write your own, add a constraint such as “Use only elementary estimates”, and choose **Take first step**.
 
 The app stops after one response. Use **Explain**, **Check my work** or **Recap** to stay on the same step. To challenge a deduction, choose **Revise step** and describe the gap. The original remains in **Earlier exchanges**. Choose **Other approaches** to reconsider the method or **Take next step** to advance. You can reopen the session from the sidebar. The panel shows up to 64 exchanges, and each request includes the starting direction, recent exchanges and selected excerpts from earlier work. Restate any crucial detail if the model loses track.
 
 Use **Notebook** to record assumptions, accepted results, failed approaches and open questions. Choose **Add note** on an exchange to link it to that response. A revised step puts its linked results on hold until you edit and confirm them. A refused revision keeps them active. Active notes, saved checks and given steps, including inherited premises, accompany subsequent requests. Your notebook stays with this problem across restarts. Changing the mathematical problem starts a new discussion.
 
 - **Branch here** copies a discussion and its notes. Branching from an earlier exchange restores the notes as of that exchange. Use **Branches** to compare paths and switch back. Up to 12 branches share one model call limit. Each holds up to 32 entries totaling 12,000 characters.
-- **Check algebra** expands a polynomial equality exactly on this computer. Try `(x+y)^2=x^2+y^2` for a counterexample. Use single letters, integer or rational coefficients, explicit multiplication and powers from 1 through 16. The checker rejects undefined division, variable denominators, unsupported syntax and overly large expansions. Its conclusion covers only the entered identity.
+- **Check algebra** checks polynomial equalities directly and general symbolic identities via SymPy inside the isolated Python worker (for example trig, exponential, log, or calculus identities, with strict input validation). Try `(x+y)^2=x^2+y^2` for a counterexample. Its conclusion covers only the entered identity.
 - **Second opinion** sends the current step, its context and your active notes to the selected second model for one response. Choose a different model in **Edit setup**. This feedback can contain errors. **Challenge me** asks the solver for a focused objection or question without advancing the step.
 - **Try a benchmark problem** loads one of four problems with known solutions or two open research questions. Use **Evaluate** to see a suggested challenge, reveal the reference, run a small local experiment and score the branch. Scores and grading comments stay out of both models’ prompts. See the [evaluation guide](docs/guided-evaluation.md).
 
@@ -55,7 +55,7 @@ When Explore asks for approval, review the queries or paper IDs in either tab. C
 
 In **Research**, a completed review that finds errors can trigger a revision. If the verifier returns an incomplete review, the answer stays visible as an unverified draft. **Draft a follow-up check** puts a question in the composer for you to edit before sending.
 
-See the in-app **Settings → User Guide** for more workflows. For command-line use, model providers, approvals, and development commands, see the [reference](docs/reference.md). The [threat model](THREAT-MODEL.md) describes how reSearch handles local files and isolates Python calculations on Windows.
+See the in-app **Settings → User Guide** for more workflows. For command-line use, model providers, approvals, and development commands, see the [reference](docs/reference.md). The [threat model](THREAT-MODEL.md) describes how reSearch handles local files and isolates Python calculations via Windows `AppContainer`, Linux `bubblewrap`, and macOS `sandbox-exec`.
 
 ## License
 

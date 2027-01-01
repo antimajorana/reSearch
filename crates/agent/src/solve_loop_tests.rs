@@ -206,24 +206,12 @@ fn make_solve_router(
 
 fn base_cfg<'a>(env: Arc<ResearchEnv>, gate: Arc<SolveGate>) -> SolveLoopConfig<'a> {
     SolveLoopConfig {
-        model_requested: "claude-sonnet-4-5".into(),
-        model: "claude-sonnet-4-5".into(),
-        max_tokens: 4096,
-        reasoning_effort: None,
-        containment: "test".into(),
-        contained: true,
-        prompt: "Solve it.".into(),
-        run_id: Some("run-test-1".into()),
-        context_window_chars: 400_000,
-        brief_budget_chars: 16_000,
-        extra_prompt_sections: Vec::new(),
-        env,
-        solve_gate: Some(gate),
-        canonicalizer: Some(&MockCanonicalizer),
-        worker_runtime: None,
-        hooks: None,
-        human: None,
-        cancel: None,
+        model_requested: "claude-sonnet-4-5".into(), model: "claude-sonnet-4-5".into(),
+        max_tokens: 4096, reasoning_effort: None, containment: "test".into(), contained: true,
+        prompt: "Solve it.".into(), run_id: Some("run-test-1".into()),
+        context_window_chars: 400_000, brief_budget_chars: 16_000,
+        extra_prompt_sections: Vec::new(), env, solve_gate: Some(gate),
+        canonicalizer: Some(&MockCanonicalizer), worker_runtime: None, hooks: None, human: None, cancel: None,
     }
 }
 
@@ -413,57 +401,28 @@ fn auto_checkpoint_60_percent_d6_repair_and_worker_restart_restage() {
 
 #[test]
 fn fresh_run_supplies_matching_lessons_once_and_resume_uses_frozen_brief() {
-    use research_tools::lessons_capture::{
-        LessonScope, LessonSourceKind, SaveLessonRequest, UserLessonsStore,
-    };
+    use research_tools::lessons_capture::{LessonScope, LessonSourceKind, SaveLessonRequest, UserLessonsStore};
     use research_tools::lessons_prompt::LESSONS_PROMPT_HEADING;
     use research_tools::paper_key::{Mode, NodeRef};
 
     let tmp = tempfile::tempdir().unwrap();
     let store = UserLessonsStore::open(tmp.path()).unwrap();
-    let origin = NodeRef {
-        session: "s-prev".into(),
-        mode: Mode::Solve,
-        id: "e-1".into(),
-        paper: None,
-        node_fp: None,
-    };
-    let solve_note = store
-        .save_lesson(SaveLessonRequest {
-            text: "Use mostly-minus metric (+,-,-,-) here.".into(),
-            scope: LessonScope::mode(Mode::Solve),
-            from: origin.clone(),
-            source_kind: LessonSourceKind::StepCorrection,
-            model_summary: false,
-            created_ms: Some(1_000),
-        })
-        .unwrap();
-    let _explore_only = store
-        .save_lesson(SaveLessonRequest {
-            text: "Explore-only note must stay excluded from Solve.".into(),
-            scope: LessonScope::mode(Mode::Explore),
-            from: origin,
-            source_kind: LessonSourceKind::ExploreCorrection,
-            model_summary: false,
-            created_ms: Some(2_000),
-        })
-        .unwrap();
+    let origin = NodeRef { session: "s-prev".into(), mode: Mode::Solve, id: "e-1".into(), paper: None, node_fp: None };
+    let solve_note = store.save_lesson(SaveLessonRequest {
+        text: "Use mostly-minus metric (+,-,-,-) here.".into(), scope: LessonScope::mode(Mode::Solve),
+        from: origin.clone(), source_kind: LessonSourceKind::StepCorrection, model_summary: false, created_ms: Some(1_000),
+    }).unwrap();
+    let _explore_only = store.save_lesson(SaveLessonRequest {
+        text: "Explore-only note must stay excluded from Solve.".into(), scope: LessonScope::mode(Mode::Explore),
+        from: origin, source_kind: LessonSourceKind::ExploreCorrection, model_summary: false, created_ms: Some(2_000),
+    }).unwrap();
 
     let ledger = Ledger::open(tmp.path()).unwrap();
     seed_setup(&ledger, "s-les", 48, 60, 3);
-    let (_, router, gate) = make_solve_router(
-        tmp.path(),
-        "s-les",
-        Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true)),
-        Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(json!({}))),
-        Arc::new(DenySympyApprover),
-    );
+    let (_, router, gate) = make_solve_router(tmp.path(), "s-les", Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true)), Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(json!({}))), Arc::new(DenySympyApprover));
     let cfg = base_cfg(Arc::new(ResearchEnv::new(tmp.path())), gate);
     let tr = MockTransport::new(vec![tool_resp("a1", "sympy_eval", json!({ "code": "1+1" }))]);
-    assert_eq!(
-        run_solve_loop(&tr, &router, &ledger, &cfg, &mut NoopSink).unwrap(),
-        SessionOutcome::Paused { turns: 1, reason: "approval_needed".into() }
-    );
+    assert_eq!(run_solve_loop(&tr, &router, &ledger, &cfg, &mut NoopSink).unwrap(), SessionOutcome::Paused { turns: 1, reason: "approval_needed".into() });
 
     let reqs = tr.seen_requests.lock().unwrap();
     let sys = reqs[0].system.as_deref().unwrap();
@@ -474,20 +433,11 @@ fn fresh_run_supplies_matching_lessons_once_and_resume_uses_frozen_brief() {
 
     // Mutate and delete the live lesson before resuming; resume must read frozen ledger only.
     store.delete_lesson(&solve_note.id).unwrap();
-    let (_, router_r, gate_r) = make_solve_router(
-        tmp.path(),
-        "s-les",
-        Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true)),
-        Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(json!({}))),
-        Arc::new(TestApproveAll),
-    );
+    let (_, router_r, gate_r) = make_solve_router(tmp.path(), "s-les", Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true)), Arc::new(|_: &CallCtx<'_>, _: &Value| Ok(json!({}))), Arc::new(TestApproveAll));
     let mut cfg_r = base_cfg(Arc::new(ResearchEnv::new(tmp.path())), gate_r);
     cfg_r.prompt = "Continue.".into();
     let tr_r = MockTransport::new(vec![end_resp("Done.")]);
-    assert_eq!(
-        resume_solve_loop(&tr_r, &router_r, &ledger, &cfg_r, &mut NoopSink).unwrap(),
-        SessionOutcome::Completed { turns: 1, stop_reason: "end_turn".into() }
-    );
+    assert_eq!(resume_solve_loop(&tr_r, &router_r, &ledger, &cfg_r, &mut NoopSink).unwrap(), SessionOutcome::Completed { turns: 1, stop_reason: "end_turn".into() });
     let res_reqs = tr_r.seen_requests.lock().unwrap();
     let brief_msg = format!("{:?}", res_reqs[0].messages);
     assert!(brief_msg.contains("Use mostly-minus metric (+,-,-,-) here."));
@@ -579,4 +529,66 @@ fn resume_at_exhausted_run_budget_opens_no_leg_but_leg_cap_resumes() {
             assert!(resumed, "a leg-cap pause still opens a new leg");
         }
     }
+}
+
+#[test]
+fn guided_turns_enforce_tool_policies_and_stop_after_end_turn() {
+    use crate::solve_prompts::GuidedSolveTurn;
+    struct GuidedHook { turn: GuidedSolveTurn, extra: Vec<ToolSpec> }
+    impl SolveHostHooks for GuidedHook {
+        fn guided_turn(&self) -> Option<&GuidedSolveTurn> { Some(&self.turn) }
+        fn extra_tool_specs(&self) -> Vec<ToolSpec> { self.extra.clone() }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(tmp.path()).unwrap();
+    let sympy_calls = Arc::new(AtomicUsize::new(0));
+    let sc = Arc::clone(&sympy_calls);
+    let sympy: Arc<dyn ToolHandler> = Arc::new(move |_: &CallCtx<'_>, _: &Value| {
+        sc.fetch_add(1, Ordering::SeqCst);
+        Ok(json!({ "ok": true, "value": "2", "error": Value::Null }))
+    });
+    let ep = || Arc::new(StubEpoch(Arc::new(AtomicU64::new(1)), true));
+
+    // (a) guided "approaches" sends tools: [] and keeps discussion-only prompt.
+    seed_setup(&ledger, "s-g-app", 48, 60, 3);
+    let (env_a, router_a, gate_a) = make_solve_router(tmp.path(), "s-g-app", ep(), Arc::clone(&sympy), Arc::new(TestApproveAll));
+    let h_a = GuidedHook { turn: GuidedSolveTurn { action: "approaches", message: "Compare two ways.".into() }, extra: vec![] };
+    let mut cfg_a = base_cfg(env_a, gate_a);
+    cfg_a.hooks = Some(&h_a);
+    let tr_a = MockTransport::new(vec![end_resp("### 1. Direct\n### 2. Induction")]);
+    assert_eq!(run_solve_loop(&tr_a, &router_a, &ledger, &cfg_a, &mut NoopSink).unwrap(), SessionOutcome::Completed { turns: 1, stop_reason: "end_turn".into() });
+    let reqs_a = tr_a.seen_requests.lock().unwrap();
+    assert!(reqs_a[0].tools.is_empty());
+    assert!(reqs_a[0].system.as_deref().unwrap().contains("No tools are available."));
+    let ev_a = ledger.read_session("s-g-app").unwrap();
+    assert_eq!(ev_a.iter().find(|e| e.kind == "session.start").unwrap().payload["tool_defs"], json!([]));
+
+    // (b) guided "step" sends filtered tools (incl. sympy_eval, excl. solve_finish), runs a tool, stops after EndTurn.
+    seed_setup(&ledger, "s-g-step", 48, 60, 3);
+    let (env_s, router_s, gate_s) = make_solve_router(tmp.path(), "s-g-step", ep(), Arc::clone(&sympy), Arc::new(TestApproveAll));
+    let h_s = GuidedHook { turn: GuidedSolveTurn { action: "step", message: "Take step 1.".into() }, extra: vec![] };
+    let mut cfg_s = base_cfg(env_s, gate_s);
+    cfg_s.hooks = Some(&h_s);
+    let tr_s = MockTransport::new(vec![tool_resp("gs1", "sympy_eval", json!({ "code": "1+1" })), end_resp("Step 1 gives 2.")]);
+    assert_eq!(run_solve_loop(&tr_s, &router_s, &ledger, &cfg_s, &mut NoopSink).unwrap(), SessionOutcome::Completed { turns: 2, stop_reason: "end_turn".into() });
+    let reqs_s = tr_s.seen_requests.lock().unwrap();
+    let names_s: Vec<&str> = reqs_s[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names_s.contains(&"sympy_eval") && !names_s.contains(&"solve_finish"));
+    assert_eq!(sympy_calls.load(Ordering::SeqCst), 1);
+    assert!(!reqs_s[0].system.as_deref().unwrap().contains("No tools are available."));
+    assert!(format!("{:?}", reqs_s[1].messages).contains("ToolResult"));
+
+    // (c) guided "review" sends read-only/verification tools only (excl. step_record, solve_finish, fs_write).
+    seed_setup(&ledger, "s-g-rev", 48, 60, 3);
+    let (env_r, router_r, gate_r) = make_solve_router(tmp.path(), "s-g-rev", ep(), sympy, Arc::new(TestApproveAll));
+    let fake_write = ToolSpec { name: "fs_write".into(), description: "write".into(), input_schema: json!({}) };
+    let h_r = GuidedHook { turn: GuidedSolveTurn { action: "review", message: "Review step e-1.".into() }, extra: vec![fake_write] };
+    let mut cfg_r = base_cfg(env_r, gate_r);
+    cfg_r.hooks = Some(&h_r);
+    let tr_r = MockTransport::new(vec![end_resp("Step e-1 follows.")]);
+    assert_eq!(run_solve_loop(&tr_r, &router_r, &ledger, &cfg_r, &mut NoopSink).unwrap(), SessionOutcome::Completed { turns: 1, stop_reason: "end_turn".into() });
+    let reqs_r = tr_r.seen_requests.lock().unwrap();
+    let names_r: Vec<&str> = reqs_r[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names_r.contains(&"sympy_eval") && names_r.contains(&"check_run") && names_r.contains(&"expr_show") && names_r.contains(&"ledger_query"));
+    assert!(!names_r.contains(&"step_record") && !names_r.contains(&"solve_finish") && !names_r.contains(&"fs_write") && !names_r.contains(&"ledger_supersede"));
 }

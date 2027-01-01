@@ -184,6 +184,200 @@ pub(super) fn check(input: &str) -> Checked<String> {
     Ok(note)
 }
 
+pub(super) const SYMPY_IDENTITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+const FORBIDDEN_WORDS: &[&str] = &[
+    "import", "exec", "eval", "open", "compile", "getattr", "setattr", "delattr", "hasattr",
+    "globals", "locals", "vars", "dir", "input", "breakpoint", "system", "popen", "subprocess",
+    "os", "sys", "builtins", "lambda", "def", "class", "for", "while", "with", "try", "except",
+    "raise", "yield", "return", "from", "pass", "del", "print", "type", "object", "dict", "list",
+    "tuple", "set", "str", "repr", "format", "bytes", "memoryview", "range", "map", "filter",
+    "execfile", "reload", "help", "exit", "quit",
+];
+
+/// Validate an identity candidate strictly before passing it to `sympy_parser.parse_expr`
+/// inside an isolated Python worker. Rejects attributes, underscores, quotes, semicolons,
+/// brackets, Python keywords/builtins, and anything other than a single `=` equality.
+pub(super) fn validate_sympy_identity_input(input: &str) -> Result<(&str, &str), &'static str> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || !trimmed.is_ascii() || trimmed.len() > 512 {
+        return Err(SYNTAX);
+    }
+    let bytes = trimmed.as_bytes();
+    let mut eq_idx: Option<usize> = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        let allowed = b.is_ascii_alphanumeric()
+            || matches!(b, b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',' | b' ' | b'=');
+        let decimal_dot = b == b'.'
+            && i > 0
+            && i + 1 < bytes.len()
+            && bytes[i - 1].is_ascii_digit()
+            && bytes[i + 1].is_ascii_digit();
+        if !allowed && !decimal_dot {
+            return Err("Unsafe or unsupported character in symbolic identity.");
+        }
+        if b == b'=' {
+            if eq_idx.is_some() {
+                return Err("Enter a single equality with =.");
+            }
+            eq_idx = Some(i);
+        }
+    }
+    let Some(pos) = eq_idx else {
+        return Err("Enter a single equality with =.");
+    };
+    let lhs = trimmed[..pos].trim();
+    let rhs = trimmed[pos + 1..].trim();
+    if lhs.is_empty() || rhs.is_empty() {
+        return Err("Enter expressions on both sides of =.");
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let word = &trimmed[start..i];
+            if FORBIDDEN_WORDS.iter().any(|bad| bad.eq_ignore_ascii_case(word)) {
+                return Err("Unsafe keyword or identifier in symbolic identity.");
+            }
+        } else {
+            i += 1;
+        }
+    }
+    Ok((lhs, rhs))
+}
+
+fn build_sympy_identity_script(lhs: &str, rhs: &str) -> Result<String, String> {
+    let lhs_json = serde_json::to_string(lhs).map_err(|e| e.to_string())?;
+    let rhs_json = serde_json::to_string(rhs).map_err(|e| e.to_string())?;
+    Ok(format!(
+        r#"import json, re, sympy
+from sympy.parsing.sympy_parser import parse_expr, standard_transformations, implicit_multiplication_application, convert_xor
+_LOCAL = {{
+    "sin": sympy.sin, "cos": sympy.cos, "tan": sympy.tan, "cot": sympy.cot,
+    "sec": sympy.sec, "csc": sympy.csc, "asin": sympy.asin, "acos": sympy.acos,
+    "atan": sympy.atan, "atan2": sympy.atan2, "sinh": sympy.sinh, "cosh": sympy.cosh,
+    "tanh": sympy.tanh, "asinh": sympy.asinh, "acosh": sympy.acosh, "atanh": sympy.atanh,
+    "exp": sympy.exp, "log": sympy.log, "ln": sympy.log, "sqrt": sympy.sqrt,
+    "cbrt": sympy.cbrt, "Abs": sympy.Abs, "abs": sympy.Abs,
+    "factorial": sympy.factorial, "gamma": sympy.gamma, "beta": sympy.beta,
+    "binomial": sympy.binomial, "erf": sympy.erf, "erfc": sympy.erfc,
+    "pi": sympy.pi, "E": sympy.E, "e": sympy.E, "I": sympy.I, "oo": sympy.oo,
+    "diff": sympy.diff, "integrate": sympy.integrate, "limit": sympy.limit,
+    "series": sympy.series, "simplify": sympy.simplify, "expand": sympy.expand,
+    "factor": sympy.factor, "trigsimp": sympy.trigsimp,
+    "Sum": sympy.Sum, "Product": sympy.Product,
+    "Integral": sympy.Integral, "Derivative": sympy.Derivative,
+    "Rational": sympy.Rational, "Pow": sympy.Pow, "Mul": sympy.Mul, "Add": sympy.Add,
+}}
+_GLOBAL = {{"__builtins__": {{}}, "Integer": sympy.Integer, "Float": sympy.Float, "Rational": sympy.Rational, "Symbol": sympy.Symbol}}
+_TRANS = standard_transformations + (implicit_multiplication_application, convert_xor)
+def _safe_parse(src):
+    local = dict(_LOCAL)
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9]*", src):
+        if tok not in local:
+            local[tok] = sympy.Symbol(tok)
+    return parse_expr(src, local_dict=local, global_dict=_GLOBAL, transformations=_TRANS)
+def _run():
+    lhs = _safe_parse({lhs_json})
+    rhs = _safe_parse({rhs_json})
+    if not isinstance(lhs, sympy.Expr) or not isinstance(rhs, sympy.Expr):
+        return {{"ok": False, "error": "Both sides must parse to scalar symbolic expressions."}}
+    raw_diff = lhs - rhs
+    diff = sympy.simplify(raw_diff)
+    if diff == 0:
+        return {{"ok": True, "holds": True}}
+    for fn in (
+        lambda d: sympy.simplify(sympy.expand(d)),
+        lambda d: sympy.simplify(sympy.expand_trig(sympy.expand(d))),
+        lambda d: sympy.cancel(sympy.trigsimp(d)),
+        lambda d: sympy.simplify(raw_diff.doit()),
+    ):
+        try:
+            if fn(diff) == 0:
+                return {{"ok": True, "holds": True}}
+        except Exception:
+            pass
+    syms = sorted(diff.free_symbols, key=lambda s: s.name)
+    witness = None
+    if syms:
+        samples = [0, 1, -1, 2, -2, 3, sympy.Rational(1, 2), sympy.Rational(3, 2)]
+        for i in range(24):
+            pt = {{s: samples[(i + j * (1 + i // 8)) % len(samples)] for j, s in enumerate(syms)}}
+            try:
+                val = complex(diff.subs(pt).evalf())
+                if abs(val) > 1e-7 and val == val and abs(val) < 1e30:
+                    witness = ", ".join(f"{{s}}={{pt[s]}}" for s in syms)
+                    break
+            except Exception:
+                continue
+    res_s = str(diff)
+    if len(res_s) > 160:
+        res_s = res_s[:157] + "..."
+    return {{"ok": True, "holds": False, "residual": res_s, "witness": witness}}
+try:
+    print(json.dumps(_run()))
+except Exception as exc:
+    print(json.dumps({{"ok": False, "error": str(exc)[:200]}}))
+"#
+    ))
+}
+
+/// Exact polynomial identity check first; if outside the pure polynomial grammar and an isolated
+/// `WorkerRole::Solver` worker is provided, falls back to symbolic SymPy verification (15 s cap).
+pub(super) fn check_identity_extended(
+    input: &str,
+    worker_opt: Option<&mut worker::Worker>,
+) -> Result<String, String> {
+    if let Ok(msg) = check(input) {
+        return Ok(msg);
+    }
+    let poly_err = check(input).expect_err("failed above");
+    let Some(worker) = worker_opt else {
+        return Err(poly_err.to_string());
+    };
+    let (lhs, rhs) = validate_sympy_identity_input(input).map_err(|e| e.to_string())?;
+    let script = build_sympy_identity_script(lhs, rhs)?;
+    let (val, _) = match worker.evaluate_with_exprs(&script, None, SYMPY_IDENTITY_TIMEOUT, None) {
+        Ok(res) => res,
+        Err(worker::WorkerError::Timeout(_)) => {
+            return Err("Symbolic check timed out after 15 s.".into());
+        }
+        Err(_) => return Err(poly_err.to_string()),
+    };
+    let stdout = val.get("stdout").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+    let Some(last_line) = stdout.lines().rev().find(|l| !l.trim().is_empty()) else {
+        return Err(poly_err.to_string());
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(last_line) else {
+        return Err(poly_err.to_string());
+    };
+    if parsed.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let msg = parsed.get("error").and_then(serde_json::Value::as_str).unwrap_or(poly_err);
+        return Err(format!("SymPy could not check that identity: {msg}"));
+    }
+    if parsed.get("holds").and_then(serde_json::Value::as_bool) == Some(true) {
+        let caveat = if lhs.contains('/') || rhs.contains('/') {
+            "Identity holds (verified symbolically via SymPy; preserve domain restrictions for denominators)."
+        } else {
+            "Identity holds (verified symbolically via SymPy)."
+        };
+        return Ok(caveat.into());
+    }
+    let residual = parsed.get("residual").and_then(serde_json::Value::as_str).unwrap_or("nonzero");
+    let mut note = format!("Not an identity (SymPy residual: {residual}).");
+    if let Some(witness) = parsed
+        .get("witness")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        note.push_str(&format!(" They disagree at {witness}."));
+    }
+    Ok(note)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +397,37 @@ mod tests {
                   "x=1.0", "x==x", "x^-1=2", "999999999999999999^16=1", "(a+b+c+d+e+f)^16=0"] {
             assert!(check(s).is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn sympy_identity_validator_blocks_injection_and_accepts_math() {
+        for good in [
+            "sin(x)^2 + cos(x)^2 = 1",
+            "exp(I*pi) + 1 = 0",
+            "0.5*x + 0.5*x = x",
+            "log(x*y) = log(x) + log(y)",
+            "diff(x^3, x) = 3*x^2",
+        ] {
+            assert!(validate_sympy_identity_input(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "1=1; import os",
+            "x.__class__=1",
+            "__import__('os')=1",
+            "open('/etc/passwd')=1",
+            "exec('1')=1",
+            "x=y=z",
+            "x==x",
+            "x = [1, 2]",
+            "x.y = 1",
+            "x\n=1",
+            "x = 'abc'",
+            "eval(1)=1",
+        ] {
+            assert!(validate_sympy_identity_input(bad).is_err(), "{bad}");
+        }
+        assert!(check_identity_extended("x/x=1", None).is_err());
+        assert!(check_identity_extended("(x+1)^2=x^2+2*x+1", None).unwrap().starts_with("Identity holds"));
     }
 }

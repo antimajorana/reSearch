@@ -1,5 +1,6 @@
 // Each action is a draft until the researcher explicitly submits it.
 import { createNotebook } from './solve_notebook.js';
+import { clearDraft, loadDraft, saveDraft } from './solve_state_roles.js';
 
 const ACTIONS = {
   challenge: ['Challenge me', 'Ask a critical question', 'Describe your argument or leave blank to challenge the current proposal…'],
@@ -76,6 +77,13 @@ export function createGuidance(opts, { node, response, rich }) {
 
   const drafts = opts.guidanceDrafts || new Map();
   const id = opts.sessionId;
+  const draftKey = id ? `guidance.${id}` : null;
+  if (draftKey && !drafts.has(id)) {
+    const saved = loadDraft(draftKey);
+    if (Array.isArray(saved) && saved.length) {
+      drafts.set(id, new Map(saved.filter((e) => Array.isArray(e) && e.length === 2 && e[1] && typeof e[1] === 'object')));
+    }
+  }
   let branch = 0, guard = {}, saving = false, reviewer = '', regularHint = '';
   function article(reply, title) {
     return notebook.decorate(response(reply, title), reply);
@@ -125,8 +133,16 @@ export function createGuidance(opts, { node, response, rich }) {
   }
   function save() {
     const byBranch = drafts.get(id) || new Map();
-    byBranch.set(branch, { problem, action, text: input.value, inserted });
-    drafts.set(id, byBranch);
+    const isEmpty = !input.value && !inserted && action === (first ? 'approaches' : 'step');
+    if (isEmpty) {
+      byBranch.delete(branch);
+      if (!byBranch.size) { drafts.delete(id); if (draftKey) clearDraft(draftKey); }
+      else if (draftKey) saveDraft(draftKey, [...byBranch.entries()]);
+    } else {
+      byBranch.set(branch, { problem, action, text: input.value, inserted });
+      drafts.set(id, byBranch);
+      if (draftKey) saveDraft(draftKey, [...byBranch.entries()]);
+    }
     sync();
   }
   input.addEventListener('input', save);
@@ -201,11 +217,17 @@ export function createGuidance(opts, { node, response, rich }) {
     const key = JSON.stringify([branch, view.setup.statement, view.setup.task_kind, view.setup.target, view.setup.math_sha256, view.setup.sources]);
     if (key !== problem) {
       problem = key;
-      const draft = drafts.get(id)?.get(branch);
+      const byBranch = drafts.get(id);
+      const draft = byBranch?.get(branch);
       const restore = draft?.problem === key;
-      action = restore ? draft.action : first ? 'approaches' : 'step';
-      input.value = restore ? draft.text : '';
-      inserted = restore ? draft.inserted : '';
+      if (draft && !restore) {
+        byBranch.delete(branch);
+        if (!byBranch.size) { drafts.delete(id); if (draftKey) clearDraft(draftKey); }
+        else if (draftKey) saveDraft(draftKey, [...byBranch.entries()]);
+      }
+      action = restore && ACTIONS[draft.action] ? draft.action : first ? 'approaches' : 'step';
+      input.value = restore ? String(draft.text || '') : '';
+      inserted = restore ? String(draft.inserted || '') : '';
     }
     if (lastSeq !== (info.last_seq || 0) && !input.value) action = first ? 'approaches' : 'step';
     lastSeq = info.last_seq || 0;
@@ -245,7 +267,8 @@ export function createGuidance(opts, { node, response, rich }) {
         action = first ? 'approaches' : 'step';
         const byBranch = drafts.get(id);
         byBranch?.delete(branch);
-        if (!byBranch?.size) drafts.delete(id);
+        if (!byBranch?.size) { drafts.delete(id); if (draftKey) clearDraft(draftKey); }
+        else if (draftKey) saveDraft(draftKey, [...byBranch.entries()]);
       }
     } catch (err) {
       failure.hidden = false;

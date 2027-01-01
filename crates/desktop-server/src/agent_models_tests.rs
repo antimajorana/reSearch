@@ -161,6 +161,7 @@ fn solve_verifier_role_key_accepted_and_d2_same_model_still_returns_transport() 
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: None,
     };

@@ -360,6 +360,7 @@ mod tests {
             core_exe: None,
             claude_exe: None,
             agy_exe: None,
+            codex_exe: None,
             connection_env: Some(std::collections::BTreeMap::new()),
             chatgpt_test: None,
         }

@@ -21,6 +21,7 @@ use research_tools::tool_profile::PROFILE_SOLVE_V1;
 #[cfg(windows)]
 use research_tools::ResearchEnv;
 use serde_json::{json, Value};
+#[cfg(windows)]
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

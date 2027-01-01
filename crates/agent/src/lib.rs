@@ -38,6 +38,7 @@ pub mod runner;
 pub mod sidetalk;
 pub mod solve_loop;
 pub mod solve_prompts;
+pub mod solve_swarm;
 pub mod strategist;
 pub(crate) mod stream_codecs;
 pub(crate) mod stream_http;

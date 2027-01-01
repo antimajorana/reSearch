@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tools::Approver;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_batch_outcome(
     ledger: &Ledger,
     session_id: &str,

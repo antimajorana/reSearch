@@ -168,11 +168,11 @@ export function createNotebook(opts, { node, rich }, setBusy) {
     body.append(row(select, button('Switch branch', () => save({ op: 'switch', id: selected }))), comparison);
   }
   function algebra() {
-    const input = field('input', 'Polynomial equality', 512, '(x+y)^2 = x^2 + 2*x*y + y^2');
+    const input = field('input', 'Polynomial equality', 512, '(x+y)^2 = x^2 + 2*x*y + y^2 or sin(x)^2 + cos(x)^2 = 1');
     input.value = equations.get(book.active) || '';
     input.addEventListener('input', () => equations.set(book.active, input.value));
-    body.append(node('strong', '', 'Check a polynomial identity locally'),
-      node('span', 'solve-muted', 'Use single letters, integer or fractional coefficients, explicit * and powers 1–16. Divide only by nonzero constants. This checks only the equality you enter.'),
+    body.append(node('strong', '', 'Check a symbolic or polynomial identity'),
+      node('span', 'solve-muted', 'Enter an equality (e.g. (x+y)^2 = x^2 + 2*x*y + y^2 or sin(x)^2 + cos(x)^2 = 1). Verified symbolically via SymPy when configured, falling back to the exact polynomial checker (single letters, integer or fractional coefficients, explicit *, powers 1–16). This checks only the equality you enter.'),
       input, row(button('Check and save', () => save({
         op: 'algebra', at: editor?.at ?? book.step_seq ?? guard.reply_to, text: input.value,
       }), true), node('span', 'solve-muted', 'Saved checks are included on future turns.')));

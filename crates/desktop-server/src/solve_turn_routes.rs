@@ -156,6 +156,16 @@ pub(crate) fn run_desktop_solve_turn(
         solver_fallback,
     );
     hooks.guidance = SolveDiscussion::prepare_turn(&existing, &solve_state, req, prompt)?;
+    let has_started = existing.iter().any(|e| e.kind == "session.start");
+    let mut extra_prompt_sections = Vec::new();
+    if bundle.worker_runtime.is_none() && hooks.guidance.is_none() {
+        extra_prompt_sections.push(agent::solve_prompts::SOLVE_NO_COMPUTE.to_owned());
+    }
+    if has_started && hooks.guidance.is_none() {
+        if let Some(hint) = crate::solve_runtime::format_continue_frontier_hint(&bundle.checkpoint) {
+            extra_prompt_sections.push(hint);
+        }
+    }
     let cfg = SolveLoopConfig {
         model_requested,
         model,
@@ -167,11 +177,7 @@ pub(crate) fn run_desktop_solve_turn(
         run_id: None,
         context_window_chars: DEFAULT_SOLVE_CONTEXT_WINDOW_CHARS,
         brief_budget_chars: DEFAULT_SOLVE_BRIEF_BUDGET_CHARS,
-        extra_prompt_sections: if bundle.worker_runtime.is_none() && hooks.guidance.is_none() {
-            vec![agent::solve_prompts::SOLVE_NO_COMPUTE.to_owned()]
-        } else {
-            Vec::new()
-        },
+        extra_prompt_sections,
         env,
         solve_gate: Some(bundle.gate),
         canonicalizer: bundle
@@ -187,7 +193,6 @@ pub(crate) fn run_desktop_solve_turn(
         cancel: Some(cancel),
     };
 
-    let has_started = existing.iter().any(|e| e.kind == "session.start");
     let outcome = if !has_started {
         run_solve_loop(&*transport, &bundle.router, &ledger, &cfg, &mut sink)?
     } else {
@@ -206,6 +211,7 @@ fn is_cli_connected(state: &DesktopState, kind: crate::cli_turn::CliRouteKind) -
     match kind {
         crate::cli_turn::CliRouteKind::Claude => crate::connections::claude_status(state).connected,
         crate::cli_turn::CliRouteKind::Antigravity => crate::antigravity::is_available(state),
+        crate::cli_turn::CliRouteKind::Codex => crate::codex_cli::is_available(state),
     }
 }
 
@@ -297,14 +303,30 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
     }
 
     let prompt = build_continue_prompt(&correct_entry_id, note);
-    let guided = SolveDiscussion::prepare_turn(&events, &solve_state, &req, &prompt).map_err(bad)?.is_some();
+    let guided_turn = SolveDiscussion::prepare_turn(&events, &solve_state, &req, &prompt).map_err(bad)?;
+    let guided = guided_turn.is_some();
+    let is_review = guided_turn.as_ref().is_some_and(|gt| gt.action == "review")
+        || req["guided_action"] == "review";
     let meta = state.load_meta(session_id);
-    if let Some((kind, cli_model)) =
+    let cli_route = if is_review {
+        solve_state.setup.as_ref().and_then(|s| {
+            let vp = s.roles.verifier.provider.trim();
+            let vm = s.roles.verifier.model.trim();
+            crate::cli_turn::CliRouteKind::from_provider(&vp.to_ascii_lowercase())
+                .map(|kind| (kind, (!vm.is_empty()).then(|| vm.to_string())))
+        })
+    } else {
         resolve_solve_cli_route(state, &req, solve_state.setup.as_ref(), meta.as_ref())
-    {
-        if guided { return Err(bad("Choose ChatGPT or an API solver to work together.")); }
+    };
+    if let Some((kind, cli_model)) = cli_route {
         if is_turn_running(state, session_id) {
             return Err((409, format!("a turn is already running for `{session_id}`")));
+        }
+        if guided {
+            let now = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+            if now.last().map(|e| e.seq) != events.last().map(|e| e.seq) {
+                return Err((409, "The session changed. Reopen it before sending.".into()));
+            }
         }
         if !prompt.is_empty() {
             let mut note_payload = json!({ "text": prompt, "source": "solve_continue" });
@@ -313,23 +335,32 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
             }
             let _ = ledger.append_with_hash(session_id, event_kinds::NOTE, 1, &note_payload);
         }
-        let eff = req_obj
-            .get("reasoning_effort")
-            .cloned()
-            .filter(|v| !v.is_null())
-            .or_else(|| {
-                meta.as_ref()
-                    .and_then(|m| m.reasoning_effort.as_deref())
-                    .map(|s| json!(s))
-            })
-            .unwrap_or(Value::Null);
-        let cli_req = json!({
+        let eff = if is_review {
+            Value::Null
+        } else {
+            req_obj
+                .get("reasoning_effort")
+                .cloned()
+                .filter(|v| !v.is_null())
+                .or_else(|| {
+                    meta.as_ref()
+                        .and_then(|m| m.reasoning_effort.as_deref())
+                        .map(|s| json!(s))
+                })
+                .unwrap_or(Value::Null)
+        };
+        let mut cli_req = json!({
             "provider": kind.provider_id(),
             "model": cli_model,
             "reasoning_effort": eff,
         });
+        if let Some(ref gt) = guided_turn {
+            cli_req["guided_action"] = json!(gt.action);
+        }
         drop(ledger);
-        let turn_prompt = if prompt.is_empty() {
+        let turn_prompt = if let Some(gt) = guided_turn {
+            gt.message
+        } else if prompt.is_empty() {
             "Continue Solve derivation.".to_string()
         } else if req_obj.get("follow_up").and_then(Value::as_bool) == Some(true) {
             crate::solve_projection::SolveDiscussion::cli_follow_up(&events, prompt)

@@ -151,6 +151,7 @@ fn test_state(data_dir: &Path, ws: &Path) -> Arc<DesktopState> {
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(BTreeMap::new()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };

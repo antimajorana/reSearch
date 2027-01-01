@@ -210,6 +210,6 @@ test('Stage 11 Workbench UI: pipeline stepper, rigor presets, conventions popove
     assert.ok(assetsRs.includes(a), `Missing static asset registration ${a}`);
   }
   const guideJs = fs.readFileSync(path.join(assetsDir, 'guide.js'), 'utf8');
-  assert.doesNotMatch(guideJs, /<em>Validation<\/em>.*tabs?/i, 'guide.js must not claim a separate Validation tab exists');
-  assert.match(guideJs, /<em>Findings<\/em>/, 'guide.js must reference the Findings tab');
+  assert.doesNotMatch(guideJs, /['"]Validation['"].*tabs?/i, 'guide.js must not claim a separate Validation tab exists');
+  assert.match(guideJs, /i\('Findings'\)/, 'guide.js must reference the Findings tab');
 });

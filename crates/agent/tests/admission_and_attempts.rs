@@ -2,6 +2,7 @@
 //! pre-admission cancellation (0 ledger events), durable `model.attempt` telemetry,
 //! transport retry reporting, mid-flight cancel attempts, and resume exclusion.
 
+#[allow(dead_code)]
 mod support;
 
 use agent::usage::RoleUsageRollup;

@@ -173,6 +173,7 @@ pub fn run_cli_solve_verifier_batch(
     let vrf_work = vrf_sdir.join(match target.kind {
         CliRouteKind::Claude => "work",
         CliRouteKind::Antigravity => "agy",
+        CliRouteKind::Codex => "codex",
     });
     let (vrf_scratch, vrf_pycache) = (vrf_sdir.join("scratch"), vrf_sdir.join("pycache"));
     let check_sdir = state.cfg.data_dir.join("sessions").join(check_sandbox_id(session_id));
@@ -193,7 +194,7 @@ pub fn run_cli_solve_verifier_batch(
     )
     .map_err(|e| format!("could not start verifier approval relay: {e}"))?;
 
-    let batch_id = format!("rv-cli-{batch_idx}-{}", &random_hex(4));
+    let batch_id = format!("rv-cli-{batch_idx}-{}", random_hex(4));
     let prompt_blob = ledger
         .put_blob(full_prompt.as_bytes())
         .map_err(|e| format!("verifier prompt put_blob failed: {e}"))?;
@@ -261,6 +262,7 @@ pub fn run_cli_solve_verifier_batch(
     let tool_config = match target.kind {
         CliRouteKind::Claude => vrf_sdir.join(cli_route::TOOL_CONFIG_FILE),
         CliRouteKind::Antigravity => vrf_work.join(cli_route::antigravity::TOOL_CONFIG_REL),
+        CliRouteKind::Codex => vrf_sdir.join("codex-mcp.toml"),
     };
 
     let fallback_stop = StopHandle::new();

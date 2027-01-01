@@ -14,7 +14,7 @@ export const SAME_MODEL_WARNING = 'Same model: reviews will be labelled as weake
 export const SAME_MODEL_DETAIL =
   'The same model will review its own work — prose reviews are labelled "Model agreed (same model)", not independent review. Pick or connect a second model for independent verification.';
 export const SOLVE_PROVIDERS_HINT =
-  'Solver and Verifier can each use any signed-in provider (including Claude Code and Antigravity), API keys, ChatGPT, or Ollama.';
+  'Solver and Verifier can each use any signed-in provider (including Claude Code, Codex CLI, and Antigravity), API keys, ChatGPT, or Ollama.';
 // `00-overview.md` 5.1: works with zero model connected.
 export const NO_MODEL_BANNER =
   'You can save a problem and rerun past checks offline. Connect a model to solve it.';
@@ -59,7 +59,7 @@ export const SYMBOL_ASSUMPTION_PRESETS = Object.freeze([
 export function canonicalProviderFamily(raw) {
   const norm = String(raw || '').trim().toLowerCase();
   if (['anthropic', 'anthropic-messages', 'claude-cli', 'claude'].includes(norm)) return 'anthropic';
-  if (['openai', 'openai-chat', 'chatgpt', 'chatgpt-responses'].includes(norm)) return 'openai';
+  if (['openai', 'openai-chat', 'chatgpt', 'chatgpt-responses', 'codex-cli', 'codex'].includes(norm)) return 'openai';
   if (['gemini', 'gemini-generate-content', 'google', 'antigravity'].includes(norm)) return 'gemini';
   if (['ollama', 'ollama-chat'].includes(norm)) return 'ollama';
   return norm;
@@ -213,3 +213,65 @@ export function parseSourceIdentifier(rawSource) {
   return { source_id: s };
 }
 
+const REVIEW_LABELS = Object.freeze({
+  final_only: 'Final review', prose_only: 'Prose review', every_step: 'Step review', none: 'No review',
+});
+
+export function formatLimitsSummary(state, fullMaxCalls, reviewCount = 1) {
+  const calls = Math.max(1, Math.floor(Number(fullMaxCalls) || 24));
+  const callsPart = `${calls} call${calls === 1 ? '' : 's'}`;
+  if (state?.workTogether) return `Limits · ${callsPart}`;
+  const revBase = REVIEW_LABELS[String(state?.review || '')] || 'Final review';
+  const count = Math.max(1, Math.floor(Number(reviewCount) || 1));
+  return `Limits & review · ${callsPart} · ${count > 1 ? `${revBase} ×${count}` : revBase}`;
+}
+
+const DRAFT_PREFIX = 're-search.drafts.';
+const DRAFT_MAX_BYTES = 16 * 1024;
+const getDraftStorage = () => {
+  try {
+    return (typeof localStorage !== 'undefined' && localStorage)
+      || (typeof globalThis !== 'undefined' && globalThis.localStorage) || null;
+  } catch { return null; }
+};
+const overDraftLimit = (raw) => raw.length > DRAFT_MAX_BYTES
+  || (typeof TextEncoder !== 'undefined' && new TextEncoder().encode(raw).length > DRAFT_MAX_BYTES);
+
+export function loadDraft(name) {
+  if (!name) return null;
+  try {
+    const raw = getDraftStorage()?.getItem?.(`${DRAFT_PREFIX}${name}`);
+    if (!raw || overDraftLimit(raw)) return null;
+    return JSON.parse(raw);
+  } catch { return null; }
+}
+
+export function saveDraft(name, value) {
+  if (!name) return false;
+  try {
+    const ls = getDraftStorage();
+    if (!ls?.setItem) return false;
+    if (value == null) { ls.removeItem?.(`${DRAFT_PREFIX}${name}`); return true; }
+    const raw = JSON.stringify(value);
+    if (!raw || overDraftLimit(raw)) return false;
+    ls.setItem(`${DRAFT_PREFIX}${name}`, raw);
+    return true;
+  } catch { return false; }
+}
+
+export function clearDraft(name) {
+  if (!name) return;
+  try { getDraftStorage()?.removeItem?.(`${DRAFT_PREFIX}${name}`); } catch { /* optional */ }
+}
+
+export function loadExploreDraft() {
+  const raw = loadDraft('explore');
+  if (!raw || typeof raw !== 'object') return null;
+  return { ...raw, queries: Array.isArray(raw.queries) ? new Set(raw.queries) : undefined };
+}
+
+export function saveExploreDraft(draft) {
+  if (!draft || typeof draft !== 'object') return clearDraft('explore');
+  const queries = draft.queries instanceof Set ? [...draft.queries] : Array.isArray(draft.queries) ? draft.queries : undefined;
+  return saveDraft('explore', { ...draft, ...(queries ? { queries } : { queries: null }) });
+}

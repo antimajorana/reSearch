@@ -91,7 +91,7 @@ pub fn admit_and_prepare(
 /// - ensures non-empty messages, at least one valid user turn, and non-empty
 ///   substantive content on every message (text, image, tool_result, etc.);
 /// - enforces strict `Assistant(ToolUse)` <-> `User(ToolResult)` step pairing.
-pub fn admit_and_normalize_messages(messages: &mut Vec<Message>) -> Result<(), TransportError> {
+pub fn admit_and_normalize_messages(messages: &mut [Message]) -> Result<(), TransportError> {
     if messages.is_empty() {
         return Err(config_err("request has no input messages"));
     }
@@ -238,7 +238,7 @@ pub fn admit_initial_turn(
     max_turns: u32,
     max_tokens: u32,
     prompt: &str,
-    messages: &mut Vec<Message>,
+    messages: &mut [Message],
 ) -> Result<String, String> {
     let trimmed_model = admit_turn_inputs(model, max_turns, max_tokens, prompt)?;
     admit_and_normalize_messages(messages).map_err(|e| e.to_string())?;

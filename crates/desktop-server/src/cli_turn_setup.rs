@@ -5,7 +5,7 @@
 //! so both files stay well below the 600-line limit.
 
 use crate::mode_driver::{driver_for, CliPromptRequest};
-use crate::state::{DesktopState, SessionMeta, ANTIGRAVITY_ROUTE, CLAUDE_CLI_ROUTE};
+use crate::state::{DesktopState, SessionMeta, ANTIGRAVITY_ROUTE, CLAUDE_CLI_ROUTE, CODEX_CLI_ROUTE};
 use crate::DesktopConfig;
 use cli_route::core_tools::CORE_TOOL_PROFILE_ENV;
 use ledger::Ledger;
@@ -37,6 +37,7 @@ pub const SOLVE_HANDLE_SURVIVAL_LINE: &str = "Python variables do not survive; o
 pub enum CliRouteKind {
     Claude,
     Antigravity,
+    Codex,
 }
 
 impl CliRouteKind {
@@ -45,6 +46,7 @@ impl CliRouteKind {
         match self {
             Self::Claude => CLAUDE_CLI_ROUTE,
             Self::Antigravity => ANTIGRAVITY_ROUTE,
+            Self::Codex => CODEX_CLI_ROUTE,
         }
     }
 
@@ -53,21 +55,27 @@ impl CliRouteKind {
         match self {
             Self::Claude => cli_route::claude::ROUTE,
             Self::Antigravity => cli_route::antigravity::ROUTE,
+            Self::Codex => cli_route::codex::ROUTE,
         }
     }
 
     pub fn from_provider(p: &str) -> Option<Self> {
-        [Self::Claude, Self::Antigravity].into_iter().find(|k| k.provider_id() == p)
+        [Self::Claude, Self::Antigravity, Self::Codex]
+            .into_iter()
+            .find(|k| k.provider_id() == p)
     }
 
     pub fn from_ledger_route(r: &str) -> Option<Self> {
-        [Self::Claude, Self::Antigravity].into_iter().find(|k| k.ledger_route() == r)
+        [Self::Claude, Self::Antigravity, Self::Codex]
+            .into_iter()
+            .find(|k| k.ledger_route() == r)
     }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
             Self::Antigravity => "Antigravity",
+            Self::Codex => "OpenAI Codex",
         }
     }
 
@@ -75,6 +83,7 @@ impl CliRouteKind {
         match self {
             Self::Claude => "Claude Code",
             Self::Antigravity => "The Antigravity CLI",
+            Self::Codex => "The Codex CLI",
         }
     }
 }
@@ -207,6 +216,7 @@ pub(crate) fn pick_model_for_turn(
     let default = match kind {
         CliRouteKind::Claude => DEFAULT_CLI_MODEL,
         CliRouteKind::Antigravity => crate::antigravity::DEFAULT_AGY_MODEL,
+        CliRouteKind::Codex => crate::codex_cli::DEFAULT_CODEX_MODEL,
     };
     let mut model = req
         .get("model")
@@ -232,6 +242,7 @@ pub(crate) fn pick_model_for_turn(
                 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '[' | ']' | '@'))
         }
         CliRouteKind::Antigravity => cli_route::antigravity::valid_model_id(&model),
+        CliRouteKind::Codex => crate::codex_cli::valid_model_id(&model),
     };
     if ok {
         Ok(model)

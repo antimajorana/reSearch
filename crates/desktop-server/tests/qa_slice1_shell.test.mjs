@@ -332,11 +332,13 @@ test('QA-06, QA-09, QA-10, QA-11, QA-12, QA-13: menu disabled state, canvas wide
   assert.match(projCss, /#app-shell\[data-project-overview="true"\]\s+#topbar-title-rename-btn/);
   assert.match(projCss, /#app-shell\[data-project-overview="true"\]\s+#session-usage-line/);
 
-  // QA-11: guide.js updated copy
+  // QA-11: guide.js updated copy (DOM nodes, zero innerHTML)
   const guideHost = makeEl('div', 'settings-guide-content');
+  const collectText = (n) => (n ? `${n.textContent || ''}${(n.children || []).map(collectText).join('')}` : '');
   renderGuide();
-  assert.match(guideHost.innerHTML, /Choose provider, model, and reasoning effort beside Send\./);
-  assert.doesNotMatch(guideHost.innerHTML, /Adjust its reasoning effort under/);
+  const guideText = collectText(guideHost);
+  assert.match(guideText, /Choose provider, model, and reasoning effort beside Send\./);
+  assert.doesNotMatch(guideText, /Adjust its reasoning effort under/);
 
   // QA-12: model_settings preserves active focus across re-renders (both id and data-model-key)
   const modelsHost = makeEl('div', 'settings-models-content');

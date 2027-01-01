@@ -7,6 +7,7 @@
 //!    `run_solve_verifier_loop`) and strategist (`consult_strategist_cancellable`) write zero
 //!    ledger events and make zero transport calls.
 
+#[allow(dead_code)]
 mod support;
 
 use agent::strategist::consult_strategist_cancellable;
@@ -267,7 +268,7 @@ fn pre_cancelled_verifier_and_strategist_write_zero_ledger_events() {
     let ledger = Ledger::open(&tmp.path).unwrap();
     let env = Arc::new(ResearchEnv::new(&tmp.path));
     let sid = "s-precancel-helpers";
-    let seed = vec![
+    let seed = [
         ("session.start", 1, json!({ "route": "api", "prompt": "Solve x=1", "model": "claude-haiku-4-5" })),
         (
             "proof.entry",

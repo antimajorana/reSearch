@@ -66,6 +66,10 @@ pub const CLAUDE_CLI_ROUTE: &str = "claude-cli";
 /// its ledger start events.
 pub const ANTIGRAVITY_ROUTE: &str = "antigravity";
 
+/// Route value stored in [`SessionMeta::route`] (and accepted as `provider`) for the
+/// OpenAI Codex CLI subscription route.
+pub const CODEX_CLI_ROUTE: &str = "codex-cli";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForkInfo {
     pub parent_session: String,
@@ -122,7 +126,7 @@ pub struct DesktopState {
     pub ledger_write_lock: Mutex<()>,
     /// Serializes load-modify-save updates to `ui_settings.json`.
     pub ui_settings_lock: Mutex<()>,
-    /// Running subscription-CLI turns (`claude-cli`, `antigravity`), by session: route kind + stop handle.
+    /// Running subscription-CLI turns (`claude-cli`, `antigravity`, `codex-cli`), by session: route kind + stop handle.
     pub cli_turns: Mutex<HashMap<String, (crate::cli_turn::CliRouteKind, cli_route::StopHandle)>>,
     /// Running in-core API / ChatGPT turns, by session: cooperative cancellation token.
     pub api_turns: Mutex<HashMap<String, agent::CancelToken>>,
@@ -144,6 +148,10 @@ pub struct DesktopState {
     pub agy_auth_error: Mutex<Option<String>>,
     /// Generation-tagged `agy models` cache, kept for [`crate::model_catalog::CACHE_TTL`].
     pub agy_models: Mutex<(u64, Option<crate::antigravity::AgyModelCache>)>,
+    /// `codex --version` output once a probe succeeded (a failed probe is not kept).
+    pub codex_version: std::sync::OnceLock<String>,
+    /// Last authentication error reported by a Codex CLI turn; cleared on turn completion.
+    pub codex_auth_error: Mutex<Option<String>>,
     /// Stage 15 Human-in-the-Loop steer queue and pending checkpoint slots.
     pub hitl: crate::hitl::HitlHub,
     /// H3 bounded per-session incremental projection caches for view/poll paths.
@@ -152,7 +160,8 @@ pub struct DesktopState {
 
 impl DesktopState {
     pub fn new(cfg: DesktopConfig, auth: AuthGuard, sse: Arc<SseHub>, chatgpt: crate::chatgpt::ChatGptHub) -> Self {
-        let (persisted_claude_err, persisted_agy_err) = load_persisted_cli_auth_errors(&cfg.data_dir);
+        let (persisted_claude_err, persisted_agy_err, persisted_codex_err) =
+            load_persisted_cli_auth_errors(&cfg.data_dir);
         Self {
             cfg,
             auth,
@@ -173,6 +182,8 @@ impl DesktopState {
             agy_version: std::sync::OnceLock::new(),
             agy_auth_error: Mutex::new(persisted_agy_err),
             agy_models: Mutex::new((0, None)),
+            codex_version: std::sync::OnceLock::new(),
+            codex_auth_error: Mutex::new(persisted_codex_err),
             hitl: crate::hitl::HitlHub::default(),
             projections: crate::projection_cache::DesktopProjections::default(),
         }
@@ -182,15 +193,16 @@ impl DesktopState {
     pub(crate) fn persist_cli_auth_errors(&self) {
         let claude = self.claude_auth_error.lock().ok().and_then(|g| g.clone());
         let antigravity = self.agy_auth_error.lock().ok().and_then(|g| g.clone());
+        let codex = self.codex_auth_error.lock().ok().and_then(|g| g.clone());
         let path = self.cfg.data_dir.join(CLI_AUTH_STATE_FILE);
-        if claude.is_none() && antigravity.is_none() {
+        if claude.is_none() && antigravity.is_none() && codex.is_none() {
             let _ = fs::remove_file(&path);
             return;
         }
         if fs::create_dir_all(&self.cfg.data_dir).is_err() {
             return;
         }
-        let payload = PersistedCliAuthErrors { claude, antigravity };
+        let payload = PersistedCliAuthErrors { claude, antigravity, codex };
         if let Ok(bytes) = serde_json::to_vec(&payload) {
             let tmp = self.cfg.data_dir.join(format!("{CLI_AUTH_STATE_FILE}.tmp"));
             let _ = write_private_file(&tmp, &path, &bytes);
@@ -496,19 +508,22 @@ struct PersistedCliAuthErrors {
     claude: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     antigravity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex: Option<String>,
 }
 
-fn load_persisted_cli_auth_errors(data_dir: &Path) -> (Option<String>, Option<String>) {
+fn load_persisted_cli_auth_errors(data_dir: &Path) -> (Option<String>, Option<String>, Option<String>) {
     let raw = match fs::read_to_string(data_dir.join(CLI_AUTH_STATE_FILE)) {
         Ok(s) => s,
-        Err(_) => return (None, None),
+        Err(_) => return (None, None, None),
     };
     match serde_json::from_str::<PersistedCliAuthErrors>(&raw) {
         Ok(st) => (
             st.claude.filter(|s| !s.trim().is_empty()),
             st.antigravity.filter(|s| !s.trim().is_empty()),
+            st.codex.filter(|s| !s.trim().is_empty()),
         ),
-        Err(_) => (None, None),
+        Err(_) => (None, None, None),
     }
 }
 

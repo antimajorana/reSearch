@@ -4,33 +4,21 @@
 
 #app-shell[data-project-overview="true"] :is(#home-explore-card, #explore-session-stage, #solve-session-stage),
 #app-shell[data-mode-stage="solve"] :is(#pipeline-bar, #stream-status-pill, #message-stream, .composer-dock),
-#app-shell[data-mode-stage="explore"] :is(#pipeline-bar, #stream-status-pill, #message-stream, .composer-dock) {
-  display: none;
-}
-
+#app-shell[data-mode-stage="explore"] :is(#pipeline-bar, #stream-status-pill, #message-stream, .composer-dock) { display: none; }
 #explore-session-stage:not([hidden]),
 #solve-session-stage:not([hidden]) {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 16px clamp(14px, 3vw, 40px);
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px clamp(14px, 3vw, 40px);
 }
-
-.solve-stage {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 8px 0 24px;
-}
-
-.solve-stage-caps-panel {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr));
-  gap: 10px 14px;
-}
+.solve-stage { display: flex; flex-direction: column; gap: 14px; max-width: 880px; margin: 0 auto; padding: 8px 0 24px; }
+.solve-limits-disclosure { border: 1px solid var(--border-subtle, #dce1e8); border-radius: var(--radius-sm, 8px); background: var(--bg-surface, #f8fafd); }
+.solve-limits-summary { display: flex; align-items: center; gap: 6px; padding: 8px 12px; cursor: pointer; user-select: none; font-size: 12.5px; font-weight: 600; color: var(--ink-secondary, #444746); list-style: none; }
+.solve-limits-summary::-webkit-details-marker { display: none; }
+.solve-limits-summary::before { content: '▸'; color: var(--ink-muted, #606569); }
+.solve-limits-disclosure[open] > .solve-limits-summary::before { content: '▾'; }
+.solve-limits-summary:hover { background: var(--bg-hover, #e5ebf4); border-radius: var(--radius-sm, 8px); }
+.solve-limits-summary:focus-visible { outline: 2px solid var(--accent, #0b57d0); outline-offset: -2px; border-radius: var(--radius-sm, 8px); }
+.solve-limits-disclosure > .solve-stage-caps-panel { padding: 10px 12px 12px; border-top: 1px solid var(--border-subtle, #dce1e8); }
+.solve-stage-caps-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 10px 14px; }
 .solve-cap-field { display: grid; align-content: start; gap: 5px; min-width: 0; }
 .solve-cap-label { font-size: 12.5px; font-weight: 600; color: var(--ink-secondary); }
 .solve-review-select { width: 100%; height: 34px; }

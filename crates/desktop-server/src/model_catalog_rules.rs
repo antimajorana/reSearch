@@ -18,6 +18,7 @@ pub fn short_provider_label(provider_id: &str) -> &str {
         "chatgpt" => "ChatGPT",
         "claude-cli" => "Claude Code",
         "antigravity" => "Antigravity",
+        "codex-cli" => "Codex",
         "anthropic" => "Anthropic",
         "openai" => "OpenAI",
         "gemini" => "Gemini",

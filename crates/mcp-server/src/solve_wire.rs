@@ -27,7 +27,11 @@ use tools::{
 };
 use worker::{EpochHandle, Worker};
 #[cfg(windows)]
-use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox, WorkerConfig, WorkerRole};
+use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox};
+#[cfg(unix)]
+use worker::unix_sandbox::build_default_unix_sandbox;
+#[cfg(any(windows, unix))]
+use worker::{WorkerConfig, WorkerRole};
 
 /// Epoch adapter matching `mcp-server/src/main.rs`'s solver epoch wrapper.
 pub struct WorkerEpochAdapter {
@@ -73,7 +77,7 @@ impl CheckProcessRunner for McpCheckRunner {
             .map_err(|_| CheckExecError::Worker("check worker lock poisoned".into()))?;
         let Some(w) = guard.as_mut() else {
             return Err(CheckExecError::Worker(
-                "no contained Python check worker configured (`CORE_PYTHON` + Windows AppContainer required)"
+                "no contained Python check worker configured (`CORE_PYTHON` required)"
                     .into(),
             ));
         };
@@ -247,9 +251,10 @@ pub fn check_sandbox_id(session: &str) -> String {
     }
 }
 
-/// Build the isolated Windows AppContainer check-role Python worker for `core.exe`.
-/// Uses [`check_sandbox_id`] so solver and check AppContainers have separate SIDs and locks.
-#[cfg(windows)]
+/// Build the isolated check-role Python worker (`AppContainer` on Windows, `bubblewrap`/Seatbelt
+/// or process-group fallback on Unix) for `core`.
+/// Uses [`check_sandbox_id`] so solver and check workers have separate sandboxes, dirs, and locks.
+#[cfg(any(windows, unix))]
 pub fn build_check_worker(
     data_dir: &Path,
     session: &str,
@@ -268,6 +273,7 @@ pub fn build_check_worker(
         .map(PathBuf::from)
         .filter(|p| p.starts_with(&sdir))
         .unwrap_or_else(|| sdir.join("pycache"));
+    #[cfg(windows)]
     let sandbox: Box<dyn Sandbox> = Box::new(
         AppContainerSandbox::new(
             data_dir.to_path_buf(),
@@ -279,6 +285,8 @@ pub fn build_check_worker(
         )
         .map_err(|e| format!("AppContainer check sandbox setup failed: {e}"))?,
     );
+    #[cfg(unix)]
+    let sandbox = build_default_unix_sandbox(scratch.clone(), pycache.clone());
     Ok(Some(Worker::new_with_role(
         WorkerConfig {
             python: PathBuf::from(python),
@@ -293,7 +301,7 @@ pub fn build_check_worker(
     )))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 pub fn build_check_worker(
     _data_dir: &Path,
     _session: &str,

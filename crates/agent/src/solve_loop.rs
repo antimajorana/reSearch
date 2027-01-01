@@ -5,6 +5,8 @@
 
 #[path = "solve_loop_checkpoint.rs"]
 mod loop_checkpoint;
+#[path = "solve_loop_guided.rs"]
+mod loop_guided;
 #[path = "solve_loop_tools.rs"]
 pub(crate) mod loop_tools;
 
@@ -13,10 +15,8 @@ use crate::admission::{
 };
 use crate::attempts::{record_terminal_attempt_failure, LoopAttemptObserver};
 use crate::dispatch::collect_text;
-use crate::interaction::{ask_user_tool_spec, inject_pending_steers, HumanChannel};
-use crate::runner::{
-    record_content_blocks, tool_defs_json, validate_turn, Audit, EventSink, SessionOutcome,
-};
+use crate::interaction::{inject_pending_steers, HumanChannel};
+use crate::runner::{record_content_blocks, validate_turn, Audit, EventSink, SessionOutcome};
 use crate::solve_prompts::GuidedSolveTurn;
 use crate::transport::{
     CancelToken, ContentBlock, Message, ModelRequest, Role, StopReason, ToolSpec, Transport,
@@ -168,18 +168,7 @@ pub fn run_solve_loop(
         return Err(format!("Solve session `{session}` has already started; use `resume_solve_loop`"));
     }
 
-    let first_user_text = if let Some(turn) = cfg.guided() {
-        turn.message.clone()
-    } else if cfg.prompt.trim().is_empty() {
-        let stmt = setup.statement.trim();
-        if stmt.is_empty() {
-            "Solve the problem stated in the instructions.".to_string()
-        } else {
-            format!("Solve the problem stated in the instructions.\n\n## Problem\n{stmt}")
-        }
-    } else {
-        cfg.prompt.clone()
-    };
+    let first_user_text = loop_guided::initial_user_text(cfg, &setup);
     let mut initial_messages = vec![Message {
         role: Role::User,
         content: vec![ContentBlock::Text { text: first_user_text.clone() }],
@@ -229,7 +218,7 @@ pub fn run_solve_loop(
             "run_id": run_id,
             "caller": SOLVE_CALLER,
             "leg": 1,
-            "tool_defs": if cfg.guided().is_some() { vec![] } else { tool_defs_json(&defs) },
+            "tool_defs": loop_guided::guided_tool_defs_json(cfg.guided(), &defs),
             "guided_action": cfg.guided().map(|g| g.action),
         }),
     )?;
@@ -385,23 +374,7 @@ fn run_solve_legs(
         extra_refs.push(sec);
     }
     let system_prompt = cfg.solve_instructions(setup, &extra_refs);
-    let mut tool_specs: Vec<ToolSpec> = router
-        .registry()
-        .defs()
-        .iter()
-        .map(|d| ToolSpec {
-            name: d.id.clone(),
-            description: d.description.clone(),
-            input_schema: d.input_schema.clone(),
-        })
-        .collect();
-    if cfg.human.is_some() {
-        tool_specs.push(ask_user_tool_spec());
-    }
-    if let Some(hooks) = cfg.hooks {
-        tool_specs.extend(hooks.extra_tool_specs());
-    }
-    if cfg.guided().is_some() { tool_specs.clear(); }
+    let tool_specs = loop_guided::build_tool_specs(router, cfg);
 
     let info = transport.info();
     let mut total_turns = ctx.total_turns_before;
@@ -416,6 +389,9 @@ fn run_solve_legs(
         if cfg.cancel.is_some_and(CancelToken::is_cancelled) {
             let trig = PauseTrigger { reason: PauseReason::User, message: "stopped by user".into(), open_items: Vec::new() };
             return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trig, cfg.brief_budget_chars);
+        }
+        if let Some(trigger) = loop_guided::guided_leg_cap_trigger(cfg, setup, total_turns) {
+            return pause_solve(audit, ctx.leg, ctx.start_turn, total_turns, trigger, cfg.brief_budget_chars);
         }
         if let Some(trigger) = gate.check_pause_trigger(audit.session)? {
             if repair_cap_reached(&ctx, &trigger) {
@@ -527,11 +503,8 @@ fn run_solve_legs(
                 "raw_blob": resp_blob,
             }),
         )?;
-        if cfg.guided().is_some() {
-            if let Some(trigger) = crate::solve_prompts::invalid_guided_reply(&resp) {
-                audit.emit("model.error", json!({ "message": trigger.message, "turn": turn, "kind": "guided_reply" }))?;
-                return pause_solve(audit, ctx.leg, turn, total_turns, trigger, cfg.brief_budget_chars);
-            }
+        if let Some(trigger) = loop_guided::check_guided_reply(audit, cfg, &resp, turn, &tool_specs)? {
+            return pause_solve(audit, ctx.leg, turn, total_turns, trigger, cfg.brief_budget_chars);
         }
         record_content_blocks(audit, &resp.content)?;
 

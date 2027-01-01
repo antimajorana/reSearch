@@ -2,7 +2,7 @@
 
 use super::{SolveLoopConfig, SOLVE_CALLER};
 use crate::resume_brief::build_resume_brief;
-use crate::runner::{tool_defs_json, Audit, SessionOutcome};
+use crate::runner::{Audit, SessionOutcome};
 use crate::transport::{ContentBlock, Message, ToolSpec, Transport, TransportError};
 use ledger::{sha256_hex, Event};
 use research_tools::run_budget::{count_model_calls, RunScope};
@@ -68,7 +68,7 @@ pub(super) fn emit_brief_resume(
         "leg": leg,
         "run_id": run_id,
         "caller": SOLVE_CALLER,
-        "tool_defs": if cfg.guided().is_some() { vec![] } else { tool_defs_json(&defs) },
+        "tool_defs": super::loop_guided::guided_tool_defs_json(cfg.guided(), &defs),
         "guided_action": cfg.guided().map(|g| g.action),
     });
     if repair_round {

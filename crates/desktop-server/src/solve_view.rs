@@ -496,36 +496,32 @@ pub fn build_solve_view_from_projection(
 
 /// Note displayed beside worker-session grants (`solve.md` D5, `00-overview.md` 3.1 row 13).
 pub const WORKER_RESTART_NOTE: &str = "A worker restart asks again.";
-/// Graceful Linux fallback toolbox line (`solve-s4-s5-setup.md` S4c).
-pub const LINUX_TOOLBOX_LINE: &str = "Toolbox: unavailable (Windows sandbox required)";
+/// Graceful fallback toolbox line when no OS-enforced Python worker sandbox is available.
+pub const LINUX_TOOLBOX_LINE: &str =
+    "Toolbox: unavailable (sandboxed Python worker required: Windows AppContainer / Linux bubblewrap / macOS sandbox-exec)";
 
-/// Probe the Python compute toolbox safely without spawning Windows-only `AppContainerSandbox` on Linux.
+/// Probe the Python compute toolbox safely without spawning worker processes.
 pub fn probe_toolbox(state: &crate::state::DesktopState) -> Value {
-    let configured = state.cfg.python.is_some();
-    #[cfg(not(windows))]
-    {
-        json!({
-            "available": false,
-            "sandbox": "windows_required",
-            "line": LINUX_TOOLBOX_LINE,
-            "configured_python": configured,
-            "python": Value::Null, "sympy": Value::Null, "numpy": Value::Null, "mpmath": Value::Null,
-        })
-    }
-    #[cfg(windows)]
-    {
-        json!({
-            "available": configured,
-            "sandbox": "appcontainer",
-            "line": if configured {
-                "Toolbox: bundled Python runtime ready (versions reported on worker start)"
-            } else {
-                "Toolbox: bundled Python runtime not configured"
-            },
-            "configured_python": configured,
-            "python": Value::Null, "sympy": Value::Null, "numpy": Value::Null, "mpmath": Value::Null,
-        })
-    }
+    let configured_python = state.cfg.python.is_some();
+    let configured = configured_python && state.cfg.worker_script.is_some();
+    let sandbox_ok = crate::solve_runtime::host_sandbox_available();
+    let available = configured && sandbox_ok;
+    let line = if available {
+        "Toolbox: bundled Python runtime ready (versions reported on worker start)"
+    } else if !sandbox_ok {
+        LINUX_TOOLBOX_LINE
+    } else if !configured_python {
+        "Toolbox: bundled Python runtime not configured"
+    } else {
+        "Toolbox: Python worker script not configured"
+    };
+    json!({
+        "available": available,
+        "sandbox": crate::solve_runtime::host_sandbox_label(),
+        "line": line,
+        "configured_python": configured_python,
+        "python": Value::Null, "sympy": Value::Null, "numpy": Value::Null, "mpmath": Value::Null,
+    })
 }
 
 /// Describe all grants a Solve run needs (`solve.md` D5, `00-overview.md` 1 & 3.1 row 13).
@@ -540,7 +536,7 @@ pub fn build_solve_approval_grants(state: &crate::state::DesktopState, session_i
     let auto_approve_tools = state.load_ui_settings().auto_approve_tools;
     let active_session_grants = crate::session_lifecycle::list_session_grants(state, session_id);
     let pending = state.pending_for_session(session_id);
-    let contained = cfg!(windows);
+    let contained = crate::solve_runtime::host_sandbox_available();
     let net_granted = active_session_grants.contains(&"network-read");
     let exec = policy::EffectClass::ExecuteCode.as_str();
     let net = policy::EffectClass::NetworkRead.as_str();

@@ -163,21 +163,19 @@ export function mountLibraryPane(container, options = {}) {
 
   const topBar = el('div', 'project-library-toolbar library-pane-header');
   topBar.appendChild(el('h2', 'library-pane-title', 'Library'));
-  const tabRow = el('div', 'project-library-actions library-pane-tabs');
-  tabRow.appendChild(makeBtn('pill-btn sm primary library-tab-papers', 'Papers', () => setTab('papers')));
-  tabRow.appendChild(makeBtn('pill-btn sm library-tab-sources', 'Sources', () => setTab('sources')));
-  tabRow.appendChild(makeBtn('pill-btn sm library-rebuild-btn', REBUILD_INDEX_LABEL, () => {
-    rebuildIndex().catch((e) => setStatus(`Rebuild failed: ${e?.message || e}`));
-  }));
-  tabRow.appendChild(makeBtn('pill-btn sm library-backup-btn', BACKUP_MARKS_LABEL, () => {
-    downloadMarksBackup().catch((e) => setStatus(`Backup failed: ${e?.message || e}`));
-  }));
-  tabRow.appendChild(makeBtn('pill-btn sm library-restore-btn', RESTORE_MARKS_LABEL, () => {
-    if (typeof restoreInput.click === 'function') restoreInput.click();
-  }));
-  tabRow.appendChild(restoreInput);
-  topBar.appendChild(tabRow);
-  root.appendChild(topBar);
+  const tabRow = el('div', 'segmented-group library-pane-tabs');
+  tabRow.setAttribute('role', 'group'); tabRow.setAttribute('aria-label', 'Library view');
+  const papersTab = makeBtn('seg-btn is-active library-tab-papers', 'Papers', () => setTab('papers'));
+  const sourcesTab = makeBtn('seg-btn library-tab-sources', 'Sources', () => setTab('sources'));
+  papersTab.setAttribute('aria-pressed', 'true'); sourcesTab.setAttribute('aria-pressed', 'false');
+  tabRow.append(papersTab, sourcesTab);
+  const paneActions = el('div', 'project-library-actions library-pane-actions');
+  paneActions.append(
+    makeBtn('pill-btn sm library-rebuild-btn', REBUILD_INDEX_LABEL, () => rebuildIndex().catch((e) => setStatus(`Rebuild failed: ${e?.message || e}`))),
+    makeBtn('pill-btn sm library-backup-btn', BACKUP_MARKS_LABEL, () => downloadMarksBackup().catch((e) => setStatus(`Backup failed: ${e?.message || e}`))),
+    makeBtn('pill-btn sm library-restore-btn', RESTORE_MARKS_LABEL, () => restoreInput.click?.()), restoreInput,
+  );
+  topBar.append(tabRow, paneActions); root.appendChild(topBar);
   root.appendChild(el('p', 'project-library-status library-pane-notice', LIBRARY_INDEX_NOTICE));
 
   const statusEl = el('p', 'project-library-status library-pane-status');
@@ -231,9 +229,11 @@ export function mountLibraryPane(container, options = {}) {
 
   function setTab(nextTab) {
     state.tab = nextTab === 'sources' ? 'sources' : 'papers';
-    papersSection.hidden = state.tab !== 'papers';
-    sourcesHost.hidden = state.tab !== 'sources';
-    if (state.tab === 'sources') sourcesPanel.loadSources().catch(() => {});
+    const onPapers = state.tab === 'papers';
+    papersSection.hidden = !onPapers; sourcesHost.hidden = onPapers;
+    papersTab.classList[onPapers ? 'add' : 'remove']('is-active'); papersTab.setAttribute('aria-pressed', String(onPapers));
+    sourcesTab.classList[onPapers ? 'remove' : 'add']('is-active'); sourcesTab.setAttribute('aria-pressed', String(!onPapers));
+    if (!onPapers) sourcesPanel.loadSources().catch(() => {});
   }
 
   function readFiltersFromInputs() {

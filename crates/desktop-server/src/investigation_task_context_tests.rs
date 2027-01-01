@@ -69,6 +69,7 @@ fn setup_fixture(sid: &str) -> Fixture {
         literature_endpoints: LiteratureEndpoints::default(), open_window: false,
         print_url_json: false, eval_timeout_s: 30, core_exe: None, claude_exe: None,
         agy_exe: None, connection_env: Some(Default::default()),
+        codex_exe: None,
         chatgpt_test: Some(offline_test_hooks()),
     };
     let chatgpt = ChatGptHub::new(&cfg).unwrap();
@@ -454,6 +455,7 @@ Our numerical scaling agrees with renormalization predictions.
         worker_script: None, api_base_override: None, literature_endpoints: LiteratureEndpoints::default(),
         open_window: false, print_url_json: false, eval_timeout_s: 30, core_exe: None,
         claude_exe: None, agy_exe: None, connection_env: Some(Default::default()),
+        codex_exe: None,
         chatgpt_test: Some(offline_test_hooks()),
     };
     let state = DesktopState::new(cfg.clone(), AuthGuard::new(0).unwrap(), Arc::new(SseHub::new()), ChatGptHub::new(&cfg).unwrap());

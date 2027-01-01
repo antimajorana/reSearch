@@ -16,6 +16,10 @@ pub mod protocol;
 pub mod sandbox;
 #[cfg(windows)]
 pub mod stage;
+#[cfg(unix)]
+pub mod unix;
+#[cfg(unix)]
+pub mod unix_sandbox;
 #[cfg(windows)]
 pub mod win;
 
@@ -113,7 +117,7 @@ struct Running {
 }
 
 pub struct Worker {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, unix)), allow(dead_code))]
     config: WorkerConfig,
     role: WorkerRole,
     sandbox: Box<dyn Sandbox>,
@@ -289,9 +293,61 @@ impl Worker {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     fn spawn(&mut self) -> Result<(), WorkerError> {
-        Err(WorkerError::Spawn("the v0 worker runs on Windows only".into()))
+        use std::io::{BufRead, BufReader};
+        use std::sync::mpsc;
+
+        let err = |e: std::io::Error| WorkerError::Spawn(e.to_string());
+        let (launch, to_child, from_child) = unix::prepare_unix_launch(&self.config, self.role).map_err(err)?;
+        let proc = self.sandbox.spawn_worker(launch).map_err(err)?;
+        self.spawn_count += 1;
+        let my_epoch = self.spawn_count;
+        // Publish before spawning the reader thread so an early exit cannot lose its clear.
+        self.epoch.store(my_epoch, Ordering::Release);
+        let requests = to_child.into_ours();
+        let responses_file = from_child.into_ours();
+
+        let (tx, rx) = mpsc::channel();
+        let epoch_on_exit = self.epoch.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(responses_file).lines() {
+                match line {
+                    Ok(line) => {
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = epoch_on_exit.compare_exchange(my_epoch, 0, Ordering::Release, Ordering::Relaxed);
+        });
+        let mut running = Running { proc, requests, responses: rx, hello: Value::Null };
+        match running.responses.recv_timeout(self.config.startup_timeout) {
+            Ok(line) => match serde_json::from_str::<Value>(&line) {
+                Ok(v) if protocol::validate_hello(&v, self.role).is_ok() => {
+                    running.hello = v;
+                    self.running = Some(running);
+                    Ok(())
+                }
+                _ => {
+                    running.proc.kill_tree();
+                    let _ = self.epoch.compare_exchange(my_epoch, 0, Ordering::Release, Ordering::Relaxed);
+                    Err(WorkerError::Spawn(format!("unexpected start-up message: {line}")))
+                }
+            },
+            Err(_) => {
+                running.proc.kill_tree();
+                let _ = self.epoch.compare_exchange(my_epoch, 0, Ordering::Release, Ordering::Relaxed);
+                Err(WorkerError::Spawn("the worker did not report ready (wrong interpreter, or SymPy missing?)".into()))
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    fn spawn(&mut self) -> Result<(), WorkerError> {
+        Err(WorkerError::Spawn("the worker is not supported on this platform".into()))
     }
 
     fn kill(&mut self) {

@@ -38,7 +38,7 @@ fn sqlite_ro_immutable_uri(db_path: &Path) -> Result<String> {
     };
     let mut enc = String::with_capacity(norm.len());
     for b in norm.bytes() {
-        if matches!(b, b'?' | b'#' | b'%' | b' ' | b'&' | b'=') || b < 0x20 || b >= 0x7F {
+        if matches!(b, b'?' | b'#' | b'%' | b' ' | b'&' | b'=') || !(0x20..0x7F).contains(&b) {
             let _ = write!(&mut enc, "%{b:02X}");
         } else {
             enc.push(b as char);

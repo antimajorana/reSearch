@@ -433,11 +433,16 @@ pub fn handle_connections(state: &DesktopState, query: &HashMap<String, String>)
     }
     let since = state.catalog.generation();
     let store = ProviderKeyStore::load_from_data_dir(&state.cfg.data_dir).map_err(|e| (500, e))?;
-    let mut list = vec![claude_entry(state), crate::antigravity::connection_entry(state), crate::chatgpt::connection_entry(state)];
+    let mut list = vec![
+        claude_entry(state),
+        crate::antigravity::connection_entry(state),
+        crate::codex_cli::connection_entry(state),
+        crate::chatgpt::connection_entry(state),
+    ];
     for p in API_PROVIDERS {
         list.push(api_entry(state, &store, p, refresh, since));
     }
-    let sympy_worker = if !cfg!(windows) {
+    let sympy_worker = if !cfg!(any(windows, unix)) {
         "unsupported_platform"
     } else if state.cfg.python.is_some() && state.cfg.worker_script.is_some() {
         "configured"

@@ -26,11 +26,11 @@ pub const USAGE: &str = "usage:
                 [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
                 [--s2-base URL] [--openalex-base URL]
   re-search ui [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE] [--worker-script PY]
-               [--core-exe EXE] [--claude EXE] [--agy EXE] [--api-base URL]
+               [--core-exe EXE] [--claude EXE] [--agy EXE] [--codex EXE] [--api-base URL]
                [--arxiv-base URL] [--inspire-base URL] [--crossref-base URL]
                [--s2-base URL] [--openalex-base URL] [--no-open true|false] [--print-url-json true|false]
   re-search desktop [--port PORT] [--workspace DIR] [--data-dir DIR] [--python EXE] [--worker-script PY]
-               [--core-exe EXE] [--claude EXE] [--agy EXE]
+               [--core-exe EXE] [--claude EXE] [--agy EXE] [--codex EXE]
                (opens re-search-app.exe from this directory when present; with any other
                 `ui` flag, or without re-search-app.exe, behaves like `re-search ui`)
   re-search fork SESSION --at-seq N [--assumption TEXT] [--data-dir DIR]
@@ -45,9 +45,9 @@ pub const USAGE: &str = "usage:
 
 environment (RE_SEARCH_* preferred, RESEARCH_CORE_* fallback):
   RE_SEARCH_ROUTE, RE_SEARCH_PROVIDER, RE_SEARCH_API_KEY, RE_SEARCH_API_BASE,
-  RE_SEARCH_PYTHON, RE_SEARCH_CLAUDE, RE_SEARCH_AGY, RE_SEARCH_DATA, RE_SEARCH_WORKER_SCRIPT,
-  RE_SEARCH_CORE_EXE, RE_SEARCH_ARXIV_BASE, RE_SEARCH_INSPIRE_BASE, RE_SEARCH_CROSSREF_BASE,
-  RE_SEARCH_S2_BASE, RE_SEARCH_OPENALEX_BASE,
+  RE_SEARCH_PYTHON, RE_SEARCH_CLAUDE, RE_SEARCH_AGY, RE_SEARCH_CODEX, RE_SEARCH_DATA,
+  RE_SEARCH_WORKER_SCRIPT, RE_SEARCH_CORE_EXE, RE_SEARCH_ARXIV_BASE, RE_SEARCH_INSPIRE_BASE,
+  RE_SEARCH_CROSSREF_BASE, RE_SEARCH_S2_BASE, RE_SEARCH_OPENALEX_BASE,
   ANTHROPIC_API_KEY, OPENAI_API_KEY, OLLAMA_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY
   RE_SEARCH_ALLOW_CLAUDE_ENV_AUTH=1  start the Claude CLI route although ANTHROPIC_API_KEY,
       ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}
@@ -107,43 +107,93 @@ pub(crate) fn parse_eval_timeout_s() -> u64 {
     .unwrap_or(120)
 }
 
-fn default_data_dir() -> Result<PathBuf, String> {
-    if let Some(dir) = env_path_any(&["RE_SEARCH_DATA", "RESEARCH_CORE_DATA"]) {
+pub(crate) fn default_data_dir_from(
+    explicit: Option<PathBuf>,
+    local_appdata: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(dir) = explicit {
         return Ok(dir);
     }
-    let local = env_path("LOCALAPPDATA").ok_or_else(|| "no data directory: pass --data-dir".to_string())?;
-    let dir = local.join("re-search");
-    let legacy = local.join("research-core");
-    if !dir.join("ledger.db").is_file() && legacy.join("ledger.db").is_file() {
-        eprintln!(
-            "[re-search] note: default data directory is now {} (pass --data-dir \"{}\" to inspect earlier sessions)",
-            dir.display(),
-            legacy.display()
-        );
+    if let Some(local) = local_appdata {
+        let dir = local.join("re-search");
+        let legacy = local.join("research-core");
+        if !dir.join("ledger.db").is_file() && legacy.join("ledger.db").is_file() {
+            eprintln!(
+                "[re-search] note: default data directory is now {} (pass --data-dir \"{}\" to inspect earlier sessions)",
+                dir.display(),
+                legacy.display()
+            );
+        }
+        return Ok(dir);
     }
-    Ok(dir)
+    #[cfg(unix)]
+    {
+        if let Some(xdg) = xdg_data_home.filter(|p| p.is_absolute()) {
+            return Ok(xdg.join("re-search"));
+        }
+        if let Some(home_dir) = home.filter(|p| !p.as_os_str().is_empty()) {
+            return Ok(home_dir.join(".local").join("share").join("re-search"));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (xdg_data_home, home);
+    Err("no data directory: pass --data-dir".to_string())
 }
 
-/// The real `claude.exe`. The npm `claude.cmd`/`claude.ps1` shims are not
-/// used: they cannot be started directly and mangle empty arguments.
+fn default_data_dir() -> Result<PathBuf, String> {
+    default_data_dir_from(
+        env_path_any(&["RE_SEARCH_DATA", "RESEARCH_CORE_DATA"]),
+        env_path("LOCALAPPDATA"),
+        env_path("XDG_DATA_HOME"),
+        env_path("HOME"),
+    )
+}
+
+fn is_usable_exe(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// The real `claude` executable (`claude.exe` on Windows, `claude` on Unix).
+/// On Windows, npm `claude.cmd`/`claude.ps1` shims are not used: they cannot be
+/// started directly and mangle empty arguments.
+pub(crate) fn find_claude_in(path_dirs: &[PathBuf], appdata: Option<&Path>) -> Option<PathBuf> {
+    let bin_name = format!("claude{}", std::env::consts::EXE_SUFFIX);
+    let on_path = path_dirs.iter().map(|dir| dir.join(&bin_name));
+    let npm = cfg!(windows)
+        .then_some(appdata)
+        .flatten()
+        .map(|p| p.join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"));
+    on_path.chain(npm).find(|p| is_usable_exe(p))
+}
+
 fn find_claude() -> Result<PathBuf, String> {
     if let Some(p) = env_path_any(&["RE_SEARCH_CLAUDE", "RESEARCH_CORE_CLAUDE"]) {
         return Ok(p);
     }
-    let on_path = std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join("claude.exe"));
-    let npm = env_path("APPDATA").map(|p| p.join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"));
-    on_path
-        .chain(npm)
-        .find(|p| p.is_file())
-        .ok_or_else(|| "claude.exe not found: pass --claude or set RE_SEARCH_CLAUDE".to_string())
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect())
+        .unwrap_or_default();
+    let appdata = env_path("APPDATA");
+    let bin_name = format!("claude{}", std::env::consts::EXE_SUFFIX);
+    find_claude_in(&dirs, appdata.as_deref())
+        .ok_or_else(|| format!("{bin_name} not found: pass --claude or set RE_SEARCH_CLAUDE"))
 }
 
 /// `python/worker.py`, looked for next to the executable and in the
 /// directories above it (the development layout is target/debug/).
-fn find_worker_script(exe_dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn find_worker_script(exe_dir: &Path) -> Result<PathBuf, String> {
     if let Some(p) = env_path_any(&["RE_SEARCH_WORKER_SCRIPT", "RESEARCH_CORE_WORKER_SCRIPT"]) {
         return Ok(p);
     }
@@ -155,7 +205,7 @@ fn find_worker_script(exe_dir: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "python/worker.py not found: pass --worker-script".to_string())
 }
 
-fn find_core_exe(flag: Option<String>, exe_dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn find_core_exe(flag: Option<String>, exe_dir: &Path) -> Result<PathBuf, String> {
     if let Some(p) = flag {
         let path = PathBuf::from(p);
         if path.is_file() {
@@ -169,7 +219,7 @@ fn find_core_exe(flag: Option<String>, exe_dir: &Path) -> Result<PathBuf, String
         }
         return Err(format!("{} not found (from RE_SEARCH_CORE_EXE)", p.display()));
     }
-    let core_exe = exe_dir.join("core.exe");
+    let core_exe = exe_dir.join(format!("core{}", std::env::consts::EXE_SUFFIX));
     if !core_exe.is_file() {
         return Err(format!("{} not found (build the `mcp-server` crate)", core_exe.display()));
     }

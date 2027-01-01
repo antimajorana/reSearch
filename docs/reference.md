@@ -10,9 +10,10 @@ Open **Settings & Guide → Providers** and select a connected model in the comp
 | Ollama | Start Ollama, then choose **Check again**. The default endpoint is `http://127.0.0.1:11434/v1`. Change it under **Advanced** or set `OLLAMA_API_KEY` when the server requires a key. |
 | Sign in with ChatGPT | On Windows, sign in through the browser. The route uses your ChatGPT plan limits and stores tokens with Windows DPAPI. It uses a fixed Responses API endpoint. |
 | Claude Code (`claude-cli`) | Install Claude Code and sign in with `claude.exe`. `core.exe` provides reSearch tools. To guard against alternate billing, the route checks for `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, Claude Code's Bedrock, Vertex and Foundry flags, and the CLI's reported `apiKeySource`. `RE_SEARCH_ALLOW_CLAUDE_ENV_AUTH=1` bypasses that guard. |
+| OpenAI Codex CLI (`codex-cli`) | Install Codex CLI and sign in with `codex`. reSearch writes `codex-mcp.toml` to expose tools to the CLI. To guard against alternate billing, the route checks for `OPENAI_API_KEY` and `CODEX_API_KEY` (and auth source metadata). `RE_SEARCH_ALLOW_CODEX_ENV_AUTH=1` bypasses that guard. |
 | Google Antigravity (`antigravity`) | Install and sign in with `agy.exe`. The route checks for `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, and `AGY_ADC_AUTH`. `RE_SEARCH_ALLOW_AGY_ENV_AUTH=1` bypasses that guard. |
 
-The first turn locks the session to its route family. Start a new session to switch between in-core providers (API or ChatGPT), Claude Code, and Antigravity. **Explain** and **Narrate Proof** use a connected in-core model, including when the main session uses a subscription CLI. The two subscription CLI routes replay a bounded transcript for follow-up turns. [Threat model](../THREAT-MODEL.md)
+The first turn locks the session to its route family. Start a new session to switch between in-core providers (API or ChatGPT), Claude Code, Codex CLI, and Antigravity. **Explain** and **Narrate Proof** use a connected in-core model, including when the main session uses a subscription CLI. The three subscription CLI routes replay a bounded transcript for follow-up turns. [Threat model](../THREAT-MODEL.md)
 
 ## Review modes and approvals
 
@@ -29,11 +30,19 @@ Use **Conventions** in Research options to pin up to 2,000 characters of notatio
 
 Under **Settings & Guide → Agents & Models**, assign models to the orchestrator, workers, verifiers, strategist, narrator and Explain. Compute, literature, Lean and explorer workers favor smaller connected models by default. **Paper Reader** (`paper_reader`) defaults to an isolated instance of the primary model at `"low"` reasoning effort, with automatic/always-on/off and max-parallel controls. Custom agents use one of the `read_only`, `compute` or `full_research` tool profiles and can be selected under **Research options → Agent**.
 
-The research tool policy requires an approval decision for code execution (`sympy_eval`), workspace writes (`fs_write`, `latex_patch`, `latex_compile`) and network reads (`arxiv_search`, `literature_search`). Workspace reads may run without a prompt. Desktop **Settings & Guide → Advanced → Auto-approve SymPy, workspace writes & literature lookups** is on by default and records eligible approvals in the ledger. Turn it off to inspect requests and approve once, decline or grant access for the session when offered. Session grants cover network reads, workspace writes and code execution with active containment. Revoke them in the session header. The standalone CLI prompts in the terminal for approval-required calls. [Threat model](../THREAT-MODEL.md)
+The research tool policy requires an approval decision for code execution (`sympy_eval`, `lean_verify`, `external_cas_eval`), workspace writes (`fs_write`, `latex_patch`, `latex_compile`), and network reads (`arxiv_search`, `literature_search`). Workspace reads may run without a prompt. Desktop **Settings & Guide → Advanced → Auto-approve SymPy, workspace writes & literature lookups** is on by default and records eligible approvals in the ledger. Turn it off to inspect requests and approve once, decline or grant access for the session when offered. Session grants cover network reads, workspace writes and code execution with active containment. Revoke them in the session header. The standalone CLI prompts in the terminal for approval-required calls. [Threat model](../THREAT-MODEL.md)
+
+### Extended tools, guided Solve, and MCP
+
+- **Parallel approach swarm (`explore_approaches`)**: runs 2–4 distinct approach branches in parallel against a capped shared `SwarmBoard` (lemmas, counterexamples, obstructions) and emits a `solve.swarm` ledger event whose branch `raw_blob` references are checked by `re-search verify`.
+- **Lean axiom audit (`lean_verify`)**: type-checks Lean 4 code or workspace files and runs `#print axioms` to flag `sorry` or non-standard axioms (unless `allow_custom_axioms` is set).
+- **External CAS engines (`external_cas_eval`)**: detects installed `SageMath` (`sage`), `PARI/GP` (`gp`), `Cadabra2` (`cadabra2`), `FORM` (`form`), `Julia` (`julia`), and `Maxima` (`maxima`) on `PATH` and runs approval-gated scripts with scrubbed API-key env vars, bounded stdout/stderr, and timeouts.
+- **Outbound stdio MCP (`mcp_servers.json`)**: configured under **Settings → Advanced** (`GET /api/settings/engines`, `GET /api/settings/mcp`, `POST /api/settings/mcp`). Servers run over stdio with explicit `env_allowlist` filtering and expose tools under the `mcp_ext__*` prefix.
+- **Guided Solve (`Work together`) & symbolic checks**: guided turns support full `solve/1` tool fusion and CLI parity across `claude-cli`, `codex-cli`, and `antigravity` (`approaches`/`recap` run without tools; `review` uses read-only/verification tools plus `mcp_ext__*`). The Solve notebook **Check algebra** tool pairs local polynomial expansion with SymPy-backed general symbolic identity checks inside the isolated Python worker.
 
 ## Desktop launch and configuration
 
-On Windows, launch **reSearch** from the Start menu or run `re-search-app.exe`. The native window uses WebView2. `re-search desktop` uses a sibling native executable when available on Windows, and falls back to `re-search ui` for browser-only flags or when that executable is absent. [Windows installation and packaging](../packaging/windows/README.md)
+On Windows, launch **reSearch** from the Start menu or run `re-search-app.exe`. The native window uses WebView2; the Windows installer remains unsigned (code signing still requires a Windows certificate). `re-search desktop` uses a sibling native executable when available on Windows, and falls back to `re-search ui` for browser-only flags or when that executable is absent. [Windows installation and packaging](../packaging/windows/README.md)
 
 The native app resolves command-line flags first, followed by environment variables, `re-search-app.json` beside the executable, and defaults. Relative paths in that file resolve beside the executable.
 
@@ -45,10 +54,11 @@ The native app resolves command-line flags first, followed by environment variab
 | `--worker-script PY` | `RE_SEARCH_WORKER_SCRIPT` | `worker_script` |
 | `--core-exe EXE` | `RE_SEARCH_CORE_EXE` | `core_exe` |
 | `--claude EXE` | `RE_SEARCH_CLAUDE` | `claude` |
+| `--codex EXE` | `RE_SEARCH_CODEX` | `codex` |
 | `--agy EXE` | `RE_SEARCH_AGY` | `agy` |
 | `--port PORT` | — | — |
 
-The native app also recognizes legacy `RESEARCH_CORE_*` forms for `DATA`, `PYTHON`, `WORKER_SCRIPT`, and `CLAUDE`. The Windows data directory defaults to `%LOCALAPPDATA%\re-search`. The workspace and data directory must be disjoint. The installed app discovers `runtime/python.exe`, `python/worker.py` and `core.exe` relative to the executable. Port `0` selects a free port.
+The native app also recognizes legacy `RESEARCH_CORE_*` forms for `DATA`, `PYTHON`, `WORKER_SCRIPT`, and `CLAUDE`. The Windows data directory defaults to `%LOCALAPPDATA%\re-search`. The workspace and data directory must be disjoint. The installed app discovers `runtime/python.exe`, `python/worker.py` and `core.exe` relative to the executable; `re-search ui` and `re-search desktop` also auto-discover a working `python3`/`python` with SymPy when `--python` is unset. Python compute and check workers run inside OS sandboxes: Windows `AppContainer`, Linux `bubblewrap` (`bwrap`), and macOS `sandbox-exec`. Port `0` selects a free port.
 
 For headless browser automation, start the workbench without opening a browser and read the printed URL.
 
@@ -89,11 +99,15 @@ Use **Folders…** in the session list to group sessions. Folder filters work wi
 
 Use **Projects → Back up project** for a restorable archive. The archive includes the project's sessions, folder assignments, evidence, saved papers, manuscript recovery copies, experiments, and private validation values. Restore it into a different installation or data directory with **Restore backup**. Existing projects and sessions retain their identities. External workspace folders must be backed up separately and reattached. The archive limit is 60 MiB compressed and 256 MiB expanded.
 
+Cross-session project memory consolidation deduplicates active notebook entries and accepted verdicts across a project's sessions. `GET /api/projects/{id}/memory` is strictly read-only; `POST /api/projects/{id}/consolidate-memory` writes the refreshed memory snapshot.
+
+The workbench avoids duplicate headings, collapses Solve stage limits under **Limits & review** (`solve-limits-disclosure`), keeps folder management inline in the sidebar search bar, and persists unsent text drafts in `localStorage` under `re-search.drafts.*` (16 KiB limit per entry, cleared on discard or send, degrading safely when storage is unavailable).
+
 Verified, Deep, and Interactive turns on in-core providers review the delivered answer and its Proof DAG together. The ledger records one full-solution verdict per review round. To request a separate verdict, use **Review this claim** on a passage in the answer or review a selected step in the proof graph. This action calls the configured in-core verifier. Tracing an answer, viewing historical evidence, and inspecting downstream dependencies run locally. Linked Lean and computation results apply to the claims and inputs they checked.
 
 Use **Canvas → LaTeX** to export a report as `.tex`, `.html` or **Reproducible ZIP**. **Explain** exports its own thread as Markdown or HTML. A session ZIP includes `report.tex`, `report.html`, `references.bib` (when the session cites sources), `ledger.json`, available sources and recorded computation artifacts, with provenance in `replay_manifest.json` and instructions in `REPRODUCE.md`.
 
-Run `python3 run_all_checks.py --verify-only` in the extracted bundle to check archived file hashes. With no flag, the script replays recorded successful computations with your Python privileges. Review the code before executing it and use the dependency versions recorded in the bundle. `re-search verify` checks the stored ledger and artifacts. The proof view shows model review and linked Lean results as separate evidence.
+Run `python3 run_all_checks.py --verify-only` in the extracted bundle to check archived file hashes. With no flag, the script replays recorded successful computations with your Python privileges. Review the code before executing it and use the dependency versions recorded in the bundle. `re-search verify` checks the stored ledger, artifacts, and `solve.swarm` branch `raw_blob` references. The proof view shows model review and linked Lean results as separate evidence.
 
 ## Reading papers with Investigation
 
@@ -117,6 +131,6 @@ node --test crates/desktop-server/tests/*.test.mjs
 python -m unittest discover -s python
 ```
 
-The Python checks use SymPy, NumPy and mpmath. For desktop, tablet and phone browser regression tests, install Python Playwright and Chromium, build the CLI with `cargo build --locked -p cli`, then run `python crates/desktop-server/tests/workbench_browser.py`. Pass `--chromium PATH` to use system Chromium or `--binary PATH` for a different CLI build. Run the Windows AppContainer probes with `cargo test --locked -p worker --test appcontainer_sandbox` and `RE_SEARCH_PYTHON` pointing to a Python installation with the numerical libraries. Windows also exercises DPAPI and vendor CLI process containment through mocked integrations.
+The Python checks use SymPy, NumPy and mpmath. On CI, the Ubuntu 24.04 `linux-checks` job installs `bubblewrap` and Python 3.12 math dependencies, runs the Python unit tests, runs `cargo clippy --locked --workspace --exclude desktop-app --all-targets -- -D warnings`, and executes `cargo test --locked -p worker --no-fail-fast`. For desktop, tablet and phone browser regression tests, install Python Playwright and Chromium, build the CLI with `cargo build --locked -p cli`, then run `python crates/desktop-server/tests/workbench_browser.py`. Pass `--chromium PATH` to use system Chromium or `--binary PATH` for a different CLI build. Run the Windows AppContainer probes with `cargo test --locked -p worker --test appcontainer_sandbox` and `RE_SEARCH_PYTHON` pointing to a Python installation with the numerical libraries. Windows also exercises DPAPI and vendor CLI process containment through mocked integrations.
 
 reSearch draws on ideas from [OpenTorus](https://github.com/maximilianbehr/OpenTorus), [Open Math Harness](https://github.com/openmathmodel/open-math-harness) and [Solver Agent](https://github.com/starrfree/solver-agent).

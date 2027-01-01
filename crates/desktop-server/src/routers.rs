@@ -10,13 +10,7 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tools::{CallCtx, Registry, Router, ToolHandler, WorkerEpoch};
-#[cfg(windows)]
-use worker::appcontainer::AppContainerSandbox;
-#[cfg(windows)]
-use worker::sandbox::Sandbox;
-use worker::{EpochHandle, Worker};
-#[cfg(windows)]
-use worker::WorkerConfig;
+use worker::{EpochHandle, Worker, WorkerRole};
 
 struct WorkerEpochAdapter {
     epoch: Option<EpochHandle>,
@@ -33,41 +27,14 @@ impl WorkerEpoch for WorkerEpochAdapter {
     }
 }
 
-#[cfg(windows)]
 fn build_desktop_worker(state: &DesktopState, session: &str) -> Result<Option<Worker>, String> {
-    let (Some(python), Some(script)) = (&state.cfg.python, &state.cfg.worker_script) else {
-        return Ok(None);
-    };
-    let sdir = state.cfg.data_dir.join("sessions").join(session);
-    let scratch = sdir.join("scratch");
-    let pycache = sdir.join("pycache");
-    let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
-            state.cfg.data_dir.clone(),
-            session,
-            python.clone(),
-            script.clone(),
-            scratch.clone(),
-            pycache.clone(),
-        )
-        .map_err(|e| format!("AppContainer sandbox setup failed: {e}"))?,
-    );
-    Ok(Some(Worker::new(
-        WorkerConfig {
-            python: python.clone(),
-            script: script.clone(),
-            scratch,
-            pycache,
-            startup_timeout: Duration::from_secs(90),
-            job_memory_limit_bytes: None,
-        },
-        sandbox,
-    )))
-}
-
-#[cfg(not(windows))]
-fn build_desktop_worker(_state: &DesktopState, _session: &str) -> Result<Option<Worker>, String> {
-    Ok(None)
+    crate::solve_runtime::build_configured_worker(
+        state,
+        session,
+        "scratch",
+        "pycache",
+        WorkerRole::Solver,
+    )
 }
 
 pub(crate) fn build_desktop_router(

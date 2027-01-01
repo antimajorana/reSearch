@@ -41,7 +41,7 @@ pub const D16_CLI_REVIEW_UNAVAILABLE_NOTICE: &str =
 /// Plain D16 notice when `roles.verifier` names a subscription-CLI provider (disallowed by
 /// `agent_models.rs`'s helper-role guard).
 pub const D16_CLI_VERIFIER_REJECTED_NOTICE: &str =
-    "Helper verifier roles cannot use subscription-CLI providers (`claude-cli`, `antigravity`). \
+    "Helper verifier roles cannot use subscription-CLI providers (`claude-cli`, `antigravity`, `codex-cli`). \
      Choose an in-core API, ChatGPT, or Ollama provider for the verifier role; host algebraic \
      and numeric checks still run.";
 
@@ -485,6 +485,8 @@ pub fn maybe_run_cli_solve_repair_turn(
         CliRouteKind::Claude
     } else if caller.starts_with("antigravity:") {
         CliRouteKind::Antigravity
+    } else if caller.starts_with("codex-cli:") {
+        CliRouteKind::Codex
     } else {
         return Ok(false);
     };
@@ -494,7 +496,16 @@ pub fn maybe_run_cli_solve_repair_turn(
         };
         ro.read_session(session_id).map_err(|e| e.to_string())?
     };
-    // Never run more than one automatic post-turn CLI repair continuation per session.
+    // Never run automatic post-turn CLI repair continuation on guided Work-together turns or twice.
+    if events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind.as_str(), "session.start" | "session.resume"))
+        .and_then(|e| e.payload.get("guided_action").and_then(Value::as_str))
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return Ok(false);
+    }
     if events
         .iter()
         .any(|e| e.kind == "session.resume" && e.payload.get("repair_round") == Some(&json!(true)))

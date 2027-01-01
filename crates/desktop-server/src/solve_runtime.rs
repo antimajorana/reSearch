@@ -21,8 +21,51 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tools::{CallCtx, Registry, Router, ToolHandler, WorkerEpoch};
 #[cfg(windows)]
-use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox, WorkerConfig, WorkerRole};
+use worker::appcontainer::AppContainerSandbox;
+#[cfg(any(windows, unix))]
+use worker::{sandbox::Sandbox, WorkerConfig, WorkerRole};
+#[cfg(not(any(windows, unix)))]
+use worker::WorkerRole;
 use worker::{EpochHandle, Worker};
+
+pub(crate) const UNCONFIGURED_CHECK_WORKER_MSG: &str =
+    "no contained Python check worker configured (`--python` + sandboxed Python worker: Windows AppContainer / Linux bubblewrap / macOS sandbox-exec)";
+
+/// Whether this host supports OS-enforced Python worker containment.
+pub(crate) fn host_sandbox_available() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(unix)]
+    {
+        worker::unix_sandbox::ContainedUnixSandbox::is_available()
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        false
+    }
+}
+
+/// Short backend identifier describing the host's Python worker sandbox.
+pub(crate) fn host_sandbox_label() -> &'static str {
+    #[cfg(windows)]
+    {
+        "appcontainer"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if host_sandbox_available() { "linux-bwrap" } else { "unix-process-group" }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if host_sandbox_available() { "macos-seatbelt" } else { "unix-process-group" }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        "unavailable"
+    }
+}
 
 struct EpochAdapter {
     epoch: Option<EpochHandle>,
@@ -57,10 +100,7 @@ impl CheckProcessRunner for DesktopCheckBridge {
             .lock()
             .map_err(|_| CheckExecError::Worker("check worker lock poisoned".into()))?;
         let Some(w) = guard.as_mut() else {
-            return Err(CheckExecError::Worker(
-                "no contained Python check worker configured (`--python` + Windows AppContainer required)"
-                    .into(),
-            ));
+            return Err(CheckExecError::Worker(UNCONFIGURED_CHECK_WORKER_MSG.into()));
         };
         let (raw, epoch) = w
             .run_check(name, handles, params.clone(), timeout, required_epoch)
@@ -84,10 +124,7 @@ impl CheckCanonicalizer for DesktopCheckBridge {
             .lock()
             .map_err(|_| "check worker lock poisoned".to_string())?;
         let Some(w) = guard.as_mut() else {
-            return Err(
-                "no contained Python check worker configured (`--python` + Windows AppContainer required)"
-                    .into(),
-            );
+            return Err(UNCONFIGURED_CHECK_WORKER_MSG.into());
         };
         let (ce, _) = w
             .canonicalize_expr(raw_srepr, DEFAULT_CHECK_TIMEOUT, None)
@@ -146,79 +183,78 @@ impl SolveWorkerRuntime for DesktopSolverRuntime {
     }
 }
 
-#[cfg(windows)]
+pub(crate) fn build_sandboxed_worker_at(
+    state: &DesktopState,
+    sandbox_key: &str,
+    scratch: std::path::PathBuf,
+    pycache: std::path::PathBuf,
+    role: WorkerRole,
+) -> Result<Option<Worker>, String> {
+    #[cfg(any(windows, unix))]
+    {
+        let (Some(python), Some(script)) = (&state.cfg.python, &state.cfg.worker_script) else {
+            return Ok(None);
+        };
+        #[cfg(windows)]
+        let sandbox: Box<dyn Sandbox> = Box::new(
+            AppContainerSandbox::new(
+                state.cfg.data_dir.clone(),
+                sandbox_key,
+                python.clone(),
+                script.clone(),
+                scratch.clone(),
+                pycache.clone(),
+            )
+            .map_err(|e| format!("AppContainer sandbox setup failed: {e}"))?,
+        );
+        #[cfg(unix)]
+        let sandbox: Box<dyn Sandbox> = {
+            let _ = sandbox_key;
+            worker::unix_sandbox::build_default_unix_sandbox(scratch.clone(), pycache.clone())
+        };
+        Ok(Some(Worker::new_with_role(
+            WorkerConfig {
+                python: python.clone(),
+                script: script.clone(),
+                scratch,
+                pycache,
+                startup_timeout: Duration::from_secs(90),
+                job_memory_limit_bytes: None,
+            },
+            sandbox,
+            role,
+        )))
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = (state, sandbox_key, scratch, pycache, role);
+        Ok(None)
+    }
+}
+
+pub(crate) fn build_configured_worker(
+    state: &DesktopState,
+    session: &str,
+    scratch_name: &str,
+    pycache_name: &str,
+    role: WorkerRole,
+) -> Result<Option<Worker>, String> {
+    let sdir = state.cfg.data_dir.join("sessions").join(session);
+    build_sandboxed_worker_at(
+        state,
+        session,
+        sdir.join(scratch_name),
+        sdir.join(pycache_name),
+        role,
+    )
+}
+
 fn build_solver_worker(state: &DesktopState, session: &str) -> Result<Option<Worker>, String> {
-    let (Some(python), Some(script)) = (&state.cfg.python, &state.cfg.worker_script) else {
-        return Ok(None);
-    };
-    let sdir = state.cfg.data_dir.join("sessions").join(session);
-    let scratch = sdir.join("scratch");
-    let pycache = sdir.join("pycache");
-    let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
-            state.cfg.data_dir.clone(),
-            session,
-            python.clone(),
-            script.clone(),
-            scratch.clone(),
-            pycache.clone(),
-        )
-        .map_err(|e| format!("AppContainer sandbox setup failed: {e}"))?,
-    );
-    Ok(Some(Worker::new(
-        WorkerConfig {
-            python: python.clone(),
-            script: script.clone(),
-            scratch,
-            pycache,
-            startup_timeout: Duration::from_secs(90),
-            job_memory_limit_bytes: None,
-        },
-        sandbox,
-    )))
+    build_configured_worker(state, session, "scratch", "pycache", WorkerRole::Solver)
 }
 
-#[cfg(not(windows))]
-fn build_solver_worker(_state: &DesktopState, _session: &str) -> Result<Option<Worker>, String> {
-    Ok(None)
-}
-
-#[cfg(windows)]
 fn build_check_worker(state: &DesktopState, session: &str) -> Result<Option<Worker>, String> {
-    let (Some(python), Some(script)) = (&state.cfg.python, &state.cfg.worker_script) else {
-        return Ok(None);
-    };
-    let sdir = state.cfg.data_dir.join("sessions").join(session);
-    let scratch = sdir.join("check_scratch");
-    let pycache = sdir.join("check_pycache");
-    let sandbox: Box<dyn Sandbox> = Box::new(
-        AppContainerSandbox::new(
-            state.cfg.data_dir.clone(),
-            session,
-            python.clone(),
-            script.clone(),
-            scratch.clone(),
-            pycache.clone(),
-        )
-        .map_err(|e| format!("AppContainer check sandbox setup failed: {e}"))?,
-    );
-    Ok(Some(Worker::new_with_role(
-        WorkerConfig {
-            python: python.clone(),
-            script: script.clone(),
-            scratch,
-            pycache,
-            startup_timeout: Duration::from_secs(90),
-            job_memory_limit_bytes: None,
-        },
-        sandbox,
-        WorkerRole::Check,
-    )))
-}
-
-#[cfg(not(windows))]
-fn build_check_worker(_state: &DesktopState, _session: &str) -> Result<Option<Worker>, String> {
-    Ok(None)
+    build_configured_worker(state, session, "check_scratch", "check_pycache", WorkerRole::Check)
 }
 
 pub(crate) struct SolveRouterBundle {
@@ -228,7 +264,6 @@ pub(crate) struct SolveRouterBundle {
     pub gate: Arc<SolveGate>,
     pub check_bridge: Option<Arc<DesktopCheckBridge>>,
     pub worker_runtime: Option<Arc<DesktopSolverRuntime>>,
-    #[allow(dead_code)]
     pub checkpoint: SolveCheckpoint,
 }
 

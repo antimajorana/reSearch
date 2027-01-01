@@ -1,9 +1,9 @@
 use super::*;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 use crate::api_session::{self, ApiRunOpts};
 use crate::cmd::env_str_any;
 use crate::session_lock::{acquire_session_lock, validate_session_id};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 use agent::ProviderKind;
 use ledger::Ledger;
 use serde_json::json;
@@ -219,9 +219,30 @@ fn route_api_rejects_missing_key_and_non_windows_python() {
         assert_eq!(cli_exit(&["run", "--route", "api", "--prompt", "hi", "--data-dir", &d_s]), 2);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let d = base.join("linux-py");
+        let d = base.join("unix-py");
+        std::fs::create_dir_all(&d).unwrap();
+        let worker_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../python/worker.py");
+        let built = crate::runtime::build_in_process_router(
+            &d,
+            "s-unix-smoke",
+            Some(crate::runtime::WorkerSetup {
+                python: PathBuf::from("/usr/bin/python3"),
+                worker_script,
+                scratch: d.join("scratch"),
+                pycache: d.join("pycache"),
+            }),
+            30,
+        )
+        .expect("unix sandboxed worker router should initialize");
+        assert!(!built.containment.is_empty());
+        assert_ne!(built.containment, "no compute worker configured");
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    {
+        let d = base.join("other-py");
         let d_s = d.to_string_lossy().into_owned();
         let worker_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../python/worker.py");
         let script_s = worker_script.to_string_lossy().into_owned();
@@ -257,7 +278,78 @@ fn route_api_rejects_missing_key_and_non_windows_python() {
             max_tokens: 100,
             eval_timeout_s: 30,
         });
-        assert_eq!(err.unwrap_err(), "AppContainer sandbox requires Windows");
+        assert_eq!(err.unwrap_err(), "compute worker sandbox requires Windows or Unix");
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_discovery_data_dir_binaries_and_python_auto_probe() {
+    use crate::cmd::{default_data_dir_from, find_claude_in, find_core_exe};
+    use crate::cmd_ext::{auto_discover_unix_python_in, resolve_ui_worker_paths};
+    use std::collections::HashMap;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let base = std::env::temp_dir().join(format!("cli-unix-discover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+
+    // default_data_dir_from prefers XDG_DATA_HOME (if absolute), then HOME/.local/share/re-search.
+    let xdg = base.join("xdg");
+    let home = base.join("home");
+    assert_eq!(
+        default_data_dir_from(None, None, Some(xdg.clone()), Some(home.clone())).unwrap(),
+        xdg.join("re-search")
+    );
+    assert_eq!(
+        default_data_dir_from(None, None, Some(PathBuf::from("relative/xdg")), Some(home.clone())).unwrap(),
+        home.join(".local/share/re-search")
+    );
+    assert_eq!(
+        default_data_dir_from(None, None, None, Some(home.clone())).unwrap(),
+        home.join(".local/share/re-search")
+    );
+
+    // find_core_exe and find_claude_in look for `core` and executable `claude` on Unix.
+    let core = bin.join("core");
+    std::fs::write(&core, b"#!/bin/sh\nexit 0\n").unwrap();
+    assert_eq!(find_core_exe(None, &bin).unwrap(), core);
+
+    let claude = bin.join("claude");
+    std::fs::write(&claude, b"#!/bin/sh\nexit 0\n").unwrap();
+    assert!(find_claude_in(std::slice::from_ref(&bin), None).is_none());
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(find_claude_in(std::slice::from_ref(&bin), None), Some(claude));
+
+    // Python probe: rejects failing python3, finds working python, and enforces timeout.
+    let bad_dir = base.join("bad-py");
+    let good_dir = base.join("good-py");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::create_dir_all(&good_dir).unwrap();
+    let bad_py3 = bad_dir.join("python3");
+    std::fs::write(&bad_py3, b"#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&bad_py3, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let slow_py3 = good_dir.join("python3");
+    std::fs::write(&slow_py3, b"#!/bin/sh\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&slow_py3, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ok_py = good_dir.join("python");
+    std::fs::write(&ok_py, b"#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&ok_py, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        auto_discover_unix_python_in(&[bad_dir, good_dir], Duration::from_millis(200)),
+        Some(ok_py)
+    );
+
+    // Temp exe_dir with no worker.py does not auto-enable Python when flags/env are omitted.
+    let no_worker_dir = base.join("isolated/a/b/c/d");
+    std::fs::create_dir_all(&no_worker_dir).unwrap();
+    if env_str_any(&["RE_SEARCH_PYTHON", "RESEARCH_CORE_PYTHON", "RE_SEARCH_WORKER_SCRIPT", "RESEARCH_CORE_WORKER_SCRIPT"]).is_none() {
+        let mut fl = HashMap::new();
+        assert_eq!(resolve_ui_worker_paths(&mut fl, &no_worker_dir).unwrap(), (None, None));
     }
 
     let _ = std::fs::remove_dir_all(&base);
@@ -269,8 +361,8 @@ fn route_api_rejects_missing_key_and_non_windows_python() {
 fn every_consumed_flag_is_in_the_usage_text() {
     for flag in [
         "agy", "api-base", "arxiv-base", "assumption", "at-seq", "calculation-mode", "claude",
-        "conventions", "core-exe", "crossref-base", "data-dir", "enable-research-tools", "format",
-        "inspire-base", "max-tokens", "max-turns", "model", "no-inline-marks", "no-open",
+        "codex", "conventions", "core-exe", "crossref-base", "data-dir", "enable-research-tools",
+        "format", "inspire-base", "max-tokens", "max-turns", "model", "no-inline-marks", "no-open",
         "openalex-base", "out", "port", "print-url-json", "prompt", "provider", "python", "route",
         "s2-base", "verification-mode", "worker-script", "workspace",
     ] {

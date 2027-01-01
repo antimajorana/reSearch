@@ -24,9 +24,13 @@ use agent::{
 };
 use cli_route::antigravity::{
     check_env_auth as agy_check_env_auth, user_event as agy_user_event, Antigravity,
-    ALLOW_ENV_AUTH_VAR as AGY_ALLOW_ENV_AUTH_VAR, ROUTE as AGY_ROUTE,
+    ALLOW_ENV_AUTH_VAR as AGY_ALLOW_ENV_AUTH_VAR,
 };
-use cli_route::claude::{ClaudeCode, ROUTE as CLAUDE_ROUTE};
+use cli_route::claude::ClaudeCode;
+use cli_route::codex::{
+    check_env_auth as codex_check_env_auth, CodexCli,
+    ALLOW_CODEX_ENV_AUTH_VAR as CODEX_ALLOW_ENV_AUTH_VAR,
+};
 use cli_route::env_auth::{
     check as claude_check_env_auth, flag_set, opted_in as claude_opted_in,
     ALLOW_ENV_AUTH_VAR as CLAUDE_ALLOW_ENV_AUTH_VAR,
@@ -120,6 +124,7 @@ impl CliExchangeTransport {
         let v = match self.kind {
             CliRouteKind::Claude => ClaudeCode.version(&self.exe),
             CliRouteKind::Antigravity => agy_vendor.version(&self.exe),
+            CliRouteKind::Codex => CodexCli.version(&self.exe),
         }
         .map_err(|e| net_err(e, None))?
         .raw;
@@ -139,7 +144,7 @@ pub fn build_cli_exchange_transport(
     let env_lookup = |n: &str| state.env_var(n);
     // Opt-in env-auth bypass flags come strictly from the real process environment (matching cli_turn.rs).
     let auth_env = |n: &str| {
-        if n == CLAUDE_ALLOW_ENV_AUTH_VAR || n == AGY_ALLOW_ENV_AUTH_VAR {
+        if n == CLAUDE_ALLOW_ENV_AUTH_VAR || n == AGY_ALLOW_ENV_AUTH_VAR || n == CODEX_ALLOW_ENV_AUTH_VAR {
             std::env::var_os(n)
         } else {
             std::env::var_os(n).or_else(|| state.env_var(n))
@@ -147,21 +152,19 @@ pub fn build_cli_exchange_transport(
     };
     let (exe, allow_env_auth, allowed_vars, cached_version) = match kind {
         CliRouteKind::Claude => {
-            let vars = claude_check_env_auth(ClaudeCode.env_auth_vars(), &auth_env)
-                .map_err(|e| (400, e))?;
-            let exe = ClaudeCode
-                .locate(state.cfg.claude_exe.as_deref(), &env_lookup)
-                .map_err(|e| (400, e))?;
-            let vars = vars.into_iter().map(str::to_string).collect();
-            (exe, claude_opted_in(&auth_env), vars, state.claude_version.get().cloned())
+            let vars = claude_check_env_auth(ClaudeCode.env_auth_vars(), &auth_env).map_err(|e| (400, e))?;
+            let exe = ClaudeCode.locate(state.cfg.claude_exe.as_deref(), &env_lookup).map_err(|e| (400, e))?;
+            (exe, claude_opted_in(&auth_env), vars.into_iter().map(str::to_string).collect(), state.claude_version.get().cloned())
         }
         CliRouteKind::Antigravity => {
             let vars = agy_check_env_auth(&auth_env).map_err(|e| (400, e))?;
-            let exe = Antigravity::new()
-                .locate(state.cfg.agy_exe.as_deref(), &env_lookup)
-                .map_err(|e| (400, e))?;
-            let vars = vars.into_iter().map(str::to_string).collect();
-            (exe, flag_set(AGY_ALLOW_ENV_AUTH_VAR, &auth_env), vars, state.agy_version.get().cloned())
+            let exe = Antigravity::new().locate(state.cfg.agy_exe.as_deref(), &env_lookup).map_err(|e| (400, e))?;
+            (exe, flag_set(AGY_ALLOW_ENV_AUTH_VAR, &auth_env), vars.into_iter().map(str::to_string).collect(), state.agy_version.get().cloned())
+        }
+        CliRouteKind::Codex => {
+            let vars = codex_check_env_auth(&auth_env).map_err(|e| (400, e))?;
+            let exe = CodexCli.locate(state.cfg.codex_exe.as_deref(), &env_lookup).map_err(|e| (400, e))?;
+            (exe, flag_set(CODEX_ALLOW_ENV_AUTH_VAR, &auth_env), vars.into_iter().map(str::to_string).collect(), state.codex_version.get().cloned())
         }
     };
 
@@ -179,6 +182,7 @@ pub fn build_cli_exchange_transport(
     let work_root = sdir.join(match kind {
         CliRouteKind::Claude => "work",
         CliRouteKind::Antigravity => "agy",
+        CliRouteKind::Codex => "codex",
     });
     std::fs::create_dir_all(&work_root)
         .map_err(|e| (500, format!("could not create {}: {e}", work_root.display())))?;
@@ -197,45 +201,26 @@ impl Drop for AttemptDirGuard {
 
 #[cfg(windows)]
 struct ExchangeChild(worker::win::JobChild);
-
-#[cfg(not(windows))]
+#[cfg(unix)]
+struct ExchangeChild(worker::unix::UnixChild);
+#[cfg(not(any(windows, unix)))]
 struct ExchangeChild(std::process::Child);
 
 impl ExchangeChild {
-    #[cfg(windows)]
-    fn spawn(cmd: Command) -> std::io::Result<Self> {
-        worker::sandbox::JobObjectSandbox
-            .spawn_command(cmd)
-            .map(Self)
-    }
+    #[cfg(any(windows, unix))]
+    fn spawn(cmd: Command) -> std::io::Result<Self> { worker::sandbox::JobObjectSandbox.spawn_command(cmd).map(Self) }
+    #[cfg(not(any(windows, unix)))]
+    fn spawn(mut cmd: Command) -> std::io::Result<Self> { cmd.spawn().map(Self) }
 
-    #[cfg(not(windows))]
-    fn spawn(mut cmd: Command) -> std::io::Result<Self> {
-        cmd.spawn().map(Self)
-    }
+    #[cfg(any(windows, unix))]
+    fn child(&mut self) -> &mut std::process::Child { self.0.child() }
+    #[cfg(not(any(windows, unix)))]
+    fn child(&mut self) -> &mut std::process::Child { &mut self.0 }
 
-    fn child(&mut self) -> &mut std::process::Child {
-        #[cfg(windows)]
-        {
-            self.0.child()
-        }
-        #[cfg(not(windows))]
-        {
-            &mut self.0
-        }
-    }
-
-    fn kill_tree(&mut self) {
-        #[cfg(windows)]
-        {
-            self.0.kill_tree();
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+    #[cfg(any(windows, unix))]
+    fn kill_tree(&mut self) { self.0.kill_tree(); }
+    #[cfg(not(any(windows, unix)))]
+    fn kill_tree(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
 }
 
 impl Drop for ExchangeChild {
@@ -333,18 +318,15 @@ impl Transport for CliExchangeTransport {
         let (args, stdin_bytes) = match self.kind {
             CliRouteKind::Claude => {
                 let mcp_path = attempt_dir.join("mcp.json");
-                write_empty_mcp_config(&mcp_path).map_err(|e| {
-                    cfg_err(format!("could not write empty exchange mcp.json: {e}"))
-                })?;
-                (
-                    exchange_claude_args(&env.model, &mcp_path, env.reasoning_effort.as_deref()),
-                    env.prompt.as_bytes().to_vec(),
-                )
+                write_empty_mcp_config(&mcp_path).map_err(|e| cfg_err(format!("could not write empty exchange mcp.json: {e}")))?;
+                (exchange_claude_args(&env.model, &mcp_path, env.reasoning_effort.as_deref()), env.prompt.as_bytes().to_vec())
             }
-            CliRouteKind::Antigravity => (
-                exchange_agy_args(&env.model, env.reasoning_effort.as_deref()),
-                agy_user_event(&env.prompt),
-            ),
+            CliRouteKind::Antigravity => (exchange_agy_args(&env.model, env.reasoning_effort.as_deref()), agy_user_event(&env.prompt)),
+            CliRouteKind::Codex => {
+                let mcp_path = attempt_dir.join("codex-mcp.toml");
+                crate::codex_cli::write_empty_codex_mcp_toml(&mcp_path).map_err(|e| cfg_err(format!("could not write empty codex-mcp.toml: {e}")))?;
+                (crate::codex_cli::exchange_codex_args(&env.model, &mcp_path, env.reasoning_effort.as_deref()), env.prompt.as_bytes().to_vec())
+            }
         };
 
         let mut cmd = Command::new(&self.exe);
@@ -353,8 +335,10 @@ impl Transport for CliExchangeTransport {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if self.kind == CliRouteKind::Claude {
-            ClaudeCode.prepare(&mut cmd);
+        match self.kind {
+            CliRouteKind::Claude => ClaudeCode.prepare(&mut cmd),
+            CliRouteKind::Codex => CodexCli.prepare(&mut cmd),
+            CliRouteKind::Antigravity => {}
         }
 
         let mut child = ExchangeChild::spawn(cmd)
@@ -556,10 +540,7 @@ fn build_raw_audit(
     env_auth_vars_allowed: &[String],
     stream: &ExchangeStreamState,
 ) -> Vec<u8> {
-    let route = match kind {
-        CliRouteKind::Claude => CLAUDE_ROUTE,
-        CliRouteKind::Antigravity => AGY_ROUTE,
-    };
+    let route = kind.ledger_route();
     let mut obj = json!({
         "route": route,
         "provenance": cli_route::PROVENANCE,

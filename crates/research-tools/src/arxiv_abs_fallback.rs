@@ -310,7 +310,7 @@ fn extract_license_href(html: &str) -> Option<String> {
         if let Some(pos) = html.find(prefix) {
             let tail = &html[pos..];
             let end = tail
-                .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | ' ' | '\t' | '\n' | '\r'))
+                .find(['"', '\'', '<', '>', ' ', '\t', '\n', '\r'])
                 .unwrap_or(tail.len());
             let href = tail[..end].trim();
             if !href.is_empty() {

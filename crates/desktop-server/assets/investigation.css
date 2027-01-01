@@ -41,6 +41,7 @@
   background: linear-gradient(var(--border-subtle), var(--border-subtle)) left center / calc(50% - 4em) 1px no-repeat,
               linear-gradient(var(--border-subtle), var(--border-subtle)) right center / calc(50% - 4em) 1px no-repeat;
 }
+#investigation-v4-entry:not([hidden]) + .investigation-setup > h2 { display: none; }
 .investigation-inner .inv-entry-card {
   padding: 0;
   border: none;

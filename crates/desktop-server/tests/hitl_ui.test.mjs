@@ -272,7 +272,7 @@ test('Stage 14/15 UI contracts: interactive rigor, session conventions, CLI stee
   assert.match(workbenchJs, /honesty_warnings/);
   assert.match(composerJs, /CLI_ROUTES\s*=\s*new Set\(/);
   assert.match(composerJs, /export function setComposerRoute\(/);
-  assert.match(composerJs, /defaultSendHtml/);
+  assert.match(composerJs, /defaultSendNodes/);
   assert.match(appJs, /getActiveSessionId:\s*\(\)\s*=>\s*state\.activeSessionId/);
   assert.match(appJs, /setComposerRoute\(/);
   assert.match(sourcesJs, /ansText\.length > 1500/);

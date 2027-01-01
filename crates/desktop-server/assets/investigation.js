@@ -363,7 +363,7 @@ export function showInvestigationSession(id, data) {
       openOriginalPdf({ sessionId: id, sourceId: anchor.source_id, path: anchor.path, startLine: anchor.start_line, page: anchor.page, label: anchor.label || src?.title || src?.origin });
     },
     isModelConnected: () => { const m = byId('composer-model'); return Boolean(m && !m.hidden && !m.classList?.contains?.('is-empty') && m.value && m.value !== '__none__' && m.value !== '__connect__' && m.value !== '__refresh__'); },
-    getTaskModelOptions: () => { try { const o = callbacks.requestOptions?.(); return o?.provider && o?.model && !['claude-cli', 'claude-code-cli', 'antigravity'].includes(o.provider) ? { provider: o.provider, model: o.model } : null; } catch { return null; } },
+    getTaskModelOptions: () => { try { const o = callbacks.requestOptions?.(); return o?.provider && o?.model && !['claude-cli', 'claude-code-cli', 'antigravity', 'codex-cli'].includes(o.provider) ? { provider: o.provider, model: o.model } : null; } catch { return null; } },
     onOrientRunBarChange: (visible) => { orientRunBarVisible = Boolean(visible); syncStatus(); },
     stagePaperFile,
     identifierDraft: setupDrafts.get(id)?.identifier,

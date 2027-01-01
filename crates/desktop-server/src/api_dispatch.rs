@@ -78,6 +78,12 @@ pub(crate) fn dispatch_api(
         ("POST", ["api", "projects", id, "backup"]) => {
             write_api_res(&mut stream, crate::projects::backup::prepare_download(state, id));
         }
+        ("GET", ["api", "projects", id, "memory"]) => {
+            write_api_res(&mut stream, crate::project_memory::handle_get_memory(state, id));
+        }
+        ("POST", ["api", "projects", id, "consolidate-memory"]) => {
+            write_api_res(&mut stream, crate::project_memory::handle_consolidate(state, id));
+        }
         ("GET", ["api", "projects", id]) => write_api_res(&mut stream, crate::projects::handle_get(state, id)),
         ("PUT", ["api", "projects", id]) => {
             write_api_res(&mut stream, crate::projects::handle_put(state, id, &req.body));
@@ -316,6 +322,15 @@ pub(crate) fn dispatch_api(
         }
         ("PUT", ["api", "settings", "providers"]) => {
             write_api_res(&mut stream, handle_put_settings(state, &req.body));
+        }
+        ("GET", ["api", "settings", "engines"]) => {
+            write_api_res(&mut stream, crate::routes_engines_mcp::handle_get_engines(state));
+        }
+        ("GET", ["api", "settings", "mcp"]) => {
+            write_api_res(&mut stream, crate::routes_engines_mcp::handle_get_mcp(state));
+        }
+        ("POST", ["api", "settings", "mcp"]) => {
+            write_api_res(&mut stream, crate::routes_engines_mcp::handle_post_mcp(state, &req.body));
         }
         ("GET", ["api", "settings", "investigate"]) => {
             write_api_res(&mut stream, crate::investigation_settings::handle_get(state));

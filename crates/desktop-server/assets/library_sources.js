@@ -11,6 +11,7 @@ export const SOURCE_KIND_LABELS = Object.freeze({
   bibtex: 'BibTeX file',
   zotero: 'Zotero database',
 });
+export const SOURCES_SUBTITLE = 'Watched local folders, Kandinsky vaults, BibTeX & Zotero';
 export const SOURCES_READ_ONLY_NOTICE =
   'Read-only sync: re:Search indexes your sources in place without editing source files.';
 
@@ -153,6 +154,7 @@ export function createLibrarySourcesPanel(container, options = {}) {
   header.appendChild(topActions);
   root.appendChild(header);
 
+  root.appendChild(el('p', 'project-library-status library-sources-subtitle', SOURCES_SUBTITLE));
   root.appendChild(el('p', 'project-library-status library-sources-notice', SOURCES_READ_ONLY_NOTICE));
 
   // Add source form (preview first -> explicit accept, overview 2.11 sync rule 5).

@@ -28,12 +28,16 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tools::Approver;
 
+#[path = "solve_host_tools.rs"]
+mod host_tools;
+
 pub(crate) struct DesktopSolveHostHooks {
     pub(crate) guidance: Option<agent::solve_prompts::GuidedSolveTurn>,
     state: Arc<DesktopState>,
     env: Arc<ResearchEnv>,
     req: Value,
     solver_fallback: RoleModel,
+    mcp_cache: host_tools::HostMcpCache,
 }
 
 type BuiltRoleTransport = (Box<dyn Transport>, RoleModel);
@@ -51,6 +55,7 @@ impl DesktopSolveHostHooks {
             env,
             req,
             solver_fallback,
+            mcp_cache: host_tools::HostMcpCache::default(),
         }
     }
 
@@ -59,7 +64,7 @@ impl DesktopSolveHostHooks {
             Arc::new(DesktopIsolatedWorkerFactory::new(Arc::clone(&self.state)));
         let contained = factory.isolated_workers_contained();
         let containment = if contained {
-            "AppContainer isolated Solve worker".to_string()
+            format!("{} isolated Solve worker", crate::solve_runtime::host_sandbox_label())
         } else {
             "desktop host (no sandboxed Python isolated worker configured)".to_string()
         };
@@ -237,7 +242,13 @@ impl SolveHostHooks for DesktopSolveHostHooks {
     }
 
     fn extra_tool_specs(&self) -> Vec<ToolSpec> {
-        vec![review_steps_tool_spec(), compute_blind_tool_spec()]
+        let mut specs = vec![review_steps_tool_spec(), compute_blind_tool_spec()];
+        specs.extend(host_tools::extra_host_tool_specs(
+            &self.state,
+            &self.env,
+            &self.mcp_cache,
+        ));
+        specs
     }
 
     fn handle_host_tool(
@@ -254,7 +265,18 @@ impl SolveHostHooks for DesktopSolveHostHooks {
             COMPUTE_BLIND => {
                 Some(Ok(self.exec_compute_blind(ledger, session, call_id, input, cancel)))
             }
-            _ => None,
+            other => host_tools::dispatch_host_extension_tool(
+                &self.state,
+                &self.env,
+                &self.req,
+                &self.solver_fallback,
+                &self.mcp_cache,
+                ledger,
+                session,
+                other,
+                input,
+                cancel,
+            ),
         }
     }
 

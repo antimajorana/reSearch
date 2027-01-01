@@ -157,7 +157,7 @@ fn both_routes_need_the_token() {
         let (status, body, _) = s.get(path);
         assert_eq!(status, 200, "{path}");
         if path == "/api/connections" {
-            let expected = if cfg!(windows) { "unconfigured" } else { "unsupported_platform" };
+            let expected = if cfg!(any(windows, unix)) { "unconfigured" } else { "unsupported_platform" };
             assert_eq!(body["capabilities"]["sympy_worker"], expected);
         }
     }

@@ -25,7 +25,8 @@ const REFRESH_VALUE = '__refresh__';
 const PLACEHOLDER_VALUE = '__none__';
 const CLI_ROUTE_ID = 'claude-cli';
 const AGY_ROUTE_ID = 'antigravity';
-const LEDGER_ROUTES = { 'claude-code-cli': CLI_ROUTE_ID, antigravity: AGY_ROUTE_ID };
+const CODEX_ROUTE_ID = 'codex-cli';
+const LEDGER_ROUTES = { 'claude-code-cli': CLI_ROUTE_ID, antigravity: AGY_ROUTE_ID, 'codex-cli': CODEX_ROUTE_ID };
 const SESSION_KEY = 're-search-model-by-session';
 const KNOWN_MODELS_KEY = 're-search-known-models';
 const MAX_REMEMBERED_SESSIONS = 200;
@@ -57,7 +58,7 @@ let suppressCatalogSync = false;
 
 function routeOf(g) {
   if (g && typeof g.route === 'string' && g.route) return g.route;
-  return g?.id === CLI_ROUTE_ID || g?.id === AGY_ROUTE_ID ? g.id : 'api';
+  return g?.id === CLI_ROUTE_ID || g?.id === AGY_ROUTE_ID || g?.id === CODEX_ROUTE_ID ? g.id : 'api';
 }
 
 function allowed(g) {
@@ -389,6 +390,9 @@ export function noModelReason() {
   if (routeLock === AGY_ROUTE_ID) {
     return 'This session uses the Antigravity CLI. Check its availability under Settings → Providers, or start a new session to use another model.';
   }
+  if (routeLock === CODEX_ROUTE_ID) {
+    return 'This session uses the Codex CLI. Check its availability under Settings → Providers, or start a new session to use another model.';
+  }
   return "This session runs in re:Search's own loop (an API provider or your ChatGPT plan), and none is connected right now. Start a new session to use a subscription CLI.";
 }
 
@@ -463,7 +467,7 @@ function render() {
 function updateNote() {
   const current = findModel(choice);
   const route = current ? routeOf(current.group) : routeLock;
-  const cli = route === CLI_ROUTE_ID || route === AGY_ROUTE_ID;
+  const cli = route === CLI_ROUTE_ID || route === AGY_ROUTE_ID || route === CODEX_ROUTE_ID;
   for (const id of ['review-mode-options', 'review-agent-options']) {
     const controls = document.getElementById(id);
     if (controls) controls.hidden = cli;

@@ -1,40 +1,57 @@
 // Floating Gemini composer pill: auto-resizing textarea, <=5 file / 10 MiB Base64 upload, workspace picker, toggles; the model comes from model_picker.js.
 import * as api from '/assets/api.js';
-import { escapeHtml } from '/assets/math.js';
 import { getReasoningEffort } from '/assets/effort_picker.js';
 import { getActiveSubagent } from '/assets/subagents.js';
 
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const DRAFT_PREFIX = 're-search.drafts.composer.';
+const MAX_DRAFT_BYTES = 16 * 1024;
 
-let formEl = null;
-let inputEl = null;
-let sendEl = null;
-let stopEl = null;
-let uploadEl = null;
-let filesBoxEl = null;
-let workspaceBtn = null;
-let verifierChip = null;
-let strategistChip = null;
-let wsDialogEl = null;
-let wsInputEl = null;
+let formEl = null, inputEl = null, sendEl = null, stopEl = null, uploadEl = null;
+let filesBoxEl = null, workspaceBtn = null, verifierChip = null, strategistChip = null;
+let wsDialogEl = null, wsInputEl = null;
 let callbacks = {};
 const drafts = new Map();
 let draftSessionId = null;
 let activeDraft = createDraft();
 let draftRevision = 0;
 let filePickerRevision = null;
-let composerVisible = true;
-let sessionLoading = false;
-let turnRunning = false;
+let composerVisible = true, sessionLoading = false, turnRunning = false;
 let stopRequest = null;
-let defaultSendHtml = '';
+let defaultSendNodes = [];
 let currentRoute = null;
 let defaultPlaceholder = 'Ask a derivation, verify a theorem, or audit a paper...';
 let placeholderOverride = null;
-let resizeObserver = null;
-let resizeRaf = null;
-let lastObservedWidth = 0;
+let resizeObserver = null, resizeRaf = null, lastObservedWidth = 0;
+
+function clearNode(el) {
+  if (el.firstChild && el.removeChild) while (el.firstChild) el.removeChild(el.firstChild);
+  else if (el.replaceChildren) el.replaceChildren();
+  else el.textContent = '';
+}
+function osWsPlaceholder() {
+  const p = `${globalThis.navigator?.platform || ''} ${globalThis.navigator?.userAgent || ''}`.toLowerCase();
+  if (/mac|darwin/.test(p)) return '/Users/you/paper';
+  return /win/.test(p) ? 'C:\\Users\\you\\paper' : '/home/you/paper';
+}
+function draftStore() { try { return globalThis.localStorage || null; } catch { return null; } }
+function byteLen(s) {
+  try { return typeof TextEncoder === 'function' ? new TextEncoder().encode(s).length : s.length * 2; } catch { return s.length; }
+}
+function loadStoredDraft(sid) {
+  if (!sid) return '';
+  try { const v = draftStore()?.getItem(DRAFT_PREFIX + sid); return typeof v === 'string' && byteLen(v) <= MAX_DRAFT_BYTES ? v : ''; } catch { return ''; }
+}
+function saveStoredDraft(sid, text) {
+  if (!sid) return;
+  try {
+    const ls = draftStore(); if (!ls) return;
+    if (!text) ls.removeItem(DRAFT_PREFIX + sid);
+    else if (byteLen(text) <= MAX_DRAFT_BYTES) ls.setItem(DRAFT_PREFIX + sid, text);
+  } catch { /* ignore quota or private mode */ }
+}
+function clearStoredDraft(sid) { if (!sid) return; try { draftStore()?.removeItem(DRAFT_PREFIX + sid); } catch { /* ignore */ } }
 
 export function initComposer(opts = {}) {
   callbacks = opts;
@@ -42,7 +59,7 @@ export function initComposer(opts = {}) {
   inputEl = document.getElementById('composer-input');
   if (inputEl && inputEl.placeholder) defaultPlaceholder = inputEl.placeholder;
   sendEl = document.getElementById('composer-send');
-  defaultSendHtml = sendEl ? sendEl.innerHTML : 'Send';
+  defaultSendNodes = sendEl ? Array.from(sendEl.childNodes || [], (n) => (n.cloneNode ? n.cloneNode(true) : n)) : [];
   stopEl = document.getElementById('composer-stop');
   uploadEl = document.getElementById('composer-upload-input');
   filesBoxEl = document.getElementById('composer-files');
@@ -51,9 +68,9 @@ export function initComposer(opts = {}) {
   strategistChip = document.getElementById('strategist-chip');
   wsDialogEl = document.getElementById('workspace-dialog');
   wsInputEl = document.getElementById('workspace-path-input');
-
+  if (wsInputEl) wsInputEl.placeholder = osWsPlaceholder();
   if (inputEl) {
-    inputEl.addEventListener('input', resizeTextarea);
+    inputEl.addEventListener('input', () => { activeDraft.text = inputEl.value; saveStoredDraft(draftSessionId, activeDraft.text); resizeTextarea(); });
     inputEl.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
         ev.preventDefault();
@@ -152,6 +169,7 @@ function resizeTextarea() {
 
 export function setComposerPrompt(text, focusInput = true) {
   activeDraft.text = text || '';
+  saveStoredDraft(draftSessionId, activeDraft.text);
   if (!inputEl) return;
   inputEl.value = activeDraft.text;
   resizeTextarea();
@@ -173,25 +191,16 @@ export function reuseComposerPrompt(text, { example = false } = {}) {
 export function submitComposerPrompt(text) {
   if (!inputEl || !text) return false;
   setComposerPrompt(text, false);
-  if (!turnRunning && formEl) {
-    formEl.requestSubmit();
-    return true;
-  }
+  if (!turnRunning && formEl) { formEl.requestSubmit(); return true; }
   inputEl.focus();
   return false;
 }
 
-const CLI_ROUTES = new Set(['claude-cli', 'claude-code-cli', 'antigravity']);
+const CLI_ROUTES = new Set(['claude-cli', 'claude-code-cli', 'antigravity', 'codex-cli']);
 const canSteer = () => !CLI_ROUTES.has(currentRoute);
 
-function createDraft() {
-  return { text: '', files: [], submitting: false, notice: '' };
-}
-
-function readDraftText(draft) {
-  if (draft === activeDraft && inputEl) draft.text = inputEl.value;
-  return draft.text;
-}
+function createDraft(text = '') { return { text, files: [], submitting: false, notice: '' }; }
+function readDraftText(draft) { if (draft === activeDraft && inputEl) draft.text = inputEl.value; return draft.text; }
 
 export function setComposerSession(sessionId, { adoptDraft = false } = {}) {
   if (sessionId === draftSessionId) return;
@@ -199,13 +208,13 @@ export function setComposerSession(sessionId, { adoptDraft = false } = {}) {
   if (adoptDraft && draftSessionId === null && sessionId && !drafts.has(sessionId)) {
     // First Send keeps ownership of the draft while it creates its destination.
     drafts.delete(null);
+    clearStoredDraft(null);
+    if (activeDraft.text) saveStoredDraft(sessionId, activeDraft.text);
   } else {
-    if (activeDraft.text || activeDraft.files.length || activeDraft.submitting || activeDraft.notice) {
-      drafts.set(draftSessionId, activeDraft);
-    } else {
-      drafts.delete(draftSessionId);
-    }
-    activeDraft = drafts.get(sessionId) || createDraft();
+    saveStoredDraft(draftSessionId, activeDraft.text);
+    if (activeDraft.text || activeDraft.files.length || activeDraft.submitting || activeDraft.notice) drafts.set(draftSessionId, activeDraft);
+    else drafts.delete(draftSessionId);
+    activeDraft = drafts.get(sessionId) || createDraft(loadStoredDraft(sessionId));
     draftRevision += 1;
   }
   draftSessionId = sessionId;
@@ -215,51 +224,32 @@ export function setComposerSession(sessionId, { adoptDraft = false } = {}) {
 
 export function setComposerVisible(visible) {
   if (visible === composerVisible) return;
-  composerVisible = visible;
-  draftRevision += 1;
-  showDraftNotice();
+  composerVisible = visible; draftRevision += 1; showDraftNotice();
   if (visible) resizeTextarea();
 }
 
 export function discardComposerDraft(sessionId) {
-  drafts.delete(sessionId);
+  drafts.delete(sessionId); clearStoredDraft(sessionId);
   if (draftSessionId !== sessionId) return;
-  activeDraft = createDraft();
-  draftRevision += 1;
-  renderDraft();
+  activeDraft = createDraft(); draftRevision += 1; renderDraft();
 }
 
-function renderDraft() {
-  setComposerPrompt(activeDraft.text, false);
-  renderFileChips();
-  syncButtons();
-  showDraftNotice();
-}
-
-function showDraftNotice() {
-  if (!composerVisible || !activeDraft.notice) return;
-  notify(activeDraft.notice);
-  activeDraft.notice = '';
-}
-
-function notifyDraft(draft, message) {
-  draft.notice = message;
-  if (draft === activeDraft) showDraftNotice();
-}
+function renderDraft() { setComposerPrompt(activeDraft.text, false); renderFileChips(); syncButtons(); showDraftNotice(); }
+function showDraftNotice() { if (!composerVisible || !activeDraft.notice) return; notify(activeDraft.notice); activeDraft.notice = ''; }
+function notifyDraft(draft, message) { draft.notice = message; if (draft === activeDraft) showDraftNotice(); }
 
 function restoreDraftText(draft, text) {
   if (readDraftText(draft)) return;
   draft.text = text;
   if (draft === activeDraft) setComposerPrompt(text, false);
+  else { for (const [sid, d] of drafts) if (d === draft) saveStoredDraft(sid, text); }
 }
 
 function syncButtons() {
   const { submitting } = activeDraft;
   const steerMode = turnRunning && canSteer();
   if (uploadEl) uploadEl.disabled = submitting;
-  if (filesBoxEl) {
-    for (const button of filesBoxEl.querySelectorAll('button')) button.disabled = submitting;
-  }
+  if (filesBoxEl) for (const button of filesBoxEl.querySelectorAll('button')) button.disabled = submitting;
   if (sendEl) {
     sendEl.disabled = submitting || sessionLoading || Boolean(stopRequest) || (turnRunning && !canSteer());
     sendEl.hidden = false;
@@ -269,43 +259,23 @@ function syncButtons() {
       sendEl.title = 'Send live steer to active turn (Enter)';
       sendEl.setAttribute('aria-label', 'Steer active turn');
     } else {
-      if (defaultSendHtml && !sendEl.querySelector('svg')) sendEl.innerHTML = defaultSendHtml;
+      if (defaultSendNodes.length && !sendEl.querySelector?.('svg')) {
+        clearNode(sendEl);
+        for (const n of defaultSendNodes) sendEl.appendChild(n.cloneNode ? n.cloneNode(true) : n);
+      }
       sendEl.classList.remove('is-steer');
-      sendEl.title = turnRunning
-        ? 'Live steering is only available on in-core API/ChatGPT sessions'
-        : 'Send prompt (Enter)';
+      sendEl.title = turnRunning ? 'Live steering is only available on in-core API/ChatGPT sessions' : 'Send prompt (Enter)';
       sendEl.setAttribute('aria-label', 'Send prompt');
     }
   }
-  if (inputEl) {
-    inputEl.placeholder = steerMode ? 'Steer the active turn (injected at next step)...' : (placeholderOverride || defaultPlaceholder);
-  }
-  if (stopEl) {
-    stopEl.hidden = !turnRunning;
-    stopEl.disabled = Boolean(stopRequest);
-  }
+  if (inputEl) inputEl.placeholder = steerMode ? 'Steer the active turn (injected at next step)...' : (placeholderOverride || defaultPlaceholder);
+  if (stopEl) { stopEl.hidden = !turnRunning; stopEl.disabled = Boolean(stopRequest); }
 }
 
-export function setComposerPlaceholder(text) {
-  placeholderOverride = text || null;
-  syncButtons();
-}
-
-export function setComposerBusy(busy) {
-  turnRunning = !!busy;
-  if (!busy) stopRequest = null;
-  syncButtons();
-}
-
-export function setComposerLoading(loading) {
-  sessionLoading = loading;
-  syncButtons();
-}
-
-export function setComposerRoute(route) {
-  currentRoute = route || null;
-  syncButtons();
-}
+export function setComposerPlaceholder(text) { placeholderOverride = text || null; syncButtons(); }
+export function setComposerBusy(busy) { turnRunning = !!busy; if (!busy) stopRequest = null; syncButtons(); }
+export function setComposerLoading(loading) { sessionLoading = loading; syncButtons(); }
+export function setComposerRoute(route) { currentRoute = route || null; syncButtons(); }
 
 // Provider and model come from the single model dropdown (model_picker.js).
 export function getComposerOptions(choice) {
@@ -317,39 +287,27 @@ export function getComposerOptions(choice) {
   const effort = getReasoningEffort();
   const subagent = getActiveSubagent();
   return {
-    provider: choice.provider,
-    model: choice.model,
-    verification_mode: verifyOn,
-    calculation_mode: verifyOn,
-    use_strategist: stratOn,
-    interactive_plan_mode: interactiveOn,
-    pause_after_explore: pauseExploreOn,
-    reasoning_effort: effort || 'default',
+    provider: choice.provider, model: choice.model,
+    verification_mode: verifyOn, calculation_mode: verifyOn,
+    use_strategist: stratOn, interactive_plan_mode: interactiveOn,
+    pause_after_explore: pauseExploreOn, reasoning_effort: effort || 'default',
     subagent_id: subagent ? subagent.id : undefined,
   };
 }
 
 function handleFileSelection() {
   const { files, submitting } = activeDraft;
-  const pickedIn = filePickerRevision;
-  filePickerRevision = null;
+  const pickedIn = filePickerRevision; filePickerRevision = null;
   if (!uploadEl?.files) return;
-  const chosen = Array.from(uploadEl.files);
-  uploadEl.value = '';
+  const chosen = Array.from(uploadEl.files); uploadEl.value = '';
   if (pickedIn !== null && pickedIn !== draftRevision) {
     if (chosen.length) notify('The chat changed while the file picker was open. Choose files again in the intended chat.');
     return;
   }
   if (submitting || !composerVisible) return;
-  if (files.length + chosen.length > MAX_FILES) {
-    notify(`Maximum ${MAX_FILES} files per upload batch.`);
-    return;
-  }
+  if (files.length + chosen.length > MAX_FILES) { notify(`Maximum ${MAX_FILES} files per upload batch.`); return; }
   for (const file of chosen) {
-    if (file.size > MAX_FILE_BYTES) {
-      notify(`"${file.name}" exceeds the 10 MiB limit.`);
-      continue;
-    }
+    if (file.size > MAX_FILE_BYTES) { notify(`"${file.name}" exceeds the 10 MiB limit.`); continue; }
     files.push(file);
   }
   renderFileChips();
@@ -358,33 +316,23 @@ function handleFileSelection() {
 function renderFileChips() {
   if (!filesBoxEl) return;
   const draft = activeDraft;
-  filesBoxEl.innerHTML = '';
-  if (draft.files.length === 0) {
-    filesBoxEl.hidden = true;
-    return;
-  }
+  clearNode(filesBoxEl);
+  if (draft.files.length === 0) { filesBoxEl.hidden = true; return; }
   filesBoxEl.hidden = false;
   draft.files.forEach((file, idx) => {
-    const chip = document.createElement('span');
-    chip.className = 'file-chip';
-    const kb = Math.max(1, Math.round(file.size / 1024));
-    chip.innerHTML = `<span>${escapeHtml(file.name)} (${kb} KiB)</span>`;
+    const chip = document.createElement('span'); chip.className = 'file-chip';
+    const label = document.createElement('span');
+    label.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KiB)`;
+    chip.appendChild(label);
     const rm = document.createElement('button');
-    rm.type = 'button';
-    rm.className = 'icon-btn';
-    rm.disabled = draft.submitting;
-    rm.style.height = '20px';
-    rm.style.minWidth = '20px';
-    rm.style.padding = '0';
-    rm.textContent = '×';
-    rm.setAttribute('aria-label', `Remove ${file.name}`);
+    rm.type = 'button'; rm.className = 'icon-btn'; rm.disabled = draft.submitting;
+    rm.style.height = '20px'; rm.style.minWidth = '20px'; rm.style.padding = '0';
+    rm.textContent = '×'; rm.setAttribute('aria-label', `Remove ${file.name}`);
     rm.addEventListener('click', () => {
       if (draft !== activeDraft || draft.submitting) return;
-      draft.files.splice(idx, 1);
-      renderFileChips();
+      draft.files.splice(idx, 1); renderFileChips();
     });
-    chip.appendChild(rm);
-    filesBoxEl.appendChild(chip);
+    chip.appendChild(rm); filesBoxEl.appendChild(chip);
   });
 }
 
@@ -517,6 +465,7 @@ async function handleSubmit() {
       if (typeof callbacks.onSendPrompt === 'function') {
         try {
           await callbacks.onSendPrompt(sessionId, prompt, options);
+          clearStoredDraft(sessionId);
         } catch (err) {
           restoreDraftText(draft, prompt);
           throw err;

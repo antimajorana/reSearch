@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -343,6 +344,70 @@ class WorkerProtocol2Tests(unittest.TestCase):
         )
         completed = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, msg=completed.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX inherited pipe FD test")
+    def test_posix_inherited_pipe_fds_isolate_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r_req, w_req = os.pipe()
+            r_resp, w_resp = os.pipe()
+            proc = None
+            req_out = None
+            resp_in = None
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-u", str(WORKER_SCRIPT), str(r_req), str(w_resp), "--role", "solver"],
+                    pass_fds=(r_req, w_resp),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=tmp,
+                )
+                os.close(r_req)
+                r_req = -1
+                os.close(w_resp)
+                w_resp = -1
+
+                req_out = os.fdopen(w_req, "wb", buffering=0)
+                w_req = -1
+                resp_in = os.fdopen(r_resp, "rb")
+                r_resp = -1
+
+                hello = json.loads(resp_in.readline().decode("utf-8"))
+                self.assertTrue(hello["ready"], msg=hello)
+                self.assertEqual(hello["protocol"], 2)
+                self.assertEqual(hello["role"], "solver")
+
+                req_out.write(
+                    (json.dumps({"id": 1, "method": "evaluate", "params": {"code": "print('noise')\n2 + 3"}}) + "\n").encode("utf-8")
+                )
+                ev = json.loads(resp_in.readline().decode("utf-8"))
+                self.assertTrue(ev["ok"], msg=ev)
+                self.assertEqual(ev["id"], 1)
+                self.assertEqual(ev["result"]["value"], "5")
+                self.assertEqual(ev["result"]["stdout"], "noise\n")
+
+                req_out.write((json.dumps({"id": 2, "method": "shutdown"}) + "\n").encode("utf-8"))
+                bye = json.loads(resp_in.readline().decode("utf-8"))
+                self.assertTrue(bye["ok"], msg=bye)
+                self.assertEqual(bye["id"], 2)
+
+                raw_stdout = proc.stdout.read() if proc.stdout is not None else b""
+                self.assertEqual(raw_stdout, b"")
+                self.assertEqual(proc.wait(timeout=5), 0)
+            finally:
+                for fd in (r_req, w_req, r_resp, w_resp):
+                    if fd >= 0:
+                        os.close(fd)
+                for stream in (req_out, resp_in):
+                    if stream is not None:
+                        stream.close()
+                if proc is not None:
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            stream.close()
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

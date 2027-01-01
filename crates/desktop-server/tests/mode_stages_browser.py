@@ -35,6 +35,8 @@ def check_draft_navigation(browser, binary):
             with page.expect_response(lambda r: r.url.endswith("/solve/prefill") and bool(r.request.post_data_json["statement"])):
                 statement.fill("Derive the spectrum of the harmonic oscillator")
             expect(page.locator(".solve-run-btn")).to_have_text("Save setup")
+            expect(page.get_by_test_id("solve-limits-disclosure")).not_to_have_attribute("open", "")
+            page.get_by_test_id("solve-limits-summary").click()
             total = page.get_by_test_id("solve-full-cap")
             pilot = page.get_by_test_id("solve-pilot-cap")
             expect(pilot).to_have_value("4")

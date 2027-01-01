@@ -145,11 +145,15 @@ fn solve_prefill_is_deterministic_fast_zero_model_and_has_linux_toolbox_fallback
     assert_eq!(v["prefill"]["same_model_warning"], SAME_MODEL_WARNING);
     assert_eq!(v["model_connected"], false);
 
-    // Toolbox fallback on Linux never spawns Windows AppContainerSandbox.
+    // Toolbox on Linux/macOS uses bubblewrap/seatbelt when available; python is None here.
     #[cfg(not(windows))]
     {
         assert_eq!(v["toolbox"]["available"], false);
-        assert_eq!(v["toolbox"]["line"], LINUX_TOOLBOX_LINE);
+        let line = v["toolbox"]["line"].as_str().unwrap_or("");
+        assert!(
+            line == LINUX_TOOLBOX_LINE || line.contains("not configured"),
+            "unexpected toolbox line: {line}"
+        );
     }
     #[cfg(windows)]
     {

@@ -72,29 +72,38 @@ pub trait Sandbox: Send + Sync {
 
 pub struct JobObjectSandbox;
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+pub type StubJobChild = crate::unix::UnixChild;
+
+#[cfg(not(any(windows, unix)))]
 pub struct StubJobChild;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 impl StubJobChild {
     pub fn child(&mut self) -> &mut std::process::Child {
-        unreachable!("StubJobChild cannot be constructed on non-Windows")
+        unreachable!("StubJobChild cannot be constructed on unsupported platforms")
     }
 
     pub fn kill_tree(&mut self) {}
 }
 
 impl JobObjectSandbox {
-    /// Start an arbitrary `Command` inside a fresh kill-on-close Job Object
-    /// (used by the supervisor for `claude.exe`).
+    /// Start an arbitrary `Command` inside a fresh kill-on-close Job Object on
+    /// Windows, or a dedicated process group on Unix (used by the supervisor
+    /// for CLI routes).
     #[cfg(windows)]
     pub fn spawn_command(&self, command: Command) -> io::Result<crate::win::JobChild> {
         crate::win::spawn_in_job(command)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    pub fn spawn_command(&self, command: Command) -> io::Result<crate::unix::UnixChild> {
+        crate::unix::spawn_in_pgrp(command)
+    }
+
+    #[cfg(not(any(windows, unix)))]
     pub fn spawn_command(&self, _command: Command) -> io::Result<StubJobChild> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the worker runs on Windows only"))
+        Err(io::Error::new(io::ErrorKind::Unsupported, "the worker is not supported on this platform"))
     }
 }
 
@@ -113,9 +122,14 @@ impl Sandbox for JobObjectSandbox {
         Ok(Box::new(crate::win::spawn_extended(&launch, None)?))
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    fn spawn_worker(&self, launch: WorkerLaunch) -> io::Result<Box<dyn Contained>> {
+        Ok(Box::new(crate::unix::spawn_extended(&launch)?))
+    }
+
+    #[cfg(not(any(windows, unix)))]
     fn spawn_worker(&self, _launch: WorkerLaunch) -> io::Result<Box<dyn Contained>> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the worker runs on Windows only"))
+        Err(io::Error::new(io::ErrorKind::Unsupported, "the worker is not supported on this platform"))
     }
 }
 

@@ -49,7 +49,9 @@ def check_solve_discussion(browser, binary):
             expect(page.get_by_test_id("solve-result-sheet")).to_have_count(0)
             assert statement in all_user_text(fake.requests[0][1])
             assert "self-contained worked solution" in str(fake.requests[0][1]["system"])
-            assert "sandboxed Python worker is unavailable" in str(fake.requests[0][1]["system"])
+            worker_cap = api_json(page, "GET", "/api/connections")["data"]["capabilities"]["sympy_worker"]
+            has_no_compute = "sandboxed Python worker is unavailable" in str(fake.requests[0][1]["system"])
+            assert has_no_compute == (worker_cap != "configured"), (worker_cap, has_no_compute)
 
             draft = page.get_by_test_id("solve-follow-up")
             ask = page.get_by_test_id("solve-ask")

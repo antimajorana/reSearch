@@ -364,6 +364,7 @@ mod tests {
             port: 0, data_dir: tmp.path().to_path_buf(), workspace_root: None, python: None, worker_script: None,
             api_base_override: None, literature_endpoints: research_tools::LiteratureEndpoints::default(),
             open_window: false, print_url_json: false, eval_timeout_s: 30, core_exe: None, claude_exe: None, agy_exe: None,
+            codex_exe: None,
             connection_env: Some(std::collections::BTreeMap::new()), chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
         };
         let st = Arc::new(DesktopState::new(cfg.clone(), crate::auth::AuthGuard::new(1).unwrap(), Arc::new(crate::sse::SseHub::new()), crate::chatgpt::ChatGptHub::new(&cfg).unwrap()));

@@ -24,7 +24,7 @@ pub const LEAN_CHECK: &str = "lean_check";
 pub const DEFAULT_LEAN_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_JSON_OUTPUT_CHARS: usize = 16_384;
-const SCRUBBED_KEY_ENVS: &[&str] = &[
+pub(crate) const SCRUBBED_KEY_ENVS: &[&str] = &[
     "RE_SEARCH_API_KEY", "RESEARCH_CORE_API_KEY", "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OLLAMA_API_KEY",
 ];
@@ -80,10 +80,10 @@ pub fn register_lean_tool(registry: &mut Registry, env: Arc<ResearchEnv>) {
     );
 }
 
-fn is_ident_char(c: char) -> bool { c.is_alphanumeric() || c == '_' || c == '\'' }
-fn is_ident_start(c: char) -> bool { c.is_alphabetic() || c == '_' }
+pub(crate) fn is_ident_char(c: char) -> bool { c.is_alphanumeric() || c == '_' || c == '\'' }
+pub(crate) fn is_ident_start(c: char) -> bool { c.is_alphabetic() || c == '_' }
 
-fn scan_ident_end(s: &str, mut end: usize) -> usize {
+pub(crate) fn scan_ident_end(s: &str, mut end: usize) -> usize {
     while let Some(ch) = s[end..].chars().next().filter(|&c| is_ident_char(c)) {
         end += ch.len_utf8();
     }
@@ -100,7 +100,7 @@ fn match_char_literal(s: &str) -> Option<&str> {
 }
 
 /// Strips Lean `--` comments, nested `/- ... -/` block comments, and string/char literals while preserving newlines.
-fn strip_lean_comments_and_strings(source: &str) -> String {
+pub(crate) fn strip_lean_comments_and_strings(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let (mut i, mut depth, mut in_line, mut in_str, mut prev_ident) = (0usize, 0usize, false, false, false);
     let b = source.as_bytes();
@@ -287,7 +287,7 @@ fn step_verified_dir(root: &Path, cur: &Path, seg: &str, create: bool) -> Result
 
 // Resolve conventional outputs of an already-built Lake project without evaluating its
 // configuration. Dependency order comes from the manifest. Ignore unchecked-out packages.
-fn lake_library_paths(workspace: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn lake_library_paths(workspace: &Path) -> Result<Vec<PathBuf>, String> {
     let root = WorkspaceSandbox::canonicalize_existing_dir(workspace).map_err(|e| e.to_string())?;
     let mut paths = Vec::new();
     let mut add_library = |relative: &str| {
@@ -332,7 +332,7 @@ fn lake_library_paths(workspace: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
-fn resolve_workspace_lean_file(env: &ResearchEnv, raw: &str) -> Result<(PathBuf, PathBuf, String), String> {
+pub(crate) fn resolve_workspace_lean_file(env: &ResearchEnv, raw: &str) -> Result<(PathBuf, PathBuf, String), String> {
     let ws = env.workspace_root.as_deref().ok_or("no workspace directory is attached to this session")?;
     let canon_root = WorkspaceSandbox::canonicalize_existing_dir(ws).map_err(|e| e.to_string())?;
     let parts = validate_rel_workspace_path(raw)?;
@@ -363,7 +363,7 @@ fn prepare_scratch_lean_file(data_dir: &Path, session: &str, code: &str) -> Resu
     Ok((strip_verbatim_prefix(&cur), strip_verbatim_prefix(&file_path)))
 }
 
-fn resolve_lean_binary(env: &ResearchEnv) -> Option<PathBuf> {
+pub(crate) fn resolve_lean_binary(env: &ResearchEnv) -> Option<PathBuf> {
     if let Some(ov) = &env.lean_override { return ov.is_file().then(|| ov.clone()); }
     if let Some(eb) = std::env::var_os("RE_SEARCH_LEAN") { let p = PathBuf::from(eb); return p.is_file().then_some(p); }
     if let Some(found) = find_on_path("lean") { return Some(found); }
@@ -374,7 +374,7 @@ fn resolve_lean_binary(env: &ResearchEnv) -> Option<PathBuf> {
     elan.filter(|p| p.is_file())
 }
 
-fn find_on_path(bin: &str) -> Option<PathBuf> {
+pub(crate) fn find_on_path(bin: &str) -> Option<PathBuf> {
     let path_os = std::env::var_os("PATH")?;
     #[cfg(windows)] let exts: &[&str] = &[".exe", ".cmd", ".bat", ""];
     #[cfg(not(windows))] let exts: &[&str] = &[""];
@@ -384,7 +384,12 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-struct SubprocessOutput { exit_code: Option<i32>, stdout: String, stderr: String, timed_out: bool }
+pub(crate) struct SubprocessOutput {
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    pub(crate) timed_out: bool,
+}
 
 fn spawn_capped_reader<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
@@ -395,7 +400,7 @@ fn spawn_capped_reader<R: Read + Send + 'static>(mut pipe: R) -> std::thread::Jo
     })
 }
 
-fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<SubprocessOutput, String> {
+pub(crate) fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<SubprocessOutput, String> {
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn Lean: {e}"))?;
     let out_h = spawn_capped_reader(child.stdout.take().expect("piped"));
     let err_h = spawn_capped_reader(child.stderr.take().expect("piped"));
@@ -437,7 +442,7 @@ pub fn parse_lean_diagnostics(output: &str) -> Vec<LeanDiagnostic> {
     diags
 }
 
-fn clip_chars(s: &str, max_chars: usize) -> String {
+pub(crate) fn clip_chars(s: &str, max_chars: usize) -> String {
     match s.char_indices().nth(max_chars) {
         Some((idx, _)) => format!("{}...[truncated]", &s[..idx]),
         None => s.to_string(),

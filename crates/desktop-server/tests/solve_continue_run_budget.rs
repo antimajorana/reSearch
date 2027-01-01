@@ -46,6 +46,7 @@ fn new_leg_opened(ledger: &Ledger, sid: &str) -> bool {
     ledger.read_session(sid).unwrap().iter().any(|e| e.kind == "session.resume")
 }
 
+#[allow(dead_code)]
 fn wait_for(mut cond: impl FnMut() -> bool, secs: u64) -> bool {
     let deadline = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < deadline {

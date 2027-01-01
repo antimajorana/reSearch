@@ -41,7 +41,7 @@ pub struct BuiltWorkerTransport {
 /// Message when Proof Narrator, Explain, or another helper agent has no in-core provider.
 pub const NEEDS_API_PROVIDER: &str = "Proof Narrator and Explain need an API-key provider or Sign in with ChatGPT \
      (Anthropic, OpenAI, Sign in with ChatGPT, Gemini, or Ollama); they cannot run on the subscription-CLI routes \
-     (claude-cli, antigravity). Connect a provider under Settings -> Providers, or assign a model under Settings -> Agents.";
+     (claude-cli, antigravity, codex-cli). Connect a provider under Settings -> Providers, or assign a model under Settings -> Agents.";
 
 pub const NEEDS_SOLVE_PROVIDER: &str = "Solve needs a connected model provider (Anthropic, OpenAI, Sign in with ChatGPT, Google Gemini, or Ollama). Connect a provider under Settings -> Providers, or assign a model under Settings -> Agents.";
 

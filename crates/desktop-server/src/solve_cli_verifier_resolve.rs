@@ -7,6 +7,7 @@ use crate::state::{DesktopState, UiSettings};
 use agent::ProviderKind;
 use cli_route::antigravity::Antigravity;
 use cli_route::claude::ClaudeCode;
+use cli_route::codex::CodexCli;
 use cli_route::VendorCli;
 use ledger::sha256_hex;
 use research_tools::solve_model::{compute_review_independence, ReviewIndependence, RoleModel, SolveRoles};
@@ -40,6 +41,7 @@ impl SolveVerifierRoute {
             Self::Cli(t) => match t.kind {
                 CliRouteKind::Claude => "claude_cli",
                 CliRouteKind::Antigravity => "antigravity_cli",
+                CliRouteKind::Codex => "codex_cli",
             },
         }
     }
@@ -68,6 +70,7 @@ fn default_cli_model(kind: CliRouteKind) -> &'static str {
     match kind {
         CliRouteKind::Claude => crate::cli_turn_setup::DEFAULT_CLI_MODEL,
         CliRouteKind::Antigravity => crate::antigravity::DEFAULT_AGY_MODEL,
+        CliRouteKind::Codex => crate::codex_cli::DEFAULT_CODEX_MODEL,
     }
 }
 
@@ -94,6 +97,7 @@ pub fn check_cli_verifier_connected(state: &DesktopState, kind: CliRouteKind) ->
     let ok = match kind {
         CliRouteKind::Claude => crate::connections::claude_status(state).connected,
         CliRouteKind::Antigravity => crate::antigravity::agy_status(state).connected,
+        CliRouteKind::Codex => crate::codex_cli::codex_status(state).connected,
     };
     if ok {
         Ok(())
@@ -101,6 +105,7 @@ pub fn check_cli_verifier_connected(state: &DesktopState, kind: CliRouteKind) ->
         let msg = match kind {
             CliRouteKind::Claude => "Claude Code is configured as Verifier, but Claude Code CLI is not connected.",
             CliRouteKind::Antigravity => "Antigravity is configured as Verifier, but Antigravity CLI is not connected.",
+            CliRouteKind::Codex => "OpenAI Codex is configured as Verifier, but Codex CLI is not connected.",
         };
         Err((400, msg.to_string()))
     }
@@ -302,14 +307,17 @@ pub fn resolve_solve_verifier(
         .map(SolveVerifierRoute::InCore)
 }
 
+type CliSetupTuple = (Box<dyn VendorCli>, Vec<&'static str>, bool, PathBuf);
+
 pub(crate) fn cli_setup_for_kind(
     state: &DesktopState,
     kind: CliRouteKind,
-) -> Result<(Box<dyn VendorCli>, Vec<&'static str>, bool, PathBuf), String> {
+) -> Result<CliSetupTuple, String> {
     let env_lookup = |n: &str| state.env_var(n);
     let auth_env = |n: &str| {
         if n == cli_route::env_auth::ALLOW_ENV_AUTH_VAR
             || n == cli_route::antigravity::ALLOW_ENV_AUTH_VAR
+            || n == cli_route::codex::ALLOW_CODEX_ENV_AUTH_VAR
         {
             std::env::var_os(n)
         } else {
@@ -339,6 +347,16 @@ pub(crate) fn cli_setup_for_kind(
                 allowed,
                 opted,
                 state.cfg.agy_exe.as_deref(),
+            )
+        }
+        CliRouteKind::Codex => {
+            let allowed = cli_route::codex::check_env_auth(&auth_env)?;
+            let opted = cli_route::env_auth::flag_set(cli_route::codex::ALLOW_CODEX_ENV_AUTH_VAR, &auth_env);
+            (
+                Box::new(CodexCli),
+                allowed,
+                opted,
+                state.cfg.codex_exe.as_deref(),
             )
         }
     };

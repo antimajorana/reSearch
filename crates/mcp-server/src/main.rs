@@ -46,7 +46,9 @@ use tools::{CallCtx, CallOutcome, Registry, Router, ToolHandler};
 use worker::appcontainer::AppContainerSandbox;
 #[cfg(windows)]
 use worker::sandbox::Sandbox;
-#[cfg(windows)]
+#[cfg(unix)]
+use worker::unix_sandbox::build_default_unix_sandbox;
+#[cfg(any(windows, unix))]
 use worker::WorkerConfig;
 use worker::Worker;
 
@@ -144,12 +146,12 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-#[cfg(windows)]
 fn build_worker(data_dir: &std::path::Path, session: &str, python: String, script: String) -> Result<Worker, String> {
     let scratch =
         PathBuf::from(env("CORE_SCRATCH").ok_or("CORE_SCRATCH must be set when CORE_PYTHON is configured")?);
     let pycache =
         PathBuf::from(env("CORE_PYCACHE").ok_or("CORE_PYCACHE must be set when CORE_PYTHON is configured")?);
+    #[cfg(windows)]
     let sandbox: Box<dyn Sandbox> = Box::new(
         AppContainerSandbox::new(
             data_dir.to_path_buf(),
@@ -161,6 +163,17 @@ fn build_worker(data_dir: &std::path::Path, session: &str, python: String, scrip
         )
         .map_err(|e| format!("AppContainer sandbox setup failed: {e}"))?,
     );
+    #[cfg(unix)]
+    let sandbox = {
+        let _ = (data_dir, session);
+        build_default_unix_sandbox(scratch.clone(), pycache.clone())
+    };
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = (data_dir, session, python, script, scratch, pycache);
+        return Err("compute worker sandbox requires Windows or Unix".to_string());
+    }
+    #[cfg(any(windows, unix))]
     Ok(Worker::new(
         WorkerConfig {
             python: PathBuf::from(python),
@@ -172,13 +185,6 @@ fn build_worker(data_dir: &std::path::Path, session: &str, python: String, scrip
         },
         sandbox,
     ))
-}
-
-#[cfg(not(windows))]
-fn build_worker(_data_dir: &std::path::Path, _session: &str, _python: String, _script: String) -> Result<Worker, String> {
-    let _ = env("CORE_SCRATCH").ok_or("CORE_SCRATCH must be set when CORE_PYTHON is configured")?;
-    let _ = env("CORE_PYCACHE").ok_or("CORE_PYCACHE must be set when CORE_PYTHON is configured")?;
-    Err("AppContainer sandbox requires Windows".to_string())
 }
 
 fn build_research_env(

@@ -12,9 +12,11 @@ use tools::{builtin, CallCtx, Registry, Router, WorkerEpoch};
 use worker::appcontainer::AppContainerSandbox;
 #[cfg(windows)]
 use worker::sandbox::Sandbox;
-use worker::{EpochHandle, Worker};
-#[cfg(windows)]
+#[cfg(unix)]
+use worker::unix_sandbox::build_default_unix_sandbox;
+#[cfg(any(windows, unix))]
 use worker::WorkerConfig;
+use worker::{EpochHandle, Worker};
 
 struct WorkerEpochAdapter {
     epoch: Option<EpochHandle>,
@@ -31,7 +33,7 @@ impl WorkerEpoch for WorkerEpochAdapter {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, unix)), allow(dead_code))]
 pub(crate) struct WorkerSetup {
     pub python: PathBuf,
     pub worker_script: PathBuf,
@@ -45,8 +47,9 @@ pub(crate) struct BuiltRouter {
     pub contained: bool,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn build_worker(data_dir: &Path, session: &str, setup: WorkerSetup) -> Result<Worker, String> {
+    #[cfg(windows)]
     let sandbox: Box<dyn Sandbox> = Box::new(
         AppContainerSandbox::new(
             data_dir.to_path_buf(),
@@ -58,6 +61,11 @@ fn build_worker(data_dir: &Path, session: &str, setup: WorkerSetup) -> Result<Wo
         )
         .map_err(|e| format!("AppContainer sandbox setup failed: {e}"))?,
     );
+    #[cfg(unix)]
+    let sandbox = {
+        let _ = (data_dir, session);
+        build_default_unix_sandbox(setup.scratch.clone(), setup.pycache.clone())
+    };
     Ok(Worker::new(
         WorkerConfig {
             python: setup.python,
@@ -71,9 +79,9 @@ fn build_worker(data_dir: &Path, session: &str, setup: WorkerSetup) -> Result<Wo
     ))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn build_worker(_data_dir: &Path, _session: &str, _setup: WorkerSetup) -> Result<Worker, String> {
-    Err("AppContainer sandbox requires Windows".to_string())
+    Err("compute worker sandbox requires Windows or Unix".to_string())
 }
 
 pub(crate) struct ResearchRouterOpts {

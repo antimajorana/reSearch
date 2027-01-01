@@ -49,6 +49,7 @@ fn start_server(cfg: &AppConfig) -> Result<RunningDesktopServer, String> {
         core_exe: cfg.core_exe.clone(),
         claude_exe: cfg.claude.clone(),
         agy_exe: cfg.agy.clone(),
+        codex_exe: cfg.codex.clone(),
         connection_env: None,
         chatgpt_test: None,
     })

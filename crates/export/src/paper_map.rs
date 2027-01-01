@@ -464,7 +464,7 @@ fn build_folded_sections(skeleton: &PaperSkeleton, folded: &FoldedMap, include_n
 /// Build a complete `.rsmap` schema v1 document from a persisted Investigation session.
 pub fn build_paper_map_export(data_dir: &Path, session_id: &str, opts: PaperMapExportOptions) -> Result<PaperMapExport, PaperMapError> {
     validate_session_id(session_id).map_err(|e| PaperMapError::bad(e.to_string()))?;
-    let ledger = crate::open_ledger_readonly(data_dir).map_err(|e| PaperMapError::not_found(e))?;
+    let ledger = crate::open_ledger_readonly(data_dir).map_err(PaperMapError::not_found)?;
     let events = ledger.read_session(session_id).map_err(|e| PaperMapError::not_found(format!("session `{session_id}` not found: {e}")))?;
     if session_mode_from_events(&events) != Mode::Investigate {
         return Err(PaperMapError::bad("Export is only supported for Investigate sessions."));

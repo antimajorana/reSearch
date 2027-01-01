@@ -135,8 +135,9 @@ impl Drop for ToolConfigGuard {
 pub const TOOL_CONFIG_FILE: &str = "mcp.json";
 
 /// Every per-turn tool config a session directory can hold, relative to it: the Claude
-/// route's `mcp.json` and the Antigravity route's `agy/.agents/mcp_config.json`.
-pub const TOOL_CONFIG_FILES: [&str; 2] = [TOOL_CONFIG_FILE, "agy/.agents/mcp_config.json"];
+/// route's `mcp.json`, the Antigravity route's `agy/.agents/mcp_config.json`, and the
+/// Codex route's `codex-mcp.toml`.
+pub const TOOL_CONFIG_FILES: [&str; 3] = [TOOL_CONFIG_FILE, "agy/.agents/mcp_config.json", "codex-mcp.toml"];
 
 /// Write `bytes` to `path` with owner-only (`0o600`) permissions on Unix so per-turn tool
 /// configs carrying `CORE_SESSION_TOKEN` are never world-readable.

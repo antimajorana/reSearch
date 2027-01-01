@@ -13,7 +13,7 @@ import {
   subscribeCatalog,
 } from '/assets/model_catalog_client.js';
 
-const CLI_PROVIDERS = new Set(['claude-cli', 'antigravity']);
+const CLI_PROVIDERS = new Set(['claude-cli', 'antigravity', 'codex-cli']);
 const PRIMARY_ROLE_KEYS = new Set(['orchestrator', 'full_verifier', 'strategist']);
 const WORKER_ROLE_KEYS = new Set(['compute_worker', 'literature_worker', 'lean_worker', 'explorer_worker']);
 const STORE_KEY = 're-search-active-subagent';
@@ -162,7 +162,7 @@ async function handleDraftWithAgent(ev) {
   try {
     const modelChoice = typeof callbacks.getModelChoice === 'function' ? callbacks.getModelChoice() : null;
     const payload = { goal };
-    if (modelChoice && modelChoice.provider && !['claude-cli', 'antigravity'].includes(modelChoice.provider)) {
+    if (modelChoice && modelChoice.provider && !['claude-cli', 'antigravity', 'codex-cli'].includes(modelChoice.provider)) {
       payload.provider = modelChoice.provider;
       payload.model = modelChoice.model;
     }
@@ -194,7 +194,7 @@ function decodeModelValue(val) {
 }
 
 function isCliGroup(g) {
-  return !g || CLI_PROVIDERS.has(g.id) || g.route === 'claude-cli' || g.route === 'antigravity';
+  return !g || CLI_PROVIDERS.has(g.id) || g.route === 'claude-cli' || g.route === 'antigravity' || g.route === 'codex-cli';
 }
 
 function populateModelSelect(selectEl, { allowCli = false, defaultLabel = 'Default (Follow Orchestrator)', selected = null } = {}) {

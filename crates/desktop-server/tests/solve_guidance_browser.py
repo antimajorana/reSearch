@@ -155,7 +155,13 @@ def check_solve_guidance(browser, binary, capture=None):
             expect(field).to_have_value("")
             expect(send).to_have_text("Take next step")
             assert view()["guidance"]["step_count"] == 2
-            assert len(fake.requests) == 7 and all(not body.get("tools") for _, body in fake.requests)
+            assert len(fake.requests) == 7
+            def tool_names(req):
+                return [t.get("function", {}).get("name") or t.get("name") for t in (req.get("tools") or [])]
+            assert all(not tool_names(fake.requests[i][1]) for i in (0, 5, 6))
+            for i in (1, 2, 3, 4):
+                names = tool_names(fake.requests[i][1])
+                assert "sympy_eval" in names and "solve_finish" not in names, (i, names)
             assert view()["run_state"]["model_calls_used"] == 7
             page.set_viewport_size({"width": 390, "height": 844})
             assert panel.evaluate("e => e.scrollWidth <= e.clientWidth + 1")

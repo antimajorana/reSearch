@@ -41,6 +41,7 @@ fn mk_state(dir: &std::path::Path) -> DesktopState {
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(Default::default()),
         chatgpt_test: Some(offline_test_hooks()),
     };

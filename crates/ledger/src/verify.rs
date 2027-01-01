@@ -286,6 +286,23 @@ impl Ledger {
             referenced.insert(h.to_string());
             verified += 1;
         }
+        if kind == "solve.swarm" {
+            if let Some(branches) = parsed.get("branches").and_then(Value::as_array) {
+                for (idx, branch) in branches.iter().enumerate() {
+                    if let Some(raw_val) = branch.get("raw_blob") {
+                        let slot = format!("branches[{idx}].raw_blob");
+                        let h = raw_val.as_str().ok_or_else(|| {
+                            Error::Tamper(format!(
+                                "session `{session}` seq {seq} slot `{slot}`: raw_blob is not a string"
+                            ))
+                        })?;
+                        self.verify_blob_ref(session, seq, &slot, h, None)?;
+                        referenced.insert(h.to_string());
+                        verified += 1;
+                    }
+                }
+            }
+        }
         let slots: &[&str] = match kind {
             "tool.request" => &["args"],
             "tool.result" => &["result", "error"],

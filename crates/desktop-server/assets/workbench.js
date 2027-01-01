@@ -303,7 +303,8 @@ function wireConventionsPopover() {
   const closeBtn = document.getElementById('conventions-close-btn');
 
   if (presetsBox) {
-    presetsBox.innerHTML = '';
+    if (presetsBox.replaceChildren) presetsBox.replaceChildren();
+    else presetsBox.textContent = '';
     for (const p of CONVENTION_PRESETS) {
       const chip = document.createElement('button');
       chip.type = 'button';
@@ -439,9 +440,13 @@ export async function refreshConnectionBadge(refresh = false) {
   }
   const btn = document.getElementById('settings-btn');
   if (btn) {
-    btn.innerHTML = connectedCount > 0
-      ? `<span class="conn-dot ok" aria-hidden="true"></span><span>Settings (${connectedCount})</span>`
-      : `<span class="conn-dot warn" aria-hidden="true"></span><span>Settings &amp; Connect</span>`;
+    const dot = document.createElement('span');
+    dot.className = connectedCount > 0 ? 'conn-dot ok' : 'conn-dot warn';
+    dot.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = connectedCount > 0 ? `Settings (${connectedCount})` : 'Settings';
+    if (btn.replaceChildren) btn.replaceChildren(dot, label);
+    else { btn.textContent = ''; btn.append(dot, label); }
   }
   if (typeof callbacks.onConnectionsUpdated === 'function') {
     callbacks.onConnectionsUpdated(connectedCount);

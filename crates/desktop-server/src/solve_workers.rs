@@ -23,15 +23,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
-#[cfg(windows)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tools::{Approver, WorkerEpoch};
-use worker::{EpochHandle, Worker};
-#[cfg(windows)]
-use worker::{appcontainer::AppContainerSandbox, sandbox::Sandbox, WorkerConfig, WorkerRole};
+use worker::{EpochHandle, Worker, WorkerRole};
 
 /// Build an ephemeral, collision-free AppContainer profile key (`<= 43` chars, `[a-z0-9-]`)
 /// for an isolated Solve worker so it never shares an AppContainer SID or deletes the live
@@ -193,8 +189,7 @@ impl CheckProcessRunner for DesktopCheckBackend {
             .map_err(|_| CheckExecError::Worker("check worker lock poisoned".into()))?;
         let Some(w) = guard.as_mut() else {
             return Err(CheckExecError::Worker(
-                "no contained Python check worker configured (`--python` + Windows AppContainer required)"
-                    .into(),
+                crate::solve_runtime::UNCONFIGURED_CHECK_WORKER_MSG.into(),
             ));
         };
         let (raw, epoch) = match w.run_check(name, handles, params.clone(), timeout, required_epoch)
@@ -219,10 +214,7 @@ impl CheckCanonicalizer for DesktopCheckBackend {
             .lock()
             .map_err(|_| "check worker lock poisoned".to_string())?;
         let Some(w) = guard.as_mut() else {
-            return Err(
-                "no contained Python check worker configured (`--python` + Windows AppContainer required)"
-                    .into(),
-            );
+            return Err(crate::solve_runtime::UNCONFIGURED_CHECK_WORKER_MSG.into());
         };
         let (canon, _epoch) = w
             .canonicalize_expr(raw_srepr, self.timeout, None)
@@ -261,52 +253,26 @@ impl DesktopIsolatedWorkerFactory {
         }
     }
 
-    #[cfg(windows)]
     fn build_sandboxed_worker(
         &self,
         session: &str,
         role_tag: &str,
         role: WorkerRole,
     ) -> Result<Option<(Worker, PathBuf)>, String> {
-        let (Some(python), Some(script)) = (&self.state.cfg.python, &self.state.cfg.worker_script)
-        else {
-            return Ok(None);
-        };
         let id = self.seq.fetch_add(1, Ordering::Relaxed);
         let iso_key = isolated_appcontainer_key(session, role_tag, id);
         let base = self.state.cfg.data_dir.join("sessions").join(&iso_key);
         let scratch = base.join("scratch");
         let pycache = base.join("pycache");
-        let sandbox: Box<dyn Sandbox> = Box::new(
-            AppContainerSandbox::new(
-                self.state.cfg.data_dir.clone(),
+        Ok(
+            crate::solve_runtime::build_sandboxed_worker_at(
+                &self.state,
                 &iso_key,
-                python.clone(),
-                script.clone(),
-                scratch.clone(),
-                pycache.clone(),
-            )
-            .map_err(|e| format!("AppContainer isolated worker sandbox setup failed: {e}"))?,
-        );
-        let worker = Worker::new_with_role(
-            WorkerConfig {
-                python: python.clone(),
-                script: script.clone(),
                 scratch,
                 pycache,
-                startup_timeout: Duration::from_secs(90),
-                job_memory_limit_bytes: None,
-            },
-            sandbox,
-            role,
-        );
-        Ok(Some((worker, base)))
-    }
-
-    #[cfg(not(windows))]
-    fn build_sandboxed_worker_unavailable(&self, purpose: &str) -> String {
-        format!(
-            "isolated `{purpose}` Python worker requires Windows AppContainer containment (`--python` + Windows host)"
+                role,
+            )?
+            .map(|worker| (worker, base)),
         )
     }
 }
@@ -317,34 +283,21 @@ impl IsolatedWorkerFactory for DesktopIsolatedWorkerFactory {
         session: &str,
         purpose: &str,
     ) -> Result<Box<dyn IsolatedPythonWorker>, String> {
-        #[cfg(windows)]
-        {
-            let (worker, dir) = self
-                .build_sandboxed_worker(session, purpose, WorkerRole::Solver)?
-                .ok_or_else(|| {
-                    "no Python compute worker configured (`--python` required)".to_string()
-                })?;
-            Ok(Box::new(DesktopIsolatedWorker::new(worker, Some(dir))))
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = (session, &self.seq);
-            Err(self.build_sandboxed_worker_unavailable(purpose))
-        }
+        let (worker, dir) = self
+            .build_sandboxed_worker(session, purpose, WorkerRole::Solver)?
+            .ok_or_else(|| {
+                format!(
+                    "isolated `{purpose}` Python worker requires `--python` and a sandboxed Python worker (Windows AppContainer / Linux bubblewrap / macOS sandbox-exec)"
+                )
+            })?;
+        Ok(Box::new(DesktopIsolatedWorker::new(worker, Some(dir))))
     }
 
     fn check_runner(
         &self,
         session: &str,
     ) -> Result<agent::verifier_tools::CheckRunnerBinding, String> {
-        #[cfg(windows)]
-        let built = self.build_sandboxed_worker(session, "check", WorkerRole::Check)?;
-        #[cfg(not(windows))]
-        let built: Option<(Worker, PathBuf)> = {
-            let _ = session;
-            None
-        };
-        let (worker, ephemeral_dir) = match built {
+        let (worker, ephemeral_dir) = match self.build_sandboxed_worker(session, "check", WorkerRole::Check)? {
             Some((w, d)) => (Some(w), Some(d)),
             None => (None, None),
         };
@@ -361,14 +314,7 @@ impl IsolatedWorkerFactory for DesktopIsolatedWorkerFactory {
     }
 
     fn check_canonicalizer(&self, session: &str) -> Result<Arc<dyn CheckCanonicalizer>, String> {
-        #[cfg(windows)]
-        let built = self.build_sandboxed_worker(session, "canon", WorkerRole::Check)?;
-        #[cfg(not(windows))]
-        let built: Option<(Worker, PathBuf)> = {
-            let _ = session;
-            None
-        };
-        let (worker, ephemeral_dir) = match built {
+        let (worker, ephemeral_dir) = match self.build_sandboxed_worker(session, "canon", WorkerRole::Check)? {
             Some((w, d)) => (Some(w), Some(d)),
             None => (None, None),
         };
@@ -380,14 +326,9 @@ impl IsolatedWorkerFactory for DesktopIsolatedWorkerFactory {
     }
 
     fn isolated_workers_contained(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.state.cfg.python.is_some() && self.state.cfg.worker_script.is_some()
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
+        self.state.cfg.python.is_some()
+            && self.state.cfg.worker_script.is_some()
+            && crate::solve_runtime::host_sandbox_available()
     }
 
     fn eval_timeout(&self) -> Duration {

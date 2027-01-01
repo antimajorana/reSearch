@@ -3,10 +3,40 @@
 use crate::routes_session::{bad, internal, parse_json_body, ApiResult};
 use crate::state::{update_provider_roles_from_ui, DesktopState};
 use agent::{ProviderKeyStore, ProviderKind, RoleAssignment};
-use serde_json::Value;
+use serde_json::{json, Value};
+
+fn settings_with_base_urls(state: &DesktopState) -> Result<Value, String> {
+    let mut out = state.settings_json()?;
+    let store = ProviderKeyStore::load_from_data_dir(&state.cfg.data_dir)?;
+    let redacted = store.redacted_view();
+    let mut base_urls = serde_json::Map::new();
+    for p in crate::connections::API_PROVIDERS {
+        let id = p.cli_name();
+        let saved_override = redacted.providers.get(id).and_then(|e| e.base_url.clone());
+        let (eff_raw, source) = state.base_url_for(p, &store);
+        let effective = if source == "saved" {
+            saved_override.clone().unwrap_or_else(|| p.default_base_url().to_string())
+        } else {
+            eff_raw
+        };
+        base_urls.insert(
+            id.to_string(),
+            json!({
+                "default": p.default_base_url(),
+                "override": saved_override,
+                "effective": effective,
+                "source": source,
+            }),
+        );
+    }
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("base_urls".to_string(), Value::Object(base_urls));
+    }
+    Ok(out)
+}
 
 pub fn handle_get_settings(state: &DesktopState) -> ApiResult {
-    Ok((200, state.settings_json().map_err(internal)?))
+    Ok((200, settings_with_base_urls(state).map_err(internal)?))
 }
 
 pub fn handle_put_settings(state: &DesktopState, body: &[u8]) -> ApiResult {
@@ -113,5 +143,5 @@ pub fn handle_put_settings(state: &DesktopState, body: &[u8]) -> ApiResult {
         // Lists fetched with the old key or from the old host are no longer valid.
         state.catalog.clear();
     }
-    Ok((200, state.settings_json().map_err(internal)?))
+    Ok((200, settings_with_base_urls(state).map_err(internal)?))
 }

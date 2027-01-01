@@ -183,6 +183,7 @@ pub fn test_cfg(
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         // Hermetic: connection status and model lists never see this machine's keys or CLI.
         connection_env: Some(std::collections::BTreeMap::new()),
         // Never the real browser opener or OpenAI's endpoints, even if a test drives

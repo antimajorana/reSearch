@@ -1,64 +1,96 @@
 // In-app user guide rendered inside Settings -> Guide.
 
+const b = (t) => ['strong', t];
+const i = (t) => ['em', t];
+const c = (t) => ['code', t];
+const k = (t) => ['kbd', t, 'guide-kbd'];
+
 const GUIDE_SECTIONS = [
   {
     title: 'Starting a research session',
     items: [
-      '<strong>Providers &amp; Effort:</strong> Open <em>Settings -&gt; Providers</em> to add an API key, sign in with ChatGPT, or use Claude Code, Antigravity CLI, or Ollama. Choose provider, model, and reasoning effort beside Send.',
-      '<strong>Paper Workspace:</strong> Choose <em>Research options → Workspace</em> to attach your manuscript folder. Use <em>Attach</em> to ingest individual papers.',
-      'Open <em>Projects</em> to keep a question, notation, papers, and findings across sessions. Its <em>Findings</em> tab includes validation criteria, and <em>Experiments</em> compares approaches.',
-      '<strong>Review mode under Research options.</strong> <code>Direct</code> (single-pass), <code>Verified</code> (Orchestrator, calculation guard, and Independent Verifier), <code>Deep</code> (adds Research Strategist diagnosis &amp; recovery), or <code>Interactive</code> (plan approval &amp; branch selection).',
+      [b('Providers & Effort:'), ' Open ', i('Settings -> Providers'), ' to add an API key, sign in with ChatGPT, or use Claude Code, Codex CLI, Antigravity CLI, or Ollama. Choose provider, model, and reasoning effort beside Send.'],
+      [b('Paper Workspace:'), ' Choose ', i('Research options → Workspace'), ' to attach your manuscript folder. Use ', i('Attach'), ' to ingest individual papers.'],
+      ['Open ', i('Projects'), ' to keep a question, notation, papers, and findings across sessions. Its ', i('Findings'), ' tab includes validation criteria, and ', i('Experiments'), ' compares approaches. Solve and Explore inherit pinned conventions unless overridden per session.'],
+      [b('Review mode under Research options.'), ' ', c('Direct'), ' (single-pass), ', c('Verified'), ' (Orchestrator, calculation guard, and Independent Verifier), ', c('Deep'), ' (adds Research Strategist diagnosis & recovery), or ', c('Interactive'), ' (plan approval & branch selection).'],
     ],
   },
   {
-    title: 'Research agents and recovery',
+    title: 'Research agents, sandboxes, CAS & MCP',
     items: [
-      '<strong>Specialist Workers:</strong> Orchestrator delegates heavy work to isolated <em>Compute</em> (SymPy), <em>Literature</em> (arXiv/Crossref/INSPIRE/S2), <em>Lean Prover</em> (anti-cheat checked), <em>Parallel Explorer</em>, and Investigation <em>Paper Reader</em> workers. Compute, Literature, Lean, and Explorer favor smaller connected models by default; Paper Reader defaults to an isolated primary model at <code>low</code> effort, with Automatic/Always on/Off and max-parallel controls in <em>Agents</em>.',
-      'The Windows installer includes the isolated Python worker and its SymPy and NumPy libraries. Select a computation in the proof graph to inspect its recorded inputs and output.',
-      'To create a specialist, describe its task in <em>Agents</em>, choose <em>Draft instructions</em>, then review and save.',
-      '<strong>Constructive Rejection Recovery:</strong> If verification cannot accept a draft, the Verifier verdict card summarizes what is already solid, shows recovery options, and offers one-click <code>Try Another Approach</code>, <code>Fix Flagged Issues</code>, or <code>Discuss in Explain</code>.',
+      [b('Specialist Workers:'), ' Orchestrator delegates work to isolated ', i('Compute'), ' (SymPy), ', i('Literature'), ' (arXiv/Crossref/INSPIRE/S2), ', i('Lean Prover'), ' (', c('lean_verify'), ' with ', c('#print axioms'), ' anti-cheat checks), ', i('Parallel Explorer'), ' (', c('explore_approaches'), ' parallel approach swarm), and Investigation ', i('Paper Reader'), ' workers. Primary and worker model overrides live in ', i('Agents'), '.'],
+      [b('Sandboxed Compute & External CAS:'), ' Local code execution runs inside OS sandboxes (Linux ', c('bubblewrap'), ', macOS ', c('sandbox-exec'), ', Windows ', c('AppContainer'), ') with an isolated Python/SymPy/NumPy worker. Installed external CAS engines (', c('SageMath'), ', ', c('PARI/GP'), ', ', c('Cadabra2'), ', ', c('FORM'), ', ', c('Julia'), ', ', c('Maxima'), ') are detected under ', i('Settings -> Advanced'), '.'],
+      [b('Outbound stdio MCP:'), ' Configure external stdio MCP tool servers in ', c('mcp_servers.json'), ' under ', i('Settings -> Advanced'), ', with explicit ', c('env_allowlist'), ' filtering.'],
+      ['To create a specialist, describe its task in ', i('Agents'), ', choose ', i('Draft instructions'), ', then review and save.'],
+      [b('Constructive Rejection Recovery:'), ' If verification cannot accept a draft, the Verifier verdict card summarizes what is solid and offers ', c('Try Another Approach'), ', ', c('Fix Flagged Issues'), ', or ', c('Discuss in Explain'), '.'],
     ],
   },
   {
     title: 'Steering and follow-up questions',
     items: [
-      'In <em>Solve</em>, enter a problem, enable <strong>Work together</strong> and choose <strong>Compare approaches</strong>. Select a method or write your own, add any constraints, then choose <strong>Take first step</strong>.',
-      'Each turn waits for your next instruction. Use <strong>Explain</strong> to unpack a step, <strong>Revise step</strong> to challenge it, <strong>Check my work</strong> to test your reasoning, or <strong>Recap</strong> to review progress. Choose <strong>Other approaches</strong> to reconsider your method. Use <strong>Challenge me</strong> for a critical question.',
-      'Save assumptions, results, failed approaches and questions in <strong>Notebook</strong>. Active entries go to the model on the next turn. Use <strong>Branch here</strong> on an exchange to explore another direction. Compare and switch paths in <strong>Branches</strong>.',
-      '<strong>Check algebra</strong> tests polynomial identities locally. <strong>Second opinion</strong> sends the step and its context to a different model on request. You decide whether to accept the result.',
-      'Choose <strong>Try a benchmark problem</strong> during setup to practice on known or open problems. Use <strong>Evaluate</strong> to reveal the reference and save your assessment.',
-      '<strong>Live Steering:</strong> During an in-core turn, Submit becomes <code>Steer</code> so you can redirect the agent at its next step without aborting.',
-      '<strong>Plan &amp; Explore Checkpoints:</strong> <code>Interactive</code> mode and <code>Pause on Explore</code> pause for branch comparison or convention decisions.',
-      '<strong>Explain Tab:</strong> Ask clarifying questions or click <code>Explain in Detail</code> on any Proof-DAG node without altering the ledger, then promote notes via <code>Pin to Conventions</code> or <code>Send to Orchestrator</code>.',
+      ['In ', i('Solve'), ', enter a problem, enable ', b('Work together'), ' (with tools and CLI parity across ', c('Claude Code'), ', ', c('Codex CLI'), ', and ', c('Antigravity'), '), and choose ', b('Compare approaches'), '. Select a method or write your own, add constraints, then choose ', b('Take first step'), '.'],
+      ['Each turn waits for your next instruction. Use ', b('Explain'), ' to unpack a step, ', b('Revise step'), ' to challenge it, ', b('Check my work'), ' to test your reasoning, or ', b('Recap'), ' to review progress. Choose ', b('Other approaches'), ' to reconsider your method, or ', b('Challenge me'), ' for a critical question.'],
+      ['Save assumptions, results, failed approaches, and questions in ', b('Notebook'), '. Use ', b('Branch here'), ' on an exchange to explore another direction, and compare paths in ', b('Branches'), '.'],
+      [b('Check algebra'), ' tests polynomial identities locally. ', b('Second opinion'), ' sends the step and its context to a different model on request.'],
+      ['Choose ', b('Try a benchmark problem'), ' during setup to practice on known or open problems. Use ', b('Evaluate'), ' to reveal the reference and save your assessment.'],
+      [b('Live Steering:'), ' During an in-core turn, Submit becomes ', c('Steer'), ' so you can redirect the agent at its next step without aborting.'],
+      [b('Plan & Explore Checkpoints:'), ' ', c('Interactive'), ' mode and ', c('Pause on Explore'), ' pause for branch comparison or convention decisions.'],
+      [b('Explain Tab:'), ' Ask clarifying questions or click ', c('Explain in Detail'), ' on any Proof-DAG node without altering the ledger, then promote notes via ', c('Pin to Conventions'), ' or ', c('Send to Orchestrator'), '.'],
     ],
   },
   {
     title: 'Proof graph and sources',
     items: [
-      'Select a step in <em>Proof DAG</em> to see its assumptions, dependencies, recorded checks, and any individual verdict. The full-solution verdict applies to the answer as a whole.',
-      'Choose <em>Trace a claim</em> under an answer, then select a statement to inspect its recorded support or request an individual model review. Select an assumption in the proof graph to see which later results depend on it.',
-      'Use <em>Check record integrity</em> to check the saved events and files. Choose <em>Narrate Proof</em> for a walkthrough of the reasoning.',
-      'Open <em>Sources Used</em> in the Sources tab to see citations and proof links. Choose a proof step to see where a paper enters the argument, or <em>Read cited lines</em> to inspect a recorded passage. Other search results are in <em>Search History</em>.',
+      ['Select a step in ', i('Proof DAG'), ' to inspect assumptions, dependencies, recorded checks, and individual verdicts. The full-solution verdict applies to the answer as a whole.'],
+      ['Choose ', i('Trace a claim'), ' under an answer to inspect recorded support or request an individual model review. Select an assumption in the proof graph to see which later results depend on it.'],
+      ['Use ', i('Check record integrity'), ' to verify saved events and files, or choose ', i('Narrate Proof'), ' for a walkthrough of the reasoning.'],
+      ['Open ', i('Sources Used'), ' in the Sources tab to see citations and proof links, or ', i('Read cited lines'), ' to inspect a recorded passage. Other search results stay in ', i('Search History'), '.'],
     ],
   },
   {
     title: 'Shortcuts and session management',
     items: [
-      '<strong>Shortcuts:</strong> <kbd class="guide-kbd">Ctrl+K</kbd> filter chats · <kbd class="guide-kbd">Ctrl+B</kbd> toggle rail · <kbd class="guide-kbd">Ctrl+\\</kbd> toggle Canvas · <kbd class="guide-kbd">Esc</kbd> stop active turn.',
-      '<code>Stop</code> requests cancellation of the active turn. <em>Archive</em> moves a session out of the active list. You can restore it later.',
+      [b('Shortcuts:'), ' ', k('Ctrl+K'), ' filter chats · ', k('Ctrl+B'), ' toggle rail · ', k('Ctrl+\\'), ' toggle Canvas · ', k('Esc'), ' stop active turn.'],
+      [c('Stop'), ' requests cancellation of the active turn. ', i('Archive'), ' moves a session out of the active list; restore it anytime.'],
     ],
   },
 ];
 
+function appendPart(parent, part) {
+  if (typeof part === 'string') {
+    parent.appendChild(document.createTextNode ? document.createTextNode(part) : Object.assign(document.createElement('span'), { textContent: part }));
+    return;
+  }
+  const [tag, text, cls] = part;
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.textContent = text;
+  parent.appendChild(node);
+}
+
 export function renderGuide() {
   const host = document.getElementById('settings-guide-content');
   if (!host || host.dataset.rendered === 'true') return;
-  host.innerHTML = `<div class="guide-grid">${GUIDE_SECTIONS.map(
-    (sec) => `
-    <section class="guide-card">
-      <h3>${sec.title}</h3>
-      <ul>${sec.items.map((item) => `<li>${item}</li>`).join('')}</ul>
-    </section>`
-  ).join('')}</div>`;
+  const grid = document.createElement('div');
+  grid.className = 'guide-grid';
+  for (const sec of GUIDE_SECTIONS) {
+    const card = document.createElement('section');
+    card.className = 'guide-card';
+    const heading = document.createElement('h3');
+    heading.textContent = sec.title;
+    const list = document.createElement('ul');
+    for (const parts of sec.items) {
+      const li = document.createElement('li');
+      for (const part of parts) appendPart(li, part);
+      list.appendChild(li);
+    }
+    card.append(heading, list);
+    grid.appendChild(card);
+  }
+  if (host.replaceChildren) host.replaceChildren(grid);
+  else {
+    host.textContent = '';
+    host.appendChild(grid);
+  }
   host.dataset.rendered = 'true';
 }

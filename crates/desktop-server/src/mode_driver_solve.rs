@@ -183,7 +183,7 @@ impl ModeDriver for SolveModeDriver {
         _state: &DesktopState,
         _session_id: &str,
         pre_events: &[Event],
-        _req_json: &Value,
+        req_json: &Value,
         allow_task_spec: bool,
     ) -> Result<(), (u16, String)> {
         if allow_task_spec {
@@ -192,7 +192,7 @@ impl ModeDriver for SolveModeDriver {
         if SolveState::from_events(pre_events).setup.is_none() {
             return Err(bad("Solve session requires setup before running a turn"));
         }
-        if crate::solve_projection::SolveDiscussion::enabled(pre_events) {
+        if crate::solve_projection::SolveDiscussion::enabled(pre_events) && req_json.get("guided_action").and_then(Value::as_str).is_none() {
             return Err(bad("Use the Work together panel in Solve to direct the next step."));
         }
         if let Some((used, max)) = research_tools::solve_gates::exhausted_run_budget(pre_events) {
@@ -289,9 +289,10 @@ impl ModeDriver for SolveModeDriver {
             ctx.project_context,
             ctx.needs_title,
         );
-        if !ctx.has_python || !cfg!(windows) {
+        if !ctx.has_python || !crate::solve_runtime::host_sandbox_available() {
             prompt.push_str(agent::solve_prompts::SOLVE_NO_COMPUTE);
         }
+        crate::solve_projection::SolveDiscussion::apply_cli_guided_prompt(&mut prompt, ctx.req);
         CliPromptBuild {
             prompt,
             replayed: false,
@@ -314,12 +315,12 @@ impl ModeDriver for SolveModeDriver {
         let review = crate::cli_turn_solve::maybe_run_post_cli_solve_review(
             state, research, session_id, stop,
         );
-        if review.is_ok() {
-            if crate::cli_turn_solve::maybe_run_cli_solve_repair_turn(
+        if review.is_ok()
+            && crate::cli_turn_solve::maybe_run_cli_solve_repair_turn(
                 state, research, session_id, caller, stop,
-            )? {
-                return Ok(());
-            }
+            )?
+        {
+            return Ok(());
         }
         crate::cli_turn_solve::emit_cli_leg_pause(state, research, session_id)?;
         review

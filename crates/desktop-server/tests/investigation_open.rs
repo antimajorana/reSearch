@@ -167,6 +167,7 @@ fn make_state(data_dir: &std::path::Path, mock_port: u16) -> DesktopState {
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: None,
         chatgpt_test: None,
     };

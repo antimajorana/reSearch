@@ -180,11 +180,13 @@ fn run_arxiv_search_locked(
     Ok(papers)
 }
 
+type PaperFetchResult = (Vec<u8>, Vec<ArxivPaper>, Option<&'static str>);
+
 fn fetch_papers_or_id_fallback(
     env: &ResearchEnv,
     req: &ArxivSearchRequest,
     gate: &NetRateGate,
-) -> Result<(Vec<u8>, Vec<ArxivPaper>, Option<&'static str>), String> {
+) -> Result<PaperFetchResult, String> {
     match fetch_atom_feed(env, req, gate) {
         Ok(raw) => Ok((raw.clone(), parse_atom_feed(&raw)?, None)),
         Err(err) if err.contains("HTTP 403") => {

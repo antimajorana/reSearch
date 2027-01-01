@@ -5,18 +5,11 @@ import { MATH_ENVS, extractMath, findMatchingEnvEnd } from './math_scan.js';
 import { createThreeStepModelPicker } from './model_picker_3step.js';
 import { renderRichBlock } from './rich_render.js';
 import {
-  SAME_MODEL_DETAIL,
-  SAME_MODEL_WARNING,
-  SOLVE_PROVIDERS_HINT,
-  SYMBOL_ASSUMPTION_PRESETS,
-  TIER_NUMERIC_WORD,
-  TIER_VERIFIED_WORD,
-  formatCriterionLabel,
-  markDoneToggled,
-  markFieldOwned,
-  markSymbolEdited,
-  markSymbolRemoved,
+  SAME_MODEL_DETAIL, SAME_MODEL_WARNING, SOLVE_PROVIDERS_HINT, SYMBOL_ASSUMPTION_PRESETS,
+  TIER_NUMERIC_WORD, TIER_VERIFIED_WORD, formatCriterionLabel,
+  markDoneToggled, markFieldOwned, markSymbolEdited, markSymbolRemoved,
 } from './solve_state.js';
+import { formatLimitsSummary } from './solve_state_roles.js';
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -490,19 +483,15 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
     wrap.append(pickerHost);
     return wrap;
   };
-  modelSec.append(modelField('Solver model', 'solve-solver', !state.workTogether, state.solver, state.solverEffort, (v, eff) => {
-    state.solver = v;
-    state.solverEffort = eff;
-    state.solverTouched = true;
+  modelSec.append(modelField('Solver model', 'solve-solver', true, state.solver, state.solverEffort, (v, eff) => {
+    state.solver = v; state.solverEffort = eff; state.solverTouched = true;
   }));
-  modelSec.append(modelField(state.workTogether ? 'Second opinion (optional)' : 'Verifier model', 'solve-verifier', !state.workTogether, state.verifier, state.verifierEffort, (v, eff) => {
-    state.verifier = v;
-    state.verifierEffort = eff;
-    state.verifierTouched = true;
+  modelSec.append(modelField(state.workTogether ? 'Second opinion (optional)' : 'Verifier model', 'solve-verifier', true, state.verifier, state.verifierEffort, (v, eff) => {
+    state.verifier = v; state.verifierEffort = eff; state.verifierTouched = true;
   }));
   card.append(modelSec);
 
-  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use ChatGPT or an API model. Requests include your given steps and active notes. A second model reviews a step only on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
+  const hint = el('p', 'solve-models-hint', state.workTogether ? 'Use Claude Code, Codex CLI, Antigravity, ChatGPT, or an API model. Requests include your given steps and active notes. A second model reviews a step only on request. Algebra checks run locally.' : SOLVE_PROVIDERS_HINT);
   modelSec.hidden = hint.hidden = state.modelsLoaded && !state.modelConnected
     && !state.connectedModels.length && !state.solver?.model && !state.verifier?.model;
   hint.setAttribute('data-testid', 'solve-models-provider-hint');
@@ -515,9 +504,7 @@ export function renderModelsSection(card, state, updateSameModelFlags, render, r
     warn.append(
       el('strong', 'solve-warning-title', `⚠ ${state.sameModelWarning || SAME_MODEL_WARNING}`),
       el('p', 'solve-warning-detail', SAME_MODEL_DETAIL),
-      checkboxRow('Accept same-model review', state.acceptSameModel, 'solve-accept-same-model', (c) => {
-        state.acceptSameModel = c;
-      }),
+      checkboxRow('Accept same-model review', state.acceptSameModel, 'solve-accept-same-model', (c) => { state.acceptSameModel = c; }),
     );
     card.append(warn);
   }
@@ -540,6 +527,19 @@ export function resolveStageCaps(state) {
 
 export function renderStageAndReviewControls(card, state, render) {
   const caps = resolveStageCaps(state), reviewCount = clampReviewCount(state?.budgets?.review_count ?? 1);
+  const details = el('details', 'solve-limits-disclosure');
+  details.setAttribute('data-testid', 'solve-limits-disclosure');
+  const isOpen = state.limitsOpen ?? (state.phase === 'revising');
+  details.open = Boolean(isOpen);
+  if (isOpen) details.setAttribute('open', ''); else details.removeAttribute?.('open');
+  details.addEventListener('toggle', () => { state.limitsOpen = Boolean(details.open); });
+  const summary = el('summary', 'solve-limits-summary', formatLimitsSummary(state, caps.fullMaxCalls, reviewCount));
+  summary.setAttribute('data-testid', 'solve-limits-summary');
+  const syncSummary = () => {
+    const raw = state.limitEdit?.id === 'solve-full-cap' ? Number(state.limitEdit.value) : NaN;
+    const calls = Number.isFinite(raw) && raw >= 1 ? Math.min(500, Math.floor(raw)) : resolveStageCaps(state).fullMaxCalls;
+    summary.textContent = formatLimitsSummary(state, calls, clampReviewCount(state?.budgets?.review_count ?? 1));
+  };
   const sec = el('div', 'solve-stage-caps-panel'); sec.setAttribute('data-testid', 'solve-stage-caps');
   const setBudget = (k, v) => { state.budgets = { ...(state.budgets || {}), [k]: v }; markFieldOwned(state, 'budgets'); };
   const capField = (labelText, testId, val, min, max, onEdit) => {
@@ -548,10 +548,9 @@ export function renderStageAndReviewControls(card, state, render) {
     inp.setAttribute('data-testid', testId); inp.setAttribute('aria-label', labelText);
     // Keep partial numbers through prefill redraws. Clamp dependent caps only on commit.
     if (state.limitEdit?.id === testId) inp.value = state.limitEdit.value;
-    inp.addEventListener('input', () => { state.limitEdit = { id: testId, value: inp.value }; });
-    const commit = () => { state.limitEdit = null; onEdit(inp.value, inp); };
+    inp.addEventListener('input', () => { state.limitEdit = { id: testId, value: inp.value }; if (testId === 'solve-full-cap') syncSummary(); });
+    const commit = () => { state.limitEdit = null; onEdit(inp.value, inp); syncSummary(); };
     inp.addEventListener('change', commit);
-    // A replacement field with a programmatically restored value may only fire blur.
     inp.addEventListener('blur', () => { if (state.limitEdit?.id === testId) commit(); });
     wrap.append(el('span', 'solve-cap-label', labelText), inp);
     return { wrap, inp };
@@ -565,7 +564,6 @@ export function renderStageAndReviewControls(card, state, render) {
     setBudget('max_model_calls', next); inp.value = String(next);
     pilotCtl.inp.max = String(next);
     if ((state.budgets.pilot_max_model_calls ?? caps.pilotMaxCalls) > next) { state.budgets.pilot_max_model_calls = next; pilotCtl.inp.value = String(next); }
-    // The server requires max_model_calls_per_leg <= max_model_calls (role default 16 / 48).
     const legDefault = String(state?.taskKind || 'calculate') === 'calculate' ? 16 : 48;
     if (Number(state.budgets.max_model_calls_per_leg ?? legDefault) > next) state.budgets.max_model_calls_per_leg = next;
   });
@@ -588,11 +586,11 @@ export function renderStageAndReviewControls(card, state, render) {
         if (next > 1) item.params.min_reviews = next; else delete item.params.min_reviews;
       }
     }
-    costEl.textContent = formatReviewCostEstimate(next);
+    costEl.textContent = formatReviewCostEstimate(next); syncSummary();
     if (typeof render === 'function') render();
   });
   revWrap.append(el('span', 'solve-cap-label', 'Independent reviews'), revSel, costEl);
   if (state.workTogether) sec.append(fullCtl.wrap);
   else sec.append(pilotCtl.wrap, fullCtl.wrap, debugCtl.wrap, revWrap);
-  card.append(sec);
+  details.append(summary, sec); card.append(details);
 }

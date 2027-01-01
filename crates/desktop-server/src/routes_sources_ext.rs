@@ -494,6 +494,7 @@ mod qa20_tests {
             core_exe: None,
             claude_exe: None,
             agy_exe: None,
+            codex_exe: None,
             connection_env: None,
             chatgpt_test: None,
         };

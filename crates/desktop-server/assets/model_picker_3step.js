@@ -11,7 +11,7 @@ import {
   subscribeCatalog,
 } from './model_catalog_client.js';
 
-const CLI_ROUTES = new Set(['claude-cli', 'antigravity']);
+const CLI_ROUTES = new Set(['claude-cli', 'antigravity', 'codex-cli']);
 const REFRESH_ACTION = '__refresh__';
 const CONNECT_ACTION = '__connect__';
 

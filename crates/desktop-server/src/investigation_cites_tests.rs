@@ -495,6 +495,7 @@ fn test_desktop_state(data_dir: &std::path::Path) -> DesktopState {
         core_exe: None,
         claude_exe: None,
         agy_exe: None,
+        codex_exe: None,
         connection_env: Some(Default::default()),
         chatgpt_test: Some(crate::chatgpt::offline_test_hooks()),
     };

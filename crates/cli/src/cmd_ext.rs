@@ -2,7 +2,8 @@
 //! and research flag helpers (`--workspace`, literature base URL overrides).
 
 use crate::cmd::{
-    env_str_any, parse_eval_timeout_s, reject_unknown_flags, resolve_worker_paths, USAGE,
+    env_str_any, find_worker_script, parse_eval_timeout_s, reject_unknown_flags,
+    resolve_worker_paths, USAGE,
 };
 use crate::integrity;
 use crate::session_lock::validate_session_id;
@@ -75,7 +76,100 @@ fn validate_endpoint_url(flag: &str, raw: &str) -> Result<String, String> {
 }
 
 /// The flags `re-search-app` understands besides `--data-dir` (which is always passed).
-const APP_FLAGS: [&str; 7] = ["workspace", "python", "worker-script", "port", "core-exe", "claude", "agy"];
+const APP_FLAGS: [&str; 8] =
+    ["workspace", "python", "worker-script", "port", "core-exe", "claude", "agy", "codex"];
+
+#[cfg(unix)]
+pub(crate) fn probe_python_sympy(exe: &Path, timeout: std::time::Duration) -> bool {
+    let mut child = match Command::new(exe)
+        .args(["-c", "import sympy"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn auto_discover_unix_python_in(
+    dirs: &[PathBuf],
+    timeout: std::time::Duration,
+) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut seen = std::collections::HashSet::new();
+    for name in ["python3", "python"] {
+        for dir in dirs {
+            let cand = dir.join(name);
+            let is_exec = std::fs::metadata(&cand)
+                .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
+                .unwrap_or(false);
+            if !is_exec || !seen.insert(cand.clone()) {
+                continue;
+            }
+            if probe_python_sympy(&cand, timeout) {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn auto_discover_unix_python() -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    auto_discover_unix_python_in(&dirs, std::time::Duration::from_secs(3))
+}
+
+#[cfg(not(unix))]
+fn auto_discover_unix_python() -> Option<PathBuf> {
+    None
+}
+
+/// Resolve Python and `worker.py` for `re-search ui` / `desktop`, auto-discovering `python3`/`python`
+/// (with a bounded `import sympy` check) on Unix only when `worker.py` also resolves.
+pub(crate) fn resolve_ui_worker_paths(
+    flags: &mut HashMap<String, String>,
+    exe_dir: &Path,
+) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
+    let explicit_script = flags
+        .get("worker-script")
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let (python, script) = resolve_worker_paths(flags, exe_dir)?;
+    if python.is_some() {
+        return Ok((python, script));
+    }
+    let script_candidate = explicit_script.or_else(|| find_worker_script(exe_dir).ok());
+    if let Some(script_path) = script_candidate {
+        if let Some(py) = auto_discover_unix_python() {
+            return Ok((Some(py), Some(script_path)));
+        }
+    }
+    Ok((None, None))
+}
 
 /// Arguments for `re-search-app`, or `None` when a flag only the in-process server
 /// understands (`--no-open`, `--print-url-json`, `--api-base`, ...) was given. No token is
@@ -157,9 +251,9 @@ pub(crate) fn ui_command(
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_dir = exe.parent().ok_or("executable has no directory")?;
-    let (python, worker_script) = resolve_worker_paths(&mut flags, exe_dir)?;
+    let (python, worker_script) = resolve_ui_worker_paths(&mut flags, exe_dir)?;
     // Claude subscription route: `--core-exe` / `--claude`, else the environment; when both
-    // are unset the server looks beside its executable (core.exe) and on PATH / npm (claude).
+    // are unset the server looks beside its executable (core.exe / core) and on PATH / npm (claude).
     let exe_flag = |flags: &mut HashMap<String, String>, flag: &str, vars: &[&str]| {
         flags
             .remove(flag)
@@ -172,6 +266,8 @@ pub(crate) fn ui_command(
     let claude_exe = exe_flag(&mut flags, "claude", &["RE_SEARCH_CLAUDE", "RESEARCH_CORE_CLAUDE"])?;
     // Antigravity route: `--agy`, else RE_SEARCH_AGY; unset, the server looks on PATH and in WinGet's folders.
     let agy_exe = exe_flag(&mut flags, "agy", &["RE_SEARCH_AGY"])?;
+    // Codex route: `--codex`, else RE_SEARCH_CODEX; unset, the server looks on PATH.
+    let codex_exe = exe_flag(&mut flags, "codex", &["RE_SEARCH_CODEX"])?;
     reject_unknown_flags(&flags)?;
 
     let abs_data = std::path::absolute(&data_dir).map_err(|e| e.to_string())?;
@@ -194,6 +290,7 @@ pub(crate) fn ui_command(
         core_exe,
         claude_exe,
         agy_exe,
+        codex_exe,
         connection_env: None,
         chatgpt_test: None,
     })
@@ -330,6 +427,7 @@ mod tests {
                 ("core-exe", "C:/bin/core.exe"),
                 ("claude", "C:/bin/claude.exe"),
                 ("agy", "C:/bin/agy.exe"),
+                ("codex", "C:/bin/codex.exe"),
             ]),
             data,
         )
@@ -346,6 +444,7 @@ mod tests {
                 "--core-exe", "C:/bin/core.exe",
                 "--claude", "C:/bin/claude.exe",
                 "--agy", "C:/bin/agy.exe",
+                "--codex", "C:/bin/codex.exe",
             ]
         );
         assert!(!args.iter().any(|a| a.contains("token")));

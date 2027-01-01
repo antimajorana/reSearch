@@ -3,37 +3,20 @@
 // zero `innerHTML` writes; race-guarded by syncSeq.
 import * as api from './api.js';
 import {
-  detectModelConnected, dismissProjectsOverlay, maybeRestoreHomeExplore,
-  ensureIdeaStylesheet,
-  fileAndRefreshSession,
-  mapPendingApprovalGrants,
-  navigateLessonOrigin,
-  normalizeConnectedModels,
-  normalizeMode,
-  openSolveSessionSource,
-  resolveStageConnectedModels,
-  resolveStageGrant,
-  solveDagSig,
-  submitSolveStepCorrection,
+  detectModelConnected, dismissProjectsOverlay, maybeRestoreHomeExplore, ensureIdeaStylesheet,
+  fileAndRefreshSession, mapPendingApprovalGrants, navigateLessonOrigin, normalizeConnectedModels,
+  normalizeMode, openSolveSessionSource, resolveStageConnectedModels, resolveStageGrant,
+  solveDagSig, submitSolveStepCorrection,
 } from './mode_stages_helpers.js';
 import { createApprovalCard } from './approval_card.js';
 import { createExploreSessionController } from './idea.js';
 import { renderIdeaSetupCard } from './idea_setup.js';
 import { mountUsedLessonsDisclosure } from './lesson_remember.js';
-import {
-  SOLVE_ARTIFACTS_TAB,
-  registerSolveTab,
-  renderSolveArtifacts,
-} from './solve_artifacts.js';
+import { SOLVE_ARTIFACTS_TAB, registerSolveTab, renderSolveArtifacts } from './solve_artifacts.js';
 import { createSolveSetupView } from './solve_setup.js';
 import { snapshotSolveDraft } from './solve_state.js';
-import {
-  defaultFetchJson,
-  renderSessionTitleSafe, syncSessionTitleInUi,
-  renderSolveLoadingPlaceholder,
-  resolveAuthToken,
-  solveInitialFromHandoff,
-} from './solve_handoff_seed.js';
+import { clearDraft, loadDraft, loadExploreDraft, saveDraft, saveExploreDraft } from './solve_state_roles.js';
+import { defaultFetchJson, renderSessionTitleSafe, syncSessionTitleInUi, renderSolveLoadingPlaceholder, resolveAuthToken, solveInitialFromHandoff } from './solve_handoff_seed.js';
 import { createSolveWorkspace } from './solve_steps.js';
 import { SOLVE_TRANSCRIBE_TAB } from './solve_transcribe.js';
 
@@ -47,7 +30,7 @@ export function createModeStagesController(deps = {}) {
     : (method, path, body) => defaultFetchJson(apiMod, method, path, body);
   const modeBySession = new Map(), conversationDrafts = new Map();
   const solveDrafts = new Map(), followUpDrafts = new Map(), guidanceDrafts = new Map();
-  let exploreDraft = null, exploreSetup = null;
+  let exploreDraft = loadExploreDraft(), exploreSetup = null;
   const solveTabs = new Map();
   registerSolveTab(solveTabs, SOLVE_ARTIFACTS_TAB);
   registerSolveTab(solveTabs, SOLVE_TRANSCRIBE_TAB);
@@ -88,12 +71,13 @@ export function createModeStagesController(deps = {}) {
   function leaveStage() {
     if (activeSolveView && mountedSessionId) {
       const draft = snapshotSolveDraft(activeSolveView.getState());
-      if (draft) solveDrafts.set(mountedSessionId, draft);
+      if (draft) { solveDrafts.set(mountedSessionId, draft); saveDraft(`solve.${mountedSessionId}`, draft); }
       activeSolveView.destroy();
     }
     activeSolveView = null;
     if (exploreSetup) {
       exploreDraft = exploreSetup.getDraft();
+      saveExploreDraft(exploreDraft);
       exploreSetup.destroy();
       exploreSetup = null;
     }
@@ -267,14 +251,17 @@ export function createModeStagesController(deps = {}) {
       });
 
       const handoffSeed = !viewData?.setup ? solveInitialFromHandoff(handoffs) : null;
-      const draft = solveDrafts.get(sessionId);
+      const rawDraft = solveDrafts.get(sessionId) ?? loadDraft(`solve.${sessionId}`);
       solveDrafts.delete(sessionId);
+      const draft = rawDraft && typeof rawDraft === 'object' && rawDraft.fields && typeof rawDraft.fields === 'object' && rawDraft.revision === (viewData?.setup?.revision ?? null) ? rawDraft : null;
+      if (rawDraft && !draft) clearDraft(`solve.${sessionId}`);
       const view = createSolveSetupView(setupSlot, {
+        sessionId,
         initial: {
           modelConnected: connectedModels.length > 0 || detectModelConnected(deps),
           connectedModels, modelsLoaded,
           ...(handoffSeed || {}),
-          draft: draft?.revision === (viewData?.setup?.revision ?? null) ? draft : null,
+          draft,
         },
         onPrefill: (body) => (seq === syncSeq ? fetchJson('POST', `/api/sessions/${encSid}/solve/prefill`, body) : Promise.resolve(null)),
         onSubmitSetup: async (body) => {
@@ -543,10 +530,14 @@ export function createModeStagesController(deps = {}) {
       onInvestigate: (id) => globalThis.__reSearchSessionRail?.investigatePaper?.(id),
       ...opts,
       onCreated: (res) => {
+        exploreDraft = null; clearDraft('explore');
         if (form !== exploreSetup) return fileAndRefreshSession(globalThis.__reSearchSessionRail, res?.id);
         return openExploreCreated(res);
       },
     });
+    const saveExp = () => { if (form === exploreSetup) { exploreDraft = form.getDraft(); saveExploreDraft(exploreDraft); } };
+    form?.element?.addEventListener?.('input', saveExp);
+    form?.element?.addEventListener?.('change', saveExp);
     exploreSetup = form;
     getEl('idea-setup-text')?.focus?.();
     return form;
@@ -582,8 +573,8 @@ export function createModeStagesController(deps = {}) {
     syncFromRail, openNewSolveSession, openNewExploreSetup, openExploreCreated,
     discardDraft(id) {
       conversationDrafts.delete(id);
-      solveDrafts.delete(id);
-      followUpDrafts.delete(id); guidanceDrafts.delete(id);
+      solveDrafts.delete(id); clearDraft(`solve.${id}`);
+      followUpDrafts.delete(id); guidanceDrafts.delete(id); clearDraft(`guidance.${id}`);
       if (mountedSessionId === id && activeSolveView) { activeSolveView.destroy(); activeSolveView = null; }
     },
     getActiveMode: () => mountedMode, getActiveSessionId: () => mountedSessionId,

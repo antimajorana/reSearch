@@ -33,6 +33,7 @@ mod investigation_context_tasks;
 mod investigation_title;
 pub mod investigation_view;
 pub mod antigravity;
+pub mod codex_cli;
 pub mod approver;
 pub mod assets;
 mod assets_fonts;
@@ -90,9 +91,11 @@ pub mod ocr_settings;
 mod original_pdf;
 pub mod paper_reader;
 pub mod projection_cache;
+pub mod project_memory;
 mod projects;
 mod routers;
 pub use routers::build_idea_router;
+pub mod routes_engines_mcp;
 pub mod routes_export;
 pub mod routes_idea;
 pub mod routes_idea_export;
@@ -180,6 +183,8 @@ pub struct DesktopConfig {
     /// `agy.exe` for the Antigravity route; `None`: `RE_SEARCH_AGY`, `PATH`, then WinGet's
     /// link and package folders.
     pub agy_exe: Option<PathBuf>,
+    /// `codex` for the OpenAI Codex CLI route; `None`: `RE_SEARCH_CODEX`, then `PATH`.
+    pub codex_exe: Option<PathBuf>,
     /// Environment used by `GET /api/connections` and `GET /api/models` (provider key
     /// variables, the Claude CLI's location and the billing-safety variables). `None`: the
     /// process environment, which is what turns use. Tests pass a fixed map so the answer

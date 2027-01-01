@@ -418,6 +418,17 @@ impl ExchangeStreamState {
         match kind {
             CliRouteKind::Claude => self.feed_claude(&val, allow_env_auth),
             CliRouteKind::Antigravity => self.feed_agy(agy_vendor, &val),
+            CliRouteKind::Codex => crate::codex_cli::feed_codex_exchange_line(
+                crate::codex_cli::CodexExchangeSink {
+                    init_ok: &mut self.init_ok, result_received: &mut self.result_received,
+                    abort: &mut self.abort, observed_model: &mut self.observed_model,
+                    usage: &mut self.usage, text_blocks: &mut self.text_blocks,
+                    result_text: &mut self.result_text, unexpected_tool: &mut self.unexpected_tool,
+                    pending_builtin_tools: &mut self.pending_builtin_tools,
+                    unindexed_builtin_seq: &mut self.unindexed_builtin_seq,
+                },
+                &val, allow_env_auth,
+            ),
         }
     }
 

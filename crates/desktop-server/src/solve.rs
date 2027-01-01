@@ -291,13 +291,45 @@ fn handle_notebook(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
         return Err((409, "Wait for the current response before changing branches or notes.".into()));
     }
     let _reservation = crate::session_lifecycle::reserve_turn(state, session_id)?;
-    let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
     let ledger = state.open_ledger_readwrite().map_err(internal)?;
     let events = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     if session_mode(&events) != Mode::Solve {
         return Err(bad("The research notebook is only available in Solve."));
     }
-    let payload = crate::solve_projection::SolveDiscussion::notebook_command(&events, &req).map_err(bad)?;
+    let mut ephemeral_dir: Option<std::path::PathBuf> = None;
+    let mut make_worker = || -> Option<worker::Worker> {
+        let iso_key = crate::solve_workers::isolated_appcontainer_key(
+            session_id,
+            "algebra",
+            events.len() as u64 + 1,
+        );
+        let base = state.cfg.data_dir.join("sessions").join(&iso_key);
+        let worker = crate::solve_runtime::build_sandboxed_worker_at(
+            state,
+            &iso_key,
+            base.join("scratch"),
+            base.join("pycache"),
+            worker::WorkerRole::Solver,
+        )
+        .ok()??;
+        ephemeral_dir = Some(base);
+        Some(worker)
+    };
+    let payload = crate::solve_projection::SolveDiscussion::notebook_command_with_worker(
+        &events,
+        &req,
+        Some(&mut make_worker),
+    )
+    .map_err(bad);
+    if let Some(dir) = ephemeral_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let payload = payload?;
+    let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
+    let latest = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
+    if latest.last().map(|e| e.seq) != events.last().map(|e| e.seq) {
+        return Err((409, "The branch or notebook changed. Reopen this session before editing.".into()));
+    }
     let ev = ledger.append_with_hash(session_id, "solve.notebook", 1, &payload)
         .map_err(|e| internal(e.to_string()))?;
     Ok((200, json!({"ok":true, "seq":ev.seq})))
@@ -331,9 +363,6 @@ fn handle_setup(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiResul
     let prev_rev = folded.setup.as_ref().map(|s| s.revision).unwrap_or(0);
     let setup = validate_and_build_setup(&input, prev_rev).map_err(bad)?;
     let together = together.unwrap_or_else(|| crate::solve_projection::SolveDiscussion::enabled(&existing));
-    if together && crate::cli_turn::CliRouteKind::from_provider(&setup.roles.solver.provider).is_some() {
-        return Err(bad("Work together needs ChatGPT or an API model. Choose one as the solver, or use Run for a CLI model."));
-    }
 
     let mut setup_payload = serde_json::to_value(&setup).map_err(|e| internal(e.to_string()))?;
     if let Some(budgets) = setup_payload["budgets"].as_object_mut() {
@@ -527,7 +556,7 @@ fn has_connected_model(state: &DesktopState) -> bool {
     if crate::connections::claude_status(state).connected {
         return true;
     }
-    if crate::antigravity::is_available(state) {
+    if crate::antigravity::is_available(state) || crate::codex_cli::is_available(state) {
         return true;
     }
     let ui = state.load_ui_settings();

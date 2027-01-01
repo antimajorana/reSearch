@@ -52,10 +52,10 @@
       </div>
       <div class="rail-search-wrap">
         <input id="session-search" class="text-input" type="search" placeholder="Filter sessions (Ctrl+K)..." aria-label="Filter sessions">
+        <button id="manage-session-folders" type="button" class="icon-btn rail-folders-btn" title="Manage folders" aria-label="Manage folders">+</button>
       </div>
       <div class="rail-folders">
         <select id="session-folder-filter" class="compact-select" aria-label="Filter sessions by folder" hidden><option value="*">All folders</option></select>
-        <button id="manage-session-folders" type="button" class="icon-btn rail-folders-btn" title="Manage folders" aria-label="Manage folders">+</button>
       </div>
       <div class="rail-filter-bar">
         <div class="segmented-group wide-seg" role="group" aria-label="Chat filter">
@@ -67,8 +67,8 @@
       </div>
       <nav id="session-list" aria-label="Session threads"></nav>
       <div class="rail-footer">
-        <button id="settings-btn" type="button" class="pill-btn sm" aria-haspopup="dialog" aria-controls="settings-dialog">Settings &amp; Guide</button>
-        <button id="theme-toggle" type="button" class="icon-btn" title="Toggle light or dark theme" aria-label="Toggle theme">Theme</button>
+        <button id="settings-btn" type="button" class="pill-btn sm" title="Settings &amp; Guide" aria-haspopup="dialog" aria-controls="settings-dialog">Settings</button>
+        <button id="theme-toggle" type="button" class="pill-btn sm" title="Toggle light or dark theme" aria-label="Toggle theme">Theme</button>
       </div>
     </aside>
 
@@ -247,7 +247,7 @@
             <button id="conventions-close-btn" type="button" class="icon-btn" aria-label="Close conventions">✕</button>
           </div>
           <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px;">
-            Shared with Orchestrator and Verifier on every round so signs and units stay consistent.
+            Shared with Orchestrator and Verifier on every round so signs and units stay consistent. Solve and Explore inherit pinned conventions unless overridden per session.
           </div>
           <textarea aria-label="Pinned mathematical and physics conventions" id="quick-conventions-input" class="text-input" rows="3" maxlength="2000" placeholder="e.g. metric (-,+,+,+), natural units \hbar = c = 1, periodic boundary conditions..."></textarea>
           <div id="conventions-presets" class="conventions-presets"></div>
@@ -543,6 +543,7 @@
           </form>
         </details>
         <div id="ocr-settings-host"></div>
+        <div id="engines-mcp-settings-host"></div>
       </div>
     </div>
   </dialog>
