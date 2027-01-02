@@ -433,6 +433,7 @@ pub fn handle_continue(state: &Arc<DesktopState>, session_id: &str, body: &[u8])
             }
             match res {
                 Ok(text) => {
+                    crate::project_memory::maybe_auto_consolidate_for_session(&st_thread, &sid_thread);
                     st_thread.sse.emit(&sid_thread, "turn_complete", json!({ "session": sid_thread, "text": text }));
                 }
                 Err(err) => {

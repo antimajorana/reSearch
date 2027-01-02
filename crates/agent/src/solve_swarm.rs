@@ -161,6 +161,24 @@ struct SwarmShared<'a> {
     tools: &'a [ToolSpec],
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchMetrics {
+    pub sympy_ok_calls: u32,
+    pub witnessed_lemmas_posted: u32,
+    pub verified_checks_passed: u32,
+    pub verified_checks_failed: u32,
+    pub lean_verified_count: u32,
+}
+
+pub fn compute_mechanical_score(ok: bool, m: &BranchMetrics) -> i64 {
+    100 * (m.lean_verified_count as i64)
+        + 30 * (m.verified_checks_passed as i64)
+        + (10 * (m.sympy_ok_calls as i64)).min(30)
+        + (5 * (m.witnessed_lemmas_posted as i64)).min(15)
+        - 25 * (m.verified_checks_failed as i64)
+        - if ok { 0 } else { 25 }
+}
+
 struct BranchOutcome {
     index: usize,
     approach: String,
@@ -169,9 +187,83 @@ struct BranchOutcome {
     input_tokens: u64,
     output_tokens: u64,
     tools_used: Vec<String>,
+    metrics: BranchMetrics,
+    mechanical_score: i64,
     final_text: String,
     transcript: Vec<Value>,
     error: Option<String>,
+}
+
+const FORBIDDEN_IDENTITY_WORDS: &[&str] = &[
+    "import", "exec", "eval", "open", "compile", "getattr", "setattr", "delattr", "hasattr",
+    "globals", "locals", "vars", "dir", "input", "breakpoint", "system", "popen", "subprocess",
+    "os", "sys", "builtins", "lambda", "def", "class", "for", "while", "with", "try", "except",
+    "raise", "yield", "return", "from", "pass", "del", "print", "type", "object", "dict", "list",
+    "tuple", "set", "str", "repr", "format", "bytes", "memoryview", "range", "map", "filter",
+];
+
+pub(crate) fn validate_identity_side(raw: &str) -> Result<&str, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.is_ascii() || trimmed.len() > 512 {
+        return Err("expression must be non-empty ASCII up to 512 characters");
+    }
+    let bytes = trimmed.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        let allowed = b.is_ascii_alphanumeric()
+            || matches!(b, b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',' | b' ');
+        let decimal_dot = b == b'.' && i > 0 && i + 1 < bytes.len() && bytes[i - 1].is_ascii_digit() && bytes[i + 1].is_ascii_digit();
+        if !allowed && !decimal_dot {
+            return Err("unsupported or unsafe character in identity expression");
+        }
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() { i += 1; }
+            if FORBIDDEN_IDENTITY_WORDS.iter().any(|bad| bad.eq_ignore_ascii_case(&trimmed[start..i])) {
+                return Err("unsafe keyword or identifier in identity expression");
+            }
+        } else { i += 1; }
+    }
+    Ok(trimmed)
+}
+
+fn build_verify_identity_script(lhs: &str, rhs: &str) -> Result<String, String> {
+    let lhs_json = serde_json::to_string(lhs).map_err(|e| e.to_string())?;
+    let rhs_json = serde_json::to_string(rhs).map_err(|e| e.to_string())?;
+    Ok(format!(
+        r#"# SWARM_VERIFY_IDENTITY
+import json, re, sympy
+from sympy.parsing.sympy_parser import parse_expr, standard_transformations, implicit_multiplication_application, convert_xor
+_LOCAL = {{"sin": sympy.sin, "cos": sympy.cos, "tan": sympy.tan, "cot": sympy.cot, "sec": sympy.sec, "csc": sympy.csc, "asin": sympy.asin, "acos": sympy.acos, "atan": sympy.atan, "atan2": sympy.atan2, "sinh": sympy.sinh, "cosh": sympy.cosh, "tanh": sympy.tanh, "exp": sympy.exp, "log": sympy.log, "ln": sympy.log, "sqrt": sympy.sqrt, "Abs": sympy.Abs, "abs": sympy.Abs, "pi": sympy.pi, "E": sympy.E, "e": sympy.E, "I": sympy.I, "Rational": sympy.Rational, "diff": sympy.diff, "integrate": sympy.integrate, "simplify": sympy.simplify, "expand": sympy.expand, "factor": sympy.factor, "trigsimp": sympy.trigsimp}}
+_GLOBAL = {{"__builtins__": {{}}, "Integer": sympy.Integer, "Float": sympy.Float, "Rational": sympy.Rational, "Symbol": sympy.Symbol}}
+_TRANS = standard_transformations + (implicit_multiplication_application, convert_xor)
+def _parse(s):
+    loc = dict(_LOCAL)
+    for t in re.findall(r"[A-Za-z][A-Za-z0-9]*", s):
+        if t not in loc: loc[t] = sympy.Symbol(t)
+    return parse_expr(s, local_dict=loc, global_dict=_GLOBAL, transformations=_TRANS)
+def _run():
+    d = _parse({lhs_json}) - _parse({rhs_json})
+    s = sympy.simplify(d)
+    if s == 0 or sympy.simplify(sympy.expand(s)) == 0 or sympy.simplify(sympy.expand_trig(sympy.expand(s))) == 0:
+        return {{"ok": True, "holds": True, "method": "symbolic"}}
+    syms = sorted(s.free_symbols, key=lambda x: x.name)
+    samples = [sympy.Rational(1, 2), sympy.Rational(3, 2), 2, -1, 3]
+    for i in range(len(samples)):
+        pt = {{sym: samples[(i + j) % len(samples)] for j, sym in enumerate(syms)}}
+        try:
+            v = complex(s.subs(pt).evalf())
+            if abs(v) > 1e-7 and v == v and abs(v) < 1e30:
+                return {{"ok": True, "holds": False, "residual": str(s)[:160], "witness": ", ".join(f"{{k}}={{pt[k]}}" for k in syms)}}
+        except Exception:
+            continue
+    return {{"ok": True, "holds": False, "residual": str(s)[:160], "witness": None}}
+try: print(json.dumps(_run()))
+except Exception as exc: print(json.dumps({{"ok": False, "error": str(exc)[:200]}}))
+"#
+    ))
 }
 
 fn spec(name: &str, desc: &str, schema: Value) -> ToolSpec {
@@ -182,6 +274,10 @@ fn swarm_tool_specs() -> Vec<ToolSpec> {
     vec![
         spec("sympy_eval", "Run Python/SymPy in an isolated branch worker; session handles are staged via expr(name).",
             json!({ "type": "object", "properties": { "code": { "type": "string" } }, "required": ["code"], "additionalProperties": false })),
+        spec("verify_identity", "Check a symbolic identity `lhs == rhs` inside the isolated SymPy worker.",
+            json!({ "type": "object", "properties": { "lhs": { "type": "string", "maxLength": 512 }, "rhs": { "type": "string", "maxLength": 512 } }, "required": ["lhs", "rhs"], "additionalProperties": false })),
+        spec("lean_goal_check", "Type-check a Lean 4 snippet and audit axioms (20s timeout).",
+            json!({ "type": "object", "properties": { "code": { "type": "string", "maxLength": 65536 }, "declarations": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 64 }, "allow_custom_axioms": { "type": "boolean" } }, "required": ["code"], "additionalProperties": false })),
         spec("board_post", "Post a lemma, counterexample, or obstruction to the shared swarm board.",
             json!({ "type": "object", "properties": {
                 "kind": { "type": "string", "enum": ["lemma", "counterexample", "obstruction"] },
@@ -214,7 +310,7 @@ fn with_ro_ledger(env: &ResearchEnv, f: impl FnOnce(&Ledger) -> Result<Value, St
     }
 }
 
-fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsolatedWorker, sh: &SwarmShared<'_>) -> (bool, String) {
+fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsolatedWorker, sh: &SwarmShared<'_>, metrics: &mut BranchMetrics) -> (bool, String) {
     match name {
         "sympy_eval" => {
             let Some(code) = input.get("code").and_then(Value::as_str) else { return (true, "ERROR: `code` must be a string".into()); };
@@ -222,10 +318,73 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
             match worker.evaluate(code, exprs_arg, None) {
                 Ok(out) => {
                     let mut val = out.result;
+                    if val.get("error").is_none_or(Value::is_null) { metrics.sympy_ok_calls = metrics.sympy_ok_calls.saturating_add(1); }
                     if let Some(obj) = val.as_object_mut() { obj.insert("process".into(), json!(format!("swarm_b{}", idx + 1))); }
                     (false, clip_chars(&canonical_json(&val), SWARM_TOOL_OUTPUT_CHARS))
                 }
                 Err(e) => (true, format!("ERROR: isolated Python worker unavailable: {e}")),
+            }
+        }
+        "verify_identity" => {
+            let (Some(lhs_raw), Some(rhs_raw)) = (input.get("lhs").and_then(Value::as_str), input.get("rhs").and_then(Value::as_str)) else {
+                metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                return (true, "ERROR: `lhs` and `rhs` must be strings".into());
+            };
+            let (lhs, rhs) = match (validate_identity_side(lhs_raw), validate_identity_side(rhs_raw)) {
+                (Ok(l), Ok(r)) => (l, r),
+                (Err(e), _) | (_, Err(e)) => {
+                    metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                    return (true, format!("ERROR: {e}"));
+                }
+            };
+            let script = match build_verify_identity_script(lhs, rhs) {
+                Ok(s) => s,
+                Err(e) => { metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1); return (true, format!("ERROR: {e}")); }
+            };
+            match worker.evaluate(&script, None, None) {
+                Ok(out) => {
+                    let parsed = out.result.get("stdout").and_then(Value::as_str)
+                        .and_then(|s| s.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()))
+                        .or_else(|| out.result.get("holds").and_then(Value::as_bool).map(|_| out.result.clone()));
+                    match parsed {
+                        Some(v) if v.get("ok") == Some(&json!(true)) && v.get("holds") == Some(&json!(true)) => {
+                            metrics.verified_checks_passed = metrics.verified_checks_passed.saturating_add(1);
+                            (false, clip_chars(&canonical_json(&v), SWARM_TOOL_OUTPUT_CHARS))
+                        }
+                        Some(v) => {
+                            metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                            (false, clip_chars(&canonical_json(&v), SWARM_TOOL_OUTPUT_CHARS))
+                        }
+                        None => {
+                            metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                            (true, clip_chars(&canonical_json(&out.result), SWARM_TOOL_OUTPUT_CHARS))
+                        }
+                    }
+                }
+                Err(e) => { metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1); (true, format!("ERROR: {e}")) }
+            }
+        }
+        "lean_goal_check" => {
+            let Some(code) = input.get("code").and_then(Value::as_str) else {
+                metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                return (true, "ERROR: `code` must be a string".into());
+            };
+            let mut args = serde_json::Map::new();
+            args.insert("code".into(), json!(code));
+            args.insert("timeout_s".into(), json!(20));
+            if let Some(d) = input.get("declarations") { args.insert("declarations".into(), d.clone()); }
+            if let Some(a) = input.get("allow_custom_axioms") { args.insert("allow_custom_axioms".into(), a.clone()); }
+            match research_tools::lean_axiom_audit::run_lean_verify(sh.env, sh.session, &Value::Object(args)) {
+                Ok(v) => {
+                    let status = v.get("status").and_then(Value::as_str).unwrap_or("");
+                    if v.get("ok") == Some(&json!(true)) {
+                        metrics.lean_verified_count = metrics.lean_verified_count.saturating_add(1);
+                    } else if status != "lean_unavailable" {
+                        metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
+                    }
+                    (false, clip_chars(&canonical_json(&v), SWARM_TOOL_OUTPUT_CHARS))
+                }
+                Err(e) => { metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1); (true, format!("ERROR: {e}")) }
             }
         }
         "board_post" => {
@@ -238,7 +397,12 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
             let eq = input.get("equation_or_witness").and_then(Value::as_str).unwrap_or("");
             let entry = sh.board.post(idx, kind, summary, eq);
             if entry.id == 0 { (true, format!("ERROR: swarm board is full (max {MAX_BOARD_ENTRIES} entries)")) }
-            else { (false, canonical_json(&json!(entry))) }
+            else {
+                if kind == "lemma" && !eq.trim().is_empty() {
+                    metrics.witnessed_lemmas_posted = metrics.witnessed_lemmas_posted.saturating_add(1);
+                }
+                (false, canonical_json(&json!(entry)))
+            }
         }
         "board_read" => {
             let after_id = match input.get("after_id") {
@@ -266,9 +430,9 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
 fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome {
     let worker = LazyIsolatedWorker::new(Arc::clone(sh.factory), sh.session, format!("swarm_b{}", idx + 1));
     let mut sys = format!(
-        "You are Solve Swarm branch {}/{}. Test only your assigned strategy using `sympy_eval`, `expr_show`, \
-         `ledger_query`, `board_post`, and `board_read`. Post concrete lemmas, counterexamples, or obstructions \
-         promptly so teammates can use them. Do not claim unexecuted checks.",
+        "You are Solve Swarm branch {}/{}. Test only your assigned strategy using `sympy_eval`, `verify_identity`, \
+         `lean_goal_check`, `expr_show`, `ledger_query`, `board_post`, and `board_read`. Post concrete lemmas, \
+         counterexamples, or obstructions promptly so teammates can use them. Do not claim unexecuted checks.",
         idx + 1, sh.total
     );
     if let Some(conv) = sh.conventions.map(str::trim).filter(|s| !s.is_empty()) {
@@ -280,6 +444,7 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
     let mut transcript = vec![json!({ "role": "user", "text": user_msg })];
     let (mut ok, mut turns, mut total_in, mut total_out) = (false, 0u32, 0u64, 0u64);
     let (mut final_text, mut error, mut tools_used) = (String::new(), None, Vec::<String>::new());
+    let mut metrics = BranchMetrics::default();
 
     for turn in 1..=SWARM_BRANCH_MAX_TURNS {
         if sh.cancel.is_some_and(CancelToken::is_cancelled) { error = Some("stopped by user".into()); break; }
@@ -312,7 +477,7 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
                     let ContentBlock::ToolUse { id, name, input } = block else { continue };
                     if sh.cancel.is_some_and(CancelToken::is_cancelled) { error = Some("stopped by user".into()); break; }
                     if !tools_used.iter().any(|t| t == name) { tools_used.push(name.clone()); }
-                    let (is_err, txt) = dispatch_swarm_tool(idx, name, input, &worker, sh);
+                    let (is_err, txt) = dispatch_swarm_tool(idx, name, input, &worker, sh, &mut metrics);
                     transcript.push(json!({ "turn": turn, "tool_result": name, "is_error": is_err, "content": txt }));
                     results.push(ContentBlock::ToolResult { tool_use_id: id.clone(), is_error: is_err, content: txt });
                 }
@@ -323,7 +488,8 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
         }
     }
     drop(worker);
-    BranchOutcome { index: idx, approach: approach.into(), ok, turns, input_tokens: total_in, output_tokens: total_out, tools_used, final_text, transcript, error }
+    let mechanical_score = compute_mechanical_score(ok, &metrics);
+    BranchOutcome { index: idx, approach: approach.into(), ok, turns, input_tokens: total_in, output_tokens: total_out, tools_used, metrics, mechanical_score, final_text, transcript, error }
 }
 
 /// Run 2..=4 distinct approach branches in parallel, emit one `solve.swarm` v1 event, and return a compact summary.
@@ -346,104 +512,42 @@ pub fn run_solve_swarm(ctx: &SolveSwarmRunCtx<'_>, input: &Value) -> Result<Valu
         let handles: Vec<_> = approaches.iter().enumerate().map(|(idx, app)| s.spawn(move || run_branch(idx, app, shared_ref))).collect();
         handles.into_iter().enumerate().map(|(idx, h)| h.join().unwrap_or_else(|_| BranchOutcome {
             index: idx, approach: approaches[idx].clone(), ok: false, turns: 0, input_tokens: 0, output_tokens: 0,
-            tools_used: Vec::new(), final_text: String::new(), transcript: Vec::new(), error: Some("swarm branch panicked".into()),
+            tools_used: Vec::new(), metrics: BranchMetrics::default(), mechanical_score: compute_mechanical_score(false, &BranchMetrics::default()),
+            final_text: String::new(), transcript: Vec::new(), error: Some("swarm branch panicked".into()),
         })).collect()
     });
+    let recommended_branch = outcomes
+        .iter()
+        .filter(|b| b.ok)
+        .max_by(|a, b| a.mechanical_score.cmp(&b.mechanical_score).then_with(|| b.index.cmp(&a.index)))
+        .map(|b| b.index);
     let mut branches_json = Vec::with_capacity(outcomes.len());
     for b in &outcomes {
-        let blob_bytes = serde_json::to_vec(&json!({ "index": b.index, "approach": b.approach, "ok": b.ok, "turns": b.turns, "tools_used": b.tools_used, "final_text": b.final_text, "error": b.error, "transcript": b.transcript })).map_err(|e| e.to_string())?;
+        let blob_bytes = serde_json::to_vec(&json!({
+            "index": b.index, "approach": b.approach, "ok": b.ok, "turns": b.turns, "tools_used": b.tools_used,
+            "sympy_ok_calls": b.metrics.sympy_ok_calls, "witnessed_lemmas_posted": b.metrics.witnessed_lemmas_posted,
+            "verified_checks_passed": b.metrics.verified_checks_passed, "verified_checks_failed": b.metrics.verified_checks_failed,
+            "lean_verified_count": b.metrics.lean_verified_count, "mechanical_score": b.mechanical_score,
+            "final_text": b.final_text, "error": b.error, "transcript": b.transcript,
+        })).map_err(|e| e.to_string())?;
         let raw_blob = ctx.ledger.put_blob(&blob_bytes).map_err(|e| format!("swarm blob write failed: {e}"))?;
         let summary_src = if !b.final_text.trim().is_empty() { b.final_text.as_str() } else { b.error.as_deref().unwrap_or("(empty)") };
         branches_json.push(json!({
             "index": b.index, "approach": b.approach, "ok": b.ok, "turns": b.turns,
             "input_tokens": b.input_tokens, "output_tokens": b.output_tokens, "tools_used": b.tools_used,
+            "sympy_ok_calls": b.metrics.sympy_ok_calls, "witnessed_lemmas_posted": b.metrics.witnessed_lemmas_posted,
+            "verified_checks_passed": b.metrics.verified_checks_passed, "verified_checks_failed": b.metrics.verified_checks_failed,
+            "lean_verified_count": b.metrics.lean_verified_count, "mechanical_score": b.mechanical_score,
             "raw_blob": raw_blob, "summary": clip_chars(summary_src, MAX_SUMMARY_CHARS), "error": b.error,
         }));
     }
     let board_entries = board.snapshot();
     let (total_in, total_out): (u64, u64) = (outcomes.iter().map(|b| b.input_tokens).sum(), outcomes.iter().map(|b| b.output_tokens).sum());
-    let payload = json!({ "problem": problem, "branches": branches_json, "board": board_entries, "total_input_tokens": total_in, "total_output_tokens": total_out });
+    let payload = json!({ "problem": problem, "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "total_input_tokens": total_in, "total_output_tokens": total_out });
     let ev = ctx.ledger.append_with_hash(ctx.session, SWARM_EVENT_KIND, 1, &payload).map_err(|e| format!("failed to append {SWARM_EVENT_KIND}: {e}"))?;
-    Ok(json!({ "ok": outcomes.iter().any(|b| b.ok), "branch_count": outcomes.len(), "event_seq": ev.seq, "problem": clip_chars(problem, 300), "branches": branches_json, "board": board_entries, "total_input_tokens": total_in, "total_output_tokens": total_out }))
+    Ok(json!({ "ok": outcomes.iter().any(|b| b.ok), "branch_count": outcomes.len(), "event_seq": ev.seq, "problem": clip_chars(problem, 300), "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "total_input_tokens": total_in, "total_output_tokens": total_out }))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::transport::{ModelResponse, PreparedRequest, TransportError, TransportInfo};
-    use crate::verifier_tools::{CheckRunnerBinding, IsolatedEvalOutput, IsolatedPythonWorker};
-    use research_tools::solve_checks::{CheckExecError, CheckExecResult, CheckProcessRunner};
-    use research_tools::solve_exprs::{CanonicalizedExpr, CheckCanonicalizer};
-    use std::sync::{atomic::{AtomicUsize, Ordering}, Barrier};
-    use std::time::Duration;
-    use tools::WorkerEpoch;
-
-    struct StubWorker(Arc<AtomicUsize>, Arc<AtomicUsize>);
-    impl IsolatedPythonWorker for StubWorker {
-        fn evaluate(&self, code: &str, exprs_in: Option<&BTreeMap<String, String>>, _: Duration, _: Option<u64>) -> Result<IsolatedEvalOutput, String> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(IsolatedEvalOutput { result: json!({ "ok": true, "code": code, "exprs": exprs_in.map(|m| m.len()).unwrap_or(0) }), epoch: 1, request_id: 1, environment: None })
-        }
-        fn live_epoch(&self) -> Option<u64> { Some(1) }
-        fn is_contained(&self) -> bool { true }
-        fn containment_summary(&self) -> String { "stub".into() }
-    }
-    impl Drop for StubWorker { fn drop(&mut self) { self.1.fetch_add(1, Ordering::SeqCst); } }
-
-    struct StubFactory(Arc<AtomicUsize>, Arc<AtomicUsize>);
-    struct StubCheck;
-    impl CheckProcessRunner for StubCheck { fn run_check(&self, _: &str, _: &BTreeMap<String, String>, _: &Value, _: Duration, _: Option<u64>) -> Result<CheckExecResult, CheckExecError> { unreachable!() } }
-    impl WorkerEpoch for StubCheck { fn live_epoch(&self) -> Option<u64> { Some(1) } fn is_contained(&self) -> bool { true } }
-    impl CheckCanonicalizer for StubCheck { fn canonicalize(&self, _: &str) -> Result<CanonicalizedExpr, String> { unreachable!() } }
-    impl IsolatedWorkerFactory for StubFactory {
-        fn spawn_isolated_python_worker(&self, _: &str, _: &str) -> Result<Box<dyn IsolatedPythonWorker>, String> { Ok(Box::new(StubWorker(Arc::clone(&self.0), Arc::clone(&self.1)))) }
-        fn check_runner(&self, _: &str) -> Result<CheckRunnerBinding, String> { Ok((Arc::new(StubCheck), Arc::new(StubCheck), true)) }
-        fn check_canonicalizer(&self, _: &str) -> Result<Arc<dyn CheckCanonicalizer>, String> { Ok(Arc::new(StubCheck)) }
-    }
-
-    struct SwarmMockTransport(Barrier, Barrier);
-    impl Transport for SwarmMockTransport {
-        fn info(&self) -> TransportInfo { TransportInfo { provider: "anthropic-messages", endpoint: "http://127.0.0.1".into(), api_key_env: "T".into() } }
-        fn prepare_request(&self, req: &ModelRequest) -> Result<PreparedRequest, TransportError> { Ok(PreparedRequest { body: serde_json::to_vec(req).unwrap() }) }
-        fn send_prepared(&self, prepared: &PreparedRequest) -> Result<ModelResponse, TransportError> {
-            let body: Value = serde_json::from_slice(&prepared.body).unwrap();
-            let (txt, n) = (body["messages"].to_string(), body["messages"].as_array().unwrap().len());
-            let is_b1 = txt.contains("Assigned Approach (1/2)");
-            let (stop, content) = match (is_b1, n) {
-                (_, 1) => { self.0.wait(); (StopReason::ToolUse, vec![ContentBlock::ToolUse { id: "s1".into(), name: "sympy_eval".into(), input: json!({ "code": "1+1" }) }]) }
-                (true, 3) => (StopReason::ToolUse, vec![ContentBlock::ToolUse { id: "p1".into(), name: "board_post".into(), input: json!({ "kind": "lemma", "summary": "Parity invariant holds", "equation_or_witness": "P^2 = 1" }) }]),
-                (false, 3) => (StopReason::ToolUse, vec![ContentBlock::ToolUse { id: "p2".into(), name: "board_post".into(), input: json!({ "kind": "counterexample", "summary": "Fails at k=0", "equation_or_witness": "k=0" }) }]),
-                (_, 5) => { self.1.wait(); (StopReason::ToolUse, vec![ContentBlock::ToolUse { id: "r1".into(), name: "board_read".into(), input: json!({ "after_id": 0 }) }]) }
-                (true, _) => { assert!(txt.contains("Fails at k=0")); (StopReason::EndTurn, vec![ContentBlock::Text { text: "B1 saw counterexample".into() }]) }
-                (false, _) => { assert!(txt.contains("Parity invariant holds")); (StopReason::EndTurn, vec![ContentBlock::Text { text: "B2 saw lemma".into() }]) }
-            };
-            Ok(ModelResponse { raw_body: b"{}".to_vec(), id: Some("sw".into()), model: "m".into(), stop_reason: stop, content, usage: json!({ "input_tokens": 10, "output_tokens": 5 }) })
-        }
-    }
-
-    #[test]
-    fn distinct_approaches_rejects_duplicates_and_bad_counts() {
-        for bad in [vec!["only one"], vec!["a1", "b2", "c3", "d4", "e5"], vec!["Jordan-Wigner", "  "], vec!["Use contour integration in the upper half plane", "Contour integration in the upper half plane"]] {
-            assert!(check_distinct_approaches(&bad.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
-        }
-        assert!(check_distinct_approaches(&["Jordan-Wigner transformation".into(), "Majorana pairing ansatz".into()]).is_ok());
-    }
-
-    #[test]
-    fn parallel_swarm_shares_board_drops_workers_and_emits_ledger_event() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let (ledger, session, env) = (Ledger::open(tmp.path()).unwrap(), "s-swarm-test", Arc::new(ResearchEnv::new(tmp.path())));
-        let (evals, drops) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let factory: Arc<dyn IsolatedWorkerFactory> = Arc::new(StubFactory(Arc::clone(&evals), Arc::clone(&drops)));
-        let transport = SwarmMockTransport(Barrier::new(2), Barrier::new(2));
-        let ctx = SolveSwarmRunCtx { transport: &transport, model: "m".into(), max_tokens: 1024, ledger: &ledger, env, session, factory: &factory, cancel: None, conventions: Some("hbar=1") };
-        let res = run_solve_swarm(&ctx, &json!({ "problem": "Check gap", "approaches": ["Jordan-Wigner transformation", "Majorana pairing ansatz"] })).unwrap();
-        assert_eq!((res["ok"].clone(), res["branch_count"].clone(), res["board"].as_array().unwrap().len(), res["total_input_tokens"].clone(), res["total_output_tokens"].clone()), (json!(true), json!(2), 2, json!(80), json!(40)));
-        assert_eq!((evals.load(Ordering::SeqCst), drops.load(Ordering::SeqCst)), (2, 2));
-        let evs = ledger.read_session(session).unwrap();
-        let sw: Vec<_> = evs.iter().filter(|e| e.kind == SWARM_EVENT_KIND).collect();
-        assert_eq!((sw.len(), sw[0].schema_version), (1, 1));
-        for b in sw[0].payload["branches"].as_array().unwrap() { assert!(!ledger.get_blob(b["raw_blob"].as_str().unwrap()).unwrap().is_empty()); }
-        ledger.verify_session(session).unwrap();
-    }
-}
+#[path = "solve_swarm_tests.rs"]
+mod tests;

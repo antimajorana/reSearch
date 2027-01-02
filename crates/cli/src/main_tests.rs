@@ -376,3 +376,22 @@ fn every_consumed_flag_is_in_the_usage_text() {
         assert!(resume.contains(flag), "resume usage lacks {flag}");
     }
 }
+
+#[test]
+fn cli_run_supports_codex_and_antigravity_routes_and_rejects_mismatched_flags() {
+    use crate::cmd::{parse_route, Route};
+    use crate::session::CliVendor;
+    assert_eq!(parse_route(Some("cli".into())).unwrap(), Route::Cli(CliVendor::Claude));
+    assert_eq!(parse_route(Some("claude-cli".into())).unwrap(), Route::Cli(CliVendor::Claude));
+    assert_eq!(parse_route(Some("codex-cli".into())).unwrap(), Route::Cli(CliVendor::Codex));
+    assert_eq!(parse_route(Some("codex".into())).unwrap(), Route::Cli(CliVendor::Codex));
+    assert_eq!(parse_route(Some("antigravity".into())).unwrap(), Route::Cli(CliVendor::Antigravity));
+    assert_eq!(parse_route(Some("agy".into())).unwrap(), Route::Cli(CliVendor::Antigravity));
+    assert_eq!(parse_route(Some("api".into())).unwrap(), Route::Api);
+    assert!(parse_route(Some("bogus".into())).is_err());
+
+    assert_eq!(cli_exit(&["run", "--route", "codex-cli", "--claude", "/bin/true", "--prompt", "hi"]), 2);
+    assert_eq!(cli_exit(&["run", "--route", "antigravity", "--codex", "/bin/true", "--prompt", "hi"]), 2);
+    assert_eq!(cli_exit(&["run", "--route", "api", "--codex", "/bin/true", "--prompt", "hi"]), 2);
+    assert_eq!(cli_exit(&["run", "--route", "api", "--agy", "/bin/true", "--prompt", "hi"]), 2);
+}

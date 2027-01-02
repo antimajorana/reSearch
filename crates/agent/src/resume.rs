@@ -548,6 +548,7 @@ pub fn resume_agent_loop(
             human: None,
             pause_after_explore: false,
             final_turn_tools: &[],
+            host_tools: None,
         },
     )
 }

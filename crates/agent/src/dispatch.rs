@@ -185,6 +185,15 @@ fn dispatch_single_tool(
             Ok(res)
         };
     }
+    if router.registry().get(name).is_none() {
+        if let Some(hooks) = params.host_tools {
+            if let Some(res) = hooks.handle_host_tool(audit.ledger, audit.session, name, id, input, params.cancel) {
+                let out = res?;
+                audit.flush_interleaved()?;
+                return Ok(out);
+            }
+        }
+    }
     let outcome = router.try_call(caller, name, input)?;
     audit.flush_interleaved()?;
     Ok(match outcome {

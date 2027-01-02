@@ -38,6 +38,7 @@ pub(crate) struct DesktopSolveHostHooks {
     req: Value,
     solver_fallback: RoleModel,
     mcp_cache: host_tools::HostMcpCache,
+    research_only: bool,
 }
 
 type BuiltRoleTransport = (Box<dyn Transport>, RoleModel);
@@ -56,7 +57,19 @@ impl DesktopSolveHostHooks {
             req,
             solver_fallback,
             mcp_cache: host_tools::HostMcpCache::default(),
+            research_only: false,
         }
+    }
+
+    pub(crate) fn new_for_research(
+        state: Arc<DesktopState>,
+        env: Arc<ResearchEnv>,
+        req: Value,
+        solver_fallback: RoleModel,
+    ) -> Self {
+        let mut h = Self::new(state, env, req, solver_fallback);
+        h.research_only = true;
+        h
     }
 
     fn approver_and_factory(&self) -> (Arc<dyn Approver>, Arc<dyn IsolatedWorkerFactory>) {
@@ -242,7 +255,11 @@ impl SolveHostHooks for DesktopSolveHostHooks {
     }
 
     fn extra_tool_specs(&self) -> Vec<ToolSpec> {
-        let mut specs = vec![review_steps_tool_spec(), compute_blind_tool_spec()];
+        let mut specs = if self.research_only {
+            Vec::new()
+        } else {
+            vec![review_steps_tool_spec(), compute_blind_tool_spec()]
+        };
         specs.extend(host_tools::extra_host_tool_specs(
             &self.state,
             &self.env,
@@ -261,8 +278,10 @@ impl SolveHostHooks for DesktopSolveHostHooks {
         cancel: Option<&CancelToken>,
     ) -> Option<Result<(bool, String), String>> {
         match tool_name {
-            REVIEW_STEPS => Some(Ok(self.exec_review_steps(ledger, session, input, cancel))),
-            COMPUTE_BLIND => {
+            REVIEW_STEPS if !self.research_only => {
+                Some(Ok(self.exec_review_steps(ledger, session, input, cancel)))
+            }
+            COMPUTE_BLIND if !self.research_only => {
                 Some(Ok(self.exec_compute_blind(ledger, session, call_id, input, cancel)))
             }
             other => host_tools::dispatch_host_extension_tool(

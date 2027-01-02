@@ -423,6 +423,7 @@ pub fn run_research_loop(
             human: None,
             pause_after_explore: false,
             final_turn_tools: &[],
+            host_tools: None,
         },
     )?;
 

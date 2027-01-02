@@ -359,3 +359,57 @@ fn version_runs_mock_executable_and_handles_failure() {
 
     assert!(CodexCli.version(&fail_exe).unwrap_err().contains("exited with"));
 }
+
+#[test]
+fn codex_caller_identity_passes_approval_relay_check() {
+    use crate::relay::{handle_stream_checked_callers, RelayAsk, RelayDecider, RelayDecision};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    struct ApproveOnce;
+    impl RelayDecider for ApproveOnce {
+        fn decide(&self, _ask: &RelayAsk<'_>) -> RelayDecision {
+            RelayDecision::Answered { approved: true, by: "test-user".into() }
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ledger = ledger::Ledger::open(tmp.path()).unwrap();
+    let session = "s-codex-relay";
+    let token = "tok-codex";
+    let expected = CodexCli.caller(session);
+    assert_eq!(expected, "codex-cli:s-codex-relay");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let req_msg = json!({
+        "v": tools::APPROVAL_CHANNEL_VERSION,
+        "token": token,
+        "contained": true,
+        "containment": "bwrap",
+        "request": {
+            "session": session,
+            "caller": expected,
+            "call_id": "c-1",
+            "digest": "d-1",
+            "scope": "once",
+            "tool_id": "sympy_eval"
+        }
+    });
+    let mut client = TcpStream::connect(addr).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let handle = std::thread::spawn(move || {
+        handle_stream_checked_callers(server, token, session, Some(&[expected]), &ledger, &ApproveOnce)
+    });
+    writeln!(client, "{req_msg}").unwrap();
+    client.flush().unwrap();
+    let mut reply_line = String::new();
+    BufReader::new(&mut client).read_line(&mut reply_line).unwrap();
+    writeln!(client, "{}", json!({ "v": tools::APPROVAL_CHANNEL_VERSION, "ack": true })).unwrap();
+    client.flush().unwrap();
+    drop(client);
+
+    handle.join().unwrap().unwrap();
+    let reply: Value = serde_json::from_str(&reply_line).unwrap();
+    assert_eq!(reply["approved"], true, "unexpected relay reply: {reply}");
+}

@@ -10,7 +10,9 @@
 use crate::approval;
 use crate::integrity;
 use crate::stdout::out_line;
+use cli_route::antigravity::Antigravity;
 use cli_route::claude::ClaudeCode;
+use cli_route::codex::CodexCli;
 use cli_route::core_tools::core_tool_set;
 use cli_route::{run_turn, CoreLaunch, EventSink, StopHandle, TurnEnd, TurnSpec, VendorCli};
 use ledger::{AppendedEvent, Ledger};
@@ -20,12 +22,55 @@ use tools::canon::random_hex;
 
 pub(crate) use cli_route::{Recorder, SessionGuard};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliVendor {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl CliVendor {
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::Claude => "haiku",
+            Self::Codex => "gpt-5.4",
+            Self::Antigravity => "gemini-4-neon-medium",
+        }
+    }
+
+    pub fn flag_name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code CLI",
+            Self::Codex => "Codex CLI",
+            Self::Antigravity => "Antigravity CLI",
+        }
+    }
+
+    pub fn locate(self, explicit: Option<&std::path::Path>) -> Result<PathBuf, String> {
+        let env_lookup = |n: &str| std::env::var_os(n);
+        match self {
+            Self::Claude => ClaudeCode.locate(explicit, &env_lookup),
+            Self::Codex => CodexCli.locate(explicit, &env_lookup),
+            Self::Antigravity => Antigravity::new().locate(explicit, &env_lookup),
+        }
+    }
+}
+
 pub struct RunOpts {
+    pub vendor: CliVendor,
     pub prompt: String,
     pub model: String,
     pub data_dir: PathBuf,
     pub python: PathBuf,
-    pub claude: PathBuf,
+    pub cli_exe: PathBuf,
     pub core_exe: PathBuf,
     pub worker_script: PathBuf,
 }
@@ -44,6 +89,7 @@ fn path_str(p: &std::path::Path) -> String {
 struct ConsoleSink {
     session: String,
     data_dir: PathBuf,
+    label: &'static str,
 }
 
 impl EventSink for ConsoleSink {
@@ -52,7 +98,7 @@ impl EventSink for ConsoleSink {
         let line = cli_route::ndjson_line(&self.session, receipt, kind, data);
         let mut out = std::io::stdout().lock();
         writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| e.to_string())?;
-        progress(&self.session, &self.data_dir, kind, data);
+        progress(&self.session, &self.data_dir, self.label, kind, data);
         Ok(())
     }
 }
@@ -64,9 +110,27 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
     if opts.prompt.trim().is_empty() {
         return Err("prompt must not be empty".to_string());
     }
-    let vendor = ClaudeCode;
+    let env_lookup = |n: &str| std::env::var_os(n);
+    let vendor: Box<dyn VendorCli> = match opts.vendor {
+        CliVendor::Claude => Box::new(ClaudeCode),
+        CliVendor::Codex => Box::new(CodexCli),
+        CliVendor::Antigravity => Box::new(Antigravity::new()),
+    };
     // Billing safety: environment credentials would take precedence over the subscription.
-    let allowed_env = cli_route::env_auth::check(vendor.env_auth_vars(), &|n| std::env::var_os(n))?;
+    let (allowed_env, allow_env_auth) = match opts.vendor {
+        CliVendor::Claude => (
+            cli_route::env_auth::check(vendor.env_auth_vars(), &env_lookup)?,
+            cli_route::env_auth::opted_in(&env_lookup),
+        ),
+        CliVendor::Codex => (
+            cli_route::codex::check_env_auth(&env_lookup)?,
+            cli_route::env_auth::flag_set(cli_route::codex::ALLOW_CODEX_ENV_AUTH_VAR, &env_lookup),
+        ),
+        CliVendor::Antigravity => (
+            cli_route::antigravity::check_env_auth(&env_lookup)?,
+            cli_route::env_auth::flag_set(cli_route::antigravity::ALLOW_ENV_AUTH_VAR, &env_lookup),
+        ),
+    };
 
     let session = format!("s-{}", random_hex(8));
     let token = random_hex(32);
@@ -74,7 +138,12 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
 
     let _activity = research_tools::session_activity::start_turn(&opts.data_dir, &session).map_err(|e| e.to_string())?;
     let dir = opts.data_dir.join("sessions").join(&session);
-    let (work, scratch, pycache) = (dir.join("work"), dir.join("scratch"), dir.join("pycache"));
+    let work = dir.join(match opts.vendor {
+        CliVendor::Claude => "work",
+        CliVendor::Codex => "codex",
+        CliVendor::Antigravity => "agy",
+    });
+    let (scratch, pycache) = (dir.join("scratch"), dir.join("pycache"));
     std::fs::create_dir_all(&work).map_err(io)?;
     std::fs::create_dir_all(&scratch).map_err(io)?;
     std::fs::create_dir_all(&pycache).map_err(io)?;
@@ -87,7 +156,7 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
         env: [
             ("CORE_SESSION", session.clone()),
             ("CORE_SESSION_TOKEN", token),
-            ("CORE_CALLER_ROUTE", cli_route::claude::ROUTE.to_string()),
+            ("CORE_CALLER_ROUTE", vendor.route().to_string()),
             ("CORE_DATA_DIR", path_str(&opts.data_dir)),
             ("CORE_APPROVAL_ADDR", approval.addr.clone()),
             ("CORE_PYTHON", path_str(&opts.python)),
@@ -104,10 +173,14 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
     if !allowed_env.is_empty() {
         start_fields["env_auth_vars_allowed"] = json!(allowed_env);
     }
-    let tool_config = dir.join("mcp.json");
+    let tool_config = match opts.vendor {
+        CliVendor::Claude => dir.join("mcp.json"),
+        CliVendor::Codex => dir.join("codex-mcp.toml"),
+        CliVendor::Antigravity => work.join(cli_route::antigravity::TOOL_CONFIG_REL),
+    };
     let spec = TurnSpec {
         session: &session,
-        exe: &opts.claude,
+        exe: &opts.cli_exe,
         work_dir: &work,
         tool_config: &tool_config,
         core: &core,
@@ -119,10 +192,10 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
         start_kind: "session.start",
         start_fields,
         inherit_stderr: true,
-        allow_env_auth: cli_route::env_auth::opted_in(&|n| std::env::var_os(n)),
+        allow_env_auth,
     };
-    let mut sink = ConsoleSink { session: session.clone(), data_dir: opts.data_dir.clone() };
-    let report = run_turn(&vendor, &rec, &mut sink, &spec, &StopHandle::new())?;
+    let mut sink = ConsoleSink { session: session.clone(), data_dir: opts.data_dir.clone(), label: opts.vendor.label() };
+    let report = run_turn(vendor.as_ref(), &rec, &mut sink, &spec, &StopHandle::new())?;
     drop(approval);
     Ok(match report.end {
         TurnEnd::Aborted(_) | TurnEnd::Stopped => EXIT_ABORTED,
@@ -141,7 +214,7 @@ pub fn run(opts: &RunOpts) -> Result<i32, String> {
 }
 
 /// A short human-readable trace on stderr (stdout carries only NDJSON).
-fn progress(session: &str, data_dir: &std::path::Path, kind: &str, data: &Value) {
+fn progress(session: &str, data_dir: &std::path::Path, label: &str, kind: &str, data: &Value) {
     match kind {
         "session.start" => eprintln!(
             "[supervisor] session {session} ({}); data in {}",
@@ -149,7 +222,7 @@ fn progress(session: &str, data_dir: &std::path::Path, kind: &str, data: &Value)
             data_dir.display()
         ),
         "cli.version_warning" => eprintln!(
-            "[supervisor] WARNING: Claude Code CLI version is {} ({}), tested against {}; continuing (system/init check remains active)",
+            "[supervisor] WARNING: {label} version is {} ({}), tested against {}; continuing (handshake check remains active)",
             data["detected"], data["source"], data["tested"]
         ),
         "session.abort" => eprintln!("[supervisor] ABORTED: {}", data["reason"].as_str().unwrap_or("")),

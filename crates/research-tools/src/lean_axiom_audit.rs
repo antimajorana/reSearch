@@ -167,6 +167,90 @@ pub fn parse_print_axioms_output(stdout: &str, stderr: &str) -> (BTreeMap<String
     (by_decl, unsolved_goals)
 }
 
+/// Parse structured Lean 4 diagnostics (`file:line:col: severity: message`) and tactic goal states
+/// (`{ case, hypotheses, target }`) from stdout/stderr.
+pub fn parse_lean_goal_states(stdout: &str, stderr: &str) -> (Vec<Value>, Vec<Value>) {
+    static DIAG_RE: OnceLock<Regex> = OnceLock::new();
+    let diag_re = DIAG_RE.get_or_init(|| {
+        Regex::new(r"^\s*(.+?):(\d+):(\d+):\s*(error|warning|info|information|note|hint)\s*:\s*(.*)$").unwrap()
+    });
+    let mut diagnostics = Vec::new();
+    let mut goal_blocks = Vec::<String>::new();
+    let mut in_goal = false;
+    let mut cur_goal = Vec::<String>::new();
+    let flush_goal = |in_g: &mut bool, buf: &mut Vec<String>, out: &mut Vec<String>| {
+        while buf.last().is_some_and(|l| l.trim().is_empty()) { buf.pop(); }
+        if !buf.is_empty() { out.push(buf.join("\n")); buf.clear(); }
+        *in_g = false;
+    };
+    for stream in [stdout, stderr] {
+        for line in stream.lines() {
+            if let Some(caps) = diag_re.captures(line) {
+                flush_goal(&mut in_goal, &mut cur_goal, &mut goal_blocks);
+                let msg = caps[5].trim();
+                let severity = match caps[4].to_ascii_lowercase().as_str() {
+                    "information" => "info".to_string(),
+                    other => other.to_string(),
+                };
+                diagnostics.push(json!({
+                    "file": caps[1].trim(),
+                    "line": caps[2].parse::<u64>().unwrap_or(0),
+                    "col": caps[3].parse::<u64>().unwrap_or(0),
+                    "severity": severity,
+                    "message": msg,
+                }));
+                if msg.contains("unsolved goals") { in_goal = true; }
+            } else if line.contains("unsolved goals") {
+                flush_goal(&mut in_goal, &mut cur_goal, &mut goal_blocks);
+                in_goal = true;
+            } else if in_goal {
+                cur_goal.push(line.trim_end().to_string());
+            } else if line.contains('⊢') || line.trim_start().starts_with("|-") {
+                cur_goal.push(line.trim_end().to_string());
+                flush_goal(&mut in_goal, &mut cur_goal, &mut goal_blocks);
+            }
+        }
+        flush_goal(&mut in_goal, &mut cur_goal, &mut goal_blocks);
+    }
+
+    let mut goal_states = Vec::new();
+    for block in goal_blocks {
+        let mut case_name: Option<String> = None;
+        let mut hyps = Vec::<String>::new();
+        let mut target_lines = Vec::<String>::new();
+        let mut reading_target = false;
+        let push_state = |out: &mut Vec<Value>, c: &mut Option<String>, h: &mut Vec<String>, t: &mut Vec<String>, rt: &mut bool| {
+            let target = t.join("\n").trim().to_string();
+            if !target.is_empty() {
+                out.push(json!({ "case": c.clone(), "hypotheses": std::mem::take(h), "target": target }));
+            } else {
+                h.clear();
+            }
+            t.clear();
+            *rt = false;
+        };
+        for raw in block.lines() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() { continue; }
+            if let Some(rest) = trimmed.strip_prefix("case ") {
+                if reading_target { push_state(&mut goal_states, &mut case_name, &mut hyps, &mut target_lines, &mut reading_target); }
+                else { hyps.clear(); }
+                case_name = Some(rest.trim().to_string());
+            } else if let Some(after) = trimmed.strip_prefix('⊢').or_else(|| trimmed.strip_prefix("|-")) {
+                if reading_target { push_state(&mut goal_states, &mut case_name, &mut hyps, &mut target_lines, &mut reading_target); }
+                reading_target = true;
+                target_lines.push(after.trim().to_string());
+            } else if reading_target {
+                target_lines.push(trimmed.to_string());
+            } else {
+                hyps.push(trimmed.to_string());
+            }
+        }
+        push_state(&mut goal_states, &mut case_name, &mut hyps, &mut target_lines, &mut reading_target);
+    }
+    (goal_states, diagnostics)
+}
+
 fn validate_decl_name(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 256 || trimmed.contains(['\n', '\r', '\0', ';']) {
@@ -270,7 +354,8 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
             "ok": false, "status": "lean_unavailable",
             "hint": "Install Lean 4 (elan) and ensure `lean` is on PATH.",
             "anti_cheat": anti, "standard_axioms": [], "nonstandard_axioms": [],
-            "axioms_by_decl": {}, "unsolved_goals": [], "code_sha256": code_sha256,
+            "axioms_by_decl": {}, "unsolved_goals": [], "goal_states": [],
+            "diagnostics": [], "code_sha256": code_sha256,
         }));
     };
 
@@ -285,6 +370,7 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
     let out = run_bounded(&mut cmd, Duration::from_secs(timeout_s))?;
     let wall_ms = start.elapsed().as_millis() as u64;
     let (axioms_by_decl, unsolved_goals) = parse_print_axioms_output(&out.stdout, &out.stderr);
+    let (goal_states, diagnostics) = parse_lean_goal_states(&out.stdout, &out.stderr);
     let all_printed: Vec<String> = axioms_by_decl.values().flat_map(|v| v.iter().cloned()).collect();
     let (standard_axioms, nonstandard_axioms) = classify_axioms(&all_printed);
     let (stdout, stderr) = (clip_chars(&out.stdout, MAX_JSON_OUTPUT_CHARS), clip_chars(&out.stderr, MAX_JSON_OUTPUT_CHARS));
@@ -298,7 +384,8 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
         "ok": ok, "status": status, "exit_code": out.exit_code, "anti_cheat": anti,
         "declarations": declarations, "standard_axioms": standard_axioms,
         "nonstandard_axioms": nonstandard_axioms, "axioms_by_decl": axioms_by_decl,
-        "unsolved_goals": unsolved_goals, "allow_custom_axioms": allow_custom_axioms,
+        "unsolved_goals": unsolved_goals, "goal_states": goal_states, "diagnostics": diagnostics,
+        "allow_custom_axioms": allow_custom_axioms,
         "stdout": stdout, "stderr": stderr, "code_sha256": code_sha256, "wall_ms": wall_ms,
     }))
 }
@@ -335,6 +422,18 @@ mod tests {
     }
 
     #[test]
+    fn parse_lean_goal_states_and_diagnostics() {
+        let stderr = "Proof.lean:4:2: error: unsolved goals\ncase hpos\nn : Nat\nh : n > 0\n⊢ n + 1 > 1\n\ncase hzero\n|- 0 = 0\nProof.lean:12:4: warning: unused variable\n";
+        let (goals, diags) = parse_lean_goal_states("", stderr);
+        assert_eq!(diags.len(), 2);
+        assert_eq!((diags[0]["line"].as_u64(), diags[0]["col"].as_u64(), diags[0]["severity"].as_str()), (Some(4), Some(2), Some("error")));
+        assert_eq!(diags[1]["severity"].as_str(), Some("warning"));
+        assert_eq!(goals.len(), 2);
+        assert_eq!(goals[0], json!({ "case": "hpos", "hypotheses": ["n : Nat", "h : n > 0"], "target": "n + 1 > 1" }));
+        assert_eq!(goals[1], json!({ "case": "hzero", "hypotheses": [], "target": "0 = 0" }));
+    }
+
+    #[test]
     fn run_verify_missing_and_mock_scenarios() {
         let tmp = tempfile::tempdir().unwrap();
         let (ws, data) = (tmp.path().join("ws"), tmp.path().join("d"));
@@ -359,7 +458,7 @@ mod tests {
             assert_eq!((fl["ok"].as_bool(), fl["status"].as_str(), al["ok"].as_bool(), al["status"].as_str()), (Some(false), Some("axioms_flagged"), Some(true), Some("axioms_flagged")));
             let goal_bin = write_mock(tmp.path(), "goal.sh", "#!/bin/sh\necho \"Proof.lean:1:2: error: unsolved goals\" >&2\necho \"⊢ False\" >&2\nexit 1\n");
             let gr = run_lean_verify(&ResearchEnv::new(&data).with_lean_override(&goal_bin), "s1", &json!({ "code": "theorem t : False := by" })).unwrap();
-            assert_eq!((gr["ok"].as_bool(), gr["status"].as_str(), gr["unsolved_goals"].as_array().unwrap().len()), (Some(false), Some("rejected"), 1));
+            assert_eq!((gr["ok"].as_bool(), gr["status"].as_str(), gr["unsolved_goals"].as_array().unwrap().len(), gr["goal_states"].as_array().unwrap().len(), gr["diagnostics"].as_array().unwrap().len()), (Some(false), Some("rejected"), 1, 1, 1));
         }
     }
 }

@@ -58,6 +58,10 @@ struct McpClient {
 
 impl McpClient {
     fn spawn_core(session: &str, data_dir: &Path) -> Self {
+        Self::spawn_core_with_guided(session, data_dir, None)
+    }
+
+    fn spawn_core_with_guided(session: &str, data_dir: &Path, guided_action: Option<&str>) -> Self {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_core"));
         for key in [
             "CORE_ENABLE_RESEARCH_TOOLS",
@@ -71,8 +75,12 @@ impl McpClient {
             "CORE_PYCACHE",
             "CORE_CHECK_SCRATCH",
             "CORE_CHECK_PYCACHE",
+            "CORE_GUIDED_ACTION",
         ] {
             cmd.env_remove(key);
+        }
+        if let Some(ga) = guided_action {
+            cmd.env("CORE_GUIDED_ACTION", ga);
         }
         let mut child = cmd
             .env("CORE_SESSION", session)
@@ -209,8 +217,11 @@ fn core_binary_stdio_mcp_activates_solve_v1_without_research_flag_and_enforces_g
     let ids: Vec<String> = listed["result"]["tools"]
         .as_array().expect("tools array")
         .iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    let expected: Vec<String> = solve_v1().mcp_defs().into_iter().map(|d| d.id).collect();
-    assert_eq!(ids.len(), 17, "expected 17 solve/1 MCP tools, got {ids:?}");
+    let mut expected: Vec<String> = solve_v1().mcp_defs().into_iter().map(|d| d.id).collect();
+    expected.push("external_cas_eval".to_string());
+    expected.push("lean_verify".to_string());
+    expected.sort();
+    assert_eq!(ids.len(), 19, "expected 19 solve/1+ext MCP tools, got {ids:?}");
     assert_eq!(ids, expected);
 
     // 4th un-cited sympy_eval hits GATE G1, and 3 consecutive bounces trigger GATE G5.
@@ -531,4 +542,29 @@ fn solve_wire_over_tcp_approver_and_real_python_workers_enforces_auto_checks_and
     assert_eq!(final_state.tier(&final_id).unwrap().effective, Tier::Verified);
     assert!(final_state.done.is_some());
     drop(relay);
+}
+
+#[test]
+fn guided_action_gate_enforced_over_real_core_stdio() {
+    let tmp = TempDir::new("mcp-guided-gate");
+    let data = tmp.path().join("data");
+    let ledger = Ledger::open(&data).unwrap();
+    let sid = "s-mcp-guided";
+    seed_solve_setup(&ledger, sid, 5);
+
+    // `recap` denies every tool call (even read-only `expr_show`) without invoking the router.
+    let mut recap = McpClient::spawn_core_with_guided(sid, &data, Some("recap"));
+    let (is_err, txt) = recap.call_tool("expr_show", json!({}));
+    assert!(is_err && txt.contains("DENIED:") && txt.contains("recap"), "expected recap denial, got: {txt}");
+    drop(recap);
+
+    // `step` allows read-only `expr_show` while denying `solve_finish`.
+    let mut step = McpClient::spawn_core_with_guided(sid, &data, Some("step"));
+    let (ok_err, ok_txt) = step.call_tool("expr_show", json!({}));
+    assert!(!ok_err, "expected expr_show allowed in guided step, got: {ok_txt}");
+    let (fin_err, fin_txt) = step.call_tool("solve_finish", json!({
+        "final_entry_id": "e-1", "summary_markdown": "attempt"
+    }));
+    assert!(fin_err && fin_txt.contains("DENIED:") && fin_txt.contains("solve_finish"), "expected solve_finish denial, got: {fin_txt}");
+    drop(step);
 }

@@ -9,8 +9,8 @@ import {
 } from '/assets/experiments.js';
 import {
   createProjectTabController, downloadProjectBackup, normalizeProjectTab,
-  renderProjectNotesList, renderProjectSessionsList, restoreProjectBackup,
-  selectOption, setupProjectActionsMenu,
+  refreshProjectMemoryPanel, renderProjectNotesList, renderProjectSessionsList,
+  restoreProjectBackup, selectOption, setupProjectActionsMenu,
 } from '/assets/projects_tabs.js';
 
 export { normalizeProjectTab };
@@ -213,6 +213,7 @@ function displayProject(project) {
   renderNotes(project, true);
   refreshProjectSessions();
   renderPromotion();
+  void refreshProjectMemoryPanel(byId('memory-host'), project, api, callbacks.onNotify);
 }
 
 function selectSection(section) {

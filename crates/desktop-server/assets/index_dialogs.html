@@ -1,6 +1,6 @@
   <!-- Workspace Attach Modal (fallback when native OS picker is unavailable) -->
   <dialog id="workspace-dialog" class="workbench-dialog" aria-labelledby="workspace-modal-title">
-    <div class="modal-card" style="width:min(440px, 94vw);">
+    <div class="modal-card modal-compact">
       <div class="modal-header">
         <h2 id="workspace-modal-title">Attach Workspace Directory</h2>
         <button id="workspace-close-btn" type="button" class="icon-btn" aria-label="Close workspace dialog">✕</button>
@@ -10,7 +10,7 @@
           <label for="workspace-path-input">Local directory path</label>
           <input id="workspace-path-input" class="text-input" type="text" placeholder="/home/you/paper" autofocus>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <div class="ui-row-end">
           <button id="workspace-cancel-btn" type="button" class="pill-btn">Cancel</button>
           <button id="workspace-confirm-btn" type="submit" class="pill-btn primary">Attach</button>
         </div>
@@ -38,7 +38,7 @@
   </dialog>
 
   <dialog id="rename-session-dialog" class="workbench-dialog" aria-labelledby="rename-dialog-heading">
-    <div class="modal-card" style="width:min(440px, 94vw);">
+    <div class="modal-card modal-compact">
       <div class="modal-header">
         <h2 id="rename-dialog-heading">Rename chat</h2>
         <button id="rename-close-btn" type="button" class="icon-btn" aria-label="Close rename dialog">✕</button>
@@ -49,7 +49,7 @@
           <input id="rename-session-input" class="text-input" type="text" maxlength="120" required autofocus>
         </div>
         <p id="rename-dialog-status" role="status"></p>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <div class="ui-row-end">
           <button id="rename-cancel-btn" type="button" class="pill-btn">Cancel</button>
           <button id="rename-save-btn" type="submit" class="pill-btn primary">Save title</button>
         </div>

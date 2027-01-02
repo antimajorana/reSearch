@@ -462,3 +462,76 @@ test('guide.js documents Codex CLI, OS sandboxes, explore_approaches, lean_verif
     assert.ok(text.includes(term), `guide.js must mention ${term}`);
   }
 });
+
+test('connect.js parseMcpArgs and formatMcpArgs preserve commas and handle legacy CSV', async () => {
+  const apiStub = `
+    export const getCsrfToken = () => 'csrf-123';
+    export const getProviderSettings = async () => ({});
+    export const updateProviderSettings = async (p) => p;
+    export const getConnections = async () => ({ connections: [] });
+  `;
+  const mod = await loadConnectModule(apiStub);
+  assert.deepEqual(mod.parseMcpArgs('-u, srv.py'), ['-u', 'srv.py']);
+  assert.deepEqual(mod.parseMcpArgs('-u,srv.py'), ['-u', 'srv.py']);
+  assert.deepEqual(mod.parseMcpArgs('--filter=a,b srv.py'), ['--filter=a,b', 'srv.py']);
+  assert.deepEqual(mod.parseMcpArgs('"--filter=a,b", "hello, world"'), ['--filter=a,b', 'hello, world']);
+  assert.deepEqual(mod.parseMcpArgs('["-u","--flag=1,2"]'), ['-u', '--flag=1,2']);
+  const orig = ['-u', '--filter=a,b', 'hello, world', 'srv.py'];
+  assert.deepEqual(mod.parseMcpArgs(mod.formatMcpArgs(orig)), orig);
+  assert.equal(mod.formatMcpArgs(['-u', 'srv.py']), '-u, srv.py');
+});
+
+test('HTML templates remove inline styles, deduplicate controls, and expose Guide and project memory panel', async () => {
+  for (const name of ['index.html', 'index_sources.html', 'index_source_reader.html', 'index_dag_top.html', 'index_dialogs.html']) {
+    assert.doesNotMatch(readAsset(name), /\bstyle="/i, `${name} must not contain inline style attributes`);
+  }
+  const indexHtml = readAsset('index.html');
+  assert.match(indexHtml, /<div id="review-agent-options"[^>]*\bhidden\b/);
+  assert.match(indexHtml, /<section id="project-question-panel"[\s\S]*id="project-memory-host"[\s\S]*<\/section>/);
+  assert.match(indexHtml, /<details id="research-options">[\s\S]*id="pause-explore-chip"[\s\S]*<\/details>/);
+  assert.match(indexHtml, /<div class="rail-footer">[\s\S]*id="rail-guide-btn"[\s\S]*>Guide<\/button>/);
+
+  const apiStub = `
+    export const getCsrfToken = () => 't';
+    export const getProviderSettings = async () => ({});
+    export const updateProviderSettings = async (p) => p;
+    export const getConnections = async () => ({ connections: [] });
+  `;
+  const { doc, makeEl } = makeFakeDom();
+  const guideBtn = makeEl('button', 'rail-guide-btn');
+  const guideTab = makeEl('button', 'settings-tab-guide'); guideTab.setAttribute('data-settings-tab', 'guide');
+  const guidePanel = makeEl('div', 'settings-panel-guide'); guidePanel.setAttribute('data-settings-panel', 'guide');
+  doc.body.append(makeEl('dialog', 'settings-dialog'), makeEl('div', 'settings-status'), guideBtn, guideTab, guidePanel);
+  const mod = await loadConnectModule(apiStub);
+  await withGlobals({ document: doc, fetch: async () => ({ ok: true, status: 200, text: async () => '{}' }) }, async () => {
+    mod.initConnect({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{}' }) });
+    guideBtn.dispatch('click');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(guideTab.getAttribute('aria-selected'), 'true');
+  });
+
+  const tabsSrc = readAsset('projects_tabs.js');
+  const tabsMod = await import(dataUrl(tabsSrc
+    .replace("import * as api from '/assets/api.js';", `const api = {};`)
+    .replace("import { wireTabKeys } from '/assets/connect.js';", 'const wireTabKeys = () => {};')
+    .replace("import { renderMathTextInto, renderRichInto } from '/assets/math.js';", 'const renderMathTextInto = (el, t) => { el.textContent = t; }; const renderRichInto = (el, t) => { el.textContent = t; };')));
+  const dom2 = makeFakeDom();
+  const host = dom2.makeEl('div', 'project-memory-host');
+  let consolidated = 0;
+  await withGlobals({ document: dom2.doc }, async () => {
+    await tabsMod.refreshProjectMemoryPanel(host, { id: 'p1' }, {
+      getProjectMemory: async () => ({ memory_snapshot: null }),
+      consolidateProjectMemory: async () => {
+        consolidated += 1;
+        return { memory_snapshot: { sessions_scanned: ['s1'], accepted_claims: [{ status: 'verified', summary: 'Parity holds' }], passed_checks: [], swarm_board: [], notebook_results: [], notebook_failed: [], notebook_open: [] } };
+      },
+    });
+    assert.match(host.textContent, /Cross-session memory/);
+    assert.match(host.textContent, /No consolidated session memory yet\./);
+    host.querySelectorAll('button').find((b) => b.id === 'project-memory-consolidate-btn').dispatch('click');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(consolidated, 1);
+    assert.match(host.textContent, /Parity holds/);
+  });
+});
+

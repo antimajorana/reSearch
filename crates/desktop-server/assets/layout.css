@@ -498,3 +498,35 @@ body {
 .engines-mcp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .engines-mcp-feedback { margin: 0; font-size: 12px; color: var(--ink-secondary); }
 .engines-mcp-feedback[data-error="true"] { padding: 6px 10px; border: 1px solid var(--status-err-border); border-radius: var(--radius-sm); background: var(--status-err-bg); color: var(--status-err); }
+.conventions-pop-title { font-size: 13.5px; }
+.conventions-pop-note { font-size: 12px; color: var(--ink-secondary); margin-bottom: 6px; }
+.conventions-pop-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.conventions-review-opts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sidetalk-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 12px; color: var(--ink-muted); }
+.latex-file-select { min-width: 126px; max-width: 168px; }
+.lit-section-filter { width: 128px; height: 28px; }
+.modal-compact { width: min(440px, 94vw); }
+.ui-row-gap-sm { display: flex; align-items: center; gap: 6px; }
+.ui-row-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ui-row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ui-row-end { display: flex; justify-content: flex-end; gap: 8px; }
+.ui-stack-sm { display: flex; flex-direction: column; gap: 8px; }
+.ui-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ui-wrap { flex-wrap: wrap; }
+.ui-no-shrink { flex-shrink: 0; }
+.ui-no-margin { margin: 0; }
+.ui-mt-xs { margin-top: 4px; }
+.ui-mt-sm { margin-top: 8px; }
+.ui-mb-sm { margin-bottom: 8px; }
+.ui-flex-input { flex: 1; min-width: 220px; }
+.ui-section-tight { margin: 0; padding: 2px 0; }
+.ui-text-sm { font-size: 12px; }
+.ui-muted-sm { font-size: 12px; color: var(--ink-muted); }
+.ui-inline-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.ui-card-pad { padding: 12px 14px; }
+.ui-card-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.ui-check-row { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 13px; }
+.ui-hint-xs { font-size: 11.5px; color: var(--ink-muted); }
+.option-controls .chip-toggle { align-self: flex-start; }
+.rigor-extra-opts { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+

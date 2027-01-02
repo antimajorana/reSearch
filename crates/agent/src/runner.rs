@@ -127,6 +127,7 @@ pub(crate) struct LoopParams<'a> {
     pub(crate) human: Option<&'a dyn crate::interaction::HumanChannel>,
     pub(crate) pause_after_explore: bool,
     pub(crate) final_turn_tools: &'a [&'a str],
+    pub(crate) host_tools: Option<&'a dyn crate::solve_loop::SolveHostHooks>,
 }
 
 pub(crate) struct LegResult {
@@ -212,6 +213,7 @@ pub fn run_agent_loop(
             human: None,
             pause_after_explore: false,
             final_turn_tools: &[],
+            host_tools: None,
         },
     )
 }
@@ -245,6 +247,13 @@ pub(crate) fn run_turn_leg(
     }
     if params.human.is_some() {
         tool_specs.push(crate::interaction::ask_user_tool_spec());
+    }
+    if let Some(hooks) = params.host_tools {
+        for spec in hooks.extra_tool_specs() {
+            if !tool_specs.iter().any(|existing| existing.name == spec.name) {
+                tool_specs.push(spec);
+            }
+        }
     }
     let started = Instant::now();
     let mut messages = std::mem::take(&mut params.initial_messages);

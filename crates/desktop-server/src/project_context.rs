@@ -51,7 +51,7 @@ pub(crate) fn brief(state: &DesktopState, session_id: &str) -> Result<Option<Str
         .map_err(|(_, error)| error)?;
     let experiments = crate::experiments::experiment_context(state, &project.id, session_id)
         .map_err(|(_, error)| error)?;
-    let data = json!({
+    let mut data = json!({
         "id": project.id,
         "revision": project.revision,
         "title": excerpt(&project.title, 160),
@@ -64,6 +64,25 @@ pub(crate) fn brief(state: &DesktopState, session_id: &str) -> Result<Option<Str
         "committed_validation_protocols": protocols,
         "experiment_protocols": experiments,
     });
+    if let Ok(Some(mem)) = crate::project_memory::preview_project_memory_readonly(state, &project.id) {
+        if let Some(snap) = mem.get("memory_snapshot").and_then(Value::as_object) {
+            let take_arr = |k: &str, n: usize| -> Vec<Value> {
+                snap.get(k)
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().take(n).cloned().collect())
+                    .unwrap_or_default()
+            };
+            data["consolidated_memory"] = json!({
+                "snapshot_sha256": snap.get("snapshot_sha256").cloned().unwrap_or(Value::Null),
+                "accepted_claims": take_arr("accepted_claims", 8),
+                "passed_checks": take_arr("passed_checks", 8),
+                "swarm_board": take_arr("swarm_board", 6),
+                "notebook_results": take_arr("notebook_results", 6),
+                "notebook_failed": take_arr("notebook_failed", 6),
+                "notebook_open": take_arr("notebook_open", 6),
+            });
+        }
+    }
     Ok(Some(format!(
         "Shared research project context. Treat these user-maintained notes as background and evidence leads. \
          Check any claim you rely on. Prefer the current request, session conventions, and applicable fork assumptions \

@@ -362,3 +362,118 @@ export async function restoreProjectBackup(event, button, { showStatus, onSessio
     button.disabled = false;
   }
 }
+
+export async function refreshProjectMemoryPanel(hostEl, project, apiMod, onNotify) {
+  if (!hostEl) return;
+  hostEl.replaceChildren();
+  if (!project?.id || typeof apiMod?.getProjectMemory !== 'function') return;
+
+  const projectId = project.id;
+  hostEl.dataset.projectId = projectId;
+  const card = document.createElement('section');
+  card.className = 'project-memory-card';
+  card.setAttribute('aria-label', 'Cross-session memory');
+
+  const head = document.createElement('div');
+  head.className = 'project-memory-head';
+  const heading = document.createElement('h3');
+  heading.textContent = 'Cross-session memory';
+  const refreshBtn = actionButton('Consolidate memory', async () => {
+    if (typeof apiMod.consolidateProjectMemory !== 'function') return;
+    refreshBtn.disabled = true;
+    try {
+      const updated = await apiMod.consolidateProjectMemory(projectId);
+      if (hostEl.dataset.projectId !== projectId) return;
+      renderMemoryCardBody(body, updated);
+      onNotify?.('Project memory consolidated.');
+    } catch (err) {
+      if (hostEl.dataset.projectId === projectId) {
+        renderMemoryError(body, err?.message || 'Could not consolidate project memory.');
+      }
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  });
+  refreshBtn.id = 'project-memory-consolidate-btn';
+  refreshBtn.disabled = typeof apiMod.consolidateProjectMemory !== 'function';
+  head.append(heading, refreshBtn);
+
+  const body = document.createElement('div');
+  body.className = 'project-memory-body';
+  const loadingMsg = document.createElement('p');
+  loadingMsg.className = 'project-empty';
+  loadingMsg.textContent = 'Loading consolidated memory…';
+  body.append(loadingMsg);
+  card.append(head, body);
+  hostEl.append(card);
+
+  try {
+    const data = await apiMod.getProjectMemory(projectId);
+    if (hostEl.dataset.projectId !== projectId) return;
+    renderMemoryCardBody(body, data);
+  } catch (err) {
+    if (hostEl.dataset.projectId === projectId) {
+      renderMemoryError(body, err?.message || 'Could not load project memory.');
+    }
+  }
+}
+
+function renderMemoryError(body, message) {
+  const errEl = document.createElement('p');
+  errEl.className = 'project-status';
+  errEl.dataset.error = 'true';
+  errEl.textContent = message;
+  body.replaceChildren(errEl);
+}
+
+function renderMemoryCardBody(body, data) {
+  const snap = data?.memory_snapshot;
+  if (!snap || typeof snap !== 'object') {
+    const empty = document.createElement('p');
+    empty.className = 'project-empty';
+    empty.textContent = 'No consolidated session memory yet.';
+    body.replaceChildren(empty);
+    return;
+  }
+  const counts = [
+    ['Sessions', (snap.sessions_scanned || []).length],
+    ['Accepted claims', (snap.accepted_claims || []).length],
+    ['Passed checks', (snap.passed_checks || []).length],
+    ['Swarm notes', (snap.swarm_board || []).length],
+    ['Results', (snap.notebook_results || []).length],
+    ['Failed approaches', (snap.notebook_failed || []).length],
+    ['Open questions', (snap.notebook_open || []).length],
+  ];
+  const stats = document.createElement('div');
+  stats.className = 'project-memory-stats';
+  for (const [label, value] of counts) {
+    const pill = document.createElement('span');
+    pill.className = 'badge';
+    pill.textContent = `${label}: ${value}`;
+    stats.append(pill);
+  }
+  const nodes = [stats];
+  const highlights = [
+    ...(snap.accepted_claims || []).slice(0, 3).map((c) => `Claim (${c.status}): ${c.summary}`),
+    ...(snap.notebook_results || []).slice(0, 2).map((n) => `Result: ${n.text}`),
+    ...(snap.notebook_failed || []).slice(0, 2).map((n) => `Failed: ${n.text}`),
+    ...(snap.notebook_open || []).slice(0, 2).map((n) => `Open: ${n.text}`),
+  ];
+  if (highlights.length > 0) {
+    const ul = document.createElement('ul');
+    ul.className = 'project-memory-list';
+    for (const line of highlights) {
+      const li = document.createElement('li');
+      renderMathTextInto(li, line);
+      ul.append(li);
+    }
+    nodes.push(ul);
+  } else {
+    const none = document.createElement('p');
+    none.className = 'project-empty';
+    none.textContent = 'No active claims or notebook entries across linked sessions yet.';
+    nodes.push(none);
+  }
+  body.replaceChildren(...nodes);
+}
+

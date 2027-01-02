@@ -3,6 +3,8 @@ name: Workbench checks
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +35,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 scripts/check_file_length.py --base "origin/$BASE_REF"
+      - name: Check the files this push touches
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 scripts/check_file_length.py --base "$BEFORE_SHA"
       - name: Check browser and Rust shard partitioning
         run: python3 -m unittest crates/desktop-server/tests/test_workbench_browser_shards.py
       - name: Check real core.exe tests run only in the e2e slice
@@ -399,7 +406,7 @@ jobs:
     name: Research workflows on Windows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [file-length, rust-tests, browser]
+    needs: [file-length, rust-tests, browser, linux-checks]
     if: always()
     steps:
       - name: Require all checks to pass
@@ -407,9 +414,10 @@ jobs:
           FILE_LENGTH: ${{ needs.file-length.result }}
           RUST_TESTS: ${{ needs.rust-tests.result }}
           BROWSER: ${{ needs.browser.result }}
+          LINUX_CHECKS: ${{ needs.linux-checks.result }}
         run: |
-          echo "file-length=$FILE_LENGTH rust-tests=$RUST_TESTS browser=$BROWSER"
-          if [[ "$FILE_LENGTH" != "success" || "$RUST_TESTS" != "success" || "$BROWSER" != "success" ]]; then
+          echo "file-length=$FILE_LENGTH rust-tests=$RUST_TESTS browser=$BROWSER linux-checks=$LINUX_CHECKS"
+          if [[ "$FILE_LENGTH" != "success" || "$RUST_TESTS" != "success" || "$BROWSER" != "success" || "$LINUX_CHECKS" != "success" ]]; then
             echo "One or more upstream workbench checks did not succeed." >&2
             exit 1
           fi

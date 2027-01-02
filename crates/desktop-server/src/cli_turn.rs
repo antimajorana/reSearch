@@ -289,6 +289,8 @@ pub(crate) fn run_cli_turn(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        core.env
+            .insert(cli_route::core_tools::CORE_GUIDED_ACTION_ENV.into(), ga.to_string());
         start_fields["guided_action"] = json!(ga);
     }
     let tool_config = match kind {

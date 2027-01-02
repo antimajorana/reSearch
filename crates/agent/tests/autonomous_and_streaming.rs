@@ -210,6 +210,7 @@ fn autonomous_loop_rejects_consults_strategist_revises_accepts_and_resumes_lossl
         strategist: Some((&strategist, "claude-haiku-4-5")),
         delegation: None,
         human: None,
+        host_tools: None,
     };
     let cfg = AgentConfig {
         prompt: "Compute the Kitaev chain excitation gap at mu = 0.".into(),
@@ -267,7 +268,7 @@ fn autonomous_loop_rejects_consults_strategist_revises_accepts_and_resumes_lossl
         "anthropic-messages",
         vec![anthropic_text_reply("v-3", r#"{"verdict":"accepted","summary":"Follow-up sound","issues":[]}"#)],
     );
-    let roles_leg2 = AutonomousRoles { verifier: Some((&verifier_leg2, "claude-haiku-4-5")), strategist: None, delegation: None, human: None };
+    let roles_leg2 = AutonomousRoles { verifier: Some((&verifier_leg2, "claude-haiku-4-5")), strategist: None, delegation: None, human: None, host_tools: None };
     let resume_cfg = ResumeConfig {
         prompt: "What happens for |mu| > 2t?".into(),
         model_requested: "claude-haiku-4-5".into(),
@@ -323,7 +324,7 @@ fn autonomous_loop_emits_warning_instead_of_discarding_when_verifier_rounds_exha
             anthropic_text_reply("v2", r#"{"verdict":"rejected","summary":"Still missing bound","issues":[{"severity":"error","message":"Unbounded operator"}]}"#),
         ],
     );
-    let roles = AutonomousRoles { verifier: Some((&verifier, "claude-haiku-4-5")), strategist: None, delegation: None, human: None };
+    let roles = AutonomousRoles { verifier: Some((&verifier, "claude-haiku-4-5")), strategist: None, delegation: None, human: None, host_tools: None };
     let cfg = AgentConfig {
         prompt: "Prove operator bound.".into(),
         model_requested: "claude-haiku-4-5".into(),
@@ -547,7 +548,7 @@ fn interactive_hitl_plan_steer_explore_pause_and_resume_work_losslessly() {
         }),
         ..Default::default()
     };
-    let roles = AutonomousRoles { verifier: None, strategist: None, delegation: Some(delegation), human: Some(&human) };
+    let roles = AutonomousRoles { verifier: None, strategist: None, delegation: Some(delegation), human: Some(&human), host_tools: None };
     let cfg = AgentConfig {
         prompt: "Find Kitaev gap.".into(), model_requested: "claude-haiku-4-5".into(), model: "claude-haiku-4-5".into(),
         system_prompt: RESEARCH_SYSTEM_PROMPT.into(), max_turns: 8, max_tokens: DEFAULT_MAX_TOKENS,
@@ -573,7 +574,7 @@ fn interactive_hitl_plan_steer_explore_pause_and_resume_work_losslessly() {
     }
 
     let solver2 = MockTransport::new("anthropic-messages", vec![anthropic_text_reply("m4", "Follow-up complete.")]);
-    let roles2 = AutonomousRoles { verifier: None, strategist: None, delegation: None, human: Some(&human) };
+    let roles2 = AutonomousRoles { verifier: None, strategist: None, delegation: None, human: Some(&human), host_tools: None };
     let rcfg = ResumeConfig {
         prompt: "Check mu != 0.".into(), model_requested: "claude-haiku-4-5".into(), model: "claude-haiku-4-5".into(),
         system_prompt: None, max_turns: 4, max_tokens: DEFAULT_MAX_TOKENS,

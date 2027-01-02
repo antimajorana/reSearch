@@ -80,6 +80,8 @@ struct CoreServer {
     harvest_previews: Option<HarvestPreviews>,
     /// Profile-appropriate MCP server instructions.
     instructions: &'static str,
+    /// Optional guided `Work together` action enforced server-side on `call_tool`.
+    guided_action: Option<String>,
 }
 
 impl ServerHandler for CoreServer {
@@ -113,10 +115,13 @@ impl ServerHandler for CoreServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let name = request.name.to_string();
+        if let Err(why) = mcp_server::guided_gate::check_guided_tool_allowed(self.guided_action.as_deref(), &name) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!("DENIED: {why}"))]).into());
+        }
         let router = self.router.clone();
         let caller = self.caller.clone();
         let previews = self.harvest_previews.clone();
-        let name = request.name.to_string();
         let mut arg_map = request.arguments.unwrap_or_default();
         mcp_server::schema::denormalize_mcp_tool_args(&name, &mut arg_map);
         let args = Value::Object(arg_map);
@@ -497,11 +502,12 @@ fn build_router() -> Result<(Router, Option<HarvestPreviews>), String> {
     Ok((Router::new(registry, policy, ledger, &session, approver), None))
 }
 
-/// Resolve the fixed caller identity for this server process: `antigravity:<session>` when
-/// `CORE_CALLER_ROUTE` is `"antigravity"`, and `claude-code-cli:<session>` otherwise.
+/// Resolve the fixed caller identity for this server process: `antigravity:<session>` for
+/// `"antigravity"`, `codex-cli:<session>` for `"codex-cli"`, and `claude-code-cli:<session>` otherwise.
 fn resolve_caller(session: &str, route_env: Option<&str>) -> String {
     let route = match route_env {
         Some("antigravity") => "antigravity",
+        Some("codex-cli") => "codex-cli",
         _ => "claude-code-cli",
     };
     format!("{route}:{session}")
@@ -530,15 +536,16 @@ async fn main() {
     };
     let router = Arc::new(router);
     // The route that started this server (it labels every tool call and is part of each
-    // approval digest): `CORE_CALLER_ROUTE=antigravity` on the Antigravity route; anything
-    // else, or nothing, is the Claude Code route as before. Under `CORE_SOLVE_ROLE=verifier`,
+    // approval digest): `CORE_CALLER_ROUTE=antigravity` or `codex-cli`; anything else, or
+    // nothing, is the Claude Code route as before. Under `CORE_SOLVE_ROLE=verifier`,
     // pin caller identity to `verifier:solve` so solve policy and verifier audit match.
     let caller = if is_solve_verifier {
         SOLVE_VERIFIER_CALLER.to_string()
     } else {
         resolve_caller(router.session(), std::env::var("CORE_CALLER_ROUTE").ok().as_deref())
     };
-    let server = CoreServer { router, caller, harvest_previews, instructions };
+    let guided_action = env(cli_route::core_tools::CORE_GUIDED_ACTION_ENV);
+    let server = CoreServer { router, caller, harvest_previews, instructions, guided_action };
     match server.serve(rmcp::transport::io::stdio()).await {
         Ok(running) => {
             if let Err(e) = running.waiting().await {
@@ -561,6 +568,7 @@ mod tests {
     #[test]
     fn resolve_caller_maps_known_routes_and_defaults_unknown() {
         assert_eq!(resolve_caller("s-1", Some("antigravity")), "antigravity:s-1");
+        assert_eq!(resolve_caller("s-1", Some("codex-cli")), "codex-cli:s-1");
         assert_eq!(resolve_caller("s-1", Some("claude-code-cli")), "claude-code-cli:s-1");
         assert_eq!(resolve_caller("s-1", None), "claude-code-cli:s-1");
         assert_eq!(resolve_caller("s-1", Some("")), "claude-code-cli:s-1");

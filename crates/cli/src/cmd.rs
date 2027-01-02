@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage:
-  re-search run --prompt TEXT [--route cli|api] [--provider anthropic|openai|ollama|gemini] [--model MODEL]
-                [--python EXE] [--claude EXE] [--core-exe EXE] [--data-dir DIR]
+  re-search run --prompt TEXT [--route cli|claude-cli|codex-cli|antigravity|api] [--provider anthropic|openai|ollama|gemini] [--model MODEL]
+                [--python EXE] [--claude EXE] [--codex EXE] [--agy EXE] [--core-exe EXE] [--data-dir DIR]
                 [--worker-script PY] [--api-base URL] [--max-turns N] [--max-tokens N]
                 [--workspace DIR] [--enable-research-tools true|false]
                 [--verification-mode true|false] [--calculation-mode true|false]
@@ -52,13 +52,15 @@ environment (RE_SEARCH_* preferred, RESEARCH_CORE_* fallback):
   RE_SEARCH_ALLOW_CLAUDE_ENV_AUTH=1  start the Claude CLI route although ANTHROPIC_API_KEY,
       ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}
       is set (otherwise refused: the CLI would bill that instead of your Claude subscription)
+  RE_SEARCH_ALLOW_CODEX_ENV_AUTH=1   start the Codex CLI route although OPENAI_API_KEY or
+      CODEX_API_KEY is set (otherwise refused to avoid alternate API billing)
   RE_SEARCH_ALLOW_AGY_ENV_AUTH=1  start the Antigravity CLI route although GEMINI_API_KEY,
       GOOGLE_GEMINI_BASE_URL or AGY_ADC_AUTH is set (otherwise refused: the CLI may use an API
       key, custom endpoint or ADC instead of your Google plan login)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Route {
-    Cli,
+pub(crate) enum Route {
+    Cli(session::CliVendor),
     Api,
 }
 
@@ -74,14 +76,18 @@ fn env_path_any(names: &[&str]) -> Option<PathBuf> {
     names.iter().find_map(|name| env_path(name))
 }
 
-fn parse_route(flag: Option<String>) -> Result<Route, String> {
+pub(crate) fn parse_route(flag: Option<String>) -> Result<Route, String> {
     let raw = flag
         .or_else(|| env_str_any(&["RE_SEARCH_ROUTE", "RESEARCH_CORE_ROUTE"]))
         .unwrap_or_else(|| "cli".to_string());
     match raw.trim() {
-        "cli" => Ok(Route::Cli),
+        "cli" | "claude-cli" => Ok(Route::Cli(session::CliVendor::Claude)),
+        "codex-cli" | "codex" => Ok(Route::Cli(session::CliVendor::Codex)),
+        "antigravity" | "agy" => Ok(Route::Cli(session::CliVendor::Antigravity)),
         "api" => Ok(Route::Api),
-        other => Err(format!("unknown --route `{other}` (expected `cli` or `api`)\n{USAGE}")),
+        other => Err(format!(
+            "unknown --route `{other}` (expected `cli`, `claude-cli`, `codex-cli`, `antigravity`, or `api`)\n{USAGE}"
+        )),
     }
 }
 
@@ -303,62 +309,51 @@ fn run_command(mut flags: HashMap<String, String>, data_dir: PathBuf) -> Result<
     let exe_dir = exe.parent().ok_or("executable has no directory")?;
 
     match route {
-        Route::Cli => {
+        Route::Cli(vendor) => {
             for disallowed in [
-                "provider",
-                "api-base",
-                "max-turns",
-                "max-tokens",
-                "workspace",
-                "enable-research-tools",
-                "verification-mode",
-                "calculation-mode",
-                "conventions",
-                "arxiv-base",
-                "inspire-base",
-                "crossref-base",
-                "s2-base",
-                "openalex-base",
+                "provider", "api-base", "max-turns", "max-tokens", "workspace",
+                "enable-research-tools", "verification-mode", "calculation-mode",
+                "conventions", "arxiv-base", "inspire-base", "crossref-base",
+                "s2-base", "openalex-base",
             ] {
                 if flags.contains_key(disallowed) {
                     return Err(format!("--{disallowed} is only supported with --route api\n{USAGE}"));
                 }
             }
+            let expected_flag = vendor.flag_name();
+            for other in ["claude", "codex", "agy"] {
+                if other != expected_flag && flags.contains_key(other) {
+                    return Err(format!("--{other} cannot be used with this CLI route; use --{expected_flag}\n{USAGE}"));
+                }
+            }
             let model = match flags.remove("model") {
                 Some(m) if m.trim().is_empty() => return Err("model name is empty".to_string()),
                 Some(m) => m.trim().to_string(),
-                None => "haiku".to_string(),
+                None => vendor.default_model().to_string(),
             };
             let python_flag = flags.remove("python");
-            let claude_flag = flags.remove("claude");
+            let cli_flag = flags.remove(expected_flag);
             let core_exe_flag = flags.remove("core-exe");
             let worker_script_flag = flags.remove("worker-script");
             reject_unknown_flags(&flags)?;
 
             let core_exe = find_core_exe(core_exe_flag, exe_dir)?;
+            let cli_exe = match (vendor, cli_flag) {
+                (_, Some(p)) => PathBuf::from(p),
+                (session::CliVendor::Claude, None) => find_claude()?,
+                (v, None) => v.locate(None)?,
+            };
             let opts = session::RunOpts {
-                prompt,
-                model,
-                // `absolute`, not `canonicalize`: no verbatim `\\?\` prefix, which Python and
-                // the CLI handle badly in working directories.
+                vendor, prompt, model, cli_exe, core_exe,
                 data_dir: std::path::absolute(&data_dir).map_err(|e| e.to_string())?,
-                python: resolve_python(python_flag, exe_dir)
-                    .ok_or("no Python: pass --python or set RE_SEARCH_PYTHON")?,
-                claude: match claude_flag {
-                    Some(p) => PathBuf::from(p),
-                    None => find_claude()?,
-                },
-                core_exe,
-                worker_script: match worker_script_flag {
-                    Some(p) => PathBuf::from(p),
-                    None => find_worker_script(exe_dir)?,
-                },
+                python: resolve_python(python_flag, exe_dir).ok_or("no Python: pass --python or set RE_SEARCH_PYTHON")?,
+                worker_script: match worker_script_flag { Some(p) => PathBuf::from(p), None => find_worker_script(exe_dir)? },
             };
             std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
             session::run(&opts)
         }
         Route::Api => {
-            for disallowed in ["claude", "core-exe"] {
+            for disallowed in ["claude", "codex", "agy", "core-exe"] {
                 if flags.contains_key(disallowed) {
                     return Err(format!("--{disallowed} cannot be used with --route api\n{USAGE}"));
                 }

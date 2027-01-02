@@ -27,6 +27,8 @@ pub const CORE_TOOL_PROFILE_ENV: &str = "CORE_TOOL_PROFILE";
 pub const CORE_SOLVE_ROLE_ENV: &str = "CORE_SOLVE_ROLE";
 /// Role value activating the host-scoped Solve verifier tool surface over MCP.
 pub const CORE_SOLVE_ROLE_VERIFIER: &str = "verifier";
+/// Optional guided `Work together` action enforced server-side by `core`.
+pub const CORE_GUIDED_ACTION_ENV: &str = "CORE_GUIDED_ACTION";
 
 /// Host bindings for `CORE_TOOL_PROFILE=solve/1` + `CORE_SOLVE_ROLE=verifier`.
 pub struct SolveVerifierHost {
@@ -162,6 +164,9 @@ fn cli_title_handler() -> Arc<dyn ToolHandler> {
     })
 }
 
+#[path = "core_tools_ext.rs"]
+mod core_tools_ext;
+
 /// Register the tools for `profile_name` plus MCP `set_session_title`, with optional Solve check
 /// host bindings, returning the profile's policy. Fails closed if `profile_name` is unbuilt or unknown.
 pub fn register_core_tools_for_profile_with_solve(
@@ -173,17 +178,19 @@ pub fn register_core_tools_for_profile_with_solve(
     solve_check: Option<SolveCheckHost>,
 ) -> Result<Policy, String> {
     let profile = lookup_profile(profile_name).map_err(|e| e.to_string())?;
-    register_profile(
+    let mut policy = register_profile(
         &profile,
         registry,
-        env,
+        Arc::clone(&env),
         ProfileHostTools {
             sympy_epoch,
             sympy_handler,
             session_title_handler: Some(cli_title_handler()),
             solve_check,
         },
-    )
+    )?;
+    core_tools_ext::register_extended_cli_tools(registry, &mut policy, &env, profile_name);
+    Ok(policy)
 }
 
 /// Register the tools for `profile_name` plus MCP `set_session_title`, returning the profile's
@@ -294,8 +301,15 @@ pub fn core_tool_set(research: Option<Arc<ResearchEnv>>) -> CoreToolSet {
 ///
 /// Used where a tool config must name the tools (Antigravity's `enabledTools`).
 pub fn core_tool_ids_for(core_env: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    let data_dir = core_env
+        .get("CORE_DATA_DIR")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("re-search-no-mcp-dir"));
     if is_solve_verifier_role(core_env) {
-        let env = Arc::new(ResearchEnv::new(std::env::temp_dir()));
+        let env = Arc::new(ResearchEnv::new(data_dir));
         return match core_verifier_tool_set(env) {
             Ok(set) => set.defs.into_iter().map(|d| d.id).collect(),
             Err(_) => core_tool_set(None).defs.into_iter().map(|d| d.id).collect(),
@@ -307,14 +321,14 @@ pub fn core_tool_ids_for(core_env: &std::collections::BTreeMap<String, String>) 
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let env = Arc::new(ResearchEnv::new(std::env::temp_dir()));
+        let env = Arc::new(ResearchEnv::new(data_dir));
         return match core_tool_set_for_profile(env, profile_name) {
             Ok(set) => set.defs.into_iter().map(|d| d.id).collect(),
             Err(_) => core_tool_set(None).defs.into_iter().map(|d| d.id).collect(),
         };
     }
     let research = core_env.get("CORE_ENABLE_RESEARCH_TOOLS").is_some_and(|v| v == "1");
-    let env = research.then(|| Arc::new(ResearchEnv::new(std::env::temp_dir())));
+    let env = research.then(|| Arc::new(ResearchEnv::new(data_dir)));
     core_tool_set(env).defs.into_iter().map(|d| d.id).collect()
 }
 
@@ -348,9 +362,9 @@ mod tests {
 
     #[test]
     fn research_set_adds_the_research_tools_and_policy() {
-        let set = core_tool_set(Some(Arc::new(ResearchEnv::new(std::env::temp_dir()))));
+        let set = core_tool_set(Some(Arc::new(ResearchEnv::new(std::env::temp_dir().join("re-search-no-mcp-dir")))));
         let ids: Vec<&str> = set.defs.iter().map(|d| d.id.as_str()).collect();
-        for id in ["sympy_eval", "ledger_note", "fs_read", "fs_write", "arxiv_search", "literature_search", "tex_audit", "record_paper_map", "record_paper_summary", "record_paper_branch", "record_paper_conventions"] {
+        for id in ["sympy_eval", "ledger_note", "fs_read", "fs_write", "arxiv_search", "literature_search", "tex_audit", "record_paper_map", "record_paper_summary", "record_paper_branch", "record_paper_conventions", "lean_verify", "external_cas_eval"] {
             assert!(ids.contains(&id), "{id} missing from {ids:?}");
         }
         assert_eq!(set.policy_version, research_tools::RESEARCH_POLICY_VERSION);
@@ -358,21 +372,23 @@ mod tests {
 
     #[test]
     fn profile_set_builds_known_profiles_and_rejects_unbuilt() {
-        let env = Arc::new(ResearchEnv::new(std::env::temp_dir()));
+        let env = Arc::new(ResearchEnv::new(std::env::temp_dir().join("re-search-no-mcp-dir")));
         let r1 = core_tool_set_for_profile(Arc::clone(&env), PROFILE_RESEARCH_V1).unwrap();
         let i1 = core_tool_set_for_profile(
             Arc::clone(&env),
             research_tools::tool_profile::PROFILE_INVESTIGATION_V1,
         )
         .unwrap();
-        assert_eq!(r1.defs, i1.defs);
+        assert_eq!(r1.defs.len(), i1.defs.len() + 2);
+        assert!(r1.defs.iter().any(|d| d.id == "lean_verify") && r1.defs.iter().any(|d| d.id == "external_cas_eval"));
+        assert!(!i1.defs.iter().any(|d| d.id == "lean_verify" || d.id == "external_cas_eval"));
         assert_eq!(r1.defs, core_tool_set(Some(Arc::clone(&env))).defs);
         let s1 = core_tool_set_for_profile(
             Arc::clone(&env),
             research_tools::tool_profile::PROFILE_SOLVE_V1,
         )
         .unwrap();
-        assert_eq!(s1.defs.len(), 17);
+        assert_eq!(s1.defs.len(), 19);
         assert_eq!(s1.policy_version, research_tools::SOLVE_POLICY_VERSION);
         let e1 = core_tool_set_for_profile(
             Arc::clone(&env),
@@ -392,12 +408,15 @@ mod tests {
             research_tools::tool_profile::PROFILE_SOLVE_V1.to_string(),
         )]);
         let ids = core_tool_ids_for(&env);
-        let expected: Vec<String> = research_tools::tool_profile::solve_v1()
+        let mut expected: Vec<String> = research_tools::tool_profile::solve_v1()
             .mcp_defs()
             .into_iter()
             .map(|d| d.id)
             .collect();
-        assert_eq!(ids.len(), 17);
+        expected.push("external_cas_eval".to_string());
+        expected.push("lean_verify".to_string());
+        expected.sort();
+        assert_eq!(ids.len(), 19);
         assert_eq!(ids, expected);
         assert!(ids.iter().any(|id| id == builtin::SET_SESSION_TITLE));
         for forbidden in ["doc_ingest", "ledger_append", "lean_check", "fs_write", "search_formal_library"] {

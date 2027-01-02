@@ -409,6 +409,13 @@ pub fn preview_project_memory_readonly(state: &DesktopState, project_id: &str) -
     Ok(Some(json!({ "project_id": project_id, "memory_md": memory_md, "memory_snapshot": snapshot })))
 }
 
+/// Auto-consolidate project memory if `session_id` is linked to a project (best-effort).
+pub fn maybe_auto_consolidate_for_session(state: &DesktopState, session_id: &str) {
+    if let Ok(Some(project)) = crate::projects::project_for_session(state, session_id) {
+        let _ = consolidate_project_memory(state, &project.id);
+    }
+}
+
 /// `POST /api/projects/{id}/consolidate-memory`
 pub(crate) fn handle_consolidate(state: &DesktopState, id: &str) -> ApiResult {
     let (memory_md, snapshot) = consolidate_project_memory(state, id)?;

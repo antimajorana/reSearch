@@ -110,6 +110,14 @@ export function prepareProjectBackup(id) {
   return rawJson('POST', projectPath(id, '/backup'), {});
 }
 
+export function getProjectMemory(id) {
+  return rawJson('GET', projectPath(id, '/memory'));
+}
+
+export function consolidateProjectMemory(id) {
+  return rawJson('POST', projectPath(id, '/consolidate-memory'), {});
+}
+
 export function updateProject(id, payload) {
   return rawJson('PUT', projectPath(id), payload);
 }

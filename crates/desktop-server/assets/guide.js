@@ -11,16 +11,16 @@ const GUIDE_SECTIONS = [
     items: [
       [b('Providers & Effort:'), ' Open ', i('Settings -> Providers'), ' to add an API key, sign in with ChatGPT, or use Claude Code, Codex CLI, Antigravity CLI, or Ollama. Choose provider, model, and reasoning effort beside Send.'],
       [b('Paper Workspace:'), ' Choose ', i('Research options → Workspace'), ' to attach your manuscript folder. Use ', i('Attach'), ' to ingest individual papers.'],
-      ['Open ', i('Projects'), ' to keep a question, notation, papers, and findings across sessions. Its ', i('Findings'), ' tab includes validation criteria, and ', i('Experiments'), ' compares approaches. Solve and Explore inherit pinned conventions unless overridden per session.'],
-      [b('Review mode under Research options.'), ' ', c('Direct'), ' (single-pass), ', c('Verified'), ' (Orchestrator, calculation guard, and Independent Verifier), ', c('Deep'), ' (adds Research Strategist diagnosis & recovery), or ', c('Interactive'), ' (plan approval & branch selection).'],
+      ['Open ', i('Projects'), ' to keep a question, notation, papers, findings, and auto-consolidated ', b('Cross-session memory'), ' across sessions (injected into project turns). Its ', i('Findings'), ' tab includes validation criteria, and ', i('Experiments'), ' compares approaches. Solve and Explore inherit pinned conventions unless overridden per session.'],
+      [b('Review mode under Research options.'), ' ', c('Direct'), ' (single-pass), ', c('Verified'), ' (Orchestrator, calculation guard, and Independent Verifier), ', c('Deep'), ' (adds Research Strategist diagnosis & recovery), or ', c('Interactive'), ' (plan approval & ', c('Pause on Explore'), ' branch selection).'],
     ],
   },
   {
     title: 'Research agents, sandboxes, CAS & MCP',
     items: [
-      [b('Specialist Workers:'), ' Orchestrator delegates work to isolated ', i('Compute'), ' (SymPy), ', i('Literature'), ' (arXiv/Crossref/INSPIRE/S2), ', i('Lean Prover'), ' (', c('lean_verify'), ' with ', c('#print axioms'), ' anti-cheat checks), ', i('Parallel Explorer'), ' (', c('explore_approaches'), ' parallel approach swarm), and Investigation ', i('Paper Reader'), ' workers. Primary and worker model overrides live in ', i('Agents'), '.'],
+      [b('Specialist Workers:'), ' Orchestrator exposes ', c('lean_verify'), ' (with ', c('#print axioms'), ' and structured tactic goal states), ', c('external_cas_eval'), ', ', c('mcp_ext__*'), ', and ', c('explore_approaches'), ' (parallel approach swarm with mechanical scoring & ', c('recommended_branch'), ') across Research, Solve, and CLI routes, alongside ', i('Compute'), ', ', i('Literature'), ', and ', i('Paper Reader'), ' workers. Primary and worker overrides live in ', i('Agents'), '.'],
       [b('Sandboxed Compute & External CAS:'), ' Local code execution runs inside OS sandboxes (Linux ', c('bubblewrap'), ', macOS ', c('sandbox-exec'), ', Windows ', c('AppContainer'), ') with an isolated Python/SymPy/NumPy worker. Installed external CAS engines (', c('SageMath'), ', ', c('PARI/GP'), ', ', c('Cadabra2'), ', ', c('FORM'), ', ', c('Julia'), ', ', c('Maxima'), ') are detected under ', i('Settings -> Advanced'), '.'],
-      [b('Outbound stdio MCP:'), ' Configure external stdio MCP tool servers in ', c('mcp_servers.json'), ' under ', i('Settings -> Advanced'), ', with explicit ', c('env_allowlist'), ' filtering.'],
+      [b('Outbound stdio MCP:'), ' Configure external stdio MCP tool servers in ', c('mcp_servers.json'), ' under ', i('Settings -> Advanced'), ', with explicit ', c('env_allowlist'), ' filtering and comma-safe argument parsing.'],
       ['To create a specialist, describe its task in ', i('Agents'), ', choose ', i('Draft instructions'), ', then review and save.'],
       [b('Constructive Rejection Recovery:'), ' If verification cannot accept a draft, the Verifier verdict card summarizes what is solid and offers ', c('Try Another Approach'), ', ', c('Fix Flagged Issues'), ', or ', c('Discuss in Explain'), '.'],
     ],
@@ -28,13 +28,13 @@ const GUIDE_SECTIONS = [
   {
     title: 'Steering and follow-up questions',
     items: [
-      ['In ', i('Solve'), ', enter a problem, enable ', b('Work together'), ' (with tools and CLI parity across ', c('Claude Code'), ', ', c('Codex CLI'), ', and ', c('Antigravity'), '), and choose ', b('Compare approaches'), '. Select a method or write your own, add constraints, then choose ', b('Take first step'), '.'],
+      ['In ', i('Solve'), ', enter a problem, enable ', b('Work together'), ' (with server-gated tools and CLI parity across ', c('Claude Code'), ', ', c('Codex CLI'), ', and ', c('Antigravity'), '), and choose ', b('Compare approaches'), '. Select a method or write your own, add constraints, then choose ', b('Take first step'), '.'],
       ['Each turn waits for your next instruction. Use ', b('Explain'), ' to unpack a step, ', b('Revise step'), ' to challenge it, ', b('Check my work'), ' to test your reasoning, or ', b('Recap'), ' to review progress. Choose ', b('Other approaches'), ' to reconsider your method, or ', b('Challenge me'), ' for a critical question.'],
       ['Save assumptions, results, failed approaches, and questions in ', b('Notebook'), '. Use ', b('Branch here'), ' on an exchange to explore another direction, and compare paths in ', b('Branches'), '.'],
       [b('Check algebra'), ' tests polynomial identities locally. ', b('Second opinion'), ' sends the step and its context to a different model on request.'],
       ['Choose ', b('Try a benchmark problem'), ' during setup to practice on known or open problems. Use ', b('Evaluate'), ' to reveal the reference and save your assessment.'],
       [b('Live Steering:'), ' During an in-core turn, Submit becomes ', c('Steer'), ' so you can redirect the agent at its next step without aborting.'],
-      [b('Plan & Explore Checkpoints:'), ' ', c('Interactive'), ' mode and ', c('Pause on Explore'), ' pause for branch comparison or convention decisions.'],
+      [b('Plan & Explore Checkpoints:'), ' ', c('Interactive'), ' mode and ', c('Pause on Explore'), ' (under ', i('Research options'), ') pause for branch comparison or convention decisions.'],
       [b('Explain Tab:'), ' Ask clarifying questions or click ', c('Explain in Detail'), ' on any Proof-DAG node without altering the ledger, then promote notes via ', c('Pin to Conventions'), ' or ', c('Send to Orchestrator'), '.'],
     ],
   },

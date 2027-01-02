@@ -2,8 +2,8 @@
         <section id="panel-sources" class="canvas-panel" role="tabpanel" aria-labelledby="tab-sources">
           <div class="sources-layout">
             <p class="sources-subtitle">Search cited session papers &amp; online databases (arXiv, INSPIRE, Crossref, S2)</p>
-            <h3 class="rail-section-label" style="margin:0;padding:2px 0;">Sources Used</h3>
-            <div id="used-sources-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <h3 class="rail-section-label ui-section-tight">Sources Used</h3>
+            <div id="used-sources-list" class="ui-stack-sm"></div>
             <details class="dag-detail-card formal-library" hidden>
               <summary>Formal library</summary>
               <form id="formal-library-form" autocomplete="off">
@@ -17,7 +17,7 @@
               <div id="formal-library-results"></div>
             </details>
             <form id="literature-search-form" class="dag-detail-card" autocomplete="off">
-              <div style="display:flex;gap:6px;margin-bottom:8px;">
+              <div class="ui-row-gap-sm ui-mb-sm">
                 <select id="lit-source-select" class="compact-select" aria-label="Literature database">
                   <option value="arxiv">arXiv</option>
                   <option value="inspire">INSPIRE-HEP</option>
@@ -27,7 +27,7 @@
                 <input id="lit-query-input" class="text-input" type="search" aria-label="Search for papers" placeholder="Title, author, or identifier" required>
                 <button id="lit-search-btn" type="submit" class="pill-btn sm primary">Search</button>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;">
+              <div class="ui-row-wrap ui-text-sm">
                 <select id="lit-field-select" class="compact-select" aria-label="arXiv search field">
                   <option value="all">Field: All</option>
                   <option value="title">Title</option>
@@ -35,16 +35,16 @@
                   <option value="abstract">Abstract</option>
                   <option value="id">arXiv ID</option>
                 </select>
-                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <label class="ui-inline-check">
                   <input id="lit-include-source" type="checkbox"> Save TeX source
                 </label>
-                <input id="lit-section-filter" class="text-input" type="text" aria-label="Filter paper sections" placeholder="Filter sections" style="width:128px;height:28px;">
+                <input id="lit-section-filter" class="text-input lit-section-filter" type="text" aria-label="Filter paper sections" placeholder="Filter sections">
               </div>
             </form>
-            <div id="literature-results" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <div id="literature-results" class="ui-stack-sm"></div>
             <details id="session-literature" class="dag-detail-card" hidden>
               <summary>Search History</summary>
-              <div id="session-literature-list" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;"></div>
+              <div id="session-literature-list" class="ui-stack-sm ui-mt-sm"></div>
             </details>
             <div class="dag-detail-card paper-passage-search">
               <form id="paper-passage-form" autocomplete="off">
@@ -57,7 +57,7 @@
               <div id="paper-passage-status" role="status"></div>
               <div id="paper-passage-results"></div>
             </div>
-            <h3 class="rail-section-label" style="margin:0;padding:2px 0;">Saved files</h3>
-            <div id="sources-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <h3 class="rail-section-label ui-section-tight">Saved files</h3>
+            <div id="sources-list" class="ui-stack-sm"></div>
           </div>
         </section>

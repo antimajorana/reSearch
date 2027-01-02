@@ -195,6 +195,7 @@ fn spawn_turn_thread_inner(
             }
             match outcome {
                 Ok(text) => {
+                    crate::project_memory::maybe_auto_consolidate_for_session(&thread_state, &thread_session);
                     thread_state.sse.emit(
                         &thread_session,
                         "turn_complete",
@@ -395,11 +396,23 @@ pub(crate) fn run_autonomous_desktop_turn(
     let interactive_plan_mode = req.get("interactive_plan_mode").and_then(Value::as_bool).unwrap_or(false);
     let pause_after_explore = req.get("pause_after_explore").and_then(Value::as_bool).unwrap_or(false);
     let human_channel = crate::hitl::DesktopHumanChannel::new(Arc::clone(state), session_id);
+    let research_host_tools = (!policy.is_investigation && !policy.paper_reading_turn).then(|| {
+        crate::solve_host_hooks::DesktopSolveHostHooks::new_for_research(
+            Arc::clone(state),
+            Arc::clone(&env),
+            req.clone(),
+            research_tools::solve_model::RoleModel {
+                provider: provider.cli_name().to_string(),
+                model: model.clone(),
+            },
+        )
+    });
     let roles = AutonomousRoles {
         verifier: v_built.as_ref().map(|(t, m)| (&**t as &dyn agent::Transport, m.as_str())),
         strategist: s_built.as_ref().map(|(t, m)| (&**t as &dyn agent::Transport, m.as_str())),
         delegation: Some(delegation_cfg),
         human: Some(&human_channel),
+        host_tools: research_host_tools.as_ref().map(|h| h as &dyn agent::SolveHostHooks),
     };
     let auto_cfg = AutonomousConfig {
         guardrails,

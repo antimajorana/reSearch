@@ -67,6 +67,7 @@
       </div>
       <nav id="session-list" aria-label="Session threads"></nav>
       <div class="rail-footer">
+        <button id="rail-guide-btn" type="button" class="pill-btn sm" title="Open User Guide" aria-label="User Guide">Guide</button>
         <button id="settings-btn" type="button" class="pill-btn sm" title="Settings &amp; Guide" aria-haspopup="dialog" aria-controls="settings-dialog">Settings</button>
         <button id="theme-toggle" type="button" class="pill-btn sm" title="Toggle light or dark theme" aria-label="Toggle theme">Theme</button>
       </div>
@@ -148,6 +149,7 @@
                 </div>
                 <p class="project-context-note">Models receive the question, conventions, selected research notes, and citation details during project turns. Source notes and excerpts stay local.</p>
                 <button id="project-edit-btn" type="button" class="pill-btn sm">Edit question and conventions</button>
+                <div id="project-memory-host" class="project-memory-host"></div>
               </section>
               <section id="project-findings-panel" class="project-panel" role="tabpanel" aria-labelledby="project-tab-findings" hidden>
                 <form id="project-promote-form" class="project-note-form project-promotion" hidden>
@@ -243,22 +245,21 @@
         <!-- Quick Pinned Conventions & Rigor Detail Popover -->
         <div id="conventions-popover" role="region" aria-label="Pinned conventions and verification options" hidden>
           <div class="conventions-pop-head">
-            <strong style="font-size:13.5px;">Pinned Mathematical &amp; Physics Conventions</strong>
+            <strong class="conventions-pop-title">Pinned Mathematical &amp; Physics Conventions</strong>
             <button id="conventions-close-btn" type="button" class="icon-btn" aria-label="Close conventions">✕</button>
           </div>
-          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:6px;">
+          <div class="conventions-pop-note">
             Shared with Orchestrator and Verifier on every round so signs and units stay consistent. Solve and Explore inherit pinned conventions unless overridden per session.
           </div>
           <textarea aria-label="Pinned mathematical and physics conventions" id="quick-conventions-input" class="text-input" rows="3" maxlength="2000" placeholder="e.g. metric (-,+,+,+), natural units \hbar = c = 1, periodic boundary conditions..."></textarea>
           <div id="conventions-presets" class="conventions-presets"></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--border-subtle);padding-top:10px;">
-            <div id="review-agent-options" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span style="font-size:12px;color:var(--ink-muted);">Review settings</span>
+          <div class="conventions-pop-footer">
+            <div id="review-agent-options" class="conventions-review-opts" hidden>
+              <span class="ui-muted-sm">Review settings</span>
               <button id="verifier-chip" type="button" class="chip-toggle" aria-pressed="true" title="Run stateless Verifier + Calculation guardrail before accepting final answer">Verifier</button>
               <button id="strategist-chip" type="button" class="chip-toggle" aria-pressed="false" title="Consult Research Strategist to plan repairs if Verifier rejects a round">Strategist</button>
-              <button id="pause-explore-chip" type="button" class="chip-toggle" aria-pressed="false" title="Pause after Ultramath parallel exploration to choose a branch">Pause on Explore</button>
             </div>
-            <div style="display:flex;gap:6px;">
+            <div class="ui-row-gap-sm">
               <button id="conventions-clear-btn" type="button" class="pill-btn sm">Clear</button>
               <button id="conventions-save-btn" type="button" class="pill-btn sm primary">Save Conventions</button>
             </div>
@@ -284,6 +285,9 @@
                       <button type="button" class="seg-btn is-active" data-rigor-preset="verified" aria-pressed="true" title="Assistant with calculation guard and independent review">✓ Verified</button>
                       <button type="button" class="seg-btn" data-rigor-preset="deep" aria-pressed="false" title="Independent review plus strategist repair rounds">✦ Deep</button>
                       <button type="button" class="seg-btn" data-rigor-preset="interactive" aria-pressed="false" title="Propose a plan and pause for your approval first">Interactive</button>
+                    </div>
+                    <div class="rigor-extra-opts">
+                      <button id="pause-explore-chip" type="button" class="chip-toggle" aria-pressed="false" title="Pause after Ultramath parallel exploration to choose a branch">Pause on Explore</button>
                     </div>
                   </fieldset>
                   <fieldset><legend>Workspace &amp; session</legend>
@@ -350,7 +354,7 @@
           <div class="panel-toolbar">
             <div class="toolbar-row">
               <div class="toolbar-group">
-                <select id="latex-file-select" class="compact-select" aria-label="Select TeX or Bib file" style="min-width:126px;max-width:168px">
+                <select id="latex-file-select" class="compact-select latex-file-select" aria-label="Select TeX or Bib file">
                   <option value="">Scratch draft</option>
                 </select>
                 <button id="latex-save-btn" type="button" class="pill-btn sm" title="Save manuscript edits to workspace" disabled>Save</button>
@@ -396,9 +400,9 @@
         <!-- Tab 4: Isolated Explain Canvas -->
         <section id="panel-sidetalk" class="canvas-panel" role="tabpanel" aria-labelledby="tab-sidetalk">
           <div class="sidetalk-layout">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border-subtle);font-size:12px;color:var(--ink-muted);">
+            <div class="sidetalk-bar">
               <span>Clarify intuition, notation, or individual steps without changing the Proof DAG.</span>
-              <div style="display:flex;gap:6px;flex-shrink:0;">
+              <div class="ui-row-gap-sm ui-no-shrink">
                 <button id="explain-export-md-btn" type="button" class="pill-btn sm" title="Export Explain conversation as Markdown (.md)">.md</button>
                 <button id="explain-export-html-btn" type="button" class="pill-btn sm" title="Export Explain conversation as standalone HTML (.html)">.html</button>
               </div>
@@ -432,8 +436,8 @@
       </div>
 
       <div id="settings-panel-providers" class="settings-tab-panel is-active" data-settings-panel="providers" role="tabpanel" aria-labelledby="settings-tab-providers">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <p class="connect-intro" style="margin:0;">Connect a provider, then pick your model next to Send.</p>
+        <div class="ui-row-between">
+          <p class="connect-intro ui-no-margin">Connect a provider, then pick your model next to Send.</p>
           <button id="refresh-models-btn" type="button" class="pill-btn sm" title="Fetch latest model lists from connected providers">Refresh models</button>
         </div>
         <div id="connect-list" class="connect-list" aria-live="polite"></div>
@@ -448,12 +452,12 @@
           <div class="subagent-section-head">
             <h3>Create a specialist</h3>
           </div>
-          <form id="subagent-draft-form" style="display:flex;gap:8px;flex-wrap:wrap;" autocomplete="off">
-            <input id="subagent-goal-input" class="text-input" type="text" aria-label="Specialist's task" placeholder="What should this specialist check?" style="flex:1;min-width:220px;" required>
+          <form id="subagent-draft-form" class="ui-row-wrap" autocomplete="off">
+            <input id="subagent-goal-input" class="text-input ui-flex-input" type="text" aria-label="Specialist's task" placeholder="What should this specialist check?" required>
             <button id="subagent-draft-btn" type="submit" class="pill-btn sm primary">Draft instructions</button>
           </form>
           <form id="subagent-save-form" class="form-grid" autocomplete="off">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="ui-grid-2">
               <div class="form-row">
                 <label for="subagent-name-input">Subagent Name</label>
                 <input id="subagent-name-input" class="text-input" type="text" placeholder="e.g. Tensor Contraction Checker" maxlength="80">
@@ -463,7 +467,7 @@
                 <input id="subagent-desc-input" class="text-input" type="text" placeholder="What this specialist checks or focuses on..." maxlength="300">
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="ui-grid-2">
               <div class="form-row">
                 <label for="subagent-tools-select">Tool Focus</label>
                 <select id="subagent-tools-select" class="compact-select">
@@ -504,14 +508,14 @@
               <label for="subagent-prompt-input">Specialist Instructions</label>
               <textarea id="subagent-prompt-input" class="text-input" rows="3" maxlength="6000" placeholder="System instructions for this subagent..."></textarea>
             </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <div class="ui-row-end">
               <button id="subagent-form-reset" type="button" class="pill-btn sm">Clear</button>
               <button id="subagent-save-btn" type="submit" class="pill-btn sm primary">Save Subagent</button>
             </div>
           </form>
         </div>
         <div class="subagent-section-head"><h3>Your Custom Subagents</h3></div>
-        <div id="custom-subagents-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div id="custom-subagents-list" class="ui-stack-sm"></div>
         <div class="subagent-section-head"><h3>Built-in reSearch Agents</h3></div>
         <div id="builtin-agents-list" class="builtin-grid"></div>
       </div>
@@ -525,9 +529,9 @@
       </div>
 
       <div id="settings-panel-advanced" class="settings-tab-panel" data-settings-panel="advanced" role="tabpanel" aria-labelledby="settings-tab-advanced">
-        <div class="subagent-card" style="padding:12px 14px;">
-          <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Tool &amp; Computation Approvals</div>
-          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px;"><input id="set-auto-approve-tools" type="checkbox" checked> <span><strong>Auto-approve SymPy, workspace writes &amp; literature lookups</strong><br><span style="font-size:11.5px;color:var(--ink-muted);">Sandboxed SymPy checks and workspace edits run without pausing for approval cards.</span></span></label>
+        <div class="subagent-card ui-card-pad">
+          <div class="ui-card-title">Tool &amp; Computation Approvals</div>
+          <label class="ui-check-row"><input id="set-auto-approve-tools" type="checkbox" checked> <span><strong>Auto-approve SymPy, workspace writes &amp; literature lookups</strong><br><span class="ui-hint-xs">Sandboxed SymPy checks and workspace edits run without pausing for approval cards.</span></span></label>
         </div>
         <details id="connect-advanced" class="connect-advanced">
           <summary>Custom Endpoints &amp; Conventions</summary>
@@ -537,7 +541,7 @@
               <label for="set-conventions">Pinned Conventions (max 2000 chars)</label>
               <textarea id="set-conventions" class="text-input" rows="3" maxlength="2000" placeholder="Metric signature (-,+,+,+), natural units hbar = c = 1..."></textarea>
             </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <div class="ui-row-end ui-mt-xs">
               <button id="settings-save-btn" type="submit" class="pill-btn primary">Save advanced settings</button>
             </div>
           </form>

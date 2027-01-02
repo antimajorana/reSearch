@@ -560,7 +560,8 @@
 .assumption-impact .dag-dep-chip { height: auto; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .toast-stack { top: calc(var(--topbar-height, 52px) + 10px); right: 16px; }
 @media (min-width: 781px) {
-  #app-shell[data-rail-open="true"] .empty-hero .hero-tasks { opacity: 0.86; }
+  #app-shell[data-rail-open="true"] .empty-hero { gap: 18px; }
+  #app-shell[data-rail-open="true"] .empty-hero .hero-tasks { gap: 12px; opacity: 0.88; }
   #app-shell[data-rail-open="true"] .empty-hero .hero-tasks button {
     background: transparent; border-color: var(--border-subtle); box-shadow: none;
   }

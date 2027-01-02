@@ -89,7 +89,11 @@ pub(crate) fn dispatch_api(
             write_api_res(&mut stream, crate::projects::handle_put(state, id, &req.body));
         }
         ("PUT", ["api", "projects", id, "sessions", session_id]) => {
-            write_api_res(&mut stream, crate::projects::handle_attach(state, id, session_id));
+            let res = crate::projects::handle_attach(state, id, session_id);
+            if res.is_ok() {
+                let _ = crate::project_memory::consolidate_project_memory(state, id);
+            }
+            write_api_res(&mut stream, res);
         }
         ("POST", ["api", "projects", id, "items"]) => {
             write_api_res(&mut stream, crate::projects::handle_add_item(state, id, &req.body));

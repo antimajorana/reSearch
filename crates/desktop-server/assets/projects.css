@@ -265,3 +265,50 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.project-memory-host {
+  margin: 18px 0 6px;
+}
+
+.project-memory-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--bg-surface);
+}
+
+.project-memory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.project-memory-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.project-memory-body {
+  display: grid;
+  gap: 8px;
+}
+
+.project-memory-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.project-memory-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+

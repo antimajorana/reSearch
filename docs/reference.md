@@ -34,11 +34,11 @@ The research tool policy requires an approval decision for code execution (`symp
 
 ### Extended tools, guided Solve, and MCP
 
-- **Parallel approach swarm (`explore_approaches`)**: runs 2–4 distinct approach branches in parallel against a capped shared `SwarmBoard` (lemmas, counterexamples, obstructions) and emits a `solve.swarm` ledger event whose branch `raw_blob` references are checked by `re-search verify`.
-- **Lean axiom audit (`lean_verify`)**: type-checks Lean 4 code or workspace files and runs `#print axioms` to flag `sorry` or non-standard axioms (unless `allow_custom_axioms` is set).
+- **Parallel approach swarm (`explore_approaches`)**: runs 2–4 distinct approach branches in parallel against a capped shared `SwarmBoard` (lemmas, counterexamples, obstructions) with per-branch `verify_identity` (isolated SymPy check) and `lean_goal_check` (20s `lean_verify`) tools, mechanical scoring (`mechanical_score`, `recommended_branch`), and a `solve.swarm` ledger event whose branch `raw_blob` references are checked by `re-search verify`.
+- **Lean axiom audit (`lean_verify`)**: type-checks Lean 4 code or workspace files, parses structured `goal_states` (`{case, hypotheses, target}`) and `diagnostics`, and runs `#print axioms` to flag `sorry` or non-standard axioms (unless `allow_custom_axioms` is set).
 - **External CAS engines (`external_cas_eval`)**: detects installed `SageMath` (`sage`), `PARI/GP` (`gp`), `Cadabra2` (`cadabra2`), `FORM` (`form`), `Julia` (`julia`), and `Maxima` (`maxima`) on `PATH` and runs approval-gated scripts with scrubbed API-key env vars, bounded stdout/stderr, and timeouts.
-- **Outbound stdio MCP (`mcp_servers.json`)**: configured under **Settings → Advanced** (`GET /api/settings/engines`, `GET /api/settings/mcp`, `POST /api/settings/mcp`). Servers run over stdio with explicit `env_allowlist` filtering and expose tools under the `mcp_ext__*` prefix.
-- **Guided Solve (`Work together`) & symbolic checks**: guided turns support full `solve/1` tool fusion and CLI parity across `claude-cli`, `codex-cli`, and `antigravity` (`approaches`/`recap` run without tools; `review` uses read-only/verification tools plus `mcp_ext__*`). The Solve notebook **Check algebra** tool pairs local polynomial expansion with SymPy-backed general symbolic identity checks inside the isolated Python worker.
+- **Outbound stdio MCP (`mcp_servers.json`)**: configured under **Settings → Advanced** (`GET /api/settings/engines`, `GET /api/settings/mcp`, `POST /api/settings/mcp`) with comma-safe argument parsing. Servers run over stdio with explicit `env_allowlist` filtering and expose tools under the `mcp_ext__*` prefix across Research, Solve, and CLI routes.
+- **Guided Solve (`Work together`) & symbolic checks**: guided turns support full `solve/1` tool fusion, server-side `CORE_GUIDED_ACTION` gating in `core`, and CLI parity across `claude-cli`, `codex-cli`, and `antigravity` (`approaches`/`recap` block tools; `review` allows read-only/verification tools plus `mcp_ext__*`). The Solve notebook **Check algebra** tool pairs local polynomial expansion with SymPy-backed general symbolic identity checks inside the isolated Python worker.
 
 ## Desktop launch and configuration
 
@@ -70,7 +70,7 @@ The server binds to `127.0.0.1`. Protected API requests use `X-ReSearch-Token`. 
 
 ## CLI
 
-`re-search run` defaults to the Claude Code route. To use Anthropic, OpenAI, Gemini or Ollama, specify `--route api --provider PROVIDER` and configure credentials through the environment as needed. Use `--model MODEL` to select a model explicitly. On the API route and `resume`, pass an existing `--workspace DIR` or `--enable-research-tools true` for the research tool set. The minimal policy provides `sympy_eval` and `ledger_note`.
+`re-search run` defaults to the Claude Code route and supports `--route claude-cli|codex-cli|antigravity|api` (`codex` and `agy` aliases accepted). To use Anthropic, OpenAI, Gemini or Ollama, specify `--route api --provider PROVIDER` and configure credentials through the environment as needed. Use `--model MODEL` to select a model explicitly. On the API route and `resume`, pass an existing `--workspace DIR` or `--enable-research-tools true` for the research tool set. The minimal policy provides `sympy_eval` and `ledger_note`.
 
 ```sh
 re-search run --route api --provider anthropic --workspace ./paper --data-dir ./data \
@@ -99,9 +99,9 @@ Use **Folders…** in the session list to group sessions. Folder filters work wi
 
 Use **Projects → Back up project** for a restorable archive. The archive includes the project's sessions, folder assignments, evidence, saved papers, manuscript recovery copies, experiments, and private validation values. Restore it into a different installation or data directory with **Restore backup**. Existing projects and sessions retain their identities. External workspace folders must be backed up separately and reattached. The archive limit is 60 MiB compressed and 256 MiB expanded.
 
-Cross-session project memory consolidation deduplicates active notebook entries and accepted verdicts across a project's sessions. `GET /api/projects/{id}/memory` is strictly read-only; `POST /api/projects/{id}/consolidate-memory` writes the refreshed memory snapshot.
+Cross-session project memory consolidation deduplicates active notebook entries and accepted verdicts across a project's sessions. It refreshes automatically on turn completion and session attach, is injected read-only as `consolidated_memory` into `<project_context>`, and is shown in the **Cross-session memory** panel under **Projects → Overview**. `GET /api/projects/{id}/memory` is strictly read-only; `POST /api/projects/{id}/consolidate-memory` writes the refreshed memory snapshot.
 
-The workbench avoids duplicate headings, collapses Solve stage limits under **Limits & review** (`solve-limits-disclosure`), keeps folder management inline in the sidebar search bar, and persists unsent text drafts in `localStorage` under `re-search.drafts.*` (16 KiB limit per entry, cleared on discard or send, degrading safely when storage is unavailable).
+The workbench avoids duplicate headings, places **Guide** in the left-rail footer and **Pause on Explore** inside **Research options**, collapses Solve stage limits under **Limits & review** (`solve-limits-disclosure`), keeps folder management inline in the sidebar search bar, and persists unsent text drafts in `localStorage` under `re-search.drafts.*` (16 KiB limit per entry, cleared on discard or send, degrading safely when storage is unavailable).
 
 Verified, Deep, and Interactive turns on in-core providers review the delivered answer and its Proof DAG together. The ledger records one full-solution verdict per review round. To request a separate verdict, use **Review this claim** on a passage in the answer or review a selected step in the proof graph. This action calls the configured in-core verifier. Tracing an answer, viewing historical evidence, and inspecting downstream dependencies run locally. Linked Lean and computation results apply to the claims and inputs they checked.
 

@@ -91,6 +91,7 @@ export function initConnect(opts = {}) {
   const form = document.getElementById('settings-form');
   const refreshModelsBtn = document.getElementById('refresh-models-btn');
   if (openBtn) openBtn.addEventListener('click', () => openConnect('providers'));
+  document.getElementById('rail-guide-btn')?.addEventListener('click', () => openConnect('guide'));
   if (closeBtn) closeBtn.addEventListener('click', closeConnect);
   const tabs = Array.from(document.querySelectorAll('[data-settings-tab]'));
   for (const btn of tabs) {
@@ -280,32 +281,19 @@ function renderPendingSignin(c, box, url, message, seconds) {
   const status = make('div', 'connect-status', message || 'Waiting for the browser sign-in.');
   const label = make('label', 'connect-howto', 'Sign-in link (open it in your browser):');
   const field = make('input', 'text-input');
-  field.type = 'text';
-  field.readOnly = true;
-  field.spellcheck = false;
-  field.value = url;
-  field.id = `signin-url-${String(c.id).replace(/[^a-z0-9_-]/gi, '')}`;
+  Object.assign(field, { type: 'text', readOnly: true, spellcheck: false, value: url, id: `signin-url-${String(c.id).replace(/[^a-z0-9_-]/gi, '')}` });
   label.htmlFor = field.id;
   const open = make('button', 'pill-btn sm primary', 'Open in browser');
   open.type = 'button';
   open.addEventListener('click', async () => {
-    try {
-      await api.connectionAction(c.id, 'open');
-    } catch (err) {
-      notify(`Could not open the browser: ${err.message}. Use Copy link.`);
-    }
+    try { await api.connectionAction(c.id, 'open'); }
+    catch (err) { notify(`Could not open the browser: ${err.message}. Use Copy link.`); }
   });
   const copy = make('button', 'pill-btn sm', 'Copy link');
   copy.type = 'button';
   copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      notify('Sign-in link copied.');
-    } catch {
-      field.focus();
-      field.select();
-      notify('Select the link and copy it.');
-    }
+    try { await navigator.clipboard.writeText(url); notify('Sign-in link copied.'); }
+    catch { field.focus(); field.select(); notify('Select the link and copy it.'); }
   });
   const buttons = make('div', 'connect-actions');
   buttons.append(open, copy);
@@ -446,21 +434,43 @@ function makeMcpInput(placeholder, value, ariaLabel, cls, onInput) {
 }
 
 function splitCsv(raw) { return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean); }
+export function formatMcpArgs(args) {
+  return (Array.isArray(args) ? args : []).map((a) => {
+    const s = String(a ?? '');
+    return (!s || /[\s,"'\\]/.test(s)) ? JSON.stringify(s) : s;
+  }).join(', ');
+}
+export function parseMcpArgs(raw) {
+  if (Array.isArray(raw)) return raw.map((a) => String(a ?? '')).filter(Boolean);
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  if (s.startsWith('[')) { try { const arr = JSON.parse(s); if (Array.isArray(arr)) return arr.map((a) => String(a ?? '')); } catch { /* fall through */ } }
+  const out = []; let cur = '', q = '', hasTok = false;
+  const push = () => { if (hasTok || cur) out.push(cur); cur = ''; hasTok = false; };
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (q) {
+      if (q === '"' && ch === '\\' && i + 1 < s.length) { cur += s[i + 1]; i += 1; }
+      else if (ch === q) q = '';
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") { q = ch; hasTok = true; }
+    else if (/\s/.test(ch)) { if (hasTok || cur) push(); }
+    else if (ch === ',' && (/\s/.test(s[i + 1] || '') || !cur.includes('='))) { if (hasTok || cur) push(); }
+    else { cur += ch; hasTok = true; }
+  }
+  push(); return out;
+}
 
 function renderEngineItem(name, available, meta) {
-  const item = make('div', 'engine-item');
-  const head = make('div', 'engine-item-head');
+  const item = make('div', 'engine-item'), head = make('div', 'engine-item-head');
   head.append(make('strong', '', name), make('span', available ? 'badge ok' : 'badge', available ? 'Available' : 'Missing'));
-  item.append(head);
-  if (meta) item.append(make('div', 'engine-item-meta', meta));
-  return item;
+  item.append(head); if (meta) item.append(make('div', 'engine-item-meta', meta)); return item;
 }
 
 function renderEnginesMcp() {
   const host = document.getElementById('engines-mcp-settings-host');
   if (!host) return;
-  const panel = make('section', 'engines-mcp-panel');
-  const head = make('div', 'engines-mcp-actions');
+  const panel = make('section', 'engines-mcp-panel'), head = make('div', 'engines-mcp-actions');
   head.append(make('h3', '', 'Scientific Compute & External MCP'));
   const refreshBtn = make('button', 'pill-btn sm', 'Refresh');
   refreshBtn.type = 'button'; refreshBtn.disabled = mcpBusy;
@@ -468,51 +478,39 @@ function renderEnginesMcp() {
   head.append(refreshBtn);
   panel.append(head, make('p', 'engines-mcp-desc', 'Detected CAS engines, Lean 4, LaTeX, and outbound stdio MCP servers (mcp_servers.json).'));
   const grid = make('div', 'engines-grid');
-  const list = Array.isArray(enginesState?.engines) ? enginesState.engines : [];
-  for (const e of list) grid.append(renderEngineItem(e.name || e.id || e.binary, Boolean(e.available), e.version || e.path || ''));
+  for (const e of (Array.isArray(enginesState?.engines) ? enginesState.engines : [])) grid.append(renderEngineItem(e.name || e.id || e.binary, Boolean(e.available), e.version || e.path || ''));
   if (enginesState?.lean) grid.append(renderEngineItem('Lean 4', Boolean(enginesState.lean.available), enginesState.lean.version || enginesState.lean.path || ''));
-  if (enginesState?.latex) {
-    const avail = (enginesState.latex.compilers || []).filter((c) => c.available).map((c) => c.binary).join(', ');
-    grid.append(renderEngineItem('LaTeX', Boolean(enginesState.latex.available), avail || ''));
-  }
+  if (enginesState?.latex) grid.append(renderEngineItem('LaTeX', Boolean(enginesState.latex.available), (enginesState.latex.compilers || []).filter((c) => c.available).map((c) => c.binary).join(', ')));
   if (!enginesState) grid.append(make('div', 'engines-mcp-desc', 'Checking installed engines...'));
   panel.append(grid);
   const mcpList = make('div', 'mcp-server-list');
   mcpRows.forEach((srv, idx) => {
     const row = make('div', 'mcp-server-row');
-    row.append(
-      makeMcpInput('Server ID (e.g. sym-py)', srv.id, 'MCP server ID', '', (v) => { srv.id = v; }),
-      makeMcpInput('Command (e.g. python3)', srv.command, 'MCP command', '', (v) => { srv.command = v; }),
-    );
-    const rm = make('button', 'pill-btn sm', 'Remove');
-    rm.type = 'button'; rm.disabled = mcpBusy;
+    row.append(makeMcpInput('Server ID (e.g. sym-py)', srv.id, 'MCP server ID', '', (v) => { srv.id = v; }), makeMcpInput('Command (e.g. python3)', srv.command, 'MCP command', '', (v) => { srv.command = v; }));
+    const rm = make('button', 'pill-btn sm', 'Remove'); rm.type = 'button'; rm.disabled = mcpBusy;
     rm.addEventListener('click', () => { mcpRows.splice(idx, 1); renderEnginesMcp(); });
-    row.append(rm);
-    row.append(
-      makeMcpInput('Args (comma-separated, e.g. -u, server.py)', srv.args, 'MCP args', 'mcp-wide', (v) => { srv.args = v; }),
-      makeMcpInput('Env allowlist (comma-separated, no API keys)', srv.env_allowlist, 'MCP env allowlist', 'mcp-wide', (v) => { srv.env_allowlist = v; }),
-    );
+    row.append(rm, makeMcpInput('Args (quote values with commas, e.g. -u, "--filter=a,b")', srv.args, 'MCP args', 'mcp-wide', (v) => { srv.args = v; }), makeMcpInput('Env allowlist (comma-separated, no API keys)', srv.env_allowlist, 'MCP env allowlist', 'mcp-wide', (v) => { srv.env_allowlist = v; }));
     mcpList.append(row);
   });
   if (mcpRows.length === 0 && mcpLoaded) mcpList.append(make('div', 'engines-mcp-desc', 'No external stdio MCP servers configured.'));
   panel.append(mcpList);
   const actions = make('div', 'engines-mcp-actions');
-  const addBtn = make('button', 'pill-btn sm', 'Add MCP server');
-  addBtn.type = 'button'; addBtn.disabled = mcpBusy;
+  const addBtn = make('button', 'pill-btn sm', 'Add MCP server'); addBtn.type = 'button'; addBtn.disabled = mcpBusy;
   addBtn.addEventListener('click', () => { mcpRows.push({ id: '', command: '', args: '', env_allowlist: '' }); renderEnginesMcp(); });
-  const saveBtn = make('button', 'pill-btn sm primary', 'Save MCP servers');
-  saveBtn.type = 'button'; saveBtn.disabled = mcpBusy;
+  const saveBtn = make('button', 'pill-btn sm primary', 'Save MCP servers'); saveBtn.type = 'button'; saveBtn.disabled = mcpBusy;
   saveBtn.addEventListener('click', () => void saveMcpServers());
-  actions.append(addBtn, saveBtn);
-  panel.append(actions);
+  actions.append(addBtn, saveBtn); panel.append(actions);
   if (mcpFeedback) {
     const fb = make('p', 'engines-mcp-feedback', mcpFeedback);
-    fb.setAttribute('role', mcpIsError ? 'alert' : 'status');
-    fb.setAttribute('data-error', mcpIsError ? 'true' : 'false');
-    panel.append(fb);
+    fb.setAttribute('role', mcpIsError ? 'alert' : 'status'); fb.setAttribute('data-error', mcpIsError ? 'true' : 'false'); panel.append(fb);
   }
   host.replaceChildren(panel);
 }
+
+const mapMcpRows = (list) => list.map((s) => ({
+  id: String(s.id || ''), command: String(s.command || ''),
+  args: formatMcpArgs(s.args), env_allowlist: Array.isArray(s.env_allowlist) ? s.env_allowlist.join(', ') : '',
+}));
 
 async function loadEnginesMcp(force = false) {
   const host = document.getElementById('engines-mcp-settings-host');
@@ -521,13 +519,7 @@ async function loadEnginesMcp(force = false) {
   try {
     const [engRes, mcpRes] = await Promise.allSettled([authedJson('GET', '/api/settings/engines'), authedJson('GET', '/api/settings/mcp')]);
     if (engRes.status === 'fulfilled' && engRes.value) enginesState = engRes.value;
-    if (mcpRes.status === 'fulfilled' && Array.isArray(mcpRes.value?.servers)) {
-      mcpRows = mcpRes.value.servers.map((s) => ({
-        id: String(s.id || ''), command: String(s.command || ''),
-        args: Array.isArray(s.args) ? s.args.join(', ') : '', env_allowlist: Array.isArray(s.env_allowlist) ? s.env_allowlist.join(', ') : '',
-      }));
-      mcpLoaded = true;
-    }
+    if (mcpRes.status === 'fulfilled' && Array.isArray(mcpRes.value?.servers)) { mcpRows = mapMcpRows(mcpRes.value.servers); mcpLoaded = true; }
     const err = engRes.status === 'rejected' ? engRes.reason : (mcpRes.status === 'rejected' ? mcpRes.reason : null);
     if (err) { mcpFeedback = `Could not load engine/MCP status: ${err.message}`; mcpIsError = true; }
     else if (force) { mcpFeedback = 'Engine and MCP status refreshed.'; mcpIsError = false; }
@@ -536,13 +528,10 @@ async function loadEnginesMcp(force = false) {
 
 async function saveMcpServers() {
   mcpBusy = true; mcpFeedback = 'Saving MCP servers...'; mcpIsError = false; renderEnginesMcp();
-  const servers = mcpRows.map((r) => ({ id: r.id.trim(), command: r.command.trim(), args: splitCsv(r.args), env_allowlist: splitCsv(r.env_allowlist) }));
+  const servers = mcpRows.map((r) => ({ id: r.id.trim(), command: r.command.trim(), args: parseMcpArgs(r.args), env_allowlist: splitCsv(r.env_allowlist) }));
   try {
     const res = await authedJson('POST', '/api/settings/mcp', { servers });
-    mcpRows = (Array.isArray(res?.servers) ? res.servers : servers).map((s) => ({
-      id: String(s.id || ''), command: String(s.command || ''),
-      args: Array.isArray(s.args) ? s.args.join(', ') : '', env_allowlist: Array.isArray(s.env_allowlist) ? s.env_allowlist.join(', ') : '',
-    }));
+    mcpRows = mapMcpRows(Array.isArray(res?.servers) ? res.servers : servers);
     mcpLoaded = true; mcpFeedback = 'MCP servers saved.'; mcpIsError = false;
   } catch (err) {
     mcpFeedback = `Could not save MCP servers: ${err.message}`; mcpIsError = true;

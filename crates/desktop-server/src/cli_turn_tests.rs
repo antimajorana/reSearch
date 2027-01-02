@@ -246,10 +246,12 @@ fn solve_core_env_propagates_profile_check_dirs_and_matches_antigravity_tool_ids
     assert!(solve_env.contains_key("CORE_CHECK_PYCACHE"));
 
     let ids = cli_route::core_tools::core_tool_ids_for(&solve_env);
-    assert_eq!(ids.len(), 17);
+    assert_eq!(ids.len(), 19);
     assert!(ids.iter().any(|id| id == "step_record"));
     assert!(ids.iter().any(|id| id == "solve_finish"));
     assert!(ids.iter().any(|id| id == "set_session_title"));
+    assert!(ids.iter().any(|id| id == "lean_verify"));
+    assert!(ids.iter().any(|id| id == "external_cas_eval"));
     assert!(!ids.iter().any(|id| id == "fs_write"));
 
     let res_env = crate::cli_turn_setup::core_env_for_profile(

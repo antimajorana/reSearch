@@ -279,6 +279,7 @@ fn audit_honesty_reader_coverage_must_not_count_other_source_or_truncated_line()
             ..Default::default()
         }),
         human: None,
+        host_tools: None,
     };
     let cfg = AgentConfig {
         prompt: "Map paper.".into(),
