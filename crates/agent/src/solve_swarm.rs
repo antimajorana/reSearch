@@ -1,8 +1,9 @@
 //! Parallel multi-agent approach swarm (`explore_approaches`) for Solve mode.
-//! Launches 2..=4 distinct approach branches concurrently with isolated Python workers
-//! and a capped shared [`SwarmBoard`] for lemmas, counterexamples, and obstructions.
+//! Launches 2..=4 distinct approach branches concurrently with isolated Python workers,
+//! capped shared [`SwarmBoard`], optional statement-locked Lean early stopping, multi-round
+//! best-first refinement, and optional coordinator synthesis.
 
-use crate::delegate::{clip_chars, collect_text, extract_usage_tokens, CancelOnlyObserver};
+use crate::delegate::{clip_chars, collect_text, extract_usage_tokens};
 use crate::runner::validate_turn;
 use crate::transport::{
     CancelToken, ContentBlock, Message, ModelRequest, Role, StopReason, ToolSpec, Transport,
@@ -10,17 +11,23 @@ use crate::transport::{
 };
 use crate::verifier_tools::{IsolatedWorkerFactory, LazyIsolatedWorker};
 use ledger::Ledger;
+use research_tools::lean_target_lock::{parse_locked_target, LockedLeanTarget};
 use research_tools::proof_dag::{read_proof_dag, ProofStatus};
 use research_tools::solve_exprs::{run_expr_show, stage_exprs_in};
 use research_tools::ResearchEnv;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tools::canon::canonical_json;
 
+#[path = "solve_swarm_tree.rs"]
+mod tree;
+
 pub const EXPLORE_APPROACHES: &str = "explore_approaches";
 pub const MAX_SWARM_BRANCHES: usize = 4;
+pub const MAX_SWARM_ROUNDS: u32 = 3;
 pub const SWARM_BRANCH_MAX_TURNS: u32 = 6;
 pub const SWARM_EVENT_KIND: &str = "solve.swarm";
 const MAX_BOARD_ENTRIES: usize = 32;
@@ -48,7 +55,11 @@ pub fn explore_approaches_tool_spec() -> ToolSpec {
             "properties": {
                 "problem": { "type": "string", "description": "Mathematical or physics problem." },
                 "approaches": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": MAX_SWARM_BRANCHES, "description": "2..=4 distinct strategies (pairwise Jaccard <= 0.75)." },
-                "context": { "type": "string", "description": "Optional definitions or step IDs." }
+                "context": { "type": "string", "description": "Optional definitions or step IDs." },
+                "target_lean_statement": { "type": "string", "maxLength": 8192, "description": "Optional locked Lean 4 theorem signature enforced on branch `lean_goal_check` calls." },
+                "stop_on_verified": { "type": "boolean", "description": "Cancel sibling branches early once a branch achieves mechanical Lean verification." },
+                "rounds": { "type": "integer", "minimum": 1, "maximum": MAX_SWARM_ROUNDS, "description": "Best-first multi-round refinement depth (1..=3, default 1)." },
+                "synthesize": { "type": "boolean", "description": "Run a bounded coordinator synthesis turn over branch outcomes and shared board lemmas." }
             },
             "required": ["problem", "approaches"], "additionalProperties": false
         }),
@@ -72,9 +83,7 @@ pub fn check_distinct_approaches(approaches: &[String]) -> Result<(), String> {
     let mut sets = Vec::with_capacity(approaches.len());
     for (idx, raw) in approaches.iter().enumerate() {
         let t = raw.trim();
-        if t.is_empty() {
-            return Err(format!("approach {} must be a non-empty string", idx + 1));
-        }
+        if t.is_empty() { return Err(format!("approach {} must be a non-empty string", idx + 1)); }
         sets.push(normalized_tokens(t));
         trimmed.push(t.to_ascii_lowercase());
     }
@@ -122,11 +131,9 @@ impl SwarmBoard {
         guard.push(entry.clone());
         entry
     }
-
     pub fn read_since(&self, after_id: usize) -> Vec<BoardEntry> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|e| e.id > after_id).cloned().collect()
     }
-
     pub fn snapshot(&self) -> Vec<BoardEntry> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -152,6 +159,11 @@ struct SwarmShared<'a> {
     session: &'a str,
     factory: &'a Arc<dyn IsolatedWorkerFactory>,
     cancel: Option<&'a CancelToken>,
+    early_stop: &'a CancelToken,
+    winner_idx: &'a AtomicUsize,
+    stop_on_verified: bool,
+    target_lean_statement: Option<&'a str>,
+    locked_target: Option<&'a LockedLeanTarget>,
     conventions: Option<&'a str>,
     problem: &'a str,
     context: Option<&'a str>,
@@ -168,10 +180,13 @@ pub struct BranchMetrics {
     pub verified_checks_passed: u32,
     pub verified_checks_failed: u32,
     pub lean_verified_count: u32,
+    #[serde(default)]
+    pub target_lean_verified: bool,
 }
 
 pub fn compute_mechanical_score(ok: bool, m: &BranchMetrics) -> i64 {
-    100 * (m.lean_verified_count as i64)
+    (if m.target_lean_verified { 200 } else { 0 })
+        + 100 * (m.lean_verified_count as i64)
         + 30 * (m.verified_checks_passed as i64)
         + (10 * (m.sympy_ok_calls as i64)).min(30)
         + (5 * (m.witnessed_lemmas_posted as i64)).min(15)
@@ -179,92 +194,23 @@ pub fn compute_mechanical_score(ok: bool, m: &BranchMetrics) -> i64 {
         - if ok { 0 } else { 25 }
 }
 
-struct BranchOutcome {
-    index: usize,
-    approach: String,
-    ok: bool,
-    turns: u32,
-    input_tokens: u64,
-    output_tokens: u64,
-    tools_used: Vec<String>,
-    metrics: BranchMetrics,
-    mechanical_score: i64,
-    final_text: String,
-    transcript: Vec<Value>,
-    error: Option<String>,
+pub(crate) struct BranchOutcome {
+    pub(crate) index: usize,
+    pub(crate) approach: String,
+    pub(crate) ok: bool,
+    pub(crate) early_stopped: bool,
+    pub(crate) turns: u32,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
+    pub(crate) tools_used: Vec<String>,
+    pub(crate) metrics: BranchMetrics,
+    pub(crate) mechanical_score: i64,
+    pub(crate) final_text: String,
+    pub(crate) transcript: Vec<Value>,
+    pub(crate) error: Option<String>,
 }
 
-const FORBIDDEN_IDENTITY_WORDS: &[&str] = &[
-    "import", "exec", "eval", "open", "compile", "getattr", "setattr", "delattr", "hasattr",
-    "globals", "locals", "vars", "dir", "input", "breakpoint", "system", "popen", "subprocess",
-    "os", "sys", "builtins", "lambda", "def", "class", "for", "while", "with", "try", "except",
-    "raise", "yield", "return", "from", "pass", "del", "print", "type", "object", "dict", "list",
-    "tuple", "set", "str", "repr", "format", "bytes", "memoryview", "range", "map", "filter",
-];
-
-pub(crate) fn validate_identity_side(raw: &str) -> Result<&str, &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || !trimmed.is_ascii() || trimmed.len() > 512 {
-        return Err("expression must be non-empty ASCII up to 512 characters");
-    }
-    let bytes = trimmed.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        let allowed = b.is_ascii_alphanumeric()
-            || matches!(b, b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',' | b' ');
-        let decimal_dot = b == b'.' && i > 0 && i + 1 < bytes.len() && bytes[i - 1].is_ascii_digit() && bytes[i + 1].is_ascii_digit();
-        if !allowed && !decimal_dot {
-            return Err("unsupported or unsafe character in identity expression");
-        }
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_alphabetic() {
-            let start = i;
-            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() { i += 1; }
-            if FORBIDDEN_IDENTITY_WORDS.iter().any(|bad| bad.eq_ignore_ascii_case(&trimmed[start..i])) {
-                return Err("unsafe keyword or identifier in identity expression");
-            }
-        } else { i += 1; }
-    }
-    Ok(trimmed)
-}
-
-fn build_verify_identity_script(lhs: &str, rhs: &str) -> Result<String, String> {
-    let lhs_json = serde_json::to_string(lhs).map_err(|e| e.to_string())?;
-    let rhs_json = serde_json::to_string(rhs).map_err(|e| e.to_string())?;
-    Ok(format!(
-        r#"# SWARM_VERIFY_IDENTITY
-import json, re, sympy
-from sympy.parsing.sympy_parser import parse_expr, standard_transformations, implicit_multiplication_application, convert_xor
-_LOCAL = {{"sin": sympy.sin, "cos": sympy.cos, "tan": sympy.tan, "cot": sympy.cot, "sec": sympy.sec, "csc": sympy.csc, "asin": sympy.asin, "acos": sympy.acos, "atan": sympy.atan, "atan2": sympy.atan2, "sinh": sympy.sinh, "cosh": sympy.cosh, "tanh": sympy.tanh, "exp": sympy.exp, "log": sympy.log, "ln": sympy.log, "sqrt": sympy.sqrt, "Abs": sympy.Abs, "abs": sympy.Abs, "pi": sympy.pi, "E": sympy.E, "e": sympy.E, "I": sympy.I, "Rational": sympy.Rational, "diff": sympy.diff, "integrate": sympy.integrate, "simplify": sympy.simplify, "expand": sympy.expand, "factor": sympy.factor, "trigsimp": sympy.trigsimp}}
-_GLOBAL = {{"__builtins__": {{}}, "Integer": sympy.Integer, "Float": sympy.Float, "Rational": sympy.Rational, "Symbol": sympy.Symbol}}
-_TRANS = standard_transformations + (implicit_multiplication_application, convert_xor)
-def _parse(s):
-    loc = dict(_LOCAL)
-    for t in re.findall(r"[A-Za-z][A-Za-z0-9]*", s):
-        if t not in loc: loc[t] = sympy.Symbol(t)
-    return parse_expr(s, local_dict=loc, global_dict=_GLOBAL, transformations=_TRANS)
-def _run():
-    d = _parse({lhs_json}) - _parse({rhs_json})
-    s = sympy.simplify(d)
-    if s == 0 or sympy.simplify(sympy.expand(s)) == 0 or sympy.simplify(sympy.expand_trig(sympy.expand(s))) == 0:
-        return {{"ok": True, "holds": True, "method": "symbolic"}}
-    syms = sorted(s.free_symbols, key=lambda x: x.name)
-    samples = [sympy.Rational(1, 2), sympy.Rational(3, 2), 2, -1, 3]
-    for i in range(len(samples)):
-        pt = {{sym: samples[(i + j) % len(samples)] for j, sym in enumerate(syms)}}
-        try:
-            v = complex(s.subs(pt).evalf())
-            if abs(v) > 1e-7 and v == v and abs(v) < 1e30:
-                return {{"ok": True, "holds": False, "residual": str(s)[:160], "witness": ", ".join(f"{{k}}={{pt[k]}}" for k in syms)}}
-        except Exception:
-            continue
-    return {{"ok": True, "holds": False, "residual": str(s)[:160], "witness": None}}
-try: print(json.dumps(_run()))
-except Exception as exc: print(json.dumps({{"ok": False, "error": str(exc)[:200]}}))
-"#
-    ))
-}
+pub(crate) use tree::validate_identity_side;
 
 fn spec(name: &str, desc: &str, schema: Value) -> ToolSpec {
     ToolSpec { name: name.into(), description: desc.into(), input_schema: schema }
@@ -277,7 +223,7 @@ fn swarm_tool_specs() -> Vec<ToolSpec> {
         spec("verify_identity", "Check a symbolic identity `lhs == rhs` inside the isolated SymPy worker.",
             json!({ "type": "object", "properties": { "lhs": { "type": "string", "maxLength": 512 }, "rhs": { "type": "string", "maxLength": 512 } }, "required": ["lhs", "rhs"], "additionalProperties": false })),
         spec("lean_goal_check", "Type-check a Lean 4 snippet and audit axioms (20s timeout).",
-            json!({ "type": "object", "properties": { "code": { "type": "string", "maxLength": 65536 }, "declarations": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 64 }, "allow_custom_axioms": { "type": "boolean" } }, "required": ["code"], "additionalProperties": false })),
+            json!({ "type": "object", "properties": { "code": { "type": "string", "maxLength": 65536 }, "declarations": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 64 }, "allow_custom_axioms": { "type": "boolean" }, "target_statement": { "type": "string", "maxLength": 8192 } }, "required": ["code"], "additionalProperties": false })),
         spec("board_post", "Post a lemma, counterexample, or obstruction to the shared swarm board.",
             json!({ "type": "object", "properties": {
                 "kind": { "type": "string", "enum": ["lemma", "counterexample", "obstruction"] },
@@ -337,7 +283,7 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
                     return (true, format!("ERROR: {e}"));
                 }
             };
-            let script = match build_verify_identity_script(lhs, rhs) {
+            let script = match tree::build_verify_identity_script(lhs, rhs) {
                 Ok(s) => s,
                 Err(e) => { metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1); return (true, format!("ERROR: {e}")); }
             };
@@ -374,11 +320,22 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
             args.insert("timeout_s".into(), json!(20));
             if let Some(d) = input.get("declarations") { args.insert("declarations".into(), d.clone()); }
             if let Some(a) = input.get("allow_custom_axioms") { args.insert("allow_custom_axioms".into(), a.clone()); }
+            if let (Some(ts), Some(locked)) = (sh.target_lean_statement, sh.locked_target) {
+                if research_tools::lean_axiom_audit::extract_lean_declarations(code).iter().any(|d| d == &locked.name) {
+                    args.insert("target_statement".into(), json!(ts));
+                }
+            } else if let Some(ts) = input.get("target_statement") {
+                args.insert("target_statement".into(), ts.clone());
+            }
             match research_tools::lean_axiom_audit::run_lean_verify(sh.env, sh.session, &Value::Object(args)) {
                 Ok(v) => {
                     let status = v.get("status").and_then(Value::as_str).unwrap_or("");
                     if v.get("ok") == Some(&json!(true)) {
                         metrics.lean_verified_count = metrics.lean_verified_count.saturating_add(1);
+                        if v.get("target_locked") == Some(&json!(true)) {
+                            metrics.target_lean_verified = true;
+                        }
+                        tree::record_verified_winner(idx, sh.stop_on_verified, sh.locked_target.is_some(), metrics, sh.early_stop, sh.winner_idx);
                     } else if status != "lean_unavailable" {
                         metrics.verified_checks_failed = metrics.verified_checks_failed.saturating_add(1);
                     }
@@ -398,9 +355,7 @@ fn dispatch_swarm_tool(idx: usize, name: &str, input: &Value, worker: &LazyIsola
             let entry = sh.board.post(idx, kind, summary, eq);
             if entry.id == 0 { (true, format!("ERROR: swarm board is full (max {MAX_BOARD_ENTRIES} entries)")) }
             else {
-                if kind == "lemma" && !eq.trim().is_empty() {
-                    metrics.witnessed_lemmas_posted = metrics.witnessed_lemmas_posted.saturating_add(1);
-                }
+                if kind == "lemma" && !eq.trim().is_empty() { metrics.witnessed_lemmas_posted = metrics.witnessed_lemmas_posted.saturating_add(1); }
                 (false, canonical_json(&json!(entry)))
             }
         }
@@ -435,6 +390,9 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
          counterexamples, or obstructions promptly so teammates can use them. Do not claim unexecuted checks.",
         idx + 1, sh.total
     );
+    if let Some(ts) = sh.target_lean_statement {
+        sys.push_str(&format!("\n\n<locked_lean_target>\n{ts}\n</locked_lean_target>\nYour Lean proof must prove this exact signature verbatim without sorry, custom axioms, or shadowing."));
+    }
     if let Some(conv) = sh.conventions.map(str::trim).filter(|s| !s.is_empty()) {
         sys.push_str(&format!("\n\n<pinned_conventions>\n{conv}\n</pinned_conventions>"));
     }
@@ -442,19 +400,23 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
     if let Some(c) = sh.context { user_msg.push_str(&format!("\n\nContext:\n{c}")); }
     let mut messages = vec![Message { role: Role::User, content: vec![ContentBlock::Text { text: user_msg.clone() }] }];
     let mut transcript = vec![json!({ "role": "user", "text": user_msg })];
-    let (mut ok, mut turns, mut total_in, mut total_out) = (false, 0u32, 0u64, 0u64);
+    let (mut ok, mut early_stopped, mut turns, mut total_in, mut total_out) = (false, false, 0u32, 0u64, 0u64);
     let (mut final_text, mut error, mut tools_used) = (String::new(), None, Vec::<String>::new());
     let mut metrics = BranchMetrics::default();
 
     for turn in 1..=SWARM_BRANCH_MAX_TURNS {
-        if sh.cancel.is_some_and(CancelToken::is_cancelled) { error = Some("stopped by user".into()); break; }
+        if tree::is_user_cancelled(sh.cancel) { error = Some("stopped by user".into()); break; }
+        if sh.early_stop.is_cancelled() && sh.winner_idx.load(Ordering::SeqCst) != idx { early_stopped = true; break; }
         turns = turn;
         let req = ModelRequest { model: sh.model.to_string(), system: Some(sys.clone()), messages: messages.clone(), tools: sh.tools.to_vec(), max_tokens: sh.max_tokens, reasoning_effort: None };
         let prepared = match crate::admission::admit_and_prepare(sh.transport, &req) { Ok(p) => p, Err(e) => { error = Some(e.to_string()); break; } };
-        let mut obs = CancelOnlyObserver(sh.cancel);
+        let mut obs = tree::CombinedCancelObserver { user: sh.cancel, early_stop: sh.early_stop };
         let resp = match sh.transport.send_prepared_streaming(&prepared, &mut obs) {
             Ok(r) => r,
-            Err(e) if e.kind == TransportErrorKind::Cancelled => { error = Some("stopped by user".into()); break; }
+            Err(e) if e.kind == TransportErrorKind::Cancelled => {
+                if tree::is_user_cancelled(sh.cancel) { error = Some("stopped by user".into()); } else { early_stopped = true; }
+                break;
+            }
             Err(e) => { error = Some(e.to_string()); break; }
         };
         let (in_tok, out_tok) = extract_usage_tokens(&resp.usage);
@@ -466,86 +428,106 @@ fn run_branch(idx: usize, approach: &str, sh: &SwarmShared<'_>) -> BranchOutcome
             StopReason::EndTurn | StopReason::StopSequence => { final_text = collect_text(&resp.content); ok = true; break; }
             StopReason::Refusal => { final_text = collect_text(&resp.content); error = Some("swarm branch refused request".into()); break; }
             StopReason::ToolUse => {
-                if turn == SWARM_BRANCH_MAX_TURNS {
-                    final_text = collect_text(&resp.content);
-                    error = Some(format!("swarm branch reached max_turns ({SWARM_BRANCH_MAX_TURNS})"));
-                    break;
-                }
+                if turn == SWARM_BRANCH_MAX_TURNS { final_text = collect_text(&resp.content); error = Some(format!("swarm branch reached max_turns ({SWARM_BRANCH_MAX_TURNS})")); break; }
                 messages.push(Message { role: Role::Assistant, content: resp.content.clone() });
                 let mut results = Vec::new();
                 for block in &resp.content {
                     let ContentBlock::ToolUse { id, name, input } = block else { continue };
-                    if sh.cancel.is_some_and(CancelToken::is_cancelled) { error = Some("stopped by user".into()); break; }
+                    if tree::is_user_cancelled(sh.cancel) { error = Some("stopped by user".into()); break; }
+                    if sh.early_stop.is_cancelled() && sh.winner_idx.load(Ordering::SeqCst) != idx { early_stopped = true; break; }
                     if !tools_used.iter().any(|t| t == name) { tools_used.push(name.clone()); }
                     let (is_err, txt) = dispatch_swarm_tool(idx, name, input, &worker, sh, &mut metrics);
                     transcript.push(json!({ "turn": turn, "tool_result": name, "is_error": is_err, "content": txt }));
                     results.push(ContentBlock::ToolResult { tool_use_id: id.clone(), is_error: is_err, content: txt });
                 }
-                if error.is_some() { break; }
+                if error.is_some() || early_stopped { break; }
                 messages.push(Message { role: Role::User, content: results });
             }
             StopReason::MaxTokens | StopReason::PauseTurn | StopReason::Other(_) => unreachable!(),
         }
     }
     drop(worker);
-    let mechanical_score = compute_mechanical_score(ok, &metrics);
-    BranchOutcome { index: idx, approach: approach.into(), ok, turns, input_tokens: total_in, output_tokens: total_out, tools_used, metrics, mechanical_score, final_text, transcript, error }
+    if early_stopped && !ok && metrics.lean_verified_count == 0 {
+        final_text = "Stopped early after a sibling branch achieved mechanical verification.".into();
+    }
+    let mechanical_score = compute_mechanical_score(ok || metrics.target_lean_verified, &metrics);
+    BranchOutcome { index: idx, approach: approach.into(), ok, early_stopped, turns, input_tokens: total_in, output_tokens: total_out, tools_used, metrics, mechanical_score, final_text, transcript, error }
 }
 
-/// Run 2..=4 distinct approach branches in parallel, emit one `solve.swarm` v1 event, and return a compact summary.
+/// Run 2..=4 distinct approach branches in parallel across 1..=3 rounds, emit one `solve.swarm` v1 event, and return a compact summary.
 pub fn run_solve_swarm(ctx: &SolveSwarmRunCtx<'_>, input: &Value) -> Result<Value, String> {
     let problem = input.get("problem").and_then(Value::as_str).map(str::trim).unwrap_or("");
     if problem.is_empty() { return Err("`problem` must be a non-empty string".into()); }
     let arr = input.get("approaches").and_then(Value::as_array).ok_or("`approaches` must be an array of 2..=4 strings")?;
     let approaches: Vec<String> = arr.iter().map(|v| v.as_str().map(|s| s.trim().to_string()).ok_or("every entry in `approaches` must be a string")).collect::<Result<_, _>>()?;
     check_distinct_approaches(&approaches)?;
-    let context = input.get("context").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let target_lean_statement = input.get("target_lean_statement").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let locked_target = target_lean_statement.map(parse_locked_target).transpose()?;
+    let stop_on_verified = input.get("stop_on_verified").and_then(Value::as_bool).unwrap_or(target_lean_statement.is_some());
+    let rounds = input.get("rounds").and_then(Value::as_u64).unwrap_or(1).clamp(1, u64::from(MAX_SWARM_ROUNDS)) as u32;
+    let synthesize = input.get("synthesize").and_then(Value::as_bool).unwrap_or(false);
+    let base_context = input.get("context").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let staged_exprs = stage_exprs_in(ctx.ledger, ctx.session).unwrap_or_default();
     let (board, tools) = (SwarmBoard::default(), swarm_tool_specs());
-    let shared = SwarmShared {
-        transport: ctx.transport, model: &ctx.model, max_tokens: ctx.max_tokens, env: &ctx.env,
-        session: ctx.session, factory: ctx.factory, cancel: ctx.cancel, conventions: ctx.conventions,
-        problem, context, total: approaches.len(), staged_exprs: &staged_exprs, board: &board, tools: &tools,
-    };
-    let shared_ref = &shared;
-    let outcomes: Vec<BranchOutcome> = std::thread::scope(|s| {
-        let handles: Vec<_> = approaches.iter().enumerate().map(|(idx, app)| s.spawn(move || run_branch(idx, app, shared_ref))).collect();
-        handles.into_iter().enumerate().map(|(idx, h)| h.join().unwrap_or_else(|_| BranchOutcome {
-            index: idx, approach: approaches[idx].clone(), ok: false, turns: 0, input_tokens: 0, output_tokens: 0,
-            tools_used: Vec::new(), metrics: BranchMetrics::default(), mechanical_score: compute_mechanical_score(false, &BranchMetrics::default()),
-            final_text: String::new(), transcript: Vec::new(), error: Some("swarm branch panicked".into()),
-        })).collect()
-    });
-    let recommended_branch = outcomes
-        .iter()
-        .filter(|b| b.ok)
-        .max_by(|a, b| a.mechanical_score.cmp(&b.mechanical_score).then_with(|| b.index.cmp(&a.index)))
-        .map(|b| b.index);
+    let early_stop = CancelToken::new();
+    let winner_idx = AtomicUsize::new(usize::MAX);
+    let (mut current_context, mut rounds_executed, mut extra_in, mut extra_out) = (base_context.map(ToOwned::to_owned), 0u32, 0u64, 0u64);
+    let mut outcomes: Vec<BranchOutcome> = Vec::new();
+    for round in 1..=rounds {
+        if tree::is_user_cancelled(ctx.cancel) || early_stop.is_cancelled() { break; }
+        rounds_executed = round;
+        let shared = SwarmShared {
+            transport: ctx.transport, model: &ctx.model, max_tokens: ctx.max_tokens, env: &ctx.env,
+            session: ctx.session, factory: ctx.factory, cancel: ctx.cancel, early_stop: &early_stop,
+            winner_idx: &winner_idx, stop_on_verified, target_lean_statement, locked_target: locked_target.as_ref(),
+            conventions: ctx.conventions, problem, context: current_context.as_deref(), total: approaches.len(),
+            staged_exprs: &staged_exprs, board: &board, tools: &tools,
+        };
+        let shared_ref = &shared;
+        let round_outcomes: Vec<BranchOutcome> = std::thread::scope(|s| {
+            let handles: Vec<_> = approaches.iter().enumerate().map(|(idx, app)| s.spawn(move || run_branch(idx, app, shared_ref))).collect();
+            handles.into_iter().enumerate().map(|(idx, h)| h.join().unwrap_or_else(|_| BranchOutcome {
+                index: idx, approach: approaches[idx].clone(), ok: false, early_stopped: false, turns: 0, input_tokens: 0, output_tokens: 0,
+                tools_used: Vec::new(), metrics: BranchMetrics::default(), mechanical_score: compute_mechanical_score(false, &BranchMetrics::default()),
+                final_text: String::new(), transcript: Vec::new(), error: Some("swarm branch panicked".into()),
+            })).collect()
+        });
+        for b in &outcomes { extra_in = extra_in.saturating_add(b.input_tokens); extra_out = extra_out.saturating_add(b.output_tokens); }
+        outcomes = round_outcomes;
+        if round < rounds && !early_stop.is_cancelled() && !tree::is_user_cancelled(ctx.cancel) {
+            current_context = Some(tree::build_next_round_context(base_context, round, &outcomes, &board.snapshot()));
+        }
+    }
+    let recommended_branch = tree::select_recommended_branch(&outcomes);
+    let board_entries = board.snapshot();
+    let (coordinator_synthesis, syn_in, syn_out) = if synthesize {
+        tree::run_coordinator_synthesis(ctx, problem, &outcomes, &board_entries, recommended_branch)
+    } else { (None, 0, 0) };
     let mut branches_json = Vec::with_capacity(outcomes.len());
     for b in &outcomes {
         let blob_bytes = serde_json::to_vec(&json!({
-            "index": b.index, "approach": b.approach, "ok": b.ok, "turns": b.turns, "tools_used": b.tools_used,
+            "index": b.index, "approach": b.approach, "ok": b.ok, "early_stopped": b.early_stopped, "turns": b.turns, "tools_used": b.tools_used,
             "sympy_ok_calls": b.metrics.sympy_ok_calls, "witnessed_lemmas_posted": b.metrics.witnessed_lemmas_posted,
             "verified_checks_passed": b.metrics.verified_checks_passed, "verified_checks_failed": b.metrics.verified_checks_failed,
-            "lean_verified_count": b.metrics.lean_verified_count, "mechanical_score": b.mechanical_score,
-            "final_text": b.final_text, "error": b.error, "transcript": b.transcript,
+            "lean_verified_count": b.metrics.lean_verified_count, "target_lean_verified": b.metrics.target_lean_verified,
+            "mechanical_score": b.mechanical_score, "final_text": b.final_text, "error": b.error, "transcript": b.transcript,
         })).map_err(|e| e.to_string())?;
         let raw_blob = ctx.ledger.put_blob(&blob_bytes).map_err(|e| format!("swarm blob write failed: {e}"))?;
         let summary_src = if !b.final_text.trim().is_empty() { b.final_text.as_str() } else { b.error.as_deref().unwrap_or("(empty)") };
         branches_json.push(json!({
-            "index": b.index, "approach": b.approach, "ok": b.ok, "turns": b.turns,
+            "index": b.index, "approach": b.approach, "ok": b.ok, "early_stopped": b.early_stopped, "turns": b.turns,
             "input_tokens": b.input_tokens, "output_tokens": b.output_tokens, "tools_used": b.tools_used,
             "sympy_ok_calls": b.metrics.sympy_ok_calls, "witnessed_lemmas_posted": b.metrics.witnessed_lemmas_posted,
             "verified_checks_passed": b.metrics.verified_checks_passed, "verified_checks_failed": b.metrics.verified_checks_failed,
-            "lean_verified_count": b.metrics.lean_verified_count, "mechanical_score": b.mechanical_score,
-            "raw_blob": raw_blob, "summary": clip_chars(summary_src, MAX_SUMMARY_CHARS), "error": b.error,
+            "lean_verified_count": b.metrics.lean_verified_count, "target_lean_verified": b.metrics.target_lean_verified,
+            "mechanical_score": b.mechanical_score, "raw_blob": raw_blob, "summary": clip_chars(summary_src, MAX_SUMMARY_CHARS), "error": b.error,
         }));
     }
-    let board_entries = board.snapshot();
-    let (total_in, total_out): (u64, u64) = (outcomes.iter().map(|b| b.input_tokens).sum(), outcomes.iter().map(|b| b.output_tokens).sum());
-    let payload = json!({ "problem": problem, "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "total_input_tokens": total_in, "total_output_tokens": total_out });
+    let total_in = extra_in.saturating_add(syn_in).saturating_add(outcomes.iter().map(|b| b.input_tokens).sum::<u64>());
+    let total_out = extra_out.saturating_add(syn_out).saturating_add(outcomes.iter().map(|b| b.output_tokens).sum::<u64>());
+    let payload = json!({ "problem": problem, "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "rounds_executed": rounds_executed, "early_stopped": early_stop.is_cancelled(), "target_lean_locked": locked_target.is_some(), "coordinator_synthesis": coordinator_synthesis, "total_input_tokens": total_in, "total_output_tokens": total_out });
     let ev = ctx.ledger.append_with_hash(ctx.session, SWARM_EVENT_KIND, 1, &payload).map_err(|e| format!("failed to append {SWARM_EVENT_KIND}: {e}"))?;
-    Ok(json!({ "ok": outcomes.iter().any(|b| b.ok), "branch_count": outcomes.len(), "event_seq": ev.seq, "problem": clip_chars(problem, 300), "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "total_input_tokens": total_in, "total_output_tokens": total_out }))
+    Ok(json!({ "ok": outcomes.iter().any(|b| b.ok || b.metrics.target_lean_verified), "branch_count": outcomes.len(), "event_seq": ev.seq, "problem": clip_chars(problem, 300), "branches": branches_json, "board": board_entries, "recommended_branch": recommended_branch, "rounds_executed": rounds_executed, "early_stopped": early_stop.is_cancelled(), "target_lean_locked": locked_target.is_some(), "coordinator_synthesis": coordinator_synthesis, "total_input_tokens": total_in, "total_output_tokens": total_out }))
 }
 
 #[cfg(test)]

@@ -322,3 +322,101 @@ fn project_memory_auto_consolidates_and_injects_readonly_into_context() {
         "expected turn completion auto-consolidation to include s2 notebook result: {results:?}"
     );
 }
+
+fn minimal_raster_pdf() -> Vec<u8> {
+    let img = vec![0xFFu8, 0x00, 0x00, 0xFF];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offs = vec![0usize];
+    let mut push_obj = |id: usize, body: &[u8]| {
+        offs.push(pdf.len());
+        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    };
+    push_obj(1, b"<< /Type /Catalog /Pages 2 0 R >>");
+    push_obj(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    push_obj(3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2 2] /Resources << /XObject << /Im1 4 0 R >> >> >>");
+    let mut xobj = format!("<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n", img.len()).into_bytes();
+    xobj.extend_from_slice(&img);
+    xobj.extend_from_slice(b"\nendstream");
+    push_obj(4, &xobj);
+    let xref_off = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offs.len()).as_bytes());
+    for o in offs.iter().skip(1) {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n", offs.len()).as_bytes());
+    pdf
+}
+
+#[test]
+fn pdf_vision_renders_stored_raster_pdf_via_default_crop_provider() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let mock = CapturingServer::start();
+    let mut cfg = test_cfg(&data_dir, None, Some(mock.base_url.clone()), None);
+    cfg.port = 0;
+    let srv = start_desktop_server(cfg).unwrap();
+    let c = Client::new(&srv);
+    let (st_k, _, raw_k) = c.req("PUT", "/api/settings/providers", Some(&json!({ "keys": { "anthropic": "sk-ant-test-key" } })));
+    assert_eq!(st_k, 200, "{raw_k}");
+    let (_, s_v, _) = c.req("POST", "/api/sessions", Some(&json!({})));
+    let sid = s_v["id"].as_str().unwrap().to_string();
+    {
+        let ledger = Ledger::open(&data_dir).unwrap();
+        let pdf_bytes = minimal_raster_pdf();
+        let blob = ledger.put_blob(&pdf_bytes).unwrap();
+        let text = b"E = m c^2\n";
+        let primary_path = "scan1/scan.txt";
+        let full_path = data_dir.join("sessions").join(&sid).join("sources").join(primary_path);
+        fs::create_dir_all(full_path.parent().unwrap()).unwrap();
+        fs::write(&full_path, text).unwrap();
+        let file_sha = ledger::sha256_hex(text);
+        ledger.append_with_hash(&sid, "source.ingested", 1, &json!({
+            "source_id": "scan1", "origin": "upload:scan.pdf", "title": "Scan", "format": "pdf",
+            "status": "ok", "bytes": pdf_bytes.len(), "raw_blob": blob,
+            "primary_path": primary_path, "files": [primary_path],
+            "files_sha256": { primary_path: file_sha },
+            "page_count": 1, "pdf_pages": [{ "page": 1, "basis": "none", "first_line": 1, "last_line": 1 }],
+            "pdf_page_lines": [[1, 1, 1]],
+        })).unwrap();
+    }
+    let (st, res, raw) = c.req(
+        "POST",
+        &format!("/api/sessions/{sid}/sources/scan1/transcribe-equations"),
+        Some(&json!({ "page": 1, "opt_in": true, "provider": "anthropic", "model": "claude-sonnet-4-6" })),
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(res["crop_image_media_type"], "image/png");
+    assert!(res["crop_image_base64"].as_str().is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn solve_loop_auto_harvests_scratch_png_artifact_for_download() {
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("data");
+    let ws = tmp.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let sid = "s-auto-art";
+    let art_dir = data_dir.join("sessions").join(sid).join("scratch").join("artifacts");
+    fs::create_dir_all(&art_dir).unwrap();
+    let png = research_tools::pdf_render::encode_grayscale_png(2, 2, &[0xFF, 0x80, 0x40, 0x00]).unwrap();
+    fs::write(art_dir.join("plot.png"), &png).unwrap();
+    {
+        let ledger = Ledger::open(&data_dir).unwrap();
+        ledger.append_with_hash(sid, "solve.started", 1, &json!({ "origin": "new" })).unwrap();
+        let rep = research_tools::solve_artifacts::harvest_scratch_artifacts(
+            &ledger, sid, &data_dir.join("sessions").join(sid).join("scratch"), "call-auto", None,
+        ).unwrap();
+        assert_eq!(rep.harvested.len(), 1);
+    }
+    let srv = start_desktop_server(test_cfg(&data_dir, Some(ws), None, None)).unwrap();
+    let (st, hdrs, raw) = raw_http(
+        srv.addr.port(), "GET", &format!("/api/sessions/{sid}/solve/artifacts/art-1"),
+        &[("X-ReSearch-Token", srv.info.token.as_str())], b"",
+    );
+    assert_eq!(st, 200);
+    assert!(hdrs.iter().any(|(k, v)| k == "content-type" && v == "image/png"));
+    assert_eq!(raw, png);
+}

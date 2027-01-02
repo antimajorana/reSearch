@@ -54,6 +54,7 @@ pub fn lean_verify_def() -> ToolDef {
                 "code": { "type": "string", "maxLength": 65536, "description": "Inline Lean 4 source code to verify." },
                 "declarations": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 64, "description": "Optional theorem/lemma names to audit with `#print axioms`." },
                 "allow_custom_axioms": { "type": "boolean", "description": "Allow nonstandard axioms (excluding `sorryAx`) to return ok=true while still reporting status=axioms_flagged (default false)." },
+                "target_statement": { "type": "string", "maxLength": 8192, "description": "Optional immutable Lean theorem/lemma signature (`theorem foo ... : T`) that the candidate code must prove verbatim without weakening or shadowing." },
                 "timeout_s": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Execution timeout in seconds (default 60, max 120)." }
             },
             "additionalProperties": false
@@ -313,7 +314,7 @@ fn build_lean_command(env: &ResearchEnv, lean_bin: &Path, scratch_path: &Path) -
 
 /// Run Lean 4 verification plus `#print axioms` audit on a workspace file or inline snippet.
 pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Result<Value, String> {
-    const ALLOWED: &[&str] = &["path", "code", "declarations", "allow_custom_axioms", "timeout_s"];
+    const ALLOWED: &[&str] = &["path", "code", "declarations", "allow_custom_axioms", "target_statement", "timeout_s"];
     let obj = args.as_object().ok_or("arguments must be a JSON object")?;
     if let Some(k) = obj.keys().find(|k| !ALLOWED.contains(&k.as_str())) {
         return Err(format!("unknown argument `{k}`"));
@@ -321,6 +322,14 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
     let path_arg = match obj.get("path") { None | Some(Value::Null) => None, Some(v) => Some(v.as_str().ok_or("`path` must be a string")?) };
     let code_arg = match obj.get("code") { None | Some(Value::Null) => None, Some(v) => Some(v.as_str().ok_or("`code` must be a string")?) };
     let allow_custom_axioms = match obj.get("allow_custom_axioms") { None | Some(Value::Null) => false, Some(v) => v.as_bool().ok_or("`allow_custom_axioms` must be a boolean")? };
+    let target_stmt = match obj.get("target_statement") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let s = v.as_str().ok_or("`target_statement` must be a string")?.trim();
+            if s.len() > 8_192 { return Err("`target_statement` exceeds maximum of 8192 bytes".into()); }
+            (!s.is_empty()).then_some(s)
+        }
+    };
     let timeout_s = match obj.get("timeout_s") {
         None | Some(Value::Null) => DEFAULT_TIMEOUT_S,
         Some(v) => {
@@ -349,17 +358,34 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
     let source = if let Some(rel) = path_arg { resolve_workspace_lean_file(env, rel)?.2 } else { code_arg.expect("checked").to_string() };
     let code_sha256 = ledger::sha256_hex(source.as_bytes());
     let anti = scan_lean_anti_cheat(&source);
+    let locked = target_stmt.map(crate::lean_target_lock::parse_locked_target).transpose()?;
+    if let Some(ref lock) = locked {
+        if let Err(reason) = crate::lean_target_lock::verify_source_matches_locked_target(&source, lock) {
+            return Ok(json!({
+                "ok": false, "status": "statement_mismatch", "target_locked": false,
+                "locked_declaration": lock.name, "mismatch_reason": reason,
+                "anti_cheat": anti, "standard_axioms": [], "nonstandard_axioms": [],
+                "axioms_by_decl": {}, "unsolved_goals": [], "goal_states": [],
+                "diagnostics": [], "code_sha256": code_sha256,
+            }));
+        }
+    }
     let Some(lean_bin) = resolve_lean_binary(env) else {
         return Ok(json!({
             "ok": false, "status": "lean_unavailable",
             "hint": "Install Lean 4 (elan) and ensure `lean` is on PATH.",
+            "target_locked": false,
+            "locked_declaration": locked.as_ref().map(|l| l.name.as_str()),
             "anti_cheat": anti, "standard_axioms": [], "nonstandard_axioms": [],
             "axioms_by_decl": {}, "unsolved_goals": [], "goal_states": [],
             "diagnostics": [], "code_sha256": code_sha256,
         }));
     };
 
-    let declarations = explicit_decls.unwrap_or_else(|| extract_lean_declarations(&source));
+    let mut declarations = explicit_decls.unwrap_or_else(|| extract_lean_declarations(&source));
+    if let Some(ref lock) = locked {
+        if !declarations.contains(&lock.name) { declarations.push(lock.name.clone()); }
+    }
     let mut augmented = source;
     if !augmented.ends_with('\n') { augmented.push('\n'); }
     for decl in &declarations { augmented.push_str(&format!("#print axioms {decl}\n")); }
@@ -374,20 +400,30 @@ pub fn run_lean_verify(env: &ResearchEnv, _session: &str, args: &Value) -> Resul
     let all_printed: Vec<String> = axioms_by_decl.values().flat_map(|v| v.iter().cloned()).collect();
     let (standard_axioms, nonstandard_axioms) = classify_axioms(&all_printed);
     let (stdout, stderr) = (clip_chars(&out.stdout, MAX_JSON_OUTPUT_CHARS), clip_chars(&out.stderr, MAX_JSON_OUTPUT_CHARS));
+    let missing_locked_axiom = locked.as_ref().is_some_and(|l| !axioms_by_decl.contains_key(&l.name));
 
     let (ok, status) = if out.timed_out { (false, "timeout") }
     else if out.exit_code != Some(0) || anti.has_sorry_or_admit || nonstandard_axioms.iter().any(|a| a == "sorryAx") { (false, "rejected") }
+    else if missing_locked_axiom { (false, "statement_mismatch") }
     else if !nonstandard_axioms.is_empty() || !anti.axioms.is_empty() { (allow_custom_axioms, "axioms_flagged") }
     else if !axioms_by_decl.is_empty() { (true, "verified") }
     else { (true, "typechecked") };
-    Ok(json!({
+    let target_locked = ok && locked.is_some();
+    let mut result = json!({
         "ok": ok, "status": status, "exit_code": out.exit_code, "anti_cheat": anti,
         "declarations": declarations, "standard_axioms": standard_axioms,
         "nonstandard_axioms": nonstandard_axioms, "axioms_by_decl": axioms_by_decl,
         "unsolved_goals": unsolved_goals, "goal_states": goal_states, "diagnostics": diagnostics,
-        "allow_custom_axioms": allow_custom_axioms,
+        "allow_custom_axioms": allow_custom_axioms, "target_locked": target_locked,
+        "locked_declaration": locked.as_ref().map(|l| l.name.as_str()),
         "stdout": stdout, "stderr": stderr, "code_sha256": code_sha256, "wall_ms": wall_ms,
-    }))
+    });
+    if missing_locked_axiom {
+        if let Some(ref lock) = locked {
+            result["mismatch_reason"] = json!(format!("`#print axioms {}` did not confirm a top-level declaration", lock.name));
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -459,6 +495,10 @@ mod tests {
             let goal_bin = write_mock(tmp.path(), "goal.sh", "#!/bin/sh\necho \"Proof.lean:1:2: error: unsolved goals\" >&2\necho \"⊢ False\" >&2\nexit 1\n");
             let gr = run_lean_verify(&ResearchEnv::new(&data).with_lean_override(&goal_bin), "s1", &json!({ "code": "theorem t : False := by" })).unwrap();
             assert_eq!((gr["ok"].as_bool(), gr["status"].as_str(), gr["unsolved_goals"].as_array().unwrap().len(), gr["goal_states"].as_array().unwrap().len(), gr["diagnostics"].as_array().unwrap().len()), (Some(false), Some("rejected"), 1, 1, 1));
+            let lock_ok = run_lean_verify(&ResearchEnv::new(&data).with_lean_override(&ok_bin), "s1", &json!({ "code": "theorem t : True := trivial", "target_statement": "theorem t : True" })).unwrap();
+            assert_eq!((lock_ok["ok"].as_bool(), lock_ok["target_locked"].as_bool(), lock_ok["locked_declaration"].as_str()), (Some(true), Some(true), Some("t")));
+            let lock_bad = run_lean_verify(&ResearchEnv::new(&data).with_lean_override(&ok_bin), "s1", &json!({ "code": "theorem t : 1 = 1 := rfl", "target_statement": "theorem t : True" })).unwrap();
+            assert_eq!((lock_bad["ok"].as_bool(), lock_bad["status"].as_str(), lock_bad["target_locked"].as_bool()), (Some(false), Some("statement_mismatch"), Some(false)));
         }
     }
 }

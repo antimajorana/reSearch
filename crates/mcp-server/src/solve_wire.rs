@@ -130,6 +130,7 @@ impl CheckCanonicalizer for McpCheckRunner {
 #[derive(Clone, Default)]
 pub struct HarvestPreviews {
     reports: Arc<Mutex<HashMap<String, Result<HarvestReport, String>>>>,
+    artifacts: Arc<Mutex<HashMap<String, Vec<Value>>>>,
 }
 
 impl HarvestPreviews {
@@ -143,7 +144,14 @@ impl HarvestPreviews {
         }
     }
 
-    /// Attach any harvested handle previews (or harvest failure warning) for `value["tool_call_ref"]`.
+    fn store_artifacts(&self, call_id: String, items: Vec<Value>) {
+        if let Ok(mut map) = self.artifacts.lock() {
+            map.insert(call_id, items);
+        }
+    }
+
+    /// Attach any harvested handle previews (or harvest failure warning) and `artifacts_out`
+    /// for `value["tool_call_ref"]`.
     pub fn attach_to_result(&self, value: &mut Value) {
         let Some(call_id) = value.get("tool_call_ref").and_then(Value::as_str).map(str::to_string) else {
             return;
@@ -162,11 +170,17 @@ impl HarvestPreviews {
             }
             None => {}
         }
+        let arts = self.artifacts.lock().ok().and_then(|mut m| m.remove(&call_id));
+        if let Some(items) = arts.filter(|v| !v.is_empty()) {
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("artifacts_out".into(), Value::Array(items));
+            }
+        }
     }
 }
 
-/// Post-outcome `Gate` that harvests protocol-2 `exprs_out` from successful `sympy_eval` calls
-/// through `CheckCanonicalizer` once `tool.result` has been recorded in the ledger.
+/// Post-outcome `Gate` that harvests protocol-2 `exprs_out` and `scratch/artifacts/` from
+/// successful `sympy_eval` calls once `tool.result` has been recorded in the ledger.
 pub struct SympyHarvestGate {
     data_dir: PathBuf,
     canonicalizer: Arc<dyn CheckCanonicalizer>,
@@ -197,6 +211,28 @@ impl Gate for SympyHarvestGate {
         };
         if !val.get("error").is_none_or(Value::is_null) {
             return;
+        }
+        let scratch_dir = self.data_dir.join("sessions").join(req.session).join("scratch");
+        if scratch_dir.join(research_tools::solve_artifacts::ARTIFACTS_SUBDIR).is_dir() {
+            if let Ok(ledger) = Ledger::open(&self.data_dir) {
+                if let Ok(rep) = research_tools::solve_artifacts::harvest_scratch_artifacts(
+                    &ledger,
+                    req.session,
+                    &scratch_dir,
+                    req.call_id,
+                    None,
+                ) {
+                    if !rep.harvested.is_empty() {
+                        let items: Vec<Value> = rep.harvested.iter().map(|h| serde_json::json!({
+                            "artifact_id": h.artifact.artifact_id,
+                            "name": h.artifact.name,
+                            "mime": h.artifact.mime,
+                            "bytes": h.artifact.bytes,
+                        })).collect();
+                        self.previews.store_artifacts(req.call_id.to_string(), items);
+                    }
+                }
+            }
         }
         // Trigger whenever `exprs_out` is present and non-null (including malformed entries so
         // `SkippedExpr` warnings are preserved rather than silently dropped).

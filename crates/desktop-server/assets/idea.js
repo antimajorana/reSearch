@@ -241,9 +241,19 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   shell.append(ideaCard);
 
   // 5b. "Sharpened idea" card (NEVER the word "brief" on screen — `00-overview.md` 3.2 row 18).
+  const hasSynthesis = Boolean(
+    (Array.isArray(view.map?.nodes) && view.map.nodes.length > 0)
+    || (Array.isArray(view.verdicts?.verdicts) && view.verdicts.verdicts.length > 0)
+    || (Array.isArray(view.directions) && view.directions.length > 0),
+  );
   if (sharpened) {
     const sharpenedCard = renderSharpenedIdeaCard(sharpened, {
-      answers: view.question_answers, onSave: callbacks.onSaveAnswer, onPlan: view.offline ? null : callbacks.onPlan,
+      answers: view.question_answers,
+      draft: callbacks.sharpenDraft,
+      onDraftChange: callbacks.onSharpenDraftChange,
+      collapsedByDefault: hasSynthesis && !callbacks.sharpenDraft,
+      onSave: callbacks.onSaveAnswer,
+      onPlan: view.offline ? null : callbacks.onPlan,
     });
     if (sharpenedCard) shell.append(sharpenedCard);
   }
@@ -279,10 +289,25 @@ export function renderExploreSession(hostEl, state, callbacks = {}) {
   );
 
   // 7. Live "Where I looked" panel (`idea_search.js`, QA-51).
-  shell.append(renderWhereILooked(view.where_i_looked, {
-    onRetryService: callbacks.onRetryService, onCitedSince: callbacks.onCitedSince,
+  const wil = view.where_i_looked;
+  const hasRetryableProvider = Array.isArray(wil?.providers) && wil.providers.some((p) => p?.retryable);
+  const hasCiteNet = Boolean(wil?.citation_expansion?.seeds || wil?.citation_net?.unread_core_citations?.length
+    || wil?.citation_net?.cited_since_runs?.length || wil?.round2?.eligible
+    || (wil?.round2?.status && wil.round2.status !== 'idle') || wil?.round2?.thin_statements?.length);
+  const collapseWhere = hasSynthesis && !hasRetryableProvider && !hasCiteNet;
+  const whereEl = renderWhereILooked(wil, {
+    hideHeading: collapseWhere, onRetryService: callbacks.onRetryService, onCitedSince: callbacks.onCitedSince,
     onRunRound2: callbacks.onRunRound2, onSearchMoreNode: callbacks.onSearchMoreNode,
-  }));
+  });
+  if (collapseWhere) {
+    const whereDetails = el('details', 'idea-where-disclosure');
+    const whereSummary = el('summary', 'idea-card-head idea-card-summary');
+    whereSummary.append(el('span', 'idea-card-title', 'Where I looked'));
+    whereDetails.append(whereSummary, whereEl);
+    shell.append(whereDetails);
+  } else {
+    shell.append(whereEl);
+  }
 
   // 8. Map & verdict UI + 9. Directions cards & F7 hand-over buttons.
   shell.append(renderIdeaMapSection(view, callbacks));
@@ -308,6 +333,7 @@ export function createExploreSessionController(hostEl, deps = {}) {
   let selectedMapNodeId = null;
   let selectedMapNodeLabel = null;
   let handoffsView = null;
+  let sharpenDraft = null;
   let activeAttachHelper = null;
   const chat = createExploreConversation(deps, {
     render, onEvent: handleSseEvent, reload: loadSession, fetchSession,
@@ -338,12 +364,35 @@ export function createExploreSessionController(hostEl, deps = {}) {
       selectedMapNodeId = null;
       selectedMapNodeLabel = null;
       handoffsView = null;
+      sharpenDraft = null;
     }
     const next = ideaReducer(state, action);
     if (next === state) return;
     state = next;
+    if (sharpenDraft) {
+      const curRev = Number(state.view?.statement?.rev || 1);
+      const curSh = state.view?.sharpened_idea || state.view?.brief;
+      const curBase = String(curSh?.restatement || '');
+      if (!curSh || curRev !== sharpenDraft.ideaRev || curBase !== sharpenDraft.baseRestatement) {
+        sharpenDraft = null;
+      }
+    }
     if (candidatesOnly && patchCandidateCardsOnly()) return;
     render();
+  }
+
+  function updateSharpenDraft(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    const curSh = state.view?.sharpened_idea || state.view?.brief;
+    if (!curSh) return;
+    const ideaRev = Number(state.view?.statement?.rev || 1);
+    const baseRestatement = String(curSh.restatement || '');
+    if (!sharpenDraft || sharpenDraft.ideaRev !== ideaRev || sharpenDraft.baseRestatement !== baseRestatement) {
+      sharpenDraft = { ideaRev, baseRestatement, queries: {}, answers: {} };
+    }
+    if (patch.restatement !== undefined) sharpenDraft.restatement = String(patch.restatement);
+    if (patch.queryKey !== undefined) sharpenDraft.queries[patch.queryKey] = String(patch.queryValue ?? '');
+    if (patch.answerId !== undefined) sharpenDraft.answers[patch.answerId] = String(patch.answerValue ?? '');
   }
 
   function runHandoff(payload) {
@@ -356,12 +405,25 @@ export function createExploreSessionController(hostEl, deps = {}) {
     });
   }
 
+  function captureActiveField() {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!active) return null;
+    const qKey = typeof active.getAttribute === 'function' ? active.getAttribute('data-sharpen-query-key') : null;
+    const chatInput = hostEl?.querySelector?.('.idea-chat-input');
+    const restateInput = hostEl?.querySelector?.('[data-sharpen-field="restatement"]');
+    let selector = null;
+    if (chatInput && active === chatInput) selector = '.idea-chat-input';
+    else if (restateInput && active === restateInput) selector = '[data-sharpen-field="restatement"]';
+    else if (qKey) selector = `input[data-sharpen-query-key="${qKey.replace(/"/g, '\\"')}"]`;
+    if (!selector) return null;
+    return { selector, range: [active.selectionStart, active.selectionEnd] };
+  }
+
   function render() {
-    const input = hostEl?.querySelector?.('.idea-chat-input');
-    const caret = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
+    const focusSnap = captureActiveField();
     renderExploreSession(hostEl, state, {
       ...(deps.providers !== undefined ? { providers: deps.providers } : {}),
-      modelChoice, ...chat.props(),
+      modelChoice, sharpenDraft, onSharpenDraftChange: updateSharpenDraft, ...chat.props(),
       onDecide: async (req, approved, forSession) => {
         const sid = state.sessionId;
         if (!sid || (req.session && req.session !== sid)) return;
@@ -382,7 +444,8 @@ export function createExploreSessionController(hostEl, deps = {}) {
       },
       onFilterChange: (patch) => dispatch({ type: 'SET_FILTER', patch }, { candidatesOnly: true }),
       onStop: () => void invokeOp('stop'), onContinue: () => void handleContinueClick(), onRetry: () => void handleRetryClick(),
-      onSaveAnswer: (payload) => void invokeOp('answer', payload), onPlan: () => void invokeOp('plan', {}),
+      onSaveAnswer: async (payload) => { const res = await invokeOp('answer', payload); if (res) { sharpenDraft = null; render(); } },
+      onPlan: () => void invokeOp('plan', {}),
       onRetryService: (provider) => void invokeOp('search', { provider }), onNote: (payload) => void invokeOp('note', payload),
       onRemap: (payload) => void invokeOp('map', payload || {}), initialSelectedNodeId: selectedMapNodeId, selectedNodeLabel: selectedMapNodeLabel,
       onSelectNode: (node) => { selectedMapNodeId = node?.id || null; selectedMapNodeLabel = node?.label || null; deps.onSelectNode?.(node); },
@@ -404,10 +467,10 @@ export function createExploreSessionController(hostEl, deps = {}) {
         await invokeOp('stop', {});
       },
     });
-    if (caret) {
-      const field = hostEl.querySelector('.idea-chat-input');
+    if (focusSnap) {
+      const field = hostEl?.querySelector?.(focusSnap.selector);
       field?.focus?.({ preventScroll: true });
-      field?.setSelectionRange?.(...caret);
+      if (focusSnap.range[0] != null && focusSnap.range[1] != null) field?.setSelectionRange?.(...focusSnap.range);
     }
   }
 
@@ -471,7 +534,12 @@ export function createExploreSessionController(hostEl, deps = {}) {
       chat.sync(sessionId, data, data?.idea);
       dispatch({ type: 'SET_IDEA_VIEW', sessionId, view: data?.idea || null, pendingApprovals: data?.pending_approvals });
       void fetchExploreHandoffsSafe(sessionId, deps.getExploreHandoffs).then((next) => {
-        if (next && seq === loadSeq && state.sessionId === sessionId) { handoffsView = next; render(); }
+        if (!next || seq !== loadSeq || state.sessionId !== sessionId) return;
+        const prevJson = JSON.stringify(handoffsView);
+        const nextJson = JSON.stringify(next);
+        const hasItems = Array.isArray(next?.handoffs) ? next.handoffs.length > 0 : Boolean(handoffsView);
+        handoffsView = next;
+        if (prevJson !== nextJson && hasItems) render();
       });
       return data;
     } catch (err) {

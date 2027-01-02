@@ -274,6 +274,27 @@ fn dispatch_router_tool(
                 if let Some(canon) = cfg.canonicalizer {
                     harvest_sympy(audit, &mut val, canon)?;
                 }
+                if val.get("error").is_none_or(Value::is_null) {
+                    let scratch_dir = cfg.env.data_dir.join("sessions").join(audit.session).join("scratch");
+                    if scratch_dir.join(research_tools::solve_artifacts::ARTIFACTS_SUBDIR).is_dir() {
+                        if let Some(cid) = val.get("tool_call_ref").and_then(Value::as_str).map(str::to_string) {
+                            if let Ok(rep) = research_tools::solve_artifacts::harvest_scratch_artifacts(audit.ledger, audit.session, &scratch_dir, &cid, None) {
+                                let _ = audit.flush_interleaved();
+                                if !rep.harvested.is_empty() {
+                                    let items: Vec<Value> = rep.harvested.iter().map(|h| json!({
+                                        "artifact_id": h.artifact.artifact_id,
+                                        "name": h.artifact.name,
+                                        "mime": h.artifact.mime,
+                                        "bytes": h.artifact.bytes,
+                                    })).collect();
+                                    if let Some(obj) = val.as_object_mut() {
+                                        obj.insert("artifacts_out".into(), json!(items));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if name == SOLVE_FINISH {
                 if let Some(hooks) = cfg.hooks {

@@ -296,35 +296,17 @@ fn handle_notebook(state: &DesktopState, session_id: &str, body: &[u8]) -> ApiRe
     if session_mode(&events) != Mode::Solve {
         return Err(bad("The research notebook is only available in Solve."));
     }
-    let mut ephemeral_dir: Option<std::path::PathBuf> = None;
-    let mut make_worker = || -> Option<worker::Worker> {
-        let iso_key = crate::solve_workers::isolated_appcontainer_key(
-            session_id,
-            "algebra",
-            events.len() as u64 + 1,
-        );
-        let base = state.cfg.data_dir.join("sessions").join(&iso_key);
-        let worker = crate::solve_runtime::build_sandboxed_worker_at(
-            state,
-            &iso_key,
-            base.join("scratch"),
-            base.join("pycache"),
-            worker::WorkerRole::Solver,
-        )
-        .ok()??;
-        ephemeral_dir = Some(base);
-        Some(worker)
+    let mut eval_fn = |script: &str, timeout: std::time::Duration| {
+        crate::solve_algebra_worker::eval_algebra_script(state, script, timeout)
     };
+    let eval_opt = crate::solve_algebra_worker::has_algebra_worker_config(state)
+        .then_some(&mut eval_fn as _);
     let payload = crate::solve_projection::SolveDiscussion::notebook_command_with_worker(
         &events,
         &req,
-        Some(&mut make_worker),
+        eval_opt,
     )
-    .map_err(bad);
-    if let Some(dir) = ephemeral_dir {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    let payload = payload?;
+    .map_err(bad)?;
     let _guard = state.ledger_write_lock.lock().map_err(|_| internal("ledger write lock poisoned"))?;
     let latest = ledger.read_session(session_id).map_err(|e| internal(e.to_string()))?;
     if latest.last().map(|e| e.seq) != events.last().map(|e| e.seq) {

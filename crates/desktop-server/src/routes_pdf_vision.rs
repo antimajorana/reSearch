@@ -368,7 +368,7 @@ fn is_sha256_hex(s: &str) -> bool {
 pub fn handle_transcribe_equations(
     state: &Arc<DesktopState>, session: &str, source: &str, body: &[u8],
 ) -> ApiResult {
-    handle_transcribe_with_provider(state, session, source, body, None)
+    handle_transcribe_with_provider(state, session, source, body, Some(&crate::pdf_crop_provider::DefaultPdfCropProvider))
 }
 
 /// Core handler accepting an optional decoupled [`PageCropProvider`] (F14b merge seam).

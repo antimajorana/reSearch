@@ -490,6 +490,8 @@ test('HTML templates remove inline styles, deduplicate controls, and expose Guid
   assert.match(indexHtml, /<section id="project-question-panel"[\s\S]*id="project-memory-host"[\s\S]*<\/section>/);
   assert.match(indexHtml, /<details id="research-options">[\s\S]*id="pause-explore-chip"[\s\S]*<\/details>/);
   assert.match(indexHtml, /<div class="rail-footer">[\s\S]*id="rail-guide-btn"[\s\S]*>Guide<\/button>/);
+  assert.match(indexHtml, /id="settings-btn"[^>]*title="Settings"/);
+  assert.match(indexHtml, /<h2 id="settings-title">reSearch Settings<\/h2>/);
 
   const apiStub = `
     export const getCsrfToken = () => 't';

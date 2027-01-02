@@ -22,6 +22,19 @@
   flex-wrap: wrap;
 }
 
+.idea-card-summary { cursor: pointer; }
+details.idea-setup-card:not([open]) > :not(summary) { display: none; }
+.idea-where-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.idea-where-disclosure:not([open]) > :not(summary) { display: none; }
+
 .idea-card-title {
   margin: 0;
   font-size: 16px;

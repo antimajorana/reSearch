@@ -90,6 +90,7 @@ mod model_catalog_rules;
 pub mod ocr_settings;
 mod original_pdf;
 pub mod paper_reader;
+pub mod pdf_crop_provider;
 pub mod projection_cache;
 pub mod project_memory;
 mod projects;
@@ -121,6 +122,7 @@ mod session_folders;
 mod session_summary;
 mod session_view;
 pub mod solve;
+pub(crate) mod solve_algebra_worker;
 pub mod solve_artifacts_route;
 pub mod solve_check_routes;
 pub mod solve_cli_verifier;
@@ -231,6 +233,7 @@ impl RunningDesktopServer {
         self.sse.shutdown();
         self.state.chatgpt.auth.cancel_login();
         turn_control::stop_all_turns(&self.state);
+        solve_algebra_worker::shutdown_algebra_worker(&self.state);
     }
 }
 

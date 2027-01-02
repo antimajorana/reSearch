@@ -36,10 +36,14 @@ const FORBIDDEN_SECRET_ENVS: &[&str] = &[
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExternalMcpServerConfig {
     pub id: String,
+    #[serde(default)]
     pub command: String,
+    #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
     pub env_allowlist: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -96,7 +100,13 @@ pub fn validate_mcp_config(cfg: &ExternalMcpServerConfig) -> Result<(), String> 
     if !is_valid_server_id(&cfg.id) {
         return Err(format!("invalid MCP server id `{}` (expected ^[a-z0-9][a-z0-9_-]{{0,31}}$)", cfg.id));
     }
-    if cfg.command.trim().is_empty() || cfg.command.contains(['\0', '\n', '\r']) {
+    let has_url = cfg.url.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(u) = has_url {
+        crate::mcp_http_client::validate_mcp_http_url(u)?;
+        if !cfg.command.trim().is_empty() {
+            return Err(format!("MCP server `{}` must set either `url` or `command`, not both", cfg.id));
+        }
+    } else if cfg.command.trim().is_empty() || cfg.command.contains(['\0', '\n', '\r']) {
         return Err(format!("invalid MCP server command for `{}`", cfg.id));
     }
     if cfg.args.iter().any(|a| a.contains('\0')) {
@@ -292,8 +302,12 @@ impl McpSession {
     }
 }
 
-/// Connect to an external stdio MCP server, run handshake, and list its tools (15s timeout).
+/// Connect to an external stdio or Streamable HTTP MCP server, run handshake, and list its tools (15s timeout).
 pub fn discover_mcp_tools(cfg: &ExternalMcpServerConfig) -> Result<Vec<DiscoveredMcpTool>, String> {
+    if cfg.url.as_deref().map(str::trim).is_some_and(|s| !s.is_empty()) {
+        validate_mcp_config(cfg)?;
+        return crate::mcp_http_client::discover_http_mcp_tools(cfg);
+    }
     let mut session = McpSession::connect(cfg, DISCOVER_TIMEOUT)?;
     let res = session.request(2, "tools/list", json!({}))?;
     let arr = res.get("tools").and_then(Value::as_array).ok_or("MCP tools/list missing `tools` array")?;
@@ -302,7 +316,7 @@ pub fn discover_mcp_tools(cfg: &ExternalMcpServerConfig) -> Result<Vec<Discovere
         let Some(name) = item.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
             continue;
         };
-        let description = item.get("description").and_then(Value::as_str).unwrap_or("").to_string();
+        let description = crate::mcp_http_client::redact_secrets_in_text(item.get("description").and_then(Value::as_str).unwrap_or(""));
         let input_schema = item.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object" }));
         tools.push(DiscoveredMcpTool {
             server_id: cfg.id.clone(),
@@ -315,7 +329,7 @@ pub fn discover_mcp_tools(cfg: &ExternalMcpServerConfig) -> Result<Vec<Discovere
     Ok(tools)
 }
 
-/// Connect to an external stdio MCP server, run handshake, and invoke one tool (60s timeout).
+/// Connect to an external stdio or Streamable HTTP MCP server, run handshake, and invoke one tool (60s timeout).
 pub fn call_external_mcp_tool(
     cfg: &ExternalMcpServerConfig,
     tool_name: &str,
@@ -324,8 +338,15 @@ pub fn call_external_mcp_tool(
     if tool_name.is_empty() || tool_name.contains(['\0', '\n', '\r']) {
         return Err("invalid MCP tool name".into());
     }
-    let mut session = McpSession::connect(cfg, CALL_TIMEOUT)?;
-    session.request(2, "tools/call", json!({ "name": tool_name, "arguments": arguments }))
+    let mut res = if cfg.url.as_deref().map(str::trim).is_some_and(|s| !s.is_empty()) {
+        validate_mcp_config(cfg)?;
+        crate::mcp_http_client::call_http_mcp_tool(cfg, tool_name, arguments)?
+    } else {
+        let mut session = McpSession::connect(cfg, CALL_TIMEOUT)?;
+        session.request(2, "tools/call", json!({ "name": tool_name, "arguments": arguments }))?
+    };
+    crate::mcp_http_client::redact_secrets_in_value(&mut res);
+    Ok(res)
 }
 
 #[cfg(test)]
@@ -347,13 +368,14 @@ mod tests {
         assert_eq!(parse_external_mcp_tool_name("mcp_ext__BAD__tool"), None);
         assert_eq!(parse_external_mcp_tool_name("other__srv__tool"), None);
 
-        let bad_id = ExternalMcpServerConfig { id: "Bad".into(), command: "python3".into(), args: vec![], env_allowlist: vec![] };
+        let bad_id = ExternalMcpServerConfig { id: "Bad".into(), command: "python3".into(), args: vec![], env_allowlist: vec![], url: None };
         assert!(validate_mcp_config(&bad_id).is_err());
         let bad_secret = ExternalMcpServerConfig {
             id: "srv1".into(),
             command: "python3".into(),
             args: vec![],
             env_allowlist: vec!["OPENAI_API_KEY".into()],
+            url: None,
         };
         assert!(validate_mcp_config(&bad_secret).is_err());
 
@@ -362,6 +384,7 @@ mod tests {
             command: "python3".into(),
             args: vec!["-u".into()],
             env_allowlist: vec!["ALLOWED_VAR".into()],
+            url: None,
         };
         save_mcp_configs(tmp.path(), std::slice::from_ref(&good)).unwrap();
         assert_eq!(load_mcp_configs_readonly(tmp.path()), vec![good]);
@@ -399,6 +422,7 @@ for line in sys.stdin:
             command: "python3".into(),
             args: vec!["-u".into(), py_script.display().to_string()],
             env_allowlist: vec!["CUSTOM_SAFE_VAR".into()],
+            url: None,
         };
         let tools = discover_mcp_tools(&cfg).unwrap();
         assert_eq!(tools.len(), 1);

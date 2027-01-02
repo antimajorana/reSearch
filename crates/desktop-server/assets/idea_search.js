@@ -487,7 +487,7 @@ export function renderWhereILooked(whereILooked, opts = {}) {
   panel.setAttribute('data-idea-section', 'where-i-looked');
   panel.setAttribute('aria-label', 'Where I looked');
 
-  panel.append(el('h3', 'idea-card-title', 'Where I looked'));
+  if (!opts.hideHeading) panel.append(el('h3', 'idea-card-title', 'Where I looked'));
 
   if (data.scope_summary) {
     panel.append(el('p', 'idea-card-meta', String(data.scope_summary)));

@@ -156,6 +156,8 @@ pub struct DesktopState {
     pub hitl: crate::hitl::HitlHub,
     /// H3 bounded per-session incremental projection caches for view/poll paths.
     pub projections: crate::projection_cache::DesktopProjections,
+    /// Cached sandboxed SymPy worker for Solve notebook `algebra` checks.
+    pub(crate) algebra_worker: Mutex<Option<crate::solve_algebra_worker::CachedAlgebraWorker>>,
 }
 
 impl DesktopState {
@@ -186,6 +188,7 @@ impl DesktopState {
             codex_auth_error: Mutex::new(persisted_codex_err),
             hitl: crate::hitl::HitlHub::default(),
             projections: crate::projection_cache::DesktopProjections::default(),
+            algebra_worker: Mutex::new(None),
         }
     }
 

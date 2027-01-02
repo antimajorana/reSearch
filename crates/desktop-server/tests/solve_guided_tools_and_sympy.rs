@@ -459,7 +459,14 @@ fn solve_notebook_algebra_uses_real_sympy_and_rejects_unsafe_input() {
 
     let post_algebra = |expr: &str| {
         let body = guided_payload(&guidance_tokens(port, &tok, sid), json!({ "op": "algebra", "text": expr }));
-        raw_http(port, "POST", &format!("/api/sessions/{sid}/solve/notebook"), &auth, &body)
+        common::raw_http_with_read_timeout(
+            port,
+            "POST",
+            &format!("/api/sessions/{sid}/solve/notebook"),
+            &auth,
+            &body,
+            Duration::from_secs(60),
+        )
     };
 
     let (st_ok, _, raw_ok) = post_algebra("sin(x)^2 + cos(x)^2 = 1");

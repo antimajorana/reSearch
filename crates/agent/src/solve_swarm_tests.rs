@@ -123,6 +123,7 @@ fn verify_identity_validation_and_mechanical_score() {
         verified_checks_passed: 2,
         verified_checks_failed: 1,
         lean_verified_count: 1,
+        target_lean_verified: false,
     };
     // 100*1 + 30*2 + min(50,30) + min(20,15) - 25*1 - 0 = 180
     assert_eq!(compute_mechanical_score(true, &m), 180);
@@ -180,4 +181,109 @@ fn swarm_scores_verify_identity_and_lean_goal_check_and_picks_winner() {
     }
     #[cfg(not(unix))]
     assert_eq!(res["branches"][1]["mechanical_score"], json!(30));
+}
+
+struct EarlyStopTransport(Arc<AtomicUsize>, Barrier);
+impl Transport for EarlyStopTransport {
+    fn info(&self) -> TransportInfo {
+        TransportInfo { provider: "anthropic-messages", endpoint: "http://127.0.0.1".into(), api_key_env: "T".into() }
+    }
+    fn prepare_request(&self, req: &ModelRequest) -> Result<PreparedRequest, TransportError> {
+        Ok(PreparedRequest { body: serde_json::to_vec(req).unwrap() })
+    }
+    fn send_prepared_streaming(&self, prepared: &PreparedRequest, observer: &mut dyn crate::transport::StreamObserver) -> Result<ModelResponse, TransportError> {
+        let body: Value = serde_json::from_slice(&prepared.body).unwrap();
+        let txt = body["messages"].to_string();
+        let n = body["messages"].as_array().unwrap().len();
+        let is_b1 = txt.contains("Assigned Approach (1/2)");
+        let (stop, content) = match (is_b1, n) {
+            (true, 1) => {
+                self.1.wait();
+                (StopReason::ToolUse, vec![ContentBlock::ToolUse { id: "lg1".into(), name: "lean_goal_check".into(), input: json!({ "code": "theorem t : True := trivial" }) }])
+            }
+            (false, 1) => {
+                self.1.wait();
+                for _ in 0..80 {
+                    if observer.is_cancelled() { return Err(TransportError::cancelled()); }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                (StopReason::EndTurn, vec![ContentBlock::Text { text: "late sibling".into() }])
+            }
+            _ => {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                (StopReason::EndTurn, vec![ContentBlock::Text { text: "winner proved target".into() }])
+            }
+        };
+        Ok(ModelResponse { raw_body: b"{}".to_vec(), id: Some("es".into()), model: "m".into(), stop_reason: stop, content, usage: json!({ "input_tokens": 3, "output_tokens": 2 }) })
+    }
+    fn send_prepared(&self, prepared: &PreparedRequest) -> Result<ModelResponse, TransportError> {
+        let mut obs = crate::delegate::CancelOnlyObserver(None);
+        self.send_prepared_streaming(prepared, &mut obs)
+    }
+}
+
+struct MultiRoundTransport(Arc<Mutex<Vec<String>>>);
+impl Transport for MultiRoundTransport {
+    fn info(&self) -> TransportInfo {
+        TransportInfo { provider: "anthropic-messages", endpoint: "http://127.0.0.1".into(), api_key_env: "T".into() }
+    }
+    fn prepare_request(&self, req: &ModelRequest) -> Result<PreparedRequest, TransportError> {
+        Ok(PreparedRequest { body: serde_json::to_vec(req).unwrap() })
+    }
+    fn send_prepared(&self, prepared: &PreparedRequest) -> Result<ModelResponse, TransportError> {
+        let body: Value = serde_json::from_slice(&prepared.body).unwrap();
+        let sys = body["system"].as_str().unwrap_or("");
+        let txt = body["messages"].to_string();
+        self.0.lock().unwrap().push(format!("{sys}\n{txt}"));
+        let reply = if sys.contains("coordinator") { "Synthesized best path." }
+            else if txt.contains("Refinement Digest after Round 1") { "Refined round 2 answer." }
+            else { "Initial round 1 answer." };
+        Ok(ModelResponse { raw_body: b"{}".to_vec(), id: Some("mr".into()), model: "m".into(), stop_reason: StopReason::EndTurn, content: vec![ContentBlock::Text { text: reply.into() }], usage: json!({ "input_tokens": 4, "output_tokens": 3 }) })
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn swarm_early_stops_sibling_on_target_locked_lean_proof() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let lean_bin = tmp.path().join("mock-lean.sh");
+    std::fs::write(&lean_bin, "#!/bin/sh\necho \"'t' depends on axioms: [propext]\"\nexit 0\n").unwrap();
+    std::fs::set_permissions(&lean_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (ledger, session, env) = (Ledger::open(tmp.path()).unwrap(), "s-swarm-early", Arc::new(ResearchEnv::new(tmp.path()).with_lean_override(&lean_bin)));
+    let factory: Arc<dyn IsolatedWorkerFactory> = Arc::new(StubFactory(Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))));
+    let transport = EarlyStopTransport(Arc::new(AtomicUsize::new(0)), Barrier::new(2));
+    let ctx = SolveSwarmRunCtx { transport: &transport, model: "m".into(), max_tokens: 512, ledger: &ledger, env, session, factory: &factory, cancel: None, conventions: None };
+    let res = run_solve_swarm(&ctx, &json!({
+        "problem": "Prove t",
+        "approaches": ["Direct tactic proof", "Term mode construction"],
+        "target_lean_statement": "theorem t : True",
+        "stop_on_verified": true
+    })).unwrap();
+    assert_eq!((res["early_stopped"].clone(), res["target_lean_locked"].clone(), res["recommended_branch"].clone()), (json!(true), json!(true), json!(0)));
+    assert_eq!(res["branches"][0]["target_lean_verified"], json!(true));
+    assert_eq!(res["branches"][1]["early_stopped"], json!(true));
+    assert!(res["branches"][0]["mechanical_score"].as_i64().unwrap() >= 300);
+}
+
+#[test]
+fn swarm_runs_multi_round_refinement_and_coordinator_synthesis() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (ledger, session, env) = (Ledger::open(tmp.path()).unwrap(), "s-swarm-mr", Arc::new(ResearchEnv::new(tmp.path())));
+    let factory: Arc<dyn IsolatedWorkerFactory> = Arc::new(StubFactory(Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let transport = MultiRoundTransport(Arc::clone(&seen));
+    let ctx = SolveSwarmRunCtx { transport: &transport, model: "m".into(), max_tokens: 512, ledger: &ledger, env, session, factory: &factory, cancel: None, conventions: None };
+    let res = run_solve_swarm(&ctx, &json!({
+        "problem": "Compare two methods",
+        "approaches": ["Fourier transform", "Contour integration"],
+        "rounds": 2,
+        "synthesize": true
+    })).unwrap();
+    assert_eq!(res["rounds_executed"], json!(2));
+    assert_eq!(res["coordinator_synthesis"], json!("Synthesized best path."));
+    let calls = seen.lock().unwrap();
+    assert!(calls.iter().any(|c| c.contains("Refinement Digest after Round 1")));
+    assert_eq!(res["total_input_tokens"], json!(20));
+    assert_eq!(res["total_output_tokens"], json!(15));
 }

@@ -325,22 +325,26 @@ except Exception as exc:
     ))
 }
 
-/// Exact polynomial identity check first; if outside the pure polynomial grammar and an isolated
-/// `WorkerRole::Solver` worker is provided, falls back to symbolic SymPy verification (15 s cap).
+pub(super) type SympyEvalFn<'a> =
+    &'a mut dyn FnMut(&str, std::time::Duration) -> Result<serde_json::Value, worker::WorkerError>;
+
+/// Exact polynomial identity check first; if outside the pure polynomial grammar and a
+/// SymPy evaluation closure is provided, validates strictly in Rust before delegating to the
+/// sandboxed `WorkerRole::Solver` worker (15 s cap).
 pub(super) fn check_identity_extended(
     input: &str,
-    worker_opt: Option<&mut worker::Worker>,
+    eval_sympy: Option<SympyEvalFn<'_>>,
 ) -> Result<String, String> {
     if let Ok(msg) = check(input) {
         return Ok(msg);
     }
     let poly_err = check(input).expect_err("failed above");
-    let Some(worker) = worker_opt else {
+    let Some(run_fn) = eval_sympy else {
         return Err(poly_err.to_string());
     };
     let (lhs, rhs) = validate_sympy_identity_input(input).map_err(|e| e.to_string())?;
     let script = build_sympy_identity_script(lhs, rhs)?;
-    let (val, _) = match worker.evaluate_with_exprs(&script, None, SYMPY_IDENTITY_TIMEOUT, None) {
+    let val = match run_fn(&script, SYMPY_IDENTITY_TIMEOUT) {
         Ok(res) => res,
         Err(worker::WorkerError::Timeout(_)) => {
             return Err("Symbolic check timed out after 15 s.".into());

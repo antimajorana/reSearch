@@ -476,7 +476,7 @@ function renderEnginesMcp() {
   refreshBtn.type = 'button'; refreshBtn.disabled = mcpBusy;
   refreshBtn.addEventListener('click', () => void loadEnginesMcp(true));
   head.append(refreshBtn);
-  panel.append(head, make('p', 'engines-mcp-desc', 'Detected CAS engines, Lean 4, LaTeX, and outbound stdio MCP servers (mcp_servers.json).'));
+  panel.append(head, make('p', 'engines-mcp-desc', 'Detected CAS engines, Lean 4, LaTeX, and outbound stdio or Streamable HTTP MCP servers (mcp_servers.json).'));
   const grid = make('div', 'engines-grid');
   for (const e of (Array.isArray(enginesState?.engines) ? enginesState.engines : [])) grid.append(renderEngineItem(e.name || e.id || e.binary, Boolean(e.available), e.version || e.path || ''));
   if (enginesState?.lean) grid.append(renderEngineItem('Lean 4', Boolean(enginesState.lean.available), enginesState.lean.version || enginesState.lean.path || ''));
@@ -489,14 +489,14 @@ function renderEnginesMcp() {
     row.append(makeMcpInput('Server ID (e.g. sym-py)', srv.id, 'MCP server ID', '', (v) => { srv.id = v; }), makeMcpInput('Command (e.g. python3)', srv.command, 'MCP command', '', (v) => { srv.command = v; }));
     const rm = make('button', 'pill-btn sm', 'Remove'); rm.type = 'button'; rm.disabled = mcpBusy;
     rm.addEventListener('click', () => { mcpRows.splice(idx, 1); renderEnginesMcp(); });
-    row.append(rm, makeMcpInput('Args (quote values with commas, e.g. -u, "--filter=a,b")', srv.args, 'MCP args', 'mcp-wide', (v) => { srv.args = v; }), makeMcpInput('Env allowlist (comma-separated, no API keys)', srv.env_allowlist, 'MCP env allowlist', 'mcp-wide', (v) => { srv.env_allowlist = v; }));
+    row.append(rm, makeMcpInput('Streamable HTTP URL (optional, overrides command)', srv.url || '', 'MCP URL', 'mcp-wide', (v) => { srv.url = v; }), makeMcpInput('Args (quote values with commas, e.g. -u, "--filter=a,b")', srv.args, 'MCP args', 'mcp-wide', (v) => { srv.args = v; }), makeMcpInput('Env allowlist (comma-separated, no API keys)', srv.env_allowlist, 'MCP env allowlist', 'mcp-wide', (v) => { srv.env_allowlist = v; }));
     mcpList.append(row);
   });
-  if (mcpRows.length === 0 && mcpLoaded) mcpList.append(make('div', 'engines-mcp-desc', 'No external stdio MCP servers configured.'));
+  if (mcpRows.length === 0 && mcpLoaded) mcpList.append(make('div', 'engines-mcp-desc', 'No external MCP servers configured.'));
   panel.append(mcpList);
   const actions = make('div', 'engines-mcp-actions');
   const addBtn = make('button', 'pill-btn sm', 'Add MCP server'); addBtn.type = 'button'; addBtn.disabled = mcpBusy;
-  addBtn.addEventListener('click', () => { mcpRows.push({ id: '', command: '', args: '', env_allowlist: '' }); renderEnginesMcp(); });
+  addBtn.addEventListener('click', () => { mcpRows.push({ id: '', command: '', url: '', args: '', env_allowlist: '' }); renderEnginesMcp(); });
   const saveBtn = make('button', 'pill-btn sm primary', 'Save MCP servers'); saveBtn.type = 'button'; saveBtn.disabled = mcpBusy;
   saveBtn.addEventListener('click', () => void saveMcpServers());
   actions.append(addBtn, saveBtn); panel.append(actions);
@@ -508,7 +508,7 @@ function renderEnginesMcp() {
 }
 
 const mapMcpRows = (list) => list.map((s) => ({
-  id: String(s.id || ''), command: String(s.command || ''),
+  id: String(s.id || ''), command: String(s.command || ''), url: String(s.url || ''),
   args: formatMcpArgs(s.args), env_allowlist: Array.isArray(s.env_allowlist) ? s.env_allowlist.join(', ') : '',
 }));
 
@@ -528,7 +528,7 @@ async function loadEnginesMcp(force = false) {
 
 async function saveMcpServers() {
   mcpBusy = true; mcpFeedback = 'Saving MCP servers...'; mcpIsError = false; renderEnginesMcp();
-  const servers = mcpRows.map((r) => ({ id: r.id.trim(), command: r.command.trim(), args: parseMcpArgs(r.args), env_allowlist: splitCsv(r.env_allowlist) }));
+  const servers = mcpRows.map((r) => ({ id: r.id.trim(), command: r.command.trim(), args: parseMcpArgs(r.args), env_allowlist: splitCsv(r.env_allowlist), ...(r.url?.trim() ? { url: r.url.trim() } : {}) }));
   try {
     const res = await authedJson('POST', '/api/settings/mcp', { servers });
     mcpRows = mapMcpRows(Array.isArray(res?.servers) ? res.servers : servers);

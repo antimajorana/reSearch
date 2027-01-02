@@ -31,25 +31,35 @@ function formatPerspectiveKind(raw) {
 export function renderSharpenedIdeaCard(sharpened, opts = {}) {
   if (!sharpened || typeof sharpened !== 'object') return null;
   const answersMap = { ...(sharpened.answers || {}), ...(opts.answers || {}) };
+  const draft = opts.draft && typeof opts.draft === 'object' ? opts.draft : null;
+  const onDraftChange = typeof opts.onDraftChange === 'function' ? opts.onDraftChange : null;
   const onSave = typeof opts.onSave === 'function' ? opts.onSave : null;
   const onPlan = typeof opts.onPlan === 'function' ? opts.onPlan : null;
 
-  const section = el('section', 'idea-setup-card');
+  const section = el('details', 'idea-setup-card');
   section.setAttribute('data-idea-section', 'sharpened-idea');
   section.setAttribute('aria-label', SHARPENED_IDEA_TITLE);
+  const startOpen = !opts.collapsedByDefault;
+  section.open = startOpen;
+  if (startOpen) section.setAttribute('open', '');
 
-  const head = el('div', 'idea-card-head');
+  const head = el('summary', 'idea-card-head idea-card-summary');
   head.append(
-    el('h3', 'idea-card-title', SHARPENED_IDEA_TITLE),
+    el('span', 'idea-card-title', SHARPENED_IDEA_TITLE),
     createBadge({ text: '(model)', icon: 'info', tone: 'info', border: 'dashed' }),
   );
   section.append(head);
 
   const restateInput = el('textarea', 'idea-textarea');
   restateInput.rows = 2;
-  restateInput.value = String(sharpened.restatement || '');
+  restateInput.value = draft && draft.restatement !== undefined
+    ? String(draft.restatement)
+    : String(sharpened.restatement || '');
   restateInput.setAttribute('aria-label', 'Restatement');
   restateInput.setAttribute('data-sharpen-field', 'restatement');
+  restateInput.addEventListener('input', () => {
+    onDraftChange?.({ restatement: restateInput.value });
+  });
   section.append(el('span', 'idea-field-label', 'Restatement (model)'), restateInput);
 
   const assumptions = Array.isArray(sharpened.assumptions) ? sharpened.assumptions : [];
@@ -105,14 +115,23 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
       const card = el('div', 'idea-preview-box');
       card.setAttribute('data-perspective-id', p.id);
       card.append(el('strong', '', `${p.id} · ${formatPerspectiveKind(p.kind)}: ${p.question}`));
-      for (const q of p.queries) {
+      for (let qIdx = 0; qIdx < p.queries.length; qIdx += 1) {
+        const q = p.queries[qIdx];
+        const qKey = `${p.id}::${qIdx}::${q.provider}`;
+        if (draft?.queries && Object.prototype.hasOwnProperty.call(draft.queries, qKey)) {
+          q.q = String(draft.queries[qKey]);
+        }
         const qRow = el('div', 'idea-query-chip');
         const qInput = el('input', 'text-input');
         qInput.type = 'text';
         qInput.value = q.q;
         const provLabel = formatProviderName(q.provider);
         qInput.setAttribute('aria-label', `${p.id} ${provLabel} query`);
-        qInput.addEventListener('input', () => { q.q = qInput.value; });
+        qInput.setAttribute('data-sharpen-query-key', qKey);
+        qInput.addEventListener('input', () => {
+          q.q = qInput.value;
+          onDraftChange?.({ queryKey: qKey, queryValue: qInput.value });
+        });
         qRow.append(el('span', 'idea-query-provider', provLabel), qInput);
         card.append(qRow);
       }
@@ -128,7 +147,9 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
     qWrap.setAttribute('data-sharpen-section', 'questions');
     for (const q of questions) {
       const qid = String(q.id || '');
-      const selected = currentAnswers[qid] ?? String(q.answer ?? q.default ?? '');
+      const selected = (draft?.answers && Object.prototype.hasOwnProperty.call(draft.answers, qid))
+        ? String(draft.answers[qid])
+        : (currentAnswers[qid] ?? String(q.answer ?? q.default ?? ''));
       currentAnswers[qid] = selected;
       const qRow = el('div', 'idea-query-chip');
       const sel = el('select', 'compact-select idea-select');
@@ -141,7 +162,10 @@ export function renderSharpenedIdeaCard(sharpened, opts = {}) {
         sel.append(o);
       }
       sel.value = selected;
-      sel.addEventListener('change', () => { currentAnswers[qid] = sel.value; });
+      sel.addEventListener('change', () => {
+        currentAnswers[qid] = sel.value;
+        onDraftChange?.({ answerId: qid, answerValue: sel.value });
+      });
       qRow.append(el('span', '', String(q.question || '')), sel);
       qWrap.append(qRow);
     }

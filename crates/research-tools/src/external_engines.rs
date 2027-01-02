@@ -227,18 +227,20 @@ fn run_external_cas_eval_with_path(args: &Value, path_os: Option<&OsStr>) -> Res
     let start = Instant::now();
     let res = run_command_bounded(&mut cmd, Duration::from_secs(timeout_s), MAX_OUTPUT_BYTES)?;
     let wall_ms = start.elapsed().as_millis() as u64;
-    let output_sha256 = ledger::sha256_hex(res.stdout.as_bytes());
+    let stdout = crate::mcp_http_client::redact_secrets_in_text(&res.stdout);
+    let stderr = crate::mcp_http_client::redact_secrets_in_text(&res.stderr);
+    let output_sha256 = ledger::sha256_hex(stdout.as_bytes());
 
     if res.timed_out {
         return Ok(json!({
             "ok": false, "status": "timeout", "exit_code": Value::Null, "engine": spec.id,
-            "binary": spec.binary, "version": version, "stdout": res.stdout, "stderr": res.stderr,
+            "binary": spec.binary, "version": version, "stdout": stdout, "stderr": stderr,
             "truncated": res.truncated, "wall_ms": wall_ms, "code_sha256": code_sha256, "output_sha256": output_sha256,
         }));
     }
     Ok(json!({
         "ok": res.exit_code == Some(0), "exit_code": res.exit_code, "engine": spec.id,
-        "binary": spec.binary, "version": version, "stdout": res.stdout, "stderr": res.stderr,
+        "binary": spec.binary, "version": version, "stdout": stdout, "stderr": stderr,
         "truncated": res.truncated, "wall_ms": wall_ms, "code_sha256": code_sha256, "output_sha256": output_sha256,
     }))
 }

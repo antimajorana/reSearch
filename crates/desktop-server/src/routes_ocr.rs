@@ -493,7 +493,7 @@ pub fn render_page_image(
     let dpi = parse_query_dpi(query)?;
     let crop = non_empty_query(query, "crop").map(|raw| CropRect::parse(&raw).map_err(bad)).transpose()?;
     let pdf = crate::original_pdf::read(state, session, source, None, None)?;
-    let renderer = RasterXObjectRenderer::default();
+    let renderer = crate::pdf_crop_provider::default_pdf_page_renderer();
     let res = match crop {
         Some(rect) => renderer.render_crop(&pdf.bytes, page, dpi, rect),
         None => renderer.render_page(&pdf.bytes, page, dpi),
